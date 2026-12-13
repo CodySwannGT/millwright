@@ -1,0 +1,293 @@
+//! Millwright controller. RPC uses one bounded JSON document per private stream.
+use serde_json::{Value, json};
+use std::{
+    env, fs,
+    io::{self, Read, Write},
+    os::unix::{
+        fs::{DirBuilderExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::PathBuf,
+    process::{Command, ExitCode, Stdio},
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
+    time::Duration,
+};
+type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
+const LIMIT: u64 = 16 << 20;
+fn home() -> PathBuf {
+    env::var_os("MW_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").expect("HOME")).join(".millwright"))
+}
+fn root() -> Result<PathBuf> {
+    let exe = env::current_exe()?;
+    let base = exe.parent().unwrap().parent().unwrap();
+    Ok(if base.file_name().unwrap() == "target" {
+        base.parent().unwrap()
+    } else {
+        base
+    }
+    .to_owned())
+}
+fn read(r: impl Read) -> Result<Value> {
+    let mut v = Vec::new();
+    r.take(LIMIT + 1).read_to_end(&mut v)?;
+    if v.len() as u64 > LIMIT {
+        return Err("request too large".into());
+    }
+    Ok(serde_json::from_slice(&v)?)
+}
+fn command(mut cmd: Command, v: &Value) -> Result<Value> {
+    let mut proc = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
+    proc.stdin
+        .take()
+        .unwrap()
+        .write_all(&serde_json::to_vec(v)?)?;
+    let result = proc.wait_with_output()?;
+    if result.stdout.is_empty() {
+        return Err(format!(
+            "operation interrupted ({}) - reconcile before retry",
+            result.status
+        )
+        .into());
+    }
+    Ok(serde_json::from_slice(&result.stdout)?)
+}
+fn local(v: &Value) -> Result<Value> {
+    let mut cmd = Command::new("python3");
+    cmd.args(["-I", "-B"])
+        .arg(root()?.join("engine/controller.py"))
+        .env("MW_HOME", home());
+    command(cmd, v)
+}
+fn socket() -> PathBuf {
+    home().join("mw.sock")
+}
+fn send(v: &Value) -> Result<Value> {
+    match UnixStream::connect(socket()) {
+        Ok(mut s) => {
+            s.write_all(&serde_json::to_vec(v)?)?;
+            s.shutdown(std::net::Shutdown::Write)?;
+            let mut out = Vec::new();
+            s.read_to_end(&mut out)?;
+            Ok(serde_json::from_slice(&out)?)
+        }
+        Err(e)
+            if matches!(
+                e.kind(),
+                io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
+            ) =>
+        {
+            local(v)
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+fn serve() -> Result<()> {
+    if !home().join("state.db").is_file() {
+        return Err("run setup first".into());
+    }
+    if fs::metadata(home())?.permissions().mode() & 0o077 != 0 {
+        return Err("private home required".into());
+    }
+    if UnixStream::connect(socket()).is_ok() {
+        return Err("controller already active".into());
+    }
+    if socket().exists() {
+        fs::remove_file(socket())?
+    }
+    let listener = UnixListener::bind(socket())?;
+    fs::set_permissions(socket(), fs::Permissions::from_mode(0o600))?;
+    // Autonomous polling is explicitly enabled by commission and local policy.
+    thread::spawn(|| {
+        loop {
+            match local(&json!({"schema":1,"op":"tick","args":{}})) {
+                Ok(r) if r["ok"] == true => {}
+                Ok(r) => eprintln!("tick: {}", r["reason"]),
+                Err(e) => eprintln!("{e}"),
+            }
+            thread::sleep(Duration::from_secs(5))
+        }
+    });
+    let active = Arc::new(AtomicUsize::new(0));
+    for conn in listener.incoming() {
+        let mut s = conn?;
+        if active.load(Ordering::SeqCst) >= 32 {
+            continue;
+        }
+        let n = active.clone();
+        n.fetch_add(1, Ordering::SeqCst);
+        thread::spawn(move || {
+            let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
+            let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
+            if let Ok(q) = read(&s) {
+                let r = local(&q).unwrap_or_else(
+                    |e| json!({"ok":false,"reason":"interrupted","message":e.to_string()}),
+                );
+                let _ = s.write_all(r.to_string().as_bytes());
+            }
+            n.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+    Ok(())
+}
+fn parse(mut words: Vec<String>) -> Result<Value> {
+    if words
+        .first()
+        .is_some_and(|x| x == "rpc" || x == "worker-rpc")
+    {
+        let mut v = read(io::stdin())?;
+        if !v.is_object() {
+            return Err("object required".into());
+        }
+        if words[0] == "worker-rpc" {
+            v["restricted"] = json!(true)
+        }
+        return Ok(v);
+    }
+    if words.iter().any(|s| s == "--help" || s == "-h") || words.is_empty() {
+        words = vec!["help".into()]
+    }
+    let mut a = json!({});
+    let mut op = vec![];
+    let mut req = json!({"schema":1});
+    let mut it = words.into_iter().peekable();
+    while let Some(x) = it.next() {
+        if x == "--json" {
+            continue;
+        }
+        if x == "-" || x.starts_with('{') {
+            let obj: Value = if x == "-" {
+                read(io::stdin())?
+            } else {
+                serde_json::from_str(&x)?
+            };
+            a.as_object_mut().unwrap().extend(
+                obj.as_object()
+                    .ok_or("arguments must be an object")?
+                    .clone(),
+            );
+        } else if let Some(flag) = x.strip_prefix("--") {
+            let value = if it.peek().is_some_and(|x| !x.starts_with("--")) {
+                let s = it.next().unwrap();
+                serde_json::from_str(&s).unwrap_or(Value::String(s))
+            } else {
+                json!(true)
+            };
+            match flag {
+                "request" => req["request"] = value,
+                "target" => req["target"] = value,
+                _ => a[flag.replace('-', "_")] = value,
+            }
+        } else if op.join(".") == "project.migrate" {
+            if a["paths"].is_null() {
+                a["paths"] = json!([])
+            }
+            a["paths"].as_array_mut().unwrap().push(json!(x))
+        } else {
+            op.push(x)
+        }
+    }
+    req["op"] = json!(op.join("."));
+    req["args"] = a;
+    Ok(req)
+}
+fn run() -> Result<bool> {
+    let mut words: Vec<_> = env::args().skip(1).collect();
+    if words == ["--version"] {
+        println!("millwright {}", env!("CARGO_PKG_VERSION"));
+        return Ok(true);
+    }
+    if words == ["serve"] {
+        serve()?;
+        return Ok(true);
+    }
+    let host = if let Some(i) = words
+        .iter()
+        .position(|s| s == "--host" && words.first().is_none_or(|x| x != "provision"))
+    {
+        words.remove(i);
+        if i >= words.len() {
+            return Err("missing host".into());
+        }
+        Some(words.remove(i))
+    } else {
+        None
+    };
+    let pretty = words.contains(&"--pretty".to_string())
+        || words.is_empty()
+        || words.iter().any(|w| w == "--help");
+    words.retain(|s| s != "--pretty");
+    let q = parse(words)?;
+    let result = if let Some(h) = host {
+        if h.starts_with('-')
+            || !h
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "-._@".contains(c))
+        {
+            return Err("invalid SSH alias".into());
+        }
+        let mut cmd = Command::new("ssh");
+        cmd.args([
+            "-T",
+            "-oBatchMode=yes",
+            "-oStrictHostKeyChecking=yes",
+            &h,
+            "millwright",
+            "rpc",
+        ]);
+        command(cmd, &q)?
+    } else {
+        if q["op"] == "setup" {
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(home())?;
+        }
+        send(&q)?
+    };
+    if pretty {
+        println!("{}", serde_json::to_string_pretty(&result)?)
+    } else {
+        println!("{result}")
+    }
+    Ok(result["ok"] == true)
+}
+fn main() -> ExitCode {
+    match run() {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::FAILURE,
+        Err(e) => {
+            println!(
+                "{}",
+                json!({"ok":false,"schema":1,"reason":"transport","message":e.to_string(),"next":"inspect status and reconcile"})
+            );
+            ExitCode::from(2)
+        }
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn cli() {
+        let v = parse(
+            ["ticket", "submit", "--priority", "5", "--request", "r"]
+                .map(String::from)
+                .into(),
+        )
+        .unwrap();
+        assert_eq!(v["args"]["priority"], 5);
+        assert_eq!(v["request"], "r");
+        assert_eq!(v["op"], "ticket.submit")
+    }
+    #[test]
+    fn invalid() {
+        assert!(parse(vec!["{".into()]).is_err());
+        assert!(read("bad".as_bytes()).is_err())
+    }
+}

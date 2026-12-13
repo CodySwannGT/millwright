@@ -1,0 +1,28 @@
+import json,subprocess,os,tempfile
+from pathlib import Path
+ROOT=Path(__file__).resolve().parents[1]
+BIN=os.getenv('MW_BIN') or str(ROOT/('bin/millwright' if (ROOT/'bin/millwright').exists() else 'target/release/millwright'))
+class Factory:
+    def __init__(self,home=None):
+        self.tmp=tempfile.TemporaryDirectory() if home is None else None
+        self.home=Path(home or self.tmp.name).resolve()
+        self('setup')
+    def rpc(self,q):
+        p=subprocess.run([BIN,'rpc'],input=json.dumps(dict({'schema':1},**q)),env=dict(os.environ,MW_HOME=str(self.home)),capture_output=True,text=True,timeout=420)
+        try:r=json.loads(p.stdout)
+        except Exception: raise AssertionError((p.stdout,p.stderr))
+        if os.getenv('MW_TRACE'):
+            with open(os.environ['MW_TRACE'],'a') as f:
+                f.write(json.dumps(dict(op=q['op'],ok=r['ok'],reason=r['reason'],instance=r.get('instance'),request=r.get('request'),result=r.get('result') if not any(k in q['op'] for k in ['secret','join','invite','token','vault','credential']) else None))+'\n')
+        if not r['ok'] and p.stderr:print(p.stderr)
+        return r
+    def __call__(self,op,**args):
+        r=self.rpc(dict(op=op,args=args))
+        assert r['ok'],(op,r)
+        return r['result']
+    def fail(self,op,**args):
+        r=self.rpc(dict(op=op,args=args))
+        assert not r['ok'],(op,r)
+        return r['reason']
+    def close(self):
+        if self.tmp:self.tmp.cleanup()

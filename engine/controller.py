@@ -1,0 +1,53 @@
+import os,sys
+from pathlib import Path
+sys.path.insert(0,str(Path(__file__).resolve().parent))
+from core import *
+
+def invoke(q):
+    op=q['op']; a=q.get('args',{})
+    require(isinstance(a,dict) and q.get('schema')==1,'schema')
+    req=safe(q.get('request') or uid())
+    r=dict(schema=1,request=req,target=op,ok=True,reason='ok',next=None,evidence=[],revision=0,instance=None)
+    if op=='help':
+        return dict(r,result=dict(usage='millwright [--host SSH_ALIAS] <operation> [JSON object or - for stdin] [--request ID] [--pretty]',operations={
+            'setup':'Initialize private MW_HOME','serve':'Run local controller until stopped','rpc':'JSON request on stdin','audit.verify':'Verify event chain','record':'Read {kind,id}','list':'List {kind}','evidence':'Read verified text by hash',**{k:v[1] for k,v in sorted(registry().items())}}))
+    restricted=q.get('restricted') or q.get('token') is not None
+    require(not restricted or op!='setup','denied')
+    c=Context(Path(os.environ['MW_HOME']).resolve(),req,op=='setup')
+    r.update(instance=c.instance)
+    try:
+        require(q.get('target',c.instance)==c.instance,'wrong_instance')
+        if restricted:
+            import ops
+            c.actor,c.role=ops.authenticate(c,q.get('token',''))
+            allowed={'worker':{'worker.pull','worker.return','worker.heartbeat'},'enroll':{'join'}}
+            require(op in allowed.get(c.role,set()),'denied')
+        key=c.actor+'/'+req
+        fp=digest([op,a,c.instance,c.role])
+        prev=c.db.execute('select * from requests where id=?',(key,)).fetchone()
+        if prev:
+            require(fp==prev['fingerprint'],'request_conflict')
+            require(prev['response'],'reconcile','Operation crossed a durable boundary. Inspect history before retrying.')
+            return json.loads(prev['response'])
+        c.db.execute('insert into requests values(?,?,NULL)',(key,fp))
+        result=c.call(op,a)
+        r.update(result=result,revision=result.get('rev',0) if isinstance(result,dict) else 0)
+        if isinstance(result,dict): r['evidence']=result.get('evidence',[])
+        if c.db.in_transaction:
+            if op in ('status','list','record','explain','history','evidence','audit.verify','tick','logs','workspace.list') and 'request' not in q:
+                c.db.execute('delete from requests where id=?',(key,))
+            else:c.db.execute('update requests set response=? where id=?',(canonical(r),key))
+            c.unlock()
+        return r
+    except Error as e:
+        c.db.rollback()
+        return dict(r,ok=False,reason=e.code,message=str(e),next='Review status, inputs and governing revisions.')
+    finally:
+        c.db.close()
+
+if __name__=='__main__':
+    os.umask(0o077)
+    try: print(canonical(invoke(json.load(sys.stdin))))
+    except Exception as e:
+        if os.environ.get('MW_DEBUG'): import traceback; traceback.print_exc()
+        print(canonical(dict(schema=1,ok=False,reason=getattr(e,'code','invalid_input' if isinstance(e,(ValueError,KeyError,TypeError)) else 'operation_failed'),message=str(e) if isinstance(e,Error) else type(e).__name__,next='Check arguments and doctor.')))

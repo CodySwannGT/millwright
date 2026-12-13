@@ -1,0 +1,122 @@
+"""One authority per trust domain. The hash chain is for integrity checks, not authentication."""
+import hashlib, json, secrets, os, sqlite3, tempfile, time, re, importlib
+from pathlib import Path
+
+class Error(Exception):
+    def __init__(self,code,message=""):
+        super().__init__(message or code)
+        self.code=self.reason=code
+        self.message=message or code
+
+def require(condition,code,message=""):
+    if not condition: raise Error(code,message)
+
+def canonical(obj):
+    return json.dumps(obj,sort_keys=True,separators=(',',':'),allow_nan=False)
+
+def digest(obj):
+    return hashlib.sha256(obj if isinstance(obj,bytes) else canonical(obj).encode()).hexdigest()
+
+def now(): return int(time.time())
+def uid(): return secrets.token_hex(16)
+def safe(s):
+    require(isinstance(s,str) and re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{0,99}',s) and '..' not in s,'invalid_id')
+    return s
+
+ROOT=Path(__file__).resolve().parents[1]
+def registry():
+    return {op:(m,desc) for name in ('work','knowledge','agents','signals','delivery','economy','ops')
+            if (ROOT/'engine'/f'{name}.py').exists()
+            for m in [importlib.import_module(name)] for op,desc in m.OPS.items()}
+
+class Context:
+    def __init__(self,home,request,init=False):
+        self.root,self.home,self.request=ROOT,home,request
+        self.actor=self.role='owner'
+        self.instance=''
+        if init: home.mkdir(mode=0o700,parents=True,exist_ok=True)
+        require(home.is_dir() and home.stat().st_uid==os.getuid() and not home.stat().st_mode&0o077,'private_home','Run setup with an owner-only MW_HOME')
+        path=home/'state.db'
+        require(init or path.exists(),'setup_required')
+        self.db=sqlite3.connect(path,timeout=45,isolation_level=None)
+        self.db.row_factory=sqlite3.Row
+        require(self.db.execute("pragma user_version").fetchone()[0] in (0,1),'schema')
+        if init:
+            self.db.executescript((ROOT/'engine'/'schema.sql').read_text())
+            for name in ('repos','intelligence','artifacts','workspaces','keys','logs'):
+                (home/name).mkdir(exist_ok=True)
+        self.db.execute('BEGIN IMMEDIATE')
+        s=self.get('system','instance')
+        if not s:
+            require(init,'setup_required')
+            self.instance=uid()
+            s=self.put('system','instance',dict(uuid=self.instance,paused=False,autonomous=False,slots=1))
+            self.put('worker','local',dict(enabled=True,generation=1,slots=1,qualified=False))
+            self.put('profile','offline',dict(provider='offline',model='patch',enabled=True,metered=False))
+        self.instance=s['uuid']
+        self.fence()
+    def fence(self):
+        if (ROOT/'engine/ops.py').exists():
+            import ops
+            ops.fence(self)
+    def lock(self):
+        if not self.db.in_transaction:
+            self.db.execute('BEGIN IMMEDIATE')
+            self.fence()
+    def unlock(self): self.db.commit()
+    def commit(self): self.unlock(); self.lock()
+    def get(self,kind,id,default=None):
+        r=self.db.execute('select data from records where kind=? and id=?',(kind,id)).fetchone()
+        return json.loads(r[0]) if r else default
+    def need(self,kind,id):
+        v=self.get(kind,id)
+        require(v is not None,'missing',f'{kind} {id} not found')
+        return v
+    def all(self,kind):
+        return [json.loads(r[0]) for r in self.db.execute('select data from records where kind=? order by rowid',(kind,))]
+    def put(self,kind,id,data,expected=None):
+        require(self.db.in_transaction,'unlocked')
+        rev=self.get(kind,id,{}).get('rev',0)
+        require(expected is None or rev==expected,'stale_revision',f'{kind} {id} at {rev}')
+        obj=dict(data,id=id,rev=rev+1,updated=now())
+        self.db.execute('insert or replace into records values(?,?,?)',(kind,id,canonical(obj)))
+        self.event(kind,id,obj)
+        return obj
+    def delete(self,kind,id):
+        require(self.db.in_transaction,'unlocked')
+        self.db.execute('delete from records where kind=? and id=?',(kind,id))
+        self.event(kind,id,{'deleted':True})
+    def event(self,kind,id,data):
+        require(self.db.in_transaction,'unlocked')
+        prev=self.db.execute('select hash from events order by seq desc limit 1').fetchone()
+        row=(str(kind),str(id),self.actor,now(),canonical(dict(schema=1,request=self.request,instance=self.instance,body=data)),prev[0] if prev else '')
+        self.db.execute('insert into events(kind,id,actor,at,data,prev,hash) values(?,?,?,?,?,?,?)',(*row,digest(row)))
+    def blob(self,data):
+        h=digest(data);path=self.home/'artifacts'/h
+        if not path.exists():
+            with tempfile.NamedTemporaryFile(dir=path.parent,delete=False) as f:
+                f.write(data); f.flush(); os.fsync(f.fileno())
+            os.replace(f.name,path)
+        self.read(h)
+        return h
+    def read(self,h):
+        require(re.fullmatch('[0-9a-f]{64}',h),'digest')
+        path=self.home/'artifacts'/h
+        require(path.is_file(),'missing_artifact')
+        b=path.read_bytes()
+        require(digest(b)==h,'artifact_corrupt')
+        return b
+    def call(self,op,a):
+        if op=='setup': return self.need('system','instance')
+        if op=='audit.verify':
+            prev='';n=0
+            for r in self.db.execute('select * from events order by seq'):
+                require(prev==r['prev'] and digest(r[1:-1])==r['hash'],'audit_corrupt')
+                prev=r['hash'];n+=1
+            return dict(count=n,head=prev)
+        if op=='record':return self.need(a['kind'],a['id'])
+        if op=='list':return self.all(a['kind'])
+        if op=='evidence':return dict(hash=a['hash'],text=self.read(a['hash']).decode(errors='replace')[:100000])
+        reg=registry()
+        require(op in reg,'unknown_operation','Try millwright --help')
+        return reg[op][0].handle(self,op,a)
