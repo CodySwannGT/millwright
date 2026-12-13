@@ -115,21 +115,45 @@ def local(config):
             )
         )["result"]
 
-    s = mw("setup")
+    s = mw("setup", **config.get("setup", {}))
     check = mw(
-        "preflight", hostname=config["hostname"], disk=config.get("disk", 2**30), ram=config.get("ram", 2**31)
+        "preflight", hostname=config["hostname"], disk=config.get("disk", 2**30),
+        ram=config.get("ram", 2**31), profiles=config.get("profiles", [])
     )
     report = dict(instance=s["uuid"], preflight=check, services=[], next="resolve failed prerequisites")
     if not check["ready"]:
+        report["next"] = "resolve host checks or run profile.probe for " + ", ".join(
+            k for k, ok in check["native_logins"].items() if not ok)
         return report
     if config.get("restore"):
         options = config["restore"]
         if not any(r["source"] == options["sha256"] for r in mw("list", kind="restore")):
             mw("restore", **options)
         report["instance"] = mw("setup")["uuid"]
+    if config.get("limits"):
+        mode = config.get("setup",{}).get("mode","economical")
+        current = next((v for v in mw("list",kind="allowance") if v["id"] == "factory"), {})
+        if current.get("limits") != config["limits"] or current.get("mode") != mode:
+            if current and (current.get("limits") or current.get("rev") != 1):
+                raise RuntimeError("factory policy changed, reconcile using cost.policy")
+            mw("cost.policy",id="factory",mode=mode,limits=config["limits"],expected=current.get("rev",0))
+    # References are selections, never authorizations to contact external systems.
+    for kind, field in (("project","projects"),("grant","vault_refs"),("route","routes")):
+        if config.get(field):
+            existing = {v["id"] for v in mw("list",kind=kind) if v.get("enabled",True)}
+            missing = sorted(set(config[field]) - existing)
+            if missing:
+                report["next"] = "configure " + field + " and rerun"
+                report["missing"] = missing
+                return report
     if config.get("service"):
         report["services"] = register(prefix, home, config)
     report["next"] = "reconcile integrations, commission worker and verify restart"
+    if config.get("autonomous"):
+        state = mw("status")["instance"]
+        if not state["autonomous"]:
+            mw("configure", expected=state["rev"], autonomous=True)
+        report["next"] = "verify restart and review admission"
     return report
 
 
@@ -164,6 +188,16 @@ if __name__ == "__main__" and sys.argv[1:] != ["remote"]:
     if args.guide:
         out = Path(args.config or "provision.json")
         cfg = {k: input(k + " > ") for k in ("hostname", "home", "prefix", "feed", "trust")}
+        cfg["setup"] = dict(label=input("Instance label [private] > ") or "private",
+                            slots=int(input("Concurrent heavy jobs [1] > ") or "1"),
+                            mode=input("Operating mode [economical] > ") or "economical")
+        cfg["channel"] = input("Update channel [stable] > ") or "stable"
+        cfg["limits"] = json.loads(input('Budget limits as JSON [{"cash":0}] > ') or '{"cash":0}')
+        for key, prompt in (("projects","Adopted Git project IDs"), ("vault_refs","Vault references"),
+                            ("profiles","Official client profile IDs"),("routes","Communication and reporting route IDs")):
+            cfg[key] = input(prompt + " (space separated, empty for none) > ").split()
+        for key in ("service", "watch", "autonomous"):
+            cfg[key] = input("Enable " + key + " after prerequisites? [no] > ").strip().lower() == "yes"
         with out.open("x") as f:
             json.dump(cfg, f, indent=2)
         print("Saved without activation", out)

@@ -196,7 +196,7 @@ def extract(data, root):
             dest.chmod(0o555 if e.mode & 0o111 else 0o444)
 
 
-def probe(root, m):
+def probe(root, m, *, commission=False):
     exe = root / "bin/millwright"
     require(inventory(root) == m["files"], "effective tree drift")
     with tempfile.TemporaryDirectory() as tmp:
@@ -207,9 +207,40 @@ def probe(root, m):
             PYTHONDONTWRITEBYTECODE="1",
         )
         require(run(exe, "--version", env=env, cwd=tmp) == m["version"], "version mismatch")
-        for op in ("setup", "status"):
-            out = run(exe, op, env=env, cwd=tmp)
-            require(json.loads(out)["ok"], "candidate failed " + op)
+
+        def invoke(op, **params):
+            candidate = subprocess.run([exe, op, json.dumps(params)],env=env,cwd=tmp,capture_output=True,timeout=120)
+            answer = json.loads(candidate.stdout)
+            require(answer["ok"], "candidate failed " + op + " " + answer.get("reason", "unknown"))
+            return answer["result"]
+
+        instance = invoke("setup")["uuid"]
+        require(invoke("status")["instance"]["uuid"] == instance, "inconsistent instance after restart")
+        # Vary held-out inputs and check missing proof and recovery across processes.
+        job = "probe-" + os.urandom(12).hex()
+        due = int(time.time()) - 2
+        invoke("schedule.record", id=job, stage="expected", due=due)
+        invoke("schedule.record", id=job, stage="started")
+        alert = ["missed_or_failed", job]
+        require(alert in invoke("health")["alerts"], "missing completion not detected")
+        invoke("schedule.record", id=job, stage="empty")
+        require(alert not in invoke("health")["alerts"], "completion not recognized")
+        require(invoke("tick")["state"] == "idle", "scheduler not usable")
+        report = {"restart": True, "scheduler": True}
+        if commission:
+            endpoint = os.getenv("DOCKER_HOST") or run("docker", "context", "inspect", "--format",
+                                                       "{{.Endpoints.docker.Host}}")
+            require(endpoint.startswith("unix:///"), "qualification requires a local Docker socket")
+            env["DOCKER_HOST"] = endpoint
+            browsers = Path.home() / ("Library/Caches/ms-playwright" if sys.platform == "darwin" else ".cache/ms-playwright")
+            env["PLAYWRIGHT_BROWSERS_PATH"] = os.environ.get("PLAYWRIGHT_BROWSERS_PATH", str(browsers))
+            worker = invoke("commission")
+            require(worker.get("qualified") and len(worker.get("proofs", [])) >= 3,
+                    "commissioning failed")
+            report["commission"] = worker["fingerprint"]
+            report["proofs"] = [proof["state"] for proof in worker["proofs"]]
+        report["audit"] = invoke("audit.verify")["head"]
+        return report
 
 
 def switch(prefix, d):
@@ -232,12 +263,18 @@ def reconcile(a, prefix):
     if a.action == "status":
         return state
     if a.action == "rollback":
+        if a.failed:
+            require(a.failed == state["active"] and not state.get("pinned")
+                    and (prefix / "current").resolve() == prefix / "versions" / a.failed,
+                    "stale health report")
         prev = state.get("previous")
         require(prev and prev != state["active"], "no previous healthy release")
         m = state["versions"][prev]
         require(m["signer"] not in state["revoked"], "previous signer revoked")
         probe(prefix / "versions" / prev, m)
         switch(prefix, prev)
+        if a.failed:
+            state["failure"] = dict(release=a.failed, when=int(time.time()))
         state.update(previous=state["active"], active=prev, healthy=prev, pinned=True)
         save()
         return state
@@ -312,7 +349,11 @@ def reconcile(a, prefix):
             return state
         if a.action == "watch" and state.get("healthy") == d and (prefix / "current").resolve() == root:
             return state
-        probe(root, m)
+        # First installation must work before Docker enrollment. An update
+        # cannot replace a working release without a side-by-side full probe.
+        proof = probe(root, m, commission=bool(state.get("healthy") and state["healthy"] != d
+                                               and not state.get("validation",{}).get(d,{}).get("commission")))
+        state.setdefault("validation", {})[d] = {**state.get("validation", {}).get(d, {}), **proof}
         state.update(validated=d)
         save()
         old = state.get("healthy")
@@ -351,6 +392,7 @@ def main():
     arg.add_argument("--trust")
     arg.add_argument("--prefix")
     arg.add_argument("--fingerprint")
+    arg.add_argument("--failed", help="exact running digest for supervised rollback")
     arg.add_argument("--stage-only", action="store_true")
     arg.add_argument("--interval", type=int, default=3600)
     a = arg.parse_args()

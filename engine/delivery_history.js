@@ -1,6 +1,7 @@
-// Build-bound offline notes. Public history only. No network or persistence.
+// Only public fallback history ships with the client. Recheck entitlements per opening.
 (() => {
-  const history = __MW_HISTORY__;
+  const bundled = __MW_HISTORY__;
+  let history = bundled;
   const es = (navigator.language || document.documentElement.lang).startsWith('es');
   const select = (en, spanish) => es ? spanish : en;
   const host = document.createElement('aside');
@@ -50,7 +51,41 @@
     older.disabled=i===history.length-1;
     next.disabled=i===0;
   }
-  button.onclick=()=>{show(0);dialog.showModal()};
+  const status=el('small',dialog);
+  status.setAttribute("role","status");
+  let pending;
+  function forget(){
+    pending?.abort();
+    history=bundled;
+    body.replaceChildren();
+    status.textContent="";
+  }
+  dialog.addEventListener("close",forget);
+  window.addEventListener("pagehide",()=>{dialog.close(); forget()});
+  window.addEventListener("millwright-audience-change",()=>{dialog.close(); forget()});
+  button.onclick=async()=>{
+    forget();
+    show(0);
+    dialog.showModal();
+    const controller=pending=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),5000);
+    try {
+      const r=await fetch('/notes.json',{cache:'no-store',credentials:'same-origin',
+        mode:'same-origin',redirect:'error',signal:controller.signal});
+      if(!r.ok)throw Error();
+      const data=await r.json();
+      if(data.schema!==1 || data.history?.[0]?.version!==v ||
+        !data.history.every(entry=>typeof entry.version==='string' && Array.isArray(entry.notes) &&
+          entry.notes.every(n=>typeof n?.title==='string' && typeof n.body==='string')))throw Error();
+      if(dialog.open && controller===pending && !controller.signal.aborted){
+        history=data.history;
+        show(Math.min(i,history.length-1));
+      }
+    } catch {
+      if(dialog.open && controller===pending)status.textContent=select(
+        'Live updates unavailable. Showing bundled notes.','Sin conexión. Se muestran las notas incluidas.');
+    } finally {clearTimeout(timeout)}
+  };
   next.onclick=()=>show(i-1);
   older.onclick=()=>show(i+1);
   close.onclick=()=>dialog.close();

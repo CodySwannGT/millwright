@@ -10,6 +10,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Delegated ownership](docs/agent-first.md#delegated-ownership).** Humans set the mission, values and resource limits. They can change direction or withdraw authority. Within those boundaries, agents own the product, project and code through delivery, verification and repair. This applies when Millwright improves itself, too. See [AGENTS.md](AGENTS.md).
 
+**Act on findings.** An authorized agent carries a recommendation through implementation, verification and delivery. Preserve the original evidence, respect read-only assessments and keep working on everything within scope while a genuine blocker is resolved.
+
 **[Design for agents first](docs/agent-first.md).** Deliver meaningful tasks through a shared API, scoped MCP tools and portable skills. Verify that an agent can complete the journey without driving the UI. See the [appointment example](docs/product-mcp.md) and [quality review skill](skills/millwright-quality/SKILL.md).
 
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.

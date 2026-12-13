@@ -12,6 +12,8 @@ The Bitter Lesson guides how agents solve problems. Give them general tools and 
 
 For example, a patient authorizes an agent to move an appointment to an earlier morning slot at the same clinic. The agent can choose a qualifying time, book it and verify the result. An afternoon slot requires a change in the patient's instructions. If the patient withdraws consent while a booking is in flight, check what happened and report it. A cancellation or another booking needs its own authority.
 
+If an agent reviewing a release finds that retries can lose data, it should save the failing case, fix the defect, run the regression and deliver through the authorized release process. A progress update should leave the work moving. A request limited to a review ends with the review. A missing permission blocks only the action that requires it.
+
 In Millwright, the [installed mandate](../AGENTS.md) guides judgment. The [controller](control.md#starting-and-governing-work) checks execution authority. A ticket claiming unlimited ownership grants no permissions. An operator can revise pending work or cancel an active assignment. Cancellation cannot undo an effect that has already occurred.
 
 ## What to expose

@@ -2,6 +2,7 @@
 
 import base64
 import http.server
+import json
 import os
 import secrets
 import sys
@@ -10,7 +11,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).parent.resolve()))
 from core import Context, canonical, digest, now, require
 from delivery import feed, production
-from delivery_checks import response
+from delivery_checks import cmd, response
 
 
 def select(c, session):
@@ -38,17 +39,74 @@ def select(c, session):
     return r, policy.get("audiences", {}).get(session["subject"], "public")
 
 
+BOOKING = """
+import json, sys, time, http.client
+c=http.client.HTTPConnection("127.0.0.1",8025,timeout=3)
+start=time.monotonic()
+c.request("POST", "/api/booking", sys.stdin.buffer.read(), {"Content-Type":"application/json"})
+r=c.getresponse()
+if r.status != 200: raise ValueError("booking declined")
+body=json.loads(r.read(8192))
+print(json.dumps([body, (time.monotonic()-start)*1000]))
+"""
+
+
+def appointment(c, session, release, data):
+    require(session.get("synthetic_booking") and release.get("container"), "denied")
+    action = data["action"]
+    require(action in ("status", "join", "offer", "accept", "decline"), "invalid_action")
+    # Never forward a caller-selected identity. A pilot cannot write another
+    # subject's synthetic booking or read notices for another cohort.
+    ident = digest([c.instance, release["id"], session["subject"]])
+    request = dict(id=ident[:32], action=action, slot=10)
+    if "generation" in data:
+        request["generation"] = data["generation"]
+    _, payload = cmd("docker", "exec", "-i", release["container"], "/usr/local/bin/python3",
+                     "-ISc", BOOKING, stdin=canonical(request).encode(), timeout=6)
+    body, latency = json.loads(payload)
+    prior = c.get("pilot_visit", ident, {})
+    joined = prior.get("joined") or (action == "join" and body["waiting"] and body["slot"] == 14)
+    offered = prior.get("offered") or (joined and action == "offer" and body["slot"] == 14
+                                       and body["offer"] == 10)
+    visit = dict(project=release["project"], release=release["id"], joined=bool(joined),
+                 offered=bool(offered), latency_ms=max(prior.get("latency_ms", 0), latency))
+    c.put("pilot_visit", ident, visit)
+    if offered and action in ("accept", "decline") and not c.get("pilot_outcome", ident):
+        correct = (not body["waiting"] and not body["offer"] and body["notices"] == 1
+                   and body["attempts"] >= 2 and body["slot"] == (10 if action == "accept" else 14))
+        c.put("pilot_outcome", ident, dict(visit, decision=action, correct=correct,
+              duplicates=int(body["notices"] > 1), scope="local synthetic"))
+    return canonical(body).encode()
+
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
     def do_GET(self):
+        self.serve(False)
+
+    def do_POST(self):
+        self.serve(True)
+
+    def serve(self, post):
         origin = "127.0.0.1:" + str(self.server.server_port)
         if self.headers.get("Host") != origin or not secrets.compare_digest(
             self.headers.get("Authorization", "").encode(), ("Bearer " + token).encode()
         ):
             return self.send_error(403)
-        if self.path not in ("/", "/health", "/index.html", "/millwright.js", "/notes.json"):
+        if post:
+            if self.path != "/api/booking":
+                return self.send_error(404)
+            try:
+                self.connection.settimeout(5)
+                size = int(self.headers.get("Content-Length", 0))
+                if self.headers.get_content_type() != "application/json" or not 0 < size <= 4096:
+                    return self.send_error(400)
+                data = json.loads(self.rfile.read(size))
+            except (ValueError, OSError):
+                return self.send_error(400)
+        elif self.path not in ("/", "/health", "/index.html", "/millwright.js", "/notes.json"):
             return self.send_error(404)
         c = None
         try:
@@ -56,7 +114,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
             s = c.need("gateway", session_id)
             require(s["token_hash"] == digest(token), "stale_gateway")
             release, audience = select(c, s)
-            if self.path == "/notes.json":
+            if post:
+                if not s.get("synthetic_booking"):
+                    return self.send_error(403)
+                data = appointment(c, s, release, data)
+                mime = "application/json"
+            elif self.path == "/notes.json":
                 data = canonical(
                     dict(schema=1, history=feed(c, s["project"], audience, release["id"]))
                 ).encode()

@@ -15,6 +15,15 @@ def call(exe, *args):
     return json.loads(out.stdout)["result"]
 
 
+def rollback(prefix, failed):
+    """Use the independent updater after shutdown. The updater rechecks the running digest."""
+    subprocess.run(
+        [sys.executable, str(Path(prefix) / "recovery.py"), "rollback",
+         "--prefix", str(prefix), "--failed", failed],
+        check=True, timeout=120, capture_output=True,
+    )
+
+
 def supervise(prefix):
     current = Path(prefix) / "current"
     stopping = False
@@ -30,9 +39,24 @@ def supervise(prefix):
         pinned = current.resolve(strict=True)
         exe = pinned / "bin/millwright"
         child = subprocess.Popen([exe, "serve"])
+        failures = 0
+        next_probe = time.monotonic() + 10
+        unhealthy = False
         try:
             while not stopping and child.poll() is None:
                 time.sleep(2)
+                if current.resolve() == pinned and time.monotonic() >= next_probe:
+                    next_probe = time.monotonic() + 20
+                    try:
+                        health = call(exe, "health", "--controller")
+                        faults = {"controller_disconnected", "missing_scheduler_proof", "stale_scheduler_proof"}
+                        missing = any(a[0] in faults for a in health["alerts"])
+                        failures = failures + 1 if missing and not health["storage"]["paused"] else 0
+                    except (subprocess.SubprocessError, ValueError, KeyError, OSError):
+                        failures += 1
+                    if failures >= 3:
+                        unhealthy = True
+                        break
                 if resume_revision is not None and current.resolve() == pinned:
                     # An intervening operator revision must survive the switch.
                     try:
@@ -54,11 +78,13 @@ def supervise(prefix):
                     except (subprocess.SubprocessError, ValueError, KeyError, OSError):
                         continue
             if not stopping and child.poll() is not None:
-                raise RuntimeError("controller stopped")
+                unhealthy = True
         finally:
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=30)
+        if unhealthy and not stopping and current.resolve() == pinned:
+            rollback(prefix, pinned.name)
 
 
 if __name__ == "__main__":

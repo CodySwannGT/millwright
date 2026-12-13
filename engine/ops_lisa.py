@@ -8,7 +8,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from core import canonical, digest, now, require
+from core import Error, canonical, digest, now, require
+from ops_controls import Authority, initial, supported, swap
 from delivery_checks import RUNTIME, tar
 from ops import write
 from quality_inventory import inventory
@@ -132,25 +133,8 @@ def observe(p, control):
                     "checks/",
                 )
             ):
-                calls[rel] = [
-                    x
-                    for x in [
-                        "lisa",
-                        "pre-push.local",
-                        "lefthook-local.yml",
-                        "postinstall",
-                        "push",
-                        "boot.ts",
-                        "dist/main.js",
-                        "checks/push",
-                        "checks/secret.rb",
-                        "checks/db.rb",
-                        "test.rb",
-                        "global-lisa",
-                    ]
-                    if x.encode() in data
-                ]
-                if cls not in ("managed",) and "lisa" in calls[rel] and rel != ".lisa/plugins.json":
+                calls[rel] = []
+                if cls != "managed" and re.search(rb"(?i)\blisa\b", data) and rel != ".lisa/plugins.json":
                     unknown.append("caller:" + rel)
                 if "workflow" in rel:
                     workflows[rel] = re.findall(r"uses:\s+([\w./-]+@[\w.-]+)", data.decode(errors="replace"))
@@ -161,43 +145,77 @@ def observe(p, control):
                 mode=f.stat().st_mode & 0o777,
                 action="replace" if cls == "managed" else "retain",
             )
-    controls = read(control) if control else {}
-    if not isinstance(controls, dict) or not set(controls).issubset(
-        {
-            "writer",
-            "generation",
-            "checks",
-            "schedules",
-            "callbacks",
-            "leases",
-            "routes",
-            "pending_releases",
-            "plan",
-        }
-    ):
-        controls = {}
-    if (
-        not controls
-        or controls.get("writer") != "lisa"
-        or not set(controls).issuperset(
-            {
-                "writer",
-                "generation",
-                "checks",
-                "schedules",
-                "callbacks",
-                "leases",
-                "routes",
-                "pending_releases",
-            }
-        )
-    ):
+    # Trace local filenames in execution order across nested scripts. Only report
+    # identifiers and line numbers, never arbitrary command text or environment values.
+    edges = []
+    pending = list(calls)
+    for rel in pending:
+        for n, line in enumerate(snapshot[rel].decode(errors="replace").splitlines(), 1):
+            if line.lstrip().startswith("#"):
+                continue
+            for token in re.findall(r"[a-zA-Z0-9_./-]+", line):
+                name = token.removeprefix("./")
+                local = (Path(rel).parent / name).as_posix()
+                target = next((k for k in (name,local) if k in files and k != rel), None)
+                if target:
+                    calls[rel].append(target)
+                    edges.append(dict(source=rel, target=target, line=n))
+                    if target not in calls:
+                        calls[target] = []
+                        pending.append(target)
+                elif name in ("lisa", "postinstall", "global-lisa", "push"):
+                    calls[rel].append(name)
+    controls = {}
+    try:
+        if control:
+            controls = control.read()
+    except Error as e:
+        unknown.append(e.code)
+    if not initial(controls):
         unknown.append("unverifiable writer")
+        if not supported(controls):
+            controls = {}
+    if any(controls.get(k) for k in ("leases","callbacks","pending_releases")):
+        unknown.append("undrained external effects")
+    if git(p, "remote") and (not control or control.local):
+        unknown.append("remote protections require provider fencing")
+    if not (control and not control.local) and controls.get("routes"):
+        unknown.append("unverified external routes")
+    effective = Path(hooks) if hooks != ".git/hooks" else common / "hooks"
+    effective = effective if effective.is_absolute() else p / effective
+    if not effective.resolve().is_relative_to(p) and effective != common / "hooks":
+        unknown.append("external hooks path")
+    hook_files = {}
+    if effective.is_dir() and not effective.is_symlink() and (
+        effective == common / "hooks" or effective.resolve().is_relative_to(p)
+    ):
+        for f in sorted(effective.iterdir()):
+            if f.name.endswith(".sample"):
+                continue
+            if f.is_symlink() or not f.is_file():
+                unknown.append("unresolved hook:" + f.name)
+                continue
+            hook_files[f.name] = dict(sha256=digest(f.read_bytes()), executable=os.access(f, os.X_OK))
+            if effective == common / "hooks" and os.access(f, os.X_OK):
+                unknown.append("unmanaged git hook:" + f.name)
+    if effective.is_symlink():
+        unknown.append("linked hooks directory")
+    receipts = {}
+    for name in sorted(k for k in files if k.startswith(".lisa/") and "receipt" in k and k.endswith(".json")):
+        receipt = read(p / name)
+        version = receipt.get("version", receipt.get("lisaVersion")) if isinstance(receipt,dict) else None
+        if isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version):
+            receipts[name] = version
+        else:
+            unknown.append("unreadable receipt:" + name)
+    if len(set(receipts.values())) > 1:
+        unknown.append("conflicting receipts")
     if not any(k in files for k in (".husky/pre-push", "lefthook.yml")):
         unknown.append("no supported layer")
     for r in read(p / ".lisa/records.json"):
         if isinstance(r, dict):
-            records.append({k: r[k] for k in ("id", "state", "channel", "links") if k in r})
+            records.append(dict({k:r[k] for k in ("id","state","channel","links","date","type") if k in r},
+                                source=".lisa/records.json", position=len(records), sha256=digest(r)))
     package = read(p / "package.json")
     return dict(
         root=str(p),
@@ -207,6 +225,9 @@ def observe(p, control):
         quality=inventory(snapshot),
         index=digest(index),
         hooks=hooks,
+        hook_files=hook_files,
+        edges=edges,
+        receipts=receipts,
         config=digest(config),
         calls=calls,
         workflows=workflows,
@@ -216,11 +237,11 @@ def observe(p, control):
         branches=git(p, "branch", "--format=%(refname) %(objectname)").splitlines(),
         declared=package.get("devDependencies", {}).get("lisa"),
         installed=read(p / "node_modules/lisa/package.json").get("version"),
-        receipt=read(p / ".lisa/receipt.json").get("version"),
+        receipt=next(iter(receipts.values()), None) if len(set(receipts.values())) == 1 else None,
         pinned=read(p / "package-lock.json").get("packages", {}).get("node_modules/lisa", {}).get("version"),
-        control=str(control) if control else None,
+        control=control.spec if control else None,
         controls=controls,
-        unknown=unknown,
+        unknown=sorted(set(unknown)),
     )
 
 
@@ -288,7 +309,7 @@ def compare(files):
 
 def prepare(c, m):
     p = Path(m["root"])
-    require(observe(p, Path(m["control"])) == m["observed"], "PLAN_DRIFT")
+    require(observe(p, Authority(c, m["control"])) == m["observed"], "PLAN_DRIFT")
     prior = m["observed"]["head"]
     selected = {
         k: (p / k).read_bytes() for k, v in m["observed"]["files"].items() if v["action"] == "replace"
@@ -359,7 +380,11 @@ def preserve_quality(m, p, control):
     # compared on passing and failing controls. Every other byte stays pinned.
     changed = set(m["changes"])
     require(changed <= TEMPLATES.keys(), "UNOWNED_QUALITY_CHANGE")
-    current = observe(p, control)["quality"]
+    scan = observe(p, control)
+    require(scan["config"] == m["observed"]["config"] and scan["hooks"] == m["observed"]["hooks"],
+            "HOOK_CONFIG_DRIFT")
+    require(set(scan["unknown"]) <= {"unverifiable writer"}, "CONTROL_DRIFT")
+    current = scan["quality"]
     retained = {path: h for path, h in original["files"].items() if path not in changed}
     actual = {path: h for path, h in current["files"].items() if path not in changed}
     require(retained == actual, "QUALITY_DRIFT", "replan changed quality declarations or overrides")
@@ -373,14 +398,12 @@ def preserve_quality(m, p, control):
     )
 
 
-def transfer(c, m, rollback):
+def transfer(c, m, rollback, control, ctrl, nextstate):
     p = Path(m["root"])
-    control = Path(m["control"])
     observed = m["observed"]
     old = observed["head"]
     new = m["commit"]
     base, goal = (new, old) if rollback else (old, new)
-    ctrl = read(control)
     require(ctrl.get("writer") == "none" and ctrl["plan"] == m["id"], "FENCE_REQUIRED")
     require(git(p, "rev-parse", "HEAD") in (base, goal), "HEAD_MOVED")
     for k, h in m["controls"].items():
@@ -396,6 +419,7 @@ def transfer(c, m, rollback):
     snapshot = json.loads(
         subprocess.check_output(["age", "-d", "-i", c.home / "keys" / "migration.age"], input=sealed)
     )
+    changes = []
     for k in m["changes"]:
         idx = git(p, "ls-files", "-s", "--", k).split()
         state = idx[1] if idx else None
@@ -415,6 +439,10 @@ def transfer(c, m, rollback):
             k,
         )
         data = a if rollback else b
+        changes.append((path, data, k))
+    # Check every wrapper before touching any of them.
+    require(control.read() == ctrl, "WRITER_DRIFT")
+    for path, data, k in changes:
         if data:
             write(path, data)
             path.chmod(observed["files"][k]["mode"])
@@ -430,18 +458,7 @@ def transfer(c, m, rollback):
             "REACTIVATION_RISK",
         )
     preservation = preserve_quality(m, p, control)
-    require(read(control) == ctrl, "EXTERNAL_DRIFT")
-    owner = "lisa" if rollback else "millwright"
-    nextstate = dict(
-        snapshot["controls"],
-        writer=owner,
-        generation=ctrl["generation"] + 1,
-        checks=[owner],
-        schedules=[owner],
-        plan=m["id"],
-    )
-    write(control, canonical(nextstate))
-    require(read(control) == nextstate, "READBACK_FAILED")
+    control.change(ctrl, nextstate)
     return dict(
         m,
         phase="rolled_back" if rollback else "active",
@@ -453,7 +470,9 @@ def transfer(c, m, rollback):
 def handle(c, op, a):
     if op == "migration.callback":
         m = c.need("migration", a["id"])
-        s = read(Path(m["control"]))
+        s = Authority(c, m["control"]).read()
+        require(supported(s) and s.get("plan") == m["id"] and m["phase"] in ("active","rolled_back")
+                and s["generation"] == m["generation"], "STALE_CALLBACK")
         require(s["generation"] == a["generation"] and s["writer"] == a["source"] != "none", "STALE_CALLBACK")
         key = digest([m["id"], a["key"]])
         return c.get("callback", key) or c.put("callback", key, dict(source=a["source"], plan=m["id"]))
@@ -465,7 +484,18 @@ def handle(c, op, a):
         for path in paths:
             p = Path(path).resolve()
             control = a.get("controls", {}).get(str(p), a.get("controls", {}).get(path))
-            observed = observe(p, Path(control).resolve() if control else None)
+            if isinstance(control, dict):
+                grant = c.need("grant", control["ref"])
+                spec = dict(control, endpoint=digest(grant.get("url")))
+            elif control:
+                file = Path(control)
+                require(not file.is_symlink() and not file.resolve().is_relative_to(p), "UNSAFE_CONTROL")
+                spec = str(file.resolve())
+            else:
+                spec = None
+            observed = observe(p, Authority(c, spec) if spec else None)
+            if any(r["observed"]["common"] == observed["common"] for r in result):
+                continue
             mid = digest([c.instance, observed])
             result.append(
                 c.get("migration", mid)
@@ -525,46 +555,43 @@ def handle(c, op, a):
         m = prepare(c, dict(m, ticket=ticket, project=project))
         c.put("migration", mid, m)
         c.commit()
+    control = Authority(c, m["control"])
+    with control.lock():
+        return reconcile(c, m, control, action, a.get("stop_after_fence"))
+
+
+def reconcile(c, m, control, action, stop):
+    mid = m["id"]
+    state = control.read()
+    require(supported(state), "WRITER_DRIFT")
+    require(not any(state[k] for k in ("leases", "callbacks", "pending_releases")), "DRAIN_WRITERS")
     reverse = action == "rollback" or m["phase"] == "reversing"
-    file = Path(m["control"])
-    state = read(file)
-    require(not any(state.get(k) for k in ("leases", "callbacks", "pending_releases")), "DRAIN_WRITERS")
-    if state["writer"] != "none":
-        if state.get("plan") == mid and state["writer"] == ("lisa" if reverse else "millwright"):
-            preservation = preserve_quality(m, Path(m["root"]), file)
-            return c.put(
-                "migration",
-                mid,
-                dict(
-                    m,
-                    phase="rolled_back" if reverse else "active",
-                    generation=state["generation"],
-                    quality_preservation=preservation,
-                ),
-            )
-        require(
-            (reverse and state.get("plan") == mid and state["writer"] == "millwright")
-            or (not reverse and state == m["observed"]["controls"]),
-            "WRITER_DRIFT",
-        )
-        write(
-            file,
-            canonical(
-                dict(
-                    state,
-                    writer="none",
-                    generation=state["generation"] + 1,
-                    plan=mid,
-                    schedules=[],
-                    checks=["lisa", "millwright"],
-                )
-            ),
-        )
-    m = c.put("migration", mid, dict(m, phase="reversing" if reverse else "fenced"))
-    c.commit()
-    if a.get("stop_after_fence"):
-        return m
-    result = transfer(c, m, reverse)
+    original = m["observed"]["controls"]
+    require(initial(original), "CONTROL_COLLISION")
+    fence, active = swap(original, mid, "millwright")
+    reverting, reverted = swap(active, mid, "lisa")
+    # A reversal before activation goes from the forward fence straight back
+    # to the original owner. Persist the intended generation before each effect.
+    if reverse and (m.get("reverse_early") or (state == fence and m["phase"] in ("prepared","fenced"))):
+        reverting, reverted = swap(original, mid, "lisa")
+        m = dict(m, reverse_early=True)
+    before, blocked, goal = (active, reverting, reverted) if reverse else (original, fence, active)
+    require(state in (before, blocked, goal), "WRITER_DRIFT")
+    if state == goal:
+        # A prior write may have succeeded before the journal commit.
+        p = Path(m["root"])
+        expected = m["observed"]["head"] if reverse else m["commit"]
+        require(git(p, "rev-parse", "HEAD") == expected, "HEAD_MOVED")
+        result = dict(m, phase="rolled_back" if reverse else "active", generation=goal["generation"],
+                      quality_preservation=preserve_quality(m, p, control))
+    else:
+        if state == before:
+            control.change(before, blocked)
+        m = c.put("migration", mid, dict(m, phase="reversing" if reverse else "fenced"))
+        c.commit()
+        if stop:
+            return m
+        result = transfer(c, m, reverse, control, blocked, goal)
     t = c.need("ticket", m["ticket"])
     c.put(
         "ticket",

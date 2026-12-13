@@ -91,6 +91,13 @@ def pressure(c, policy, apply=False, detailed=False):
     )
 
 
+def admission_held(c):
+    """Record the first pressure cycle, then stop allocating journal entries until recovery."""
+    if not c.need("system", "instance")["paused"]:
+        return False
+    return bool(pressure(c, limits(c, {}), apply=True)["alerts"])
+
+
 def sample(c, policy, job):
     """Maintain only a bounded tail of sanitized samples, never prune operator logs."""
     directory = c.home / "logs"
@@ -115,7 +122,7 @@ def sample(c, policy, job):
         write(ring, data)
         # This is a rebuildable cache. Its checksum belongs to the same transaction
         # as the canonical schedule sample, so interruption becomes visible.
-        c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=now()))
+        c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=now(), last=digest(job)))
     except OSError:
         # A full or read-only log filesystem cannot suppress the terminal ledger event.
         return
@@ -164,6 +171,7 @@ def investigate(c, policy, deep):
     runs = c.all("schedule")
     latest = None
     terminals = 0
+    last_terminal = None
     for r in runs:
         if any(type(r.get(k)) is not int or r[k] < 0 for k in ("due", "time")) or r["time"] > stamp + 60:
             alerts.append(["invalid_clock", r["id"]])
@@ -172,6 +180,9 @@ def investigate(c, policy, deep):
             alerts.append(["missed_or_failed", r["id"]])
         if r["stage"] in TERMINAL:
             terminals += 1
+            # Context.all orders by insertion rowid. Updating the terminal record
+            # replaces its row even when multiple jobs complete in one second.
+            last_terminal = r
         if r["id"].startswith("scheduler-") and (not latest or latest["time"] <= r["time"]):
             latest = r
     if policy["controller"] or c.need("system", "instance")["autonomous"]:
@@ -185,7 +196,8 @@ def investigate(c, policy, deep):
     telemetry = c.get("telemetry", "scheduler", {})
     if terminals:
         try:
-            valid = (ring.parent.resolve() == ring.parent and not ring.is_symlink() and ring.is_file()
+            valid = (telemetry.get("last") == digest(last_terminal)
+                     and ring.parent.resolve() == ring.parent and not ring.is_symlink() and ring.is_file()
                      and ring.stat().st_size == telemetry.get("bytes")
                      and digest(ring.read_bytes()) == telemetry["sha256"])
         except OSError:

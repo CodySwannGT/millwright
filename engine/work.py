@@ -1,17 +1,17 @@
 """One queue. An execution lease and a verification result have independent lifetimes."""
 
-import fnmatch
 import json
 import os
 from pathlib import Path
 
 import economy
 import knowledge
+import scopes
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 
 OPS = {
     "ticket.submit": "Capture {project,title,scope,acceptance,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
-    "ticket.revise": "Refine {ticket,expected,changes}",
+    "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
     "ticket.cancel": "Cancel {ticket,expected,reason}",
     "status": "Read queue or {ticket}",
@@ -40,9 +40,9 @@ def transition(c, t, state, why, **fields):
 def submit(c, a):
     project = c.need("project", a["project"])
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
-    identity = a.get("dedup") or digest(
-        [project["id"], a["title"].lower().strip(), a.get("scope"), a.get("acceptance"), a.get("source")]
-    )
+    # Source connectors have their own stable delivery IDs. Free-form requests
+    # must agree on the whole instruction, authority and dependencies.
+    identity = a.get("dedup") or digest([c.actor, c.role, dict(a, title=a["title"].strip().lower())])
     for prior in c.all("ticket"):
         if prior.get("dedup") == identity and prior["project"] == a["project"]:
             c.event("duplicate", prior["id"], dict(source=a.get("source", "local")))
@@ -90,12 +90,15 @@ def submit(c, a):
         require(isinstance(t[key], list) and all(isinstance(v, str) and v for v in t[key]), "invalid_" + key)
     require(0 < t["max_attempts"] <= 12 and type(t["priority"]) == int, "bounds")
     if t.get("prd"):
+        require(isinstance(t.get("requirements", []), list) and
+                all(isinstance(v, str) and v for v in t.get("requirements", [])), "invalid_requirements")
         prd = c.need("prd", t["prd"])
         require(
             prd["project"] == a["project"] and set(t.get("requirements", [])) <= set(prd["requirements"]),
             "prd_scope",
         )
-        require(all(any(fnmatch.fnmatchcase(x, s) for s in prd["scope"]) for x in t["scope"]), "scope_creep")
+        require(scopes.within(t["scope"], prd["scope"]), "scope_creep")
+        t["prd_revision"] = prd["rev"]
         t["exclusions"] = prd.get("exclusions", [])
     t.update(
         created=now(),
@@ -152,8 +155,14 @@ def blockers(c, t, admit=True, worker="local"):
     for field in ("value", "scope", "acceptance", "risk", "recovery", "budget"):
         if not t.get(field):
             reasons.append("missing_" + field)
-    if t.get("prd") and any(c.call("prd.coverage", {"id": t["prd"]}).values()):
-        reasons.append("prd_coverage")
+    if t.get("prd"):
+        prd = c.need("prd", t["prd"])
+        if not knowledge.conforms(t, prd):
+            reasons.append("prd_revision")
+        if any(c.call("prd.coverage", {"id": t["prd"]}).values()):
+            reasons.append("prd_coverage")
+    if p["policy"].get("allowed_scope") and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
+        reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
         if rule not in pins:
@@ -187,10 +196,6 @@ def blockers(c, t, admit=True, worker="local"):
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
-    if p["policy"].get("allowed_scope") and not all(
-        any(fnmatch.fnmatchcase(path, rule) for rule in p["policy"]["allowed_scope"]) for path in t["scope"]
-    ):
-        reasons.append("scope_denied")
     if sum(a["worker"] == worker for a in active) >= w["slots"]:
         reasons.append("worker_busy")
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
@@ -206,9 +211,7 @@ def blockers(c, t, admit=True, worker="local"):
         if o["project"] == t["project"] and (
             set(t.get("conflicts", []) + t.get("rules", []))
             & set(o.get("conflicts", []) + o.get("rules", []))
-            or any(
-                fnmatch.fnmatchcase(a, b) or fnmatch.fnmatchcase(b, a) for a in o["scope"] for b in t["scope"]
-            )
+            or scopes.overlaps(t["scope"], o["scope"])
         ):
             reasons.append("conflict:" + o["id"])
     return reasons
@@ -235,8 +238,12 @@ def current(c, ticket):
     return a
 
 
+def advice_current(c, item):
+    return all(c.get("ticket", key, {}).get("rev") == rev for key, rev in item["revisions"].items())
+
+
 def order(c):
-    return sorted(
+    queue = sorted(
         c.all("ticket"),
         key=lambda t: (
             -(t.get("kind") == "incident"),
@@ -245,6 +252,25 @@ def order(c):
             t["id"],
         ),
     )
+
+    system = c.need("system", "instance")
+    if system["autonomous"]:
+        # Only reorder the compared tickets. Preserve incident priority, unrelated
+        # queue positions and the usual admission checks on every dispatch.
+        for hint in c.all("dispatch_preference"):
+            if hint["generation"] != system["rev"]:
+                continue
+            item = c.need("advice", hint["advice"])
+            key = item["output"]["recommendation"]
+            if not key or not advice_current(c, item):
+                continue
+            incident = c.need("ticket", key).get("kind") == "incident"
+            indexes = [i for i, t in enumerate(queue) if t["id"] in item["revisions"]
+                       and (t.get("kind") == "incident") == incident]
+            tasks = sorted((queue[i] for i in indexes), key=lambda t: t["id"] != key)
+            for i, t in zip(indexes, tasks):
+                queue[i] = t
+    return queue
 
 
 def explain(c, t):
@@ -341,6 +367,9 @@ def advise(c, t, slot):
     proof = c.blob(canonical(advice).encode())
     c.put("advice", slot["id"], dict(project=t["project"], ticket=t["id"], revisions=revisions,
                                     output=advice, evidence=[proof], authority="advisory"))
+    system = c.need("system", "instance")
+    if system["autonomous"] and not system["paused"]:
+        c.put("dispatch_preference", t["project"], dict(advice=slot["id"], generation=system["rev"]))
     return finish(c, slot, "completed", "advisory only", advice=slot["id"], evidence=[proof])
 
 
@@ -514,14 +543,18 @@ def handle(c, op, a):
         if t.get("external"):
             allowed.remove("priority")
         if t.get("prd"):
-            p = c.need("prd", t["prd"])
-            require(
-                all(
-                    any(fnmatch.fnmatchcase(x, s) for s in p["scope"])
-                    for x in changes.get("scope", t["scope"])
-                ),
-                "scope_creep",
-            )
+            for field in ("scope", "requirements"):
+                if field in changes:
+                    require(isinstance(changes[field], list) and
+                            all(isinstance(v, str) and v for v in changes[field]), "invalid_" + field)
+            allowed.append("requirements")
+            prd = c.need("prd", t["prd"])
+            require(scopes.within(changes.get("scope", t["scope"]), prd["scope"]), "scope_creep")
+            require(set(changes.get("requirements", t.get("requirements", []))) <= set(prd["requirements"]),
+                    "prd_scope")
+            if t.get("prd_revision") != prd["rev"]:
+                require(a.get("prd_revision") == prd["rev"], "stale_prd")
+                t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
@@ -556,8 +589,8 @@ def handle(c, op, a):
     if op == "foreman" and a.get("assign"):
         if a.get("advice"):
             item = c.need("advice", a["advice"])
-            require(item["output"]["recommendation"] == a["assign"] and all(
-                c.need("ticket", k)["rev"] == rev for k, rev in item["revisions"].items()), "stale_advice")
+            require(item["output"]["recommendation"] == a["assign"] and advice_current(c, item),
+                    "stale_advice")
         return claim(c, dict(ticket=a["assign"], expected=a["expected"]))
     if op == "status" and a.get("ticket"):
         return c.need("ticket", a["ticket"])
@@ -632,6 +665,10 @@ def handle(c, op, a):
     if op == "commission":
         return agents.commission(c, a)
     if op == "tick":
+        import ops_health
+
+        if ops_health.admission_held(c):
+            return {"state": "held", "reason": "storage_pressure"}
         job = "scheduler-" + uid()
         c.call("schedule.record", dict(id=job, stage="expected", due=now() + 1200))
         c.call("schedule.record", dict(id=job, stage="started"))

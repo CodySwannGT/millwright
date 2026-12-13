@@ -2,6 +2,7 @@
 
 import ast
 import base64
+import functools
 import io
 import json
 import os
@@ -252,23 +253,92 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     return cmd(*args, timeout=min(300, policy.get("timeout", 90)), check=persistent)
 
 
+# Run the registered Python check with the system stdlib imported first.
+# The controller owns this driver and supplies the check, case names and mode.
+# Ordinary stdout, including a fabricated "Ran ... OK", never confers credit.
+DRIVER = r"""
+import ast, builtins, json, os, sys, unittest
+marker, mode, program, isolated = sys.argv[1:5]
+sys.argv = ["-c", *sys.argv[5:]]
+if not int(isolated):
+    sys.path.insert(0, os.getcwd())
+passed = []
+if mode == "unittest":
+    class Cases(unittest.TextTestResult):
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            passed.append(test.id())
+    suite = unittest.defaultTestLoader.discover(".")
+    result = unittest.TextTestRunner(resultclass=Cases, verbosity=2).run(suite)
+    if not result.wasSuccessful():
+        sys.exit(1)
+    if result.skipped or result.expectedFailures or len(passed) != result.testsRun:
+        sys.exit(0)
+else:
+    # Count only assertions or local import probes actually reached by
+    # the registered inline verifier. Ignore messages from imported code.
+    seen = []
+    def mark(kind):
+        seen.append(kind)
+    def emit(*values, **kwargs):
+        builtins.print(*values, **kwargs)
+        if seen and values and isinstance(values[0], str):
+            passed.append(values[0])
+    class Instrument(ast.NodeTransformer):
+        def visit_Assert(self, node):
+            if isinstance(node.test, ast.Constant):
+                return node
+            return [node, ast.parse("_verified('assert')").body[0]]
+        def visit_Import(self, node):
+            return [node, *[ast.parse("_local("+repr(alias.name)+")").body[0] for alias in node.names]]
+        def visit_ImportFrom(self, node):
+            return [node, ast.parse("_local("+repr(node.module)+")").body[0]]
+    def local(name):
+        source = getattr(sys.modules.get(name), "__file__", None)
+        if source and os.path.realpath(source).startswith(os.getcwd()+os.sep):
+            mark("import")
+    tree = Instrument().visit(ast.parse(program))
+    namespace = dict(__name__="__main__", print=emit, _verified=mark, _local=local)
+    exec(compile(tree,"<registered-check>","exec"), namespace)
+    if any(isinstance(n, ast.Assert) for n in ast.walk(tree)) and "assert" not in seen:
+        sys.exit(0)
+print("\n"+marker+json.dumps(passed))
+"""
+
+
 def test_command(artifact, policy, spec):
     start = time.monotonic()
-    name = "mw-" + uid()
+    name, marker = "mw-" + uid(), "mw-results-" + uid() + ":"
     argv = spec["argv"]
+    command, mode = argv, None
+    if argv and argv[0] in ("python3", "python"):
+        if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
+            mode = "unittest"
+            command = [argv[0], "-IBc", DRIVER, marker, mode, "", "0"]
+        elif len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
+            mode = "inline"
+            flag = "-ISBc" if "S" in argv[1] else "-IBc"
+            command = [argv[0], flag, DRIVER, marker, mode, argv[2],
+                       str(int("I" in argv[1])), *argv[3:]]
     try:
-        rc, text = launch(artifact, policy, argv, spec.get("cwd", "."), name=name)
+        rc, text = launch(artifact, policy, command, spec.get("cwd", "."), name=name)
     finally:
         remove(name)
     expected = spec.get("cases", [])
-    missing = [case for case in expected if case not in text]
-    count = re.findall(r"^Ran (\d+) tests? in ", text, re.M)
-    actual = int(count[-1]) if count else None
-    enough = (
-        actual is not None and actual >= spec["minimum"] and text.rstrip().endswith("OK")
-        if "minimum" in spec
-        else bool(expected)
-    )
+    passed = []
+    payloads = [line[len(marker):] for line in text.splitlines() if line.startswith(marker)]
+    if mode and len(payloads) == 1:
+        try:
+            result = json.loads(payloads[0])
+            if isinstance(result, list) and all(isinstance(item, str) for item in result):
+                passed = result
+        except ValueError:
+            pass
+    missing = [case for case in expected if not any(
+        case == name or (mode == "unittest" and name.endswith("." + case)) for name in passed
+    )]
+    actual = len(set(passed))
+    enough = bool(expected or spec.get("minimum")) and actual >= max(1, spec.get("minimum", 1))
     state = (
         "unavailable"
         if rc in (125, 126, 127)
@@ -283,8 +353,10 @@ def test_command(artifact, policy, spec):
     return dict(
         rule=spec["id"],
         argv=argv,
+        adapter=mode or "unattested",
         expected=expected,
         observed=actual,
+        passed_cases=passed,
         missing=missing,
         state=state,
         rc=rc,
@@ -324,6 +396,24 @@ def readback(name, release):
     )
     require(response(name, "/")["status"] == 200, "unhealthy_target")
     return data["Id"]
+
+
+@functools.lru_cache(maxsize=1)
+def browser_identity():
+    # Resolve from the installation, never the project or its node_modules.
+    script = """
+const path = require("node:path"), fs = require("node:fs");
+const here = process.argv[1];
+const resolve = module => require.resolve(module, {paths:[here]});
+const pw = require(resolve("playwright"));
+const chrome = pw.chromium.executablePath();
+const inventory = require(path.join(path.dirname(resolve("playwright-core/package.json")), "browsers.json"));
+console.log(JSON.stringify({node:process.version, playwright:require(resolve("playwright/package.json")).version,
+  revisions:inventory.browsers.filter(r=>r.name.startsWith("chromium")),
+  executable:chrome, modified:fs.existsSync(chrome)?fs.statSync(chrome).mtimeMs:null}));
+"""
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "PLAYWRIGHT_BROWSERS_PATH") if k in os.environ}
+    return json.loads(cmd("node", "-e", script, str(ROOT), env=env)[1])
 
 
 def browser(name, history, design, expected_script, scenario):

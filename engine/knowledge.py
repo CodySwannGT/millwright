@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
@@ -251,6 +252,10 @@ def search(c, a):
     facts = []
     for kind in ("term", "decision", "claim", "question", "prd"):
         for f in c.all(kind):
+            if kind == "decision":
+                f = governing(c, f["id"], project)
+                if f is None:
+                    continue
             if (
                 f.get("project") != project
                 or f.get("withdrawn")
@@ -275,11 +280,39 @@ def search(c, a):
     )
 
 
-def pins(c, t):
+def conforms(ticket, prd):
+    return (ticket["project"] == prd["project"]
+            and ticket.get("prd_revision") == prd["rev"]
+            and scopes.within(ticket["scope"], prd["scope"])
+            and set(ticket.get("requirements", [])) <= set(prd["requirements"])
+            and set(prd.get("exclusions", [])) <= set(ticket.get("exclusions", [])))
+
+
+def governing(c, key, project, at=None):
+    """Use the latest revision already in force, including a withdrawal."""
+    at = now() if at is None else at
+    current = c.get("decision", key)
+    if not current or current["project"] != project:
+        return None
+    if current.get("effective", 0) > at:
+        # The journal is authoritative for earlier versions, including old installations.
+        for row in c.db.execute("SELECT data FROM events WHERE kind='decision' AND id=? ORDER BY seq DESC", (key,)):
+            prior = json.loads(row[0])["body"]
+            if prior.get("deleted") or prior.get("project") != project:
+                return None
+            if prior.get("effective", 0) <= at:
+                current = prior
+                break
+        else:
+            return None
+    return None if current.get("withdrawn") else current
+
+
+def pins(c, t, at=None):
     d = {}
     for key in t.get("rules", []):
-        r = c.get("decision", key)
-        if r and r["project"] == t["project"] and not r.get("withdrawn") and r.get("effective", 0) <= now():
+        r = governing(c, key, t["project"], at)
+        if r:
             d[key] = r["rev"]
     if t.get("prd"):
         d["prd:" + t["prd"]] = c.need("prd", t["prd"])["rev"]
@@ -288,6 +321,7 @@ def pins(c, t):
 
 def brief(c, t, role):
     ctx = search(c, dict(project=t["project"], query=t["title"], limit=6))
+    at = now()
     return dict(
         agent_mandate=mandate(c),
         role=role,
@@ -307,8 +341,8 @@ def brief(c, t, role):
                 "value",
             )
         },
-        intent=[c.get("decision", k) for k in t.get("rules", [])],
-        pins=pins(c, t),
+        intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
+        pins=pins(c, t, at),
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
@@ -345,9 +379,15 @@ def decision(c, op, a):
                 c.put("ticket", id, dict(t, rules=t["rules"] + [rule]))
         if q:
             tickets = sorted(set(q["tickets"] + a["tickets"]))
-            return (
-                q if set(tickets) == set(q["tickets"]) else c.put("question", key, dict(q, tickets=tickets))
-            )
+            changed = any(q.get(k) != a.get(k) for k in ("question", "options", "recommendation", "evidence"))
+            if changed:
+                require(q["state"] == "pending", "decision_denied")
+                updated = c.put("question", key, dict(q, tickets=tickets, **{
+                    k: a[k] for k in ("question", "options", "recommendation", "evidence")
+                }), q["rev"])
+                c.event("decision.required", key, updated)
+                return updated
+            return q if set(tickets) == set(q["tickets"]) else c.put("question", key, dict(q, tickets=tickets))
         obj = c.put("question", key, dict(a, base=rev, state="pending", issuer=c.actor))
         c.event("decision.required", key, obj)
         return obj
@@ -368,6 +408,8 @@ def decision(c, op, a):
         q = c.need("decision", rule)
         base = a["expected"]
         require(c.actor in q["audience"], "decision_denied")
+    require(type(a.get("effective", 0)) is int and a.get("effective", 0) >= 0, "invalid_effective")
+    require(a.get("withdraw") or isinstance(a.get("answer"), dict) and a["answer"], "incomplete")
     obj = c.put(
         "decision",
         rule,
@@ -478,7 +520,7 @@ def handle(c, op, a):
         issues = [dict(term=x["id"], missing=k) for x in terms for k in x.get("links", []) if k not in keys]
         for x in c.all("claim"):
             if x["project"] == a["project"]:
-                d = c.get("decision", x["rule"])
+                d = governing(c, x["rule"], a["project"])
                 if not d or d.get("withdrawn") or d["scope"] != x["scope"] or d["answer"] != x["value"]:
                     issues.append(dict(claim=x["id"], reason="unresolved_or_disputed"))
         return issues
@@ -487,7 +529,7 @@ def handle(c, op, a):
         children = [
             t
             for t in c.all("ticket")
-            if t.get("prd") == p["id"] and t["state"] not in ("cancelled", "rejected")
+            if t.get("prd") == p["id"] and t["state"] not in ("cancelled", "rejected") and conforms(t, p)
         ]
         return {
             k: [v for v in p[k] if not any(v in t.get(k, []) for t in children)]
@@ -506,6 +548,8 @@ def handle(c, op, a):
     require(not old or old["project"] == a["project"], "scope")
     if kind == "prd":
         a.setdefault("exclusions", [])
+        for field in ("scope", "requirements", "exclusions"):
+            require(isinstance(a[field], list) and all(isinstance(v, str) and v for v in a[field]), "invalid_" + field)
     return curate(c, kind, c.put(kind, id, dict(a, actor=c.actor), a.get("expected", 0)))
 
 
@@ -518,6 +562,6 @@ def bind_checks(c, t, spec):
         for i, item in enumerate(command["argv"]):
             if isinstance(item, dict):
                 require(i > 0 and item["decision"] in pins(c, t), "unbound_intent")
-                decision = c.need("decision", item["decision"])
-                require(item["field"] in decision["answer"], "unbound_intent")
+                decision = governing(c, item["decision"], t["project"])
+                require(decision and item["field"] in decision["answer"], "unbound_intent")
                 command["argv"][i] = canonical(decision["answer"][item["field"]])

@@ -34,49 +34,46 @@ OPS = {
 }
 
 
-def outcome(c, o):
+def outcome(c, o, experiment=None):
+    # Attribute at the subject, treatment and release boundary. Keep prior
+    # corrections useful even if they arrive after the attribution window.
     rows = [
-        x
-        for x in c.all("measurement")
+        x for x in c.all("measurement")
         if x["objective"] == o["id"] and x["revision"] == o["rev"] and x["cohort"] == o["cohort"]
+        and x.get("experiment") == (experiment and experiment["id"])
+        and (not experiment or (x["release"] == experiment["release"] and x["at"] >= experiment["started"]))
     ]
-    grouped = collections.defaultdict(set)
+    def identity(x):
+        return x["release"], x["subject"]
+
+    eligible = {identity(r) for r in rows if r["kind"] == "eligible"}
+    exposure = {}
     for row in rows:
-        grouped[row["kind"]].add(row["subject"])
-    exposure = {r["subject"]: r["at"] for r in rows if r["kind"] == "exposure"}
-    exposed = grouped["exposure"] & grouped["eligible"]
+        key = identity(row)
+        if row["kind"] == "exposure" and key in eligible:
+            exposure[key] = min(row["at"], exposure.get(key, row["at"]))
+    initial = [r for r in rows if identity(r) in exposure]
+    observed = [r for r in initial if r["at"] >= exposure[identity(r)]]
     numerator = {
-        r["subject"]
-        for r in rows
-        if r["kind"] == o["metric"] and r["subject"] in exposed and exposure[r["subject"]] <= r["at"]
-    } - grouped["refund"]
-    denom = (
-        sum(x["amount"] for x in rows if x["kind"] == o["denominator"])
-        if o.get("weighted")
-        else len(grouped[o["denominator"]])
-    )
-    guard = {k: len(grouped[k] & exposed) for k in o["guardrails"]}
+        identity(r) for r in observed if r["kind"] == o["metric"]
+        and (not o["window"] or r["at"] <= exposure[identity(r)] + o["window"])
+    } - {identity(r) for r in observed if r["kind"] == "refund"}
+    capacity = [r for r in initial if r["kind"] == o["denominator"]]
+    covered = {identity(r) for r in capacity}
+    denom = sum(r["amount"] for r in capacity) if o.get("weighted") else len(covered)
+    guard = {k: len({identity(r) for r in observed if r["kind"] == k}) for k in o["guardrails"]}
     danger = any(n > o["guardrails"][k] for k, n in guard.items())
-    material = [x["at"] for x in rows if x["kind"] != "click"]
+    material = [x["at"] for x in observed if x["kind"] != "click"]
     healthy = bool(material) and now() - max(material) <= o.get("freshness", 86400)
     adequate = (
-        len(exposed) >= o["min_sample"]
-        and denom > 0
-        and healthy
-        and len(exposed) == len(grouped["eligible"])
-        and all(x["at"] + o["window"] <= now() for x in rows if x["kind"] == "exposure")
+        len(exposure) >= o["min_sample"] and denom > 0 and healthy
+        and set(exposure) == eligible == covered
+        and all(at + o["window"] <= now() for at in exposure.values())
     )
     return dict(
-        revision=o["rev"],
-        source=o["source"],
-        cohort=o["cohort"],
-        events=len(rows),
-        guards=guard,
-        exposure=len(exposed),
-        denominator=denom,
-        numerator=len(numerator),
-        estimate=len(numerator) / denom if denom else None,
-        fresh=healthy,
+        revision=o["rev"], source=o["source"], cohort=o["cohort"], events=len(rows),
+        guards=guard, exposure=len(exposure), denominator=denom, numerator=len(numerator),
+        estimate=len(numerator) / denom if denom else None, fresh=healthy,
         state="guardrail" if danger else ("measured" if adequate else "insufficient"),
     )
 
@@ -125,11 +122,15 @@ def objective(c, op, a):
         c.put("definition", oid + "-" + str(o["rev"]), dict(o, revision=o["rev"]))
         return curate(c, "objective", o)
     o = c.need("objective", oid)
+    trial = c.need("experiment", a["experiment"]) if a.get("experiment") else None
+    if trial:
+        require(trial["objective"] == oid and trial["revision"] == a.get("revision", o["rev"])
+                and trial.get("release"), "wrong_experiment")
     if op == "objective.result":
         if "revision" in a and a["revision"] != o["rev"]:
             d = c.need("definition", oid + "-" + str(a["revision"]))
             o = dict(d, rev=d["revision"], id=oid)
-        return outcome(c, o)
+        return outcome(c, o, trial)
     require(a["revision"] == o["rev"], "stale_objective")
     for row in a["events"]:
         require(
@@ -145,9 +146,13 @@ def objective(c, op, a):
         safe(row["release"])
         safe(row["id"])
         safe(row["cohort"])
+        if trial:
+            require(row["release"] == trial["release"] and row["at"] >= trial["started"],
+                    "unattributed_measurement")
         key = digest([oid, o["rev"], row["source"], row["id"]])
         prior = c.get("measurement", key)
-        require(not prior or prior["hash"] == digest(row), "measurement_conflict")
+        require(not prior or (prior["hash"] == digest(row)
+                and prior.get("experiment") == a.get("experiment")), "measurement_conflict")
         if not prior:
             c.put(
                 "measurement",
@@ -157,15 +162,18 @@ def objective(c, op, a):
                     subject=digest([c.instance, o["project"], row["subject"]]),
                     hash=digest(row),
                     objective=oid,
+                    experiment=a.get("experiment"),
                     revision=o["rev"],
                     amount=row.get("amount", 1),
                 ),
             )
-    result = outcome(c, o)
-    if result["state"] == "guardrail":
-        for ex in c.all("experiment"):
-            if ex["objective"] == oid and ex["state"] in ("canary", "adopted", "accepted"):
-                reverse(c, ex, "guardrail")
+    result = outcome(c, o, trial)
+    if trial and trial["state"] in ("canary", "adopted"):
+        if result["state"] == "guardrail":
+            reverse(c, trial, "guardrail")
+        elif (trial["state"] == "adopted" and result["state"] == "measured"
+              and result["estimate"] < o["baseline"] + o["grant"].get("minimum", .05)):
+            reverse(c, trial, "benefit reversed")
     return result
 
 
@@ -175,7 +183,7 @@ def paired(c, rows, minimum=0.05):
     if any(not r.get("instrument") or r.get("old") is None or r.get("new") is None for r in rows):
         return dict(verdict="unavailable", n=len(rows))
     require(len(set((r["case"], r["repeat"]) for r in rows)) == len(rows), "duplicate_case")
-    gains = []
+    gains = collections.defaultdict(list)
     broken = False
     costs = [0.0, 0.0]
     ok = [0, 0]
@@ -208,16 +216,19 @@ def paired(c, rows, minimum=0.05):
         broken |= bool(
             new["regression"] or not new.get("guardrails") or (old["accepted"] and not new["accepted"])
         )
-        gains.append((dollars[0] - dollars[1]) / max(dollars[0], 1e-9))
-    n = len(gains)
-    delta = statistics.mean(gains)
-    margin = 2 * statistics.stdev(gains) / math.sqrt(n) if n > 1 else 1
+        gains[r["case"]].append((dollars[0] - dollars[1]) / max(dollars[0], 1e-9))
+    n = len(rows)
+    # Correlated repetitions must not inflate the number of independent draws.
+    independent = [statistics.mean(v) for v in gains.values()]
+    delta = statistics.mean(independent)
+    m = len(independent)
+    margin = 2 * statistics.stdev(independent) / math.sqrt(m) if m > 1 else 1
     verdict = "regression" if broken else "inconclusive"
     if (
         not broken
         and n >= 8
         and len({r["case"] for r in rows}) >= 4
-        and len({r["repeat"] for r in rows}) >= 2
+        and min(map(len, gains.values())) >= 2
     ):
         if delta - margin >= minimum and ok[1] and costs[1] / ok[1] <= costs[0] / max(1, ok[0]):
             verdict = "accepted"
@@ -227,6 +238,7 @@ def paired(c, rows, minimum=0.05):
         n=n,
         accepted=ok,
         totals=costs,
+        independent_cases=m,
         relative_gain=delta,
         approx_margin=margin,
         verdict=verdict,
@@ -246,6 +258,8 @@ def propose(c, o, parameter, value):
         return c.need("experiment", key)
     count = sum(1 for e in c.all("experiment") if e["objective"] == o["id"] and e["revision"] == o["rev"])
     require(count < g["trials"], "trial_limit")
+    plans = [x for x in g.get("plans", []) if x["parameter"] == parameter and x["value"] == value]
+    require(len(plans) <= 1, "ambiguous_plan")
     t = c.call(
         "ticket.submit",
         dict(
@@ -255,6 +269,8 @@ def propose(c, o, parameter, value):
             acceptance=[o["metric"], "preserve " + str(o["guardrails"])],
             risk="low",
             experiment=key,
+            canary=True,
+            edits=plans[0]["edits"] if plans else [],
             authorized=False,
             budget={"cash": 0, "experiments": 1},
         ),
@@ -277,10 +293,60 @@ def propose(c, o, parameter, value):
 
 
 def reverse(c, e, reason):
-    return c.put("experiment", e["id"], dict(e, state="withdrawn", percent=0, reason=reason))
+    withdrawn = c.put("experiment", e["id"], dict(e, state="withdrawn", percent=0, reason=reason))
+    if e.get("release"):
+        deployment = c.need("deployment", e["project"])
+        r = c.need("release", e["release"])
+        if r["id"] == (deployment.get("pending") or deployment.get("active")) and r["state"] in ("canary", "paused", "active"):
+            import delivery
+            delivery.rollback(c, r, reason)
+    return withdrawn
 
 
-def experiment(c, op, a):
+def grant(c, e):
+    o = c.need("objective", e["objective"])
+    require(e["revision"] == o["rev"] and e["until"] > now(), "stale_objective")
+    return o, o["grant"]
+
+
+def proof(c, e, t):
+    import economy_trials
+    from pathlib import Path
+    require(e.get("evaluation") and e["ticket"] == t["id"], "protected_evaluation")
+    ev = c.need("evaluation", e["evaluation"])
+    require(ev["target"] == e["ticket"] and ev["result"]["verdict"] == "accepted"
+            and ev["evaluator"] == digest(Path(economy_trials.__file__).read_bytes()), "stale_evaluation")
+    suite = c.need("suite", ev["suite"])
+    require(suite["batch"] == ev["id"] and suite["until"] > now(), "stale_evaluation")
+    for profile, rev in ev["profiles"].items():
+        require(economy_trials.profile(c, profile)["rev"] == rev, "profile_changed")
+    for obj in [ev["casebook"], *ev["evidence"]]:
+        c.read(obj)
+
+
+def bind_canary(c, r, t):
+    e = c.need("experiment", t["experiment"])
+    _, g = grant(c, e)
+    proof(c, e, t)
+    require(e["state"] == "accepted" and g.get("expose") and t["scope"] == g["scope"]
+            and r["manifest"]["ticket"] == e["ticket"] and e["project"] == t["project"]
+            and r["manifest"].get("previous"), "exposure_denied")
+    percent = min(r["exposure"], g["max_percent"])
+    r["flag"]["expires"] = min(r["flag"]["expires"], e["until"])
+    c.put("experiment", e["id"], dict(e, state="canary", started=now(), percent=percent, release=r["id"]))
+    return c.put("release", r["id"], dict(r, exposure=percent))
+
+
+def healthy(c, r, t, sample):
+    e = c.need("experiment", t["experiment"])
+    grant(c, e)
+    proof(c, e, t)
+    require(e.get("release") == r["id"] and e["state"] in ("canary", "adopted"), "stale_release")
+    c.put("experiment", e["id"], dict(e, health=dict(event=sample["event"], at=now())))
+    return c.put("release", r["id"], dict(r, state="canary", reason="technical checks passed"))
+
+
+def experiment(c, op, a, evaluation=None):
     if op == "experiment.start":
         o = c.need("objective", a["id"])
         require(o["rev"] == a["revision"], "stale_objective")
@@ -288,45 +354,50 @@ def experiment(c, op, a):
     e = c.need("experiment", a["id"])
     if op == "experiment.reverse":
         return reverse(c, e, a["reason"])
-    o = c.need("objective", e["objective"])
-    require(e["revision"] == o["rev"] and e["until"] > now(), "stale_objective")
+    o, g = grant(c, e)
     if op == "experiment.evaluate":
         require(e["state"] in ("proposed", "inconclusive", "unavailable"), "closed")
-        result = paired(c, a["pairs"], o["grant"].get("minimum", 0.05))
-        return c.put("experiment", e["id"], dict(e, result=result, state=result["verdict"]))
-    g = o["grant"]
-    require(
-        g.get("expose")
-        and e["state"] in ("accepted", "canary")
-        and a["cohort"] == o["cohort"]
-        and 0 < a["percent"] <= g["max_percent"],
-        "exposure_denied",
-    )
-    result = outcome(c, o)
+        result = paired(c, a["pairs"], g.get("minimum", 0.05))
+        state = result["verdict"]
+        # Imported evidence is diagnostic. Only our pinned controller can confer authority.
+        if state == "accepted":
+            if not evaluation:
+                state = "inconclusive"
+            else:
+                t = c.need("ticket", e["ticket"])
+                if t["rev"] == 1 and t.get("edits") and g.get("expose"):
+                    c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes={"authorized": True}))
+        return c.put("experiment", e["id"], dict(e, result=result, state=state, evaluation=evaluation))
+    require(e["rev"] == a["expected"], "stale_revision")
+    require(g.get("expose") and e["state"] in ("canary", "adopted")
+            and a["cohort"] == o["cohort"] and type(a["percent"]) is int
+            and 0 < a["percent"] <= g["max_percent"], "exposure_denied")
+    t = c.need("ticket", e["ticket"])
+    r = c.need("release", e["release"])
+    proof(c, e, t)
+    require(r["state"] == "canary" and r["flag"]["expires"] > now()
+            and c.need("deployment", t["project"])["pending"] == r["id"]
+            and t.get("release") == r["id"] and t["state"] == "observing", "stale_release")
+    result = outcome(c, o, e)
     require(result["state"] != "guardrail", "guardrail")
-    if a["percent"] > 10:
-        require(
-            g.get("adopt")
-            and e["state"] == "canary"
-            and result["state"] == "measured"
-            and result["estimate"] >= o["baseline"] + g.get("minimum", 0.05),
-            "adoption_denied",
-        )
-    return c.put(
-        "experiment",
-        e["id"],
-        dict(
-            e,
-            percent=a["percent"],
-            state="canary" if a["percent"] <= 10 else "adopted",
-            decision=result,
-            actor=c.actor,
-        ),
-        a["expected"],
-    )
+    increasing = a["percent"] > e["percent"]
+    if increasing:
+        require(g.get("adopt") and e.get("health") and now() - e["health"]["at"] <= o.get("freshness", 86400)
+                and result["state"] == "measured"
+                and result["estimate"] >= o["baseline"] + g.get("minimum", .05), "adoption_denied")
+        import delivery
+        import knowledge
+        import work
+        require(not work.blockers(c, t, False) and knowledge.pins(c, t) == r["manifest"]["intent"]
+                and delivery.heads(c.need("project", r["project"])) == r["manifest"]["pins"]
+                and delivery.production(c, r) == r["receipt"], "stale_candidate")
+    c.put("release", r["id"], dict(r, exposure=a["percent"]))
+    return c.put("experiment", e["id"], dict(e, percent=a["percent"], decision=result,
+                 state="adopted" if increasing else e["state"], actor=c.actor,
+                 health=None if increasing else e.get("health")), a["expected"])
 
 
-def lessons(c, ticket):
+def lessons(c, ticket, supplied=None):
     selected = []
     for l in c.all("lesson"):
         profile = ticket.get("route", {}).get("profile") or ticket.get("profile", "offline")
@@ -337,6 +408,8 @@ def lessons(c, ticket):
             and (not l.get("area") or ticket.get("area") == l["area"])
         ):
             selected.append(l["instruction"])
+            if supplied is None or l["instruction"] not in supplied:
+                continue
             c.put(
                 "lesson",
                 l["id"],
@@ -352,7 +425,9 @@ def maintain(c):
     for x in groups.values():
         economy.calibrate(c, x)
     for l in c.all("lesson"):
-        if l["due"] <= now() and l["active"] and not l.get("review"):
+        covered = any(s.get("lesson") == l["id"] and s["state"] in ("ready", "running")
+                      and s["until"] > now() for s in c.all("suite"))
+        if l["due"] <= now() and l["active"] and not l.get("review") and not covered:
             t = c.call(
                 "ticket.submit",
                 dict(
@@ -366,7 +441,9 @@ def maintain(c):
             )
             c.put("lesson", l["id"], dict(l, review=t["id"]))
     for e in c.all("experiment"):
-        if e["state"] != "withdrawn" and (
+        if e.get("release") and e["state"] != "withdrawn" and c.need("release", e["release"])["state"] == "withdrawn":
+            reverse(c, e, "technical rollback")
+        elif e["state"] != "withdrawn" and (
             e["until"] <= now() or c.need("objective", e["objective"])["rev"] != e["revision"]
         ):
             reverse(c, e, "expired")
@@ -387,18 +464,22 @@ def maintain(c):
     )
 
 
-def compare(c, op, a):
+def compare(c, op, a, evaluation=None):
     from economy import _class
 
     t = c.need("ticket", a["ticket"])
     key = digest([_class(t), t.get("role", "implementation")])
     r = paired(c, a["pairs"])
-    accepted = r["verdict"] == "accepted"
+    accepted = r["verdict"] == "accepted" and evaluation is not None
+    r.update(evaluation=evaluation, protected=bool(evaluation))
     failed = r["verdict"] == "regression"
     if op == "learning.drift":
         ident = digest([a["profile"], _class(t)])
         if failed or accepted:
-            c.put("restriction", ident, dict(profile=a["profile"], tool=a["tool"], active=failed, result=r))
+            p = c.need("profile", a["profile"])
+            c.put("restriction", ident, dict(project=t["project"], profile=a["profile"], revision=p["rev"],
+                                            tool=a["tool"], model=p.get("model"), effort=p.get("effort"),
+                                            active=failed, result=r))
     elif a["kind"] == "route":
         if accepted or failed:
             profile = c.need("profile", a["candidate"])
@@ -415,7 +496,7 @@ def compare(c, op, a):
     elif a["kind"] == "guidance":
         l = c.need("lesson", a["lesson"])
         require(l["project"] == t["project"], "scope")
-        if not l["uses"] and accepted:
+        if not l["uses"] and r["verdict"] == "accepted":
             r["verdict"] = "unobserved"
         else:
             c.put(
@@ -563,7 +644,22 @@ def handle(c, op, a):
     if op == "learning.status":
         attempts = [x for x in c.all("reservation") if x["project"] == a["project"]]
         tickets = [x for x in c.all("ticket") if x["project"] == a["project"]]
+        start = now()
+        incidents = [x for x in c.all("incident") if x.get("project") == a["project"]]
+        escapes = {x.get("ticket") for x in incidents if x.get("ticket")}
+        escapes.update(t["id"] for t in tickets if c.get("correction", t["id"]))
+        schedule = [x for x in c.all("schedule") if x.get("time", 0) >= start-86400]
+        environments = [x for x in c.all("environment") if x.get("project") == a["project"]]
         return dict(
+            throughput=[dict(start=start-(day+1)*86400, end=start-day*86400,
+                             completed=sum(t["state"] == "completed" and
+                                           start-(day+1)*86400 < t["updated"] <= start-day*86400 for t in tickets))
+                        for day in range(7)],
+            escaped_tickets=sorted(escapes),
+            interrupted=sum(x.get("observed", {}).get("outcome") in ("interrupted", "suspended", "cancelled") for x in attempts),
+            environment_states=dict(collections.Counter(x["state"] for x in environments)),
+            scheduler_last_day=dict(collections.Counter(x["stage"] for x in schedule)),
+            restrictions=[x for x in c.all("restriction") if x.get("project") == a["project"] and x["active"]],
             states=dict(collections.Counter(x["state"] for x in tickets)),
             blocked=sum(x["state"] in ("waiting", "suspended") for x in tickets),
             seconds_since_oldest_submission=max(

@@ -177,7 +177,7 @@ def enroll(c, op, a):
     return c.put("worker", w["id"], dict(w, qualified=False, enabled=False, generation=w["generation"] + 1))
 
 
-def secret(c, ref, action, project, ticket=None):
+def secret(c, ref, action, project, ticket=None, *, broker_get=False):
     g = c.get("grant", ref, {})
     ok = (
         g.get("expires", 0) > now()
@@ -186,6 +186,7 @@ def secret(c, ref, action, project, ticket=None):
         and g["action"] == action
         and c.actor in g["actors"]
         and g.get("ticket") == ticket
+        and (not broker_get or (g.get("url") and action == "read"))
     )
     c.event(
         "credential.audit",
@@ -234,9 +235,8 @@ def credential(c, op, a):
     root.mkdir(mode=0o700, exist_ok=True)
     old = c.get("grant", ref)
     if op == "credential.use":
-        require(old and old.get("url") and a["action"] == "read", "CREDENTIAL_SCOPE")
         try:
-            token = secret(c, ref, a["action"], a["project"], a.get("ticket"))
+            token = secret(c, ref, a["action"], a["project"], a.get("ticket"), broker_get=True)
         except Error:
             c.commit()
             raise
@@ -320,6 +320,18 @@ def preflight(c, a):
         src = probe(["findmnt", "-no", "SOURCE", "-T", str(c.home)])
         encrypted = bool(src and "crypt" in (probe(["lsblk", "-sno", "TYPE", src]) or "").split())
         ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
+    # Check existing sign-in proof without triggering an interactive client or provider call.
+    profiles = {p["id"]: p for p in c.all("profile") if p.get("provider") in ("codex", "claude")}
+    requested = set(a.get("profiles", [])) | {k for k, p in profiles.items() if p.get("enabled")}
+    login = {}
+    for key in sorted(requested):
+        p = profiles.get(key, {})
+        evidence = c.get("login", key, {})
+        login[key] = bool(p.get("enabled") and p.get("authorized") and p.get("expires",0) > now()
+                          and evidence.get("revision") == p["rev"] and evidence.get("available")
+                          and 0 <= now() - evidence["checked"] < 3600)
+    restart = (["launchctl", "print-disabled", "gui/" + str(os.getuid())] if system == "Darwin"
+               else ["systemctl", "--user", "show", "--property=Version"])
     checks = dict(
         identity=host == a.get("hostname", host),
         non_root=os.getuid() != 0,
@@ -329,8 +341,8 @@ def preflight(c, a):
         disk=shutil.disk_usage(c.home).free >= a.get("disk", 2**30),
         tools={name: shutil.which(name) for name in ["git", "openssl", "age", "node", "python3", "docker"]},
         container=bool(probe(["docker", "info", "--format", "{{.ServerVersion}}"])),
-        restart=bool(shutil.which("launchctl" if system == "Darwin" else "systemctl")),
-        native_session="unqualified",
+        restart=probe(restart) is not None,
+        native_session=all(login.values()),
     )
     return dict(
         hostname=host,
@@ -338,6 +350,7 @@ def preflight(c, a):
         arch=arch,
         memory=ram,
         checks=checks,
+        native_logins=login,
         ready=all(checks.values()) and all(checks["tools"].values()),
         required="commission worker, verify restart and qualify each native login separately",
     )
