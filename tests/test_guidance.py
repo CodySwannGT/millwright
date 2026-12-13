@@ -51,6 +51,24 @@ class Guidance(unittest.TestCase):
         self.assertEqual(f("record",kind="quality_intake",id="portal")["summary"]["ui"]["guidance"],
                          current["repositories"]["ui"]["summary"])
 
+    def test_documentation_refresh(self):
+        f, path = self.f, self.path
+        marker = "<!-- mw-source: config.ts -->\n```ts\nmethods: false,\n```\n"
+        repo(path, {"README.md":marker, "config.ts":"methods: true,\n"})
+        project = f("project.adopt", id="rules", repos={"repo":str(path)})
+        first = f("quality.inventory", project="rules")["repo"]["guidance"]
+        self.assertEqual(first["summary"]["counts"], {"stale_excerpt":1})
+        self.assertNotIn("methods:", json.dumps(first))
+        (path / "README.md").write_text(marker.replace("false","true"))
+        git(path, "commit", "-am", "Correct the documentation")
+        self.assertEqual(f("guidance.audit", project="rules")["repositories"]["repo"]["findings"],
+                         first["findings"])
+        f("project.refresh", project="rules", expected=project["rev"])
+        summary = f("guidance.audit", project="rules")["repositories"]["repo"]["summary"]
+        self.assertEqual(summary["documentation"], dict(declared=1, matched=1, excerpts=1))
+        self.assertEqual(summary["counts"], {})
+        self.assertFalse(f("list", kind="ticket"))
+
     def test_observations_are_scoped(self):
         f = self.f
         for project in ("alpha", "beta"):

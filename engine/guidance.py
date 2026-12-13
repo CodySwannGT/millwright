@@ -31,10 +31,11 @@ def inspect(files):
             continue
         remaining -= len(data)
     results = []
+    documentation = {}
     counts = Counter()
     for scanner in (guidance_facts, guidance_patterns):
         try:
-            rows = scanner.scan(text)
+            rows = scanner.scan(text, documentation) if scanner is guidance_facts else scanner.scan(text)
         except (ValueError, TypeError, RecursionError, OverflowError, KeyError, IndexError):
             # A malformed declaration must not disable project intake or look clean.
             omitted[scanner.__name__] += 1
@@ -44,7 +45,7 @@ def inspect(files):
             if len(results) < 200:
                 results.append(row)
     summary = dict(
-        advisory=True, scanned=len(text), omitted=dict(omitted), counts=dict(counts),
+        documentation=documentation, advisory=True, scanned=len(text), omitted=dict(omitted), counts=dict(counts),
         truncated=sum(counts.values()) - len(results),
     )
     return dict(summary=summary, findings=results)

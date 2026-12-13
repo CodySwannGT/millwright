@@ -111,6 +111,45 @@ missing.json#/key = false
             self.assertEqual(facts.scan({"AGENTS.md":"a.json#/k = 1","a.json":text})[0]["code"],
                              "unreadable_fact_source")
 
+    def test_copied_configuration(self):
+        claim = "<!-- mw-source: src/rules.ts -->\n"
+        excerpt = "  methods: false,\n  classes: false,"
+        doc = claim + "```ts\n" + excerpt + "\n```"
+        files = {"SKILL.md":doc, "src/rules.ts":"  methods: true,\n  classes: true,"}
+        self.assertEqual(facts.scan(files), [dict(code="stale_excerpt", path="SKILL.md",
+            line=1, source="src/rules.ts", detail=facts._DETAILS["stale_excerpt"])])
+        files["src/rules.ts"] = "new location\r\n" + excerpt.replace("\n", "\r\n")
+        self.assertEqual(facts.scan(files), [])
+        for bad in ("prefix" + excerpt, excerpt + " suffix", excerpt.upper(), excerpt.replace("\n", "\n\n")):
+            self.assertEqual(facts.scan(dict(files, **{"src/rules.ts":bad}))[0]["code"], "stale_excerpt")
+
+    def test_markdown_opt_in(self):
+        doc = "missing.json#/x = true\n" + declaration("d.json", True, pointer="/x")
+        block = "<!-- mw-source: cfg -->\n~~~\nprivate\n~~~~"
+        files = {"README.md":doc, "wiki/a.MD":block, "d.json":'{"x":true}', "cfg":"private",
+                 "docs/example.md":"````md\n" + block + "\n" + doc + "\n````", "note.txt":block}
+        stats = {}
+        self.assertEqual(facts.scan(files, stats), [])
+        self.assertEqual(stats, dict(declared=2, matched=2, excerpts=1))
+        del files["cfg"]
+        files["d.json"] = '{"x":false}'
+        result = facts.scan(files, stats)
+        self.assertEqual(stats["matched"], 0)
+        self.assertEqual([r["code"] for r in result], ["stale_fact", "missing_fact_source"])
+        self.assertNotIn("private", json.dumps(result))
+
+    def test_excerpt_rejections(self):
+        marker = "<!-- mw-source: file -->"
+        block = "\n```\nprivate\n```"
+        for bad in ("../private", "/private", "a/./b", "https://private", "x#private", "a//b"):
+            result = facts.scan({"docs/ref.md":marker.replace("file", bad) + block})
+            self.assertEqual(result[0]["code"], "invalid_excerpt")
+            self.assertNotIn("private", json.dumps(result))
+        for tail in ("", "\n" + block, block[:-1], block.replace("private"," "), block[:-3]+"~~~"):
+            self.assertEqual(facts.scan({"README.md":marker+tail})[0]["code"], "invalid_excerpt")
+        self.assertEqual(facts.scan({"README.md":marker+block, "file":"x"*(facts.MAX_SOURCE+1)})[0]["code"],
+                         "fact_scan_limit")
+
     def test_bounded(self):
         doc = "a.json#/version = 1"
         for files in [
