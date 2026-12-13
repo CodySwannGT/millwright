@@ -323,6 +323,17 @@ mod tests {
         assert_eq!(v["op"], "ticket.submit")
     }
     #[test]
+    fn audit_numbers_survive_transport() {
+        // Timing samples from exported verification events must round-trip
+        // through both the service and the client without changing a bit.
+        let original = [0.48969008307904005_f64, 3.6263483749935403_f64];
+        let data = serde_json::to_vec(&original).unwrap();
+        let service = read(data.as_slice()).unwrap();
+        let client = read(serde_json::to_vec(&service).unwrap().as_slice()).unwrap();
+        assert_eq!(serde_json::to_vec(&client).unwrap(), data);
+    }
+
+    #[test]
     fn invalid() {
         assert!(parse(vec!["{".into()]).is_err());
         assert!(read("bad".as_bytes()).is_err())
