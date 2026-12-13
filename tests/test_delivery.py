@@ -1,5 +1,6 @@
 """Public-CLI delivery and fault tests. All target effects stay local."""
 import base64
+import contextlib
 import hashlib
 import hmac
 import json
@@ -119,7 +120,7 @@ class Delivery(unittest.TestCase):
         root=f.home/"targets"/"orchard"
         root.mkdir(parents=True,exist_ok=True)
         # Seed an external application database. No writes to factory records.
-        with sqlite3.connect(root/"data.sqlite") as db:
+        with contextlib.closing(sqlite3.connect(root/"data.sqlite")) as db:
             db.executescript("create table slots(id INTEGER PRIMARY KEY,time INTEGER);insert into slots VALUES(1,14),(2,16);")
             args=dict(project="orchard",table="slots",old="time",new="arrival",key="id")
             f("schema.evolve",action="expand",**args)
@@ -168,7 +169,8 @@ class Delivery(unittest.TestCase):
               actors=["owner"],expires=int(time.time())+300)
         f("project.create",id="orchard",policy=dict(remote_target=dict(origin=origin,credential="deploy")))
         cid,_=self.candidate("docs.md","Help")
-        self.assertTrue(f("check.run",candidate=cid)["passed"])
+        verdict=f("check.run",candidate=cid)
+        self.assertTrue(verdict["passed"],verdict)
         f("git.land",candidate=cid)
         r=f("release.run",candidate=cid)
         self.assertEqual(r["receipt"],f("release.readback",release=r["id"]))
@@ -235,3 +237,44 @@ class Delivery(unittest.TestCase):
         self.assertEqual(len(effects),2)
         f("release.correct",release=result["release"],expected=0,note=dict(title="Sign in",body="New text"))
         self.assertEqual(f.fail("notes.publish",**send),"stale_or_empty_draft")
+
+    def test_combined_records(self):
+        f=self.f
+        with tempfile.TemporaryDirectory() as tmp:
+            repos={}
+            for name in ["api","client","unchanged"]:
+                root=Path(tmp)/name
+                root.mkdir()
+                git(root,"init","-b","main")
+                git(root,"-c","user.name=Fixture","-c","user.email=fixture@localhost",
+                    "-c","core.hooksPath=/dev/null","commit","-m","initial","--allow-empty")
+                repos[name]=str(root)
+            p=f("project.adopt",id="orchard",repos=repos,policy={"static_only":True})
+            parent=f("ticket.submit",title="Help documentation",project="orchard")["id"]
+            submitted=[]
+            for i in range(7):
+                name=["api","client"][i%2] if i>=2 else "client"
+                title="Retracted" if i<2 else "Help"
+                t=f("ticket.submit",title="Doc "+str(i),project="orchard",parent=parent,scope=[name+"/**"],
+                    authorized=True,acceptance=["Content "+str(i)],note={"title":title,"body":"Help text revised"})
+                a=f("claim",ticket=t["id"])
+                params=dict(ticket=t["id"],attempt=a["id"])
+                w=f("git.prepare",**params)
+                folder=Path(w["paths"][name])
+                if i==1:
+                    (folder/"0.md").unlink()
+                else:
+                    (folder/(str(i)+".md")).write_text("item "+str(i))
+                cid=f("git.commit",**params)["id"]
+                verdict=f("check.run",candidate=cid)
+        self.assertTrue(verdict["passed"],verdict)
+                f("git.land",candidate=cid,defer_release=i!=6)
+                submitted.append(t["id"])
+            manifest=f("release.run",candidate=cid)["manifest"]
+            self.assertEqual(set(manifest["pins"]),set(repos))
+            self.assertEqual(len(manifest["changes"]),1)
+            self.assertEqual(manifest["changes"][0]["tickets"],submitted[2:])
+            self.assertEqual(manifest["reconciliation"]["cancelled"],submitted[:2])
+            self.assertNotIn("Retracted",f("notes.draft",project="orchard")["body"])
+            self.assertEqual(f("status",ticket=submitted[2])["state"],"completed")
+            self.assertEqual(f("status",ticket=submitted[1])["state"],"superseded")

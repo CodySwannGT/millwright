@@ -18,7 +18,7 @@ import delivery_transport as transport
 OPS = {
     "git.prepare":"ticket,attempt • create anchored worktrees",
     "git.commit":"ticket,attempt • scope check and commit a candidate",
-    "git.land":"candidate • advance each trunk with compare-and-swap",
+    "git.land":"candidate[,defer_release] • advance each trunk with compare-and-swap",
     "git.pr":"candidate • inspect review package",
     "git.prune":"attempt • remove clean, merged worktrees only",
     "check.plan":"ticket • resolve executor plan and controls",
@@ -221,7 +221,7 @@ def changes(t):
     else:
         public = dict(title="Maintenance",body="No customer-facing changes announced in this version.",
                       es=dict(title="Mantenimiento",body="No se anuncian novedades en esta versión."))
-    return dict(id=t.get("feature",t["id"]),audience=audience,note=public,
+    return dict(id=t.get("prd") or t.get("parent") or t["id"],audience=audience,note=public,
                 tickets=[t["id"]],before=t.get("before"),after=t["acceptance"])
 
 
@@ -240,16 +240,68 @@ def feed(c, project, audience="public", release=None):
         if r["state"] == "withdrawn":
             notes = [{"title":"Withdrawn","body":"An earlier version has been restored."}]
         else:
-            notes = [change["note"] for change in m["changes"] if change["audience"] in ("public",audience)]
-            if notes and correction:
-                notes = [correction["note"]]
+            edits = (correction or {}).get("entries",{})
+            notes = [edits.get(digest(change),change["note"]) for change in m["changes"]
+                     if change["audience"] in ("public",audience)]
         result.append(dict(version=m["version"],date=m["date"],notes=notes))
         rid = m.get("previous")
     return result
 
 
+
+def reconcile(c,p,candidate,previous):
+    """Account for commits since the serving release, including intervening landings."""
+    import knowledge
+    initial={n:i["head"] for n,i in p["inventory"].items()}
+    prior=c.need("release",previous)["manifest"]["pins"] if previous else initial
+    material=set()
+    unlinked={}
+    for n,path in mirrors(p).items():
+        base,tip=prior[n],candidate["pins"][n]
+        require(git(path,"merge-base",base,tip)==base, "nonlinear_release",n)
+        unlinked[n]=set(git(path,"rev-list",base+".."+tip).splitlines())
+        paths=git(path,"diff","--no-renames","--name-only","-z",base,tip,"--",binary=True)
+        material.update(n+"/"+s for s in paths.decode().split(chr(0)) if s)
+    landed=[r for r in c.all("pr") if r["state"]=="landed" and r["project"]==p["id"] and r["id"]!=candidate["id"]]
+    records, cancelled, grouped={},[],{}
+    for work in [*(c.need("candidate",x["id"]) for x in landed),candidate]:
+        applicable=False
+        for n in work["changed"]:
+            tip=work["pins"][n]
+            if tip not in unlinked[n]:
+                continue
+            applicable=True
+            included=git(mirrors(p)[n],"rev-list",work["bases"][n]+".."+tip).splitlines()
+            unlinked[n].difference_update(included)
+        if not applicable:
+            continue
+        paths={n+"/"+s for n,names in work["changed"].items() for s in names}
+        if not material.intersection(paths):
+            cancelled.append(work["ticket"])
+            continue
+        task=c.need("ticket",work["ticket"])
+        intent=c.need("attempt",work["attempt"])["intent"]
+        require(intent==knowledge.pins(c,task) and not task["hold"] and task["state"] not in ("cancelled","rejected","suspended"),"stale_companion",task["id"])
+        if work["id"]!=candidate["id"]:
+            proof=c.need("proof",work["id"])
+            require(proof["passed"] and c.need("pr",work["id"])["verified_run"]==proof["run"],"companion_proof")
+            for ref in proof["evidence"]:
+                c.read(ref)
+            records[work["id"]]=dict(run=proof["run"],evidence=proof["evidence"],intent=intent)
+        entry=changes(task)
+        identity=(entry["id"],entry["audience"],digest(entry["note"]))
+        if identity not in grouped:
+            grouped[identity]=entry
+        else:
+            grouped[identity]["tickets"].append(task["id"])
+            grouped[identity]["after"].extend(task["acceptance"])
+    require(not any(unlinked.values()),"untracked_commit",str({k:sorted(v)[:2] for k,v in unlinked.items() if v}))
+    return list(grouped.values()),dict(material=sorted(material),cancelled=cancelled,companions=records)
+
 def recipe(c, candidate, p, t):
     spec = plan(p,t)
+    import knowledge
+    knowledge.bind_checks(c,t,spec)
     for repo, pin in candidate["pins"].items():
         files = git(mirrors(p)[repo],"ls-tree","--name-only","-r",pin,binary=True).decode().splitlines()
         for name in files:
@@ -261,12 +313,12 @@ def recipe(c, candidate, p, t):
     d = c.get("deployment",p["id"],{})
     previous = d.get("active")
     history = feed(c,p["id"])
-    change = changes(t)
+    entries, reconciliation = reconcile(c,p,candidate,previous)
     record = dict(version="1."+str(d.get("sequence",0)+1)+".0",
                   date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
-                  notes=[change["note"]] if change["audience"]=="public" else [])
+                  notes=[item["note"] for item in entries if item["audience"]=="public"])
     manifest = dict(schema=1,project=p["id"],ticket=t["id"],candidate=candidate["id"],pins=candidate["pins"],
-                    version=record["version"],date=record["date"],changes=[change],previous=previous,
+                    version=record["version"],date=record["date"],changes=entries,reconciliation=reconciliation,previous=previous,
                     intent=c.need("attempt",candidate["attempt"])["intent"],
                     policy=digest(p["policy"]),deployment=d.get("sequence",0),config=p["policy"].get("configuration",{}))
     from economy_replay import gate
@@ -392,13 +444,19 @@ def land(c, a):
     c.commit()
     for n in order:
         if n in cand["changed"] and current[n]!=cand["pins"][n]:
+            guard(c,cand["ticket"],cand["attempt"])
             git(mirrors(p)[n],"update-ref","-m","Integrate "+t["id"],"refs/heads/"+p["branch"],
                 cand["pins"][n],cand["bases"][n])
             c.event("land",cand["id"],dict(component=n,sha=cand["pins"][n]))
             c.commit()
     require(heads(p)==cand["pins"],"integration_race")
     c.put("verified",p["id"],dict(candidate=cand["id"],pins=cand["pins"],verification=proof["run"]))
-    return c.put("pr",cand["id"],dict(pr,state="landed"))
+    result = c.put("pr",cand["id"],dict(pr,state="landed"))
+    if a.get("defer_release"):
+        from work import finish
+        finish(c,c.need("attempt",cand["attempt"]),"integrated","awaiting combined release",
+               candidate=cand["id"],evidence=proof["evidence"])
+    return result
 
 
 def sign(c, manifest):
@@ -494,6 +552,16 @@ def activate(c, r):
         prior = c.need("release",d["active"])
         c.put("release",prior["id"],dict(prior,state="retired"))
     c.put("deployment",r["project"],dict(d,active=r["id"],pending=None))
+    from work import transition
+    reconciliation=r["manifest"]["reconciliation"]
+    for cid in reconciliation["companions"]:
+        ticket=c.need("ticket",c.need("candidate",cid)["ticket"])
+        if ticket["state"]=="integrated":
+            transition(c,ticket,"completed","combined release",release=r["id"])
+    for tid in reconciliation["cancelled"]:
+        ticket=c.need("ticket",tid)
+        if ticket["state"]=="integrated":
+            transition(c,ticket,"superseded","reverted before delivery")
     return c.put("release",r["id"],dict(r,state="active",exposure=100,flag=None))
 
 
@@ -557,10 +625,12 @@ def rollback(c, r, reason):
     c.put("deployment",r["project"],dict(d,active=previous,pending=None))
     c.put("incident",r["id"],dict(project=r["project"],ticket=r["manifest"]["ticket"],cause=reason,restored=previous))
     result = c.put("release",r["id"],dict(r,state="withdrawn",exposure=0,flag=None,reason=reason))
-    ticket = c.need("ticket",r["manifest"]["ticket"])
-    if ticket.get("release")==r["id"] and ticket["state"] in ("completed","observing"):
-        from work import transition
-        transition(c,ticket,"suspended","withdrawn: "+reason)
+    from work import transition
+    affected={r["manifest"]["ticket"],*(tid for change in r["manifest"]["changes"] for tid in change["tickets"])}
+    for tid in affected:
+        ticket = c.need("ticket",tid)
+        if ticket.get("release")==r["id"] and ticket["state"] in ("completed","observing"):
+            transition(c,ticket,"suspended","withdrawn: "+reason)
     c.commit()
     checks.remove(r.get("container"))
     return result
@@ -589,6 +659,9 @@ def observe(c, a):
     t=c.need("ticket",r["manifest"]["ticket"])
     require(r["manifest"]["intent"]==knowledge.pins(c,t) and not work.blockers(c,t,False), "stale_intent")
     require(r["manifest"]["pins"]==heads(c.need("project",r["project"])),"stale_candidate")
+    cand=c.need("candidate",r["manifest"]["candidate"])
+    _, reconciliation=reconcile(c,c.need("project",r["project"]),cand,r["manifest"]["previous"])
+    require(reconciliation==r["manifest"]["reconciliation"],"stale_companion")
     production(c,r)
     result = activate(c,dict(r,reason="healthy cohort"))
     if t.get("state")=="observing" and t.get("release")==r["id"]:
@@ -718,7 +791,12 @@ def handle(c,op,a):
     if op=="release.correct":
         r=c.need("release",a["release"])
         require(r["state"] in ("active","retired"),"not_serving")
-        return c.put("correction",r["id"],dict(note=validate_note(a["note"]),project=r["project"]),a["expected"])
+        changes=r["manifest"]["changes"]
+        match=[v for v in changes if v["id"]==a.get("change",v["id"]) and v["audience"]==a.get("audience",v["audience"])]
+        require(len(match)==1,"ambiguous_change")
+        edits=c.get("correction",r["id"],{}).get("entries",{})
+        edits[digest(match[0])]=validate_note(a["note"])
+        return c.put("correction",r["id"],dict(entries=edits,project=r["project"]),a["expected"])
     if op=="notes.publish":
         return transport.publish(c,a,handle(c,"notes.draft",a))
     if op in ("notes.feed","notes.draft"):
