@@ -32,6 +32,8 @@ OPS = {
     "release.list":"project • inspect manifests, receipts and exposure",
     "release.readback":"release • verify signature and actual target",
     "release.preview":"release,path • isolated local HTTP GET",
+    "release.gateway":"project,subject,output[,ttl] • issue private local read gateway",
+    "release.revoke":"gateway • revoke a local serving session",
     "release.stop":"project • stop local product containers",
     "release.correct":"release,note • append an editorial correction",
     "notes.feed":"project[,release,audience] • current and past customer notes",
@@ -488,17 +490,18 @@ def authenticate(c, r):
     return c.home/"artifacts"/m["artifact"]
 
 
-def remote(c, r, target, send=False):
+def remote(c, r, target, send=False, recovery=None):
     import ops, urllib.request, urllib.error, hmac
     ref = target["credential"]
     origin = target["origin"].rstrip("/")
     require(origin == c.need("grant",ref).get("url"),"unapproved_target")
     token = ops.secret(c,ref,"deploy",r["project"])
-    path = "/releases/"+r["id"]
+    effect=r["id"] if recovery is None else recovery["id"]
+    path = ("/releases/" if recovery is None else "/rollbacks/")+effect
     def request(method, data=b""):
         mac = hmac.new(token.encode(),(method+"\n"+path+"\n"+digest(data)).encode(),"sha256").hexdigest()
         req = urllib.request.Request(origin+path,method=method,headers={"X-Signature":mac,
-              "Idempotency-Key":r["id"],"Content-Type":"application/json"},data=data or None)
+              "Idempotency-Key":effect,"Content-Type":"application/json"},data=data or None)
         try:
             with urllib.request.build_opener(ops.NoRedirect,urllib.request.ProxyHandler({})).open(req,timeout=10) as reply:
                 return json.loads(reply.read(100000))
@@ -509,6 +512,14 @@ def remote(c, r, target, send=False):
         except (OSError,ValueError):
             raise Error("deployment_uncertain")
     receipt = request("GET")
+    if recovery is not None:
+        if receipt is None:
+            request("PUT",canonical(recovery["payload"]).encode())
+            receipt=request("GET")
+        require(receipt and receipt.get("expected")==r["id"] and receipt.get("active")==recovery["payload"]["restore"]
+                and receipt.get("artifact")==recovery["payload"]["artifact"] and receipt.get("applied") is True,
+                "rollback_uncertain")
+        return {k:receipt[k] for k in ("expected","active","artifact","applied")}
     if send and receipt is None:
         envelope = dict(manifest=r["manifest"],signer=r["signer"],
                         signature=base64.b64encode(c.read(r["signature"])).decode(),
@@ -618,10 +629,21 @@ def rollback(c, r, reason):
             "stale_release")
     previous = r["manifest"]["previous"]
     p = c.need("project",r["project"])
-    require("remote_target" not in p["policy"], "manual_remote_reconciliation")
+    target=p["policy"].get("remote_target")
+    if target:
+        old=c.need("release",previous) if previous else None
+        if old:
+            authenticate(c,old)
+        payload=dict(expected=r["id"],restore=previous,artifact=old["manifest"]["artifact"] if old else None)
+        effect=digest([c.instance,r["project"],"rollback",payload])
+        record=c.put("rollback",effect,dict(state="pending",payload=payload,project=r["project"]))
+        c.commit()
+        require(c.need("deployment",r["project"])["rev"]==d["rev"],"stale_release")
+        receipt=remote(c,r,target,recovery=record)
+        c.put("rollback",effect,dict(record,state="confirmed",receipt=receipt))
     if previous:
         old = c.need("release",previous)
-        c.put("release",previous,dict(old,state="active",receipt=production(c,old,True)))
+        c.put("release",previous,dict(old,state="active",receipt=production(c,old,not target)))
     c.put("deployment",r["project"],dict(d,active=previous,pending=None))
     c.put("incident",r["id"],dict(project=r["project"],ticket=r["manifest"]["ticket"],cause=reason,restored=previous))
     result = c.put("release",r["id"],dict(r,state="withdrawn",exposure=0,flag=None,reason=reason))
@@ -781,8 +803,34 @@ def handle(c,op,a):
         require(r["state"] in ("active","canary","paused") and r["container"],"not_serving")
         production(c,r)
         return checks.response(r["container"],a.get("path","/"))
+    if op=="release.gateway":
+        import sys, secrets, ops
+        p=c.need("project",a["project"])
+        require(c.role=="owner" and p["managed"] and p["policy"].get("product")
+                and not p["policy"].get("remote_target"),"local_product_only")
+        sid=uid()
+        expires=now()+min(900,max(5,int(a.get("ttl",120))))
+        subject=safe(a["subject"])
+        token=secrets.token_urlsafe(32)
+        ops.write(Path(a["output"]),token,exclusive=True)
+        process=subprocess.Popen([sys.executable,"-IB",checks.ROOT/"delivery_gateway.py",sid,str(expires)],
+                    stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,
+                    env=dict(PATH=os.environ["PATH"],MW_HOME=str(c.home),HOME=os.environ["HOME"]),
+                    text=True,start_new_session=True)
+        process.stdin.write(token+chr(10))
+        process.stdin.close()
+        port=int(process.stdout.readline().strip())
+        process.stdout.close()
+        return c.put("gateway",sid,dict(project=p["id"],token_hash=digest(token),subject=subject,
+                     url="http://127.0.0.1:"+str(port),enabled=True,expires=expires))
+    if op=="release.revoke":
+        row=c.need("gateway",a["gateway"])
+        return c.put("gateway",row["id"],dict(row,enabled=False))
     if op=="release.stop":
         stopped=[]
+        for row in c.all("gateway"):
+            if row["project"]==a["project"] and row["enabled"]:
+                c.put("gateway",row["id"],dict(row,enabled=False))
         for r in c.all("release"):
             if r["project"]==a["project"] and r.get("container"):
                 checks.remove(r["container"])

@@ -11,6 +11,8 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.request
+import urllib.error
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 from pathlib import Path
 
@@ -38,7 +40,7 @@ class Delivery(unittest.TestCase):
 
     def test_J1(self):
         f=self.f
-        p=f("project.create",id="orchard")
+        p=f("project.create",id="orchard",policy=dict(pilot_subjects=["pilot"],audiences={"pilot":"beta"}))
         root=p["mirrors"]["app"]
         before=git(root,"show-ref")
         quote=f("quote",project="orchard",title="Earlier appointment waitlist",scope=["app/**"])
@@ -78,9 +80,31 @@ class Delivery(unittest.TestCase):
         next_release=f("run",ticket=other["id"])
         self.assertEqual(next_release["state"],"observing",next_release)
         rid=next_release["release"]
+        def client(subject):
+            loc=f.home/"keys"/subject
+            gateway=f("release.gateway",project="orchard",subject=subject,output=str(loc))
+            def fetch(path,authenticated=True):
+                headers={"Authorization":"Bearer "+loc.read_text()} if authenticated else {}
+                request=urllib.request.Request(gateway["url"]+path,headers=headers)
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=12) as r:
+                    return r.headers["X-Millwright-Release"],r.read()
+            return gateway,fetch
+        g1,pilot=client("pilot")
+        g2,standard=client("standard")
+        with self.assertRaises(urllib.error.HTTPError) as denied:
+            standard("/",False)
+        denied.exception.close()
+        self.assertEqual(denied.exception.code,403)
+        self.assertEqual(pilot("/")[0],rid)
+        self.assertEqual(standard("/")[0],done["release"])
+        self.assertIn(b"Sign in update",pilot("/notes.json")[1])
+        self.assertNotIn(b"Sign in update",standard("/notes.json")[1])
         self.assertEqual("paused",f("release.observe",release=rid,event="empty",samples=0)["state"])
+        self.assertEqual(pilot("/")[0],done["release"])
         active=f("release.observe",release=rid,event="exposure",samples=240,healthy=True,errors=0,p95=80,duplicates=0)
         self.assertEqual("active",active["state"])
+        self.assertEqual(standard("/")[0],rid)
+        self.assertNotIn(b"Sign in update",standard("/notes.json")[1])
         self.assertEqual(active["staging"]["ui"]["evidence"][0]["browsed"],2)
         self.assertNotIn("Sign in update",json.dumps(f("notes.feed",project="orchard")))
         self.assertIn("Sign in update",json.dumps(f("notes.feed",project="orchard",audience="beta")))
@@ -88,6 +112,11 @@ class Delivery(unittest.TestCase):
         f("release.correct",release=rid,expected=0,note=dict(title="Sign in",body="Updated colors"))
         self.assertIn("Updated colors",f("notes.draft",project="orchard",audience="beta")["body"])
         f("release.rollback",release=rid)
+        self.assertEqual(pilot("/")[0],done["release"])
+        f("release.revoke",gateway=g1["id"])
+        with self.assertRaises(urllib.error.HTTPError) as revoked:
+            pilot("/")
+        revoked.exception.close()
         self.assertEqual(f("release.readback",release=done["release"]),rel["receipt"])
         self.assertEqual(f("release.run",candidate=next_release["candidate"])["state"],"withdrawn")
         self.assertEqual(f.fail("release.observe",release=rid,event="late",samples=100),"stale_release")
@@ -149,10 +178,19 @@ class Delivery(unittest.TestCase):
                 if self.command=="PUT":
                     doc=json.loads(data)
                     rid=self.path.split("/")[-1]
-                    art=hashlib.sha256(base64.b64decode(doc["artifact"])).hexdigest()
-                    if self.path in effects or self.headers.get("Idempotency-Key")!=rid or doc["manifest"]["artifact"]!=art:
+                    if self.path in effects or self.headers.get("Idempotency-Key")!=rid:
                         return self.send_error(409)
-                    effects[self.path]=dict(release=rid,artifact=art,healthy=True)
+                    if self.path.startswith("/rollbacks/"):
+                        previous=effects.get("/releases/"+doc["expected"])
+                        if not previous or not previous["healthy"]:
+                            return self.send_error(409)
+                        previous["healthy"]=False
+                        effects[self.path]=dict(expected=doc["expected"],active=doc["restore"],artifact=doc["artifact"],applied=True)
+                    else:
+                        art=hashlib.sha256(base64.b64decode(doc["artifact"])).hexdigest()
+                        if doc["manifest"]["artifact"]!=art:
+                            return self.send_error(409)
+                        effects[self.path]=dict(release=rid,artifact=art,healthy=True)
                 if self.path not in effects:return self.send_error(404)
                 self.send_response(200)
                 self.end_headers()
@@ -176,6 +214,11 @@ class Delivery(unittest.TestCase):
         self.assertEqual(r["receipt"],f("release.readback",release=r["id"]))
         self.assertEqual(r["id"],f("release.run",candidate=cid)["id"])
         self.assertEqual(len(effects),1)
+        self.assertEqual(f("release.rollback",release=r["id"])["state"],"withdrawn")
+        self.assertEqual(len(effects),2)
+        self.assertEqual(f.fail("release.readback",release=r["id"]),"deployment_uncertain")
+        self.assertEqual(f.fail("release.rollback",release=r["id"]),"stale_release")
+        self.assertEqual(len(effects),2)
 
     def test_attested_ci_and_publication(self):
         f=self.f
@@ -278,3 +321,26 @@ class Delivery(unittest.TestCase):
             self.assertNotIn("Retracted",f("notes.draft",project="orchard")["body"])
             self.assertEqual(f("status",ticket=submitted[2])["state"],"completed")
             self.assertEqual(f("status",ticket=submitted[1])["state"],"superseded")
+
+    def test_control_effectiveness(self):
+        f=self.f
+        policy={"forbidden_imports":{"app/domain":["os.path"]},"banned_licenses":["UNLICENSED"],
+                "dependency_pins":{"widget":{"version":"2.0","checksum":"sha512-correct"}},
+                "advisories":["widget@1.0"]}
+        f("project.create",id="orchard",policy=policy)
+        cid,root=self.candidate("domain.py","import os.path\ncount: int = 'wrong'\n")
+        def lock(version,license_id,hash_value):
+            (root/"package-lock.json").write_text(json.dumps({"lockfileVersion":3,"packages":{
+                "node_modules/widget":dict(version=version,license=license_id,integrity=hash_value)}}))
+        lock("1.0","UNLICENSED","wrong")
+        attempt=f("record",kind="candidate",id=cid)["attempt"]
+        findings=f("check.edit",attempt=attempt)["findings"]
+        self.assertEqual({row["rule"] for row in findings},{"architecture","type","license","dependency","dependency_pin"})
+        w=f("record",kind="workspace",id=attempt)
+        rejected=f("git.commit",attempt=attempt,ticket=w["ticket"])
+        proof=f("check.run",candidate=rejected["id"])
+        self.assertEqual(proof["reason"],"static_failure")
+        self.assertEqual(f.fail("git.land",candidate=rejected["id"]),"proof_required")
+        lock("2.0","MIT","sha512-correct")
+        (root/"domain.py").write_text("import math\ncount: int = 8\n")
+        self.assertFalse(f("check.edit",attempt=attempt)["findings"])

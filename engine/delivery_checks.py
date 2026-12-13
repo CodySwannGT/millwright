@@ -56,7 +56,7 @@ def tar(files):
 
 
 def scan(files, policy):
-    findings, inventory, imports = [], {}, {}
+    findings, inventory, imports, components = [], {}, {}, []
     for name, (_, data) in files.items():
         def problem(rule, detail, line=1):
             findings.append(dict(rule=rule, severity="blocking", path=name, line=line,
@@ -85,7 +85,11 @@ def scan(files, policy):
                     imports[name].extend(a.name for a in node.names)
                 if isinstance(node, ast.ImportFrom):
                     imports[name].append(node.module or "")
-                if isinstance(node, ast.FunctionDef):
+                if isinstance(node, ast.AnnAssign) and isinstance(node.value,ast.Constant):
+                    annotation=getattr(node.annotation,"id",None)
+                    if annotation in ("bool","str","int","float","bytes") and type(node.value.value).__name__!=annotation:
+                        problem("type","annotated assignment differs from literal",node.lineno)
+                if isinstance(node, (ast.FunctionDef,ast.AsyncFunctionDef)):
                     types = {"str": str, "int": int, "bool": bool, "float": float}
                     expected = types.get(getattr(node.returns, "id", ""))
                     for stmt in node.body:
@@ -93,19 +97,50 @@ def scan(files, policy):
                                 and type(stmt.value.value) is not expected):
                             problem("type", "literal return contradicts annotation", stmt.lineno)
             for prefix, forbidden in policy.get("forbidden_imports", {}).items():
-                if name.startswith(prefix) and any(x.split('.')[0] in forbidden for x in imports[name]):
+                if name.startswith(prefix) and any(x==rule or x.startswith(rule+".") for x in imports[name] for rule in forbidden):
                     problem("architecture", "forbidden dependency")
         if name.endswith(("package-lock.json", "package.json", "Cargo.lock", "requirements.txt", "pyproject.toml")):
             inventory[name] = digest(data)
-            if name.endswith("package-lock.json"):
-                try:
-                    for pkg, meta in json.loads(data).get("packages", {}).items():
-                        if pkg and (meta.get("license") in policy.get("banned_licenses", [])
-                                    or pkg.split("node_modules/")[-1] in policy.get("banned_packages", [])):
-                            problem("supply_chain", pkg)
-                except (ValueError, AttributeError):
-                    problem("manifest", "invalid lockfile")
-    return {"findings": findings, "inventory": inventory, "imports": imports, "files": len(files)}
+            def component(package,version,license_id=None,checksum=None):
+                identity=package+"@"+str(version)
+                expected=policy.get("dependency_pins",{}).get(package)
+                components.append(dict(package=package,version=version,license=license_id,path=name,checksum=checksum))
+                if package in policy.get("banned_packages",[]) or identity in policy.get("advisories",[]):
+                    problem("dependency",identity)
+                if expected and (version!=expected["version"] or expected.get("checksum",checksum)!=checksum):
+                    problem("dependency_pin",identity)
+                if license_id in policy.get("banned_licenses",[]) or (
+                        policy.get("allowed_licenses") and license_id not in policy["allowed_licenses"]):
+                    problem("license",identity)
+            try:
+                if name.endswith("package-lock.json"):
+                    meta=json.loads(data)
+                    if "packages" not in meta:
+                        problem("manifest","lockfile v2+ required")
+                    for pkg, info in meta.get("packages",{}).items():
+                        if pkg:
+                            component(info.get("name",pkg.split("node_modules/")[-1]),info["version"],
+                                      info.get("license"),info.get("integrity"))
+                elif name.endswith("Cargo.lock"):
+                    import tomllib
+                    for item in tomllib.loads(data.decode())["package"]:
+                        if "source" in item:
+                            label=policy.get("license_inventory",{}).get(item["name"]+"@"+item["version"])
+                            component(item["name"],item["version"],label,item.get("checksum"))
+                elif name.endswith("requirements.txt"):
+                    for entry in data.decode().splitlines():
+                        item=entry.split("#")[0].strip()
+                        if not item: continue
+                        package,sep,version=item.partition("==")
+                        if sep:
+                            version=version.split()[0]
+                            label=policy.get("license_inventory",{}).get(package+"@"+version)
+                            component(package,version,label)
+                        elif policy.get("exact_dependencies"):
+                            problem("dependency_pin",package)
+            except (ValueError, AttributeError,TypeError,IndexError,KeyError):
+                problem("manifest", "invalid dependency metadata")
+    return {"findings": findings, "inventory": inventory, "components":components,"imports": imports, "files": len(files)}
 
 
 def image(policy):
