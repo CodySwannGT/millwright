@@ -32,6 +32,9 @@ class Authority(unittest.TestCase):
                    requirements=["clock"], scope=["app/**"], acceptance=["Visible hours"], recovery="revert")
         p = f("prd.put", **prd)
         t = self.ticket("Hours", prd="hours", requirements=["clock"])
+        self.assertEqual(f("context", ticket=t["id"])["knowledge"]["outcome"],
+                         dict(id="hours", rev=p["rev"], problem="late", success="clearer",
+                              requirements=["clock"], exclusions=[]))
         p = f("prd.put", **dict(prd, expected=p["rev"], scope=["app/*.py"]))
         self.assertIn("prd_revision", f("explain", ticket=t["id"])["reasons"])
         self.assertEqual(f.fail("claim", ticket=t["id"]), "ineligible")

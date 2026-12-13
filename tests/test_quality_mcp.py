@@ -8,12 +8,7 @@ from helper import Factory, ROOT
 
 
 class QualityTools(unittest.TestCase):
-    def test_project_boundary_and_parity(self):
-        f = Factory()
-        self.addCleanup(f.close)
-        f("project.create", id="garden", policy=dict(quality=dict(packs=["python"])))
-        before = f("record", kind="project", id="garden")
-        expected = f("quality.evaluate", project="garden", rule="py.mutable-default")
+    def exchange(self, f, calls):
         messages = [
             (
                 "initialize",
@@ -23,12 +18,7 @@ class QualityTools(unittest.TestCase):
             ),
             ("notifications/initialized", {}),
             ("tools/list", {}),
-            ("tools/call", dict(name="quality_intake")),
-            ("tools/call", dict(name="evaluate_rule", arguments=dict(rule="py.mutable-default"))),
-            ("tools/call", dict(name="quality_intake", arguments=dict(project="other"))),
-            ("tools/call", dict(name="quality.retire")),
-            ("tools/call", dict(name="guidance_audit")),
-            ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
+            *calls,
         ]
         requests = [
             dict(jsonrpc="2.0", method=m, params=p, **({} if i == 1 else {"id": i}))
@@ -44,7 +34,24 @@ class QualityTools(unittest.TestCase):
             check=True,
         )
         replies = {m["id"]: m for m in map(json.loads, run.stdout.splitlines())}
-        self.assertEqual(len(replies[2]["result"]["tools"]), 4)
+        return replies
+
+    def test_project_boundary_and_parity(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        f("project.create", id="garden", policy=dict(quality=dict(packs=["python"])))
+        before = f("record", kind="project", id="garden")
+        expected = f("quality.evaluate", project="garden", rule="py.mutable-default")
+        messages = [
+            ("tools/call", dict(name="quality_intake")),
+            ("tools/call", dict(name="evaluate_rule", arguments=dict(rule="py.mutable-default"))),
+            ("tools/call", dict(name="quality_intake", arguments=dict(project="other"))),
+            ("tools/call", dict(name="quality.retire")),
+            ("tools/call", dict(name="guidance_audit")),
+            ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
+        ]
+        replies = self.exchange(f, messages)
+        self.assertEqual(len(replies[2]["result"]["tools"]), 5)
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
         self.assertTrue(replies[5]["result"]["isError"])
@@ -53,3 +60,70 @@ class QualityTools(unittest.TestCase):
         self.assertTrue(replies[8]["result"]["isError"])
         self.assertEqual(f("record", kind="project", id="garden"), before)
         self.assertTrue((ROOT / "skills/millwright-quality/SKILL.md").is_file())
+
+    @staticmethod
+    def inspect(arguments):
+        return "tools/call", dict(name="intent_inspect", arguments=arguments)
+
+    def test_intent_scope(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        scope = dict(project="garden", rule="notice")
+        invalid = [
+            {}, {"project": "garden"}, {"rule": "notice"}, dict(scope, project="other"),
+            dict(scope, project="../garden"), dict(scope, rule="a..b"), dict(scope, rule="x/y"),
+            dict(scope, rule=""), dict(scope, rule="x" * 101), dict(scope, rule=True),
+            dict(scope, rule=["notice"]), dict(scope, answer={"hours": 99}),
+        ]
+        before = f("audit.verify")
+        replies = self.exchange(f, [
+            ("tools/call", dict(name="decision.answer", arguments={"question": "denied"})),
+            *map(self.inspect, invalid),
+        ])
+        tools = {t["name"]: t for t in replies[2]["result"]["tools"]}
+        inspector = tools["intent_inspect"]
+        self.assertTrue(all(item["annotations"]["readOnlyHint"] for item in tools.values()))
+        self.assertFalse(inspector["annotations"]["destructiveHint"])
+        schema = inspector["inputSchema"]
+        self.assertCountEqual(schema["required"], ["project", "rule"])
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(replies[3]["error"]["code"], -32602)
+        for index, args in enumerate(invalid, 4):
+            with self.subTest(arguments=args):
+                rejected = replies[index]["result"]
+                self.assertTrue(rejected["isError"])
+                expected = "project_out_of_scope" if args.get("project") == "other" else "invalid_intent_scope"
+                self.assertEqual(rejected["structuredContent"], {"error": expected})
+        self.assertEqual(f("audit.verify"), before)
+
+    def test_intent_readback(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        fields = {"hours": {"type": "integer", "label": "How many hours?"}}
+        policy = {"intent": {"notice": {"scope": "residential", "audience": ["owner"], "fields": fields}}}
+        f("project.create", id="garden", policy=policy)
+        ticket = f("ticket.submit", project="garden", title="Explain notice", scope=["app/**"],
+                   acceptance=["State the notice period"], authorized=True, rules=["notice"])
+        scope = dict(project="garden", rule="notice")
+        pending = f("intent.inspect", **scope)
+        question = pending["question"]
+        self.assertTrue(pending["configured"])
+        self.assertEqual(pending["missing"], ["hours"])
+        self.assertEqual(question["state"], "pending")
+        self.assertIn(ticket["id"], question["tickets"])
+        self.assertIsNone(pending["decision"])
+
+        before = f("audit.verify")
+        replies = self.exchange(f, [self.inspect(scope), self.inspect(dict(scope, rule="other.rule"))])
+        self.assertEqual(replies[3]["result"]["structuredContent"], pending)
+        self.assertEqual(json.loads(replies[3]["result"]["content"][0]["text"]), pending)
+        self.assertEqual(replies[4]["result"]["structuredContent"],
+                         dict(project="garden", rule="other.rule", configured=False))
+        self.assertEqual(f("audit.verify"), before)
+        self.assertEqual(f("record", kind="question", id=question["id"]), question)
+        f("decision.answer", question=question["id"], expected=question["rev"], answer={"hours": 24})
+        effective = f("intent.inspect", **scope)
+        self.assertIsNone(effective["question"])
+        self.assertEqual(effective["missing"], [])
+        self.assertEqual(effective["decision"]["answer"], {"hours": 24})
+        self.assertEqual(self.exchange(f, [self.inspect(scope)])[3]["result"]["structuredContent"], effective)

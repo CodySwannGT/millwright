@@ -5,6 +5,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -13,10 +14,24 @@ from mcp_stdio import Server, ToolError, result, serve, tool
 
 
 ROOT = Path(__file__).resolve().parents[1]
+# Mirror controller identifiers at the tool boundary, including the double-dot exclusion.
+ID_PATTERN = r"^(?!.*\.\.)[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$"
+ID_SCHEMA = {"type": "string", "minLength": 1, "maxLength": 100, "pattern": ID_PATTERN}
+
+
+def valid_id(value):
+    return isinstance(value, str) and re.fullmatch(ID_PATTERN, value) is not None
 
 
 class Quality:
     tools = {
+        "intent_inspect": tool(
+            "intent_inspect",
+            "Read observations, unresolved fields, affected tickets, pending question and effective decision "
+            "for a rule in the operator-selected project.",
+            {"project": ID_SCHEMA, "rule": ID_SCHEMA},
+            True,
+        ),
         "guidance_audit": tool(
             "guidance_audit", "Review instruction drift, harness patterns and aggregate usage for this project.", {}, True
         ),
@@ -57,6 +72,29 @@ class Quality:
             raise ToolError("controller_unavailable") from exc
 
     def invoke(self, name, arguments):
+        if name == "intent_inspect":
+            if set(arguments) != {"project", "rule"} or not all(map(valid_id, arguments.values())):
+                raise ToolError("invalid_intent_scope")
+            if arguments["project"] != self.project:
+                raise ToolError("project_out_of_scope")
+            rule = arguments["rule"]
+            view = self.rpc("intent.inspect", project=self.project, rule=rule)
+            if (not isinstance(view, dict) or view.get("project") != self.project
+                    or view.get("rule") != rule or type(view.get("configured")) is not bool):
+                raise ToolError("invalid_intent_response")
+            fields = ("project", "rule", "configured")
+            if view["configured"]:
+                fields += ("observations", "missing", "tickets", "question", "decision")
+            if not all(key in view for key in fields):
+                raise ToolError("invalid_intent_response")
+            if view["configured"]:
+                for key in ("question", "decision"):
+                    item = view[key]
+                    if item is not None and (not isinstance(item, dict) or item.get("project") != self.project
+                                             or item.get("rule" if key == "question" else "id") != rule):
+                        raise ToolError("invalid_intent_response")
+                fields += ("scope", "scheduled", "options", "conflicting", "known", "base", "discovery")
+            return result({key: view[key] for key in fields if key in view})
         if name == "evaluate_rule":
             rule = arguments.get("rule")
             if set(arguments) != {"rule"} or not isinstance(rule, str) or not 1 <= len(rule) <= 160:
@@ -79,6 +117,9 @@ if __name__ == "__main__":
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--project", required=True)
-    agent = Quality(parser.parse_args().project)
+    project = parser.parse_args().project
+    if not valid_id(project):
+        parser.error("invalid project ID")
+    agent = Quality(project)
     version = json.loads((ROOT / "docs/changelog.json").read_text())["history"][0]["version"]
     serve(Server(agent, "millwright-quality", version))
