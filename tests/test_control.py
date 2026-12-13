@@ -537,3 +537,31 @@ class Control(unittest.TestCase):
         self.assertNotEqual(signal(8, "failure", fault="flake")["ticket"], t["id"])
         f("project.policy", project="site", expected=1, policy={"product": True, "required": ["new"]})
         self.assertEqual(f.fail("check.run", candidate=cand["id"]), "stale_policy")
+
+    def test_inventory(self):
+        f = self.f
+        ui, api, shared = [self.base / key for key in ("front", "back", "shared")]
+        repo(ui, {
+            "home.html": "<h1>hello</h1>",
+            "package.json": '{"scripts":{"postinstall":"touch EXECUTED"}}',
+        })
+        (ui / "home.html").write_text("draft")
+        (ui / "scratch").write_text("untracked")
+        def snapshot():
+            return {p.relative_to(ui): p.read_bytes() for p in ui.rglob("*") if p.is_file()}
+        before = snapshot()
+        inventory = f("project.adopt", id="site", repos=dict(ui=str(ui), api=str(api), shared=str(shared)))
+        self.assertEqual(set(inventory["gaps"]), {"api", "shared"})
+        task = f("ticket.submit", project="site", title="wording", authorized=True,
+                 scope=["ui/home.html"], acceptance=["copy"])
+        self.assertIn("incomplete_inventory", f("explain", ticket=task["id"])["reasons"])
+        repo(api, {"rules.py":"def eligible(): return True"})
+        self.assertEqual(f.fail("project.refresh", project="site", expected=1), "source_unavailable")
+        repo(shared, {"schema.sql": "CREATE TABLE item(id INT);"})
+        idx = f("project.refresh", project="site", expected=1)
+        self.assertEqual(len(idx["sources"]), 3)
+        self.assertIn("ui/home.html", idx["verify_version_ui"])
+        self.assertEqual(f("ontology.index", project="site")["blob"], idx["blob"])
+        self.assertTrue(f("explain", ticket=task["id"])["eligible"])
+        f("project.adopt", id="another", repos={"shared": str(shared)})
+        self.assertEqual(before, snapshot())

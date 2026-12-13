@@ -106,7 +106,7 @@ def index(c, p):
     sources = {}
     gaps = []
     clients = []
-    for name, path in p["mirrors"].items():
+    for name, path in sorted(p["mirrors"].items()):
         rev = git(path, "rev-parse", "refs/heads/" + p["branch"])
         sources[name] = rev
         for item in git(path, "ls-tree", "-r", "-z", rev, binary=True).split(b"\0"):
@@ -392,15 +392,16 @@ def handle(c, op, a):
     if op == "project.refresh":
         p = c.need("project", a["project"])
         require(p["rev"] == a["expected"], "stale_revision")
-        for name in list(p["gaps"]):
-            meta = inspect(p["repos"][name], p["branch"])
+        # Validate all missing roots before writing any persistent mirrors.
+        available = {name: inspect(p["repos"][name], p["branch"]) for name in p["gaps"]}
+        for name, meta in available.items():
             dest = c.home / "repos" / p["id"] / (name + ".git")
             require(not dest.exists(), "existing_mirror")
             git(dest.parent, "clone", "--no-local", "--bare", "--", meta["path"], str(dest))
             p["inventory"][name] = meta
             p["mirrors"][name] = str(dest)
             p["gaps"].pop(name)
-        for name, path in p["mirrors"].items():
+        for name, path in sorted(p["mirrors"].items()):
             if not p["managed"]:
                 git(path, "fetch", "origin", f"refs/heads/{p['branch']}:refs/heads/{p['branch']}")
         curate(c, "project", c.put("project", p["id"], p, p["rev"]))
