@@ -85,6 +85,8 @@ print("controller operations and canonical ordering verified")
 """
     policy = dict(checks=[dict(id="controller", cwd="factory", argv=["python3", "-ISc", probe],
                               cases=["controller operations and canonical ordering verified"])])
+    if "quality.scan" in rpc("help")["operations"]:
+        policy["quality"] = dict(packs=["python", "react"], protected=["py.dynamic-shell", "py.sql-value"])
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
     ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
                  authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=patch)],
@@ -121,6 +123,10 @@ print("controller operations and canonical ordering verified")
                     "--evidence", out / "accept"], cwd=checkout, check=True)
     run = json.loads((out / "accept/run.json").read_text())
     require(run["exit_code"] == 0 and run["package"] == release, "untested platform")
+    with (out / "quality.json").open("wb") as output:
+        subprocess.run([*py, out / "installed/current/scripts/quality_gate.py", checkout],
+                       cwd=checkout, stdout=output, check=True)
+    require(json.loads((out / "quality.json").read_text())["revision"] == commit, "wrong quality input")
     record["trace"] = run["trace_sha256"]
     save("verified")
 

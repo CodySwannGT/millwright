@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.1.0", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"quality-intake","title":"Inventory project controls","body":"Inspect committed rules, local exceptions and design examples before choosing which checks to enforce."},
+        {"id":"quality-packs","title":"Check changes against a project baseline","body":"Optional Python, Ruby and React checks distinguish new findings from existing debt and retain evidence for rule evaluation."}
+      ],
+      "limitations":["Static discovery cannot establish what a dynamic configuration executes. Retirement requires independent labels and keeps the check running in shadow."]
+    },
+    {
       "version":"1.0.2", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

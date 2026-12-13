@@ -36,6 +36,10 @@ Populate the locked Cargo and npm caches, browser and three Docker images once w
 
 The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
 
+## Project quality
+
+[Inspect existing rules and adopt a baseline](docs/quality.md) or start with no inherited allowances. [Python, Ruby and React checks](docs/packs.md) are optional. Millwright checks its own source on self-builds. Use [measured rule reviews](docs/quality-learning.md) to challenge a rule while protecting independently verified outcomes.
+
 ## Public work and private tasks
 
 Use [GitHub Issues](https://github.com/CodySwannGT/millwright/issues) to report a problem or discuss a proposal. Operators can [read public issues and maintain a private Beads graph](docs/control.md#public-github-and-private-beads). Neither a public issue nor an agent task can grant execution permission.

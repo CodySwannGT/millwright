@@ -11,6 +11,7 @@ from pathlib import Path
 from core import canonical, digest, now, require
 from delivery_checks import RUNTIME, tar
 from ops import write
+from quality_inventory import inventory
 
 T = Path(__file__).resolve().parents[1] / "examples/lisa/templates"
 TEMPLATES = {
@@ -84,6 +85,7 @@ def observe(p, control):
         (s.split("=", 1)[1] for s in config.splitlines() if s.startswith("core.hookspath=")), ".git/hooks"
     )
     files = {}
+    snapshot = {}
     unknown = ["inherited configuration"] if dangerous else []
     calls = {}
     workflows = {}
@@ -100,6 +102,7 @@ def observe(p, control):
                 continue
             data = f.read_bytes()
             d = digest(data)
+            snapshot[rel] = data
             cls = "project"
             if rel in TEMPLATES:
                 template = (T / TEMPLATES[rel][0]).read_bytes()
@@ -201,6 +204,7 @@ def observe(p, control):
         common=str(common),
         head=head,
         files=files,
+        quality=inventory(snapshot),
         index=digest(index),
         hooks=hooks,
         config=digest(config),
@@ -347,6 +351,28 @@ def prepare(c, m):
     )
 
 
+def preserve_quality(m, p, control):
+    """Recheck all declarations and opaque files, including untracked overlays."""
+    original = m["observed"].get("quality")
+    require(original is not None, "REPLAN_QUALITY")
+    # Only exact known wrappers may change. Their replacements are separately
+    # compared on passing and failing controls. Every other byte stays pinned.
+    changed = set(m["changes"])
+    require(changed <= TEMPLATES.keys(), "UNOWNED_QUALITY_CHANGE")
+    current = observe(p, control)["quality"]
+    retained = {path: h for path, h in original["files"].items() if path not in changed}
+    actual = {path: h for path, h in current["files"].items() if path not in changed}
+    require(retained == actual, "QUALITY_DRIFT", "replan changed quality declarations or overrides")
+    return dict(
+        retained=retained,
+        wrappers=sorted(changed),
+        rules=sum(row["path"] in retained for row in original["rules"]),
+        before=digest(original),
+        after=digest(current),
+        gaps=len(current["gaps"]),
+    )
+
+
 def transfer(c, m, rollback):
     p = Path(m["root"])
     control = Path(m["control"])
@@ -364,6 +390,7 @@ def transfer(c, m, rollback):
             "CONTROL_DRIFT",
             k,
         )
+    preserve_quality(m, p, control)
     sealed = (c.home / "migrations" / m["id"]).read_bytes()
     require(m["snapshot"] == digest(sealed), "SNAPSHOT_CHANGED")
     snapshot = json.loads(
@@ -402,6 +429,7 @@ def transfer(c, m, rollback):
             "postinstall" not in json.loads(git(p, "show", "HEAD:package.json"))["scripts"],
             "REACTIVATION_RISK",
         )
+    preservation = preserve_quality(m, p, control)
     require(read(control) == ctrl, "EXTERNAL_DRIFT")
     owner = "lisa" if rollback else "millwright"
     nextstate = dict(
@@ -414,7 +442,12 @@ def transfer(c, m, rollback):
     )
     write(control, canonical(nextstate))
     require(read(control) == nextstate, "READBACK_FAILED")
-    return dict(m, phase="rolled_back" if rollback else "active", generation=nextstate["generation"])
+    return dict(
+        m,
+        phase="rolled_back" if rollback else "active",
+        generation=nextstate["generation"],
+        quality_preservation=preservation,
+    )
 
 
 def handle(c, op, a):
@@ -498,10 +531,16 @@ def handle(c, op, a):
     require(not any(state.get(k) for k in ("leases", "callbacks", "pending_releases")), "DRAIN_WRITERS")
     if state["writer"] != "none":
         if state.get("plan") == mid and state["writer"] == ("lisa" if reverse else "millwright"):
+            preservation = preserve_quality(m, Path(m["root"]), file)
             return c.put(
                 "migration",
                 mid,
-                dict(m, phase="rolled_back" if reverse else "active", generation=state["generation"]),
+                dict(
+                    m,
+                    phase="rolled_back" if reverse else "active",
+                    generation=state["generation"],
+                    quality_preservation=preservation,
+                ),
             )
         require(
             (reverse and state.get("plan") == mid and state["writer"] == "millwright")

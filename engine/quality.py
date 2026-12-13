@@ -1,0 +1,390 @@
+"""Project-owned quality controls, pinned baselines and evidence-bound retirement."""
+
+from collections import Counter
+import json
+import re
+import shutil
+from pathlib import Path
+import sys
+import time
+
+from core import canonical, digest, require
+import quality_git
+import quality_learning as learning
+import quality_packs as packs
+import quality_native as native
+
+OPS = {
+    "quality.inventory": "Read committed Git controls without execution {path,ref?} or {project}",
+    "quality.packs": "List opt-in static checks",
+    "quality.prove": "Run paired controls {pack}",
+    "quality.scan": "Measure project sources {project,phase?,pins?}",
+    "quality.review": "Label a scan {project,scan,rule,defects,covered?,review_seconds?,reference,expected}",
+    "quality.evaluate": "Compare one rule against history and held-out cases {project,rule}",
+    "quality.retire": "Move a proven rule to shadow {project,rule,proof,expected}",
+    "quality.restore": "Restore enforcement {project,rule,expected}",
+}
+
+
+def evaluator(active):
+    here = Path(__file__).parent
+    sources = {f.name: digest(f.read_bytes()) for f in here.glob("quality*.*") if f.is_file()}
+    for pack, binary in (("react", "node"), ("ruby", "ruby")):
+        if pack in active:
+            path = shutil.which(binary)
+            require(path, "pack_unavailable", binary)
+            stat = Path(path).stat()
+            sources[binary] = (str(Path(path).resolve()), stat.st_size, stat.st_mtime_ns)
+    if "react" in active:
+        babel = here.parent / "node_modules/playwright/lib/transform/babelBundle.js"
+        require(babel.is_file(), "pack_unavailable", "Playwright Babel")
+        sources["babel"] = digest(babel.read_bytes())
+    return digest([sources, sys.version])
+
+
+def validate(policy):
+    q = policy.get("quality", {})
+    require(isinstance(q, dict) and "quality_retired" not in policy, "invalid_quality_policy")
+    require(set(q) <= {"packs", "protected", "advisory", "trials", "native"}, "unknown_quality_option")
+    for k in ("packs", "protected", "advisory"):
+        v = q.get(k, [])
+        require(
+            isinstance(v, list) and all(isinstance(i, str) for i in v) and len(set(v)) == len(v),
+            "invalid_quality_policy",
+        )
+    require(set(q.get("packs", [])) <= set(packs.PACKS), "unsupported_pack")
+    require(not set(q.get("protected", [])).intersection(q.get("advisory", [])), "protected_rule")
+    require(not any(rule.endswith(".syntax") for rule in q.get("advisory", [])), "protected_rule")
+    native.validate(q.get("native", {}), packs.RULES)
+    trials = q.get("trials", {})
+    require(
+        isinstance(trials, dict)
+        and set(trials) <= {"required_cases", "min_holdout", "min_review_seconds", "max_loss_upper"},
+        "invalid_trial_policy",
+    )
+
+
+def plan(p):
+    q = p["policy"].get("quality", {})
+    active = q.get("packs", []) + ["native:" + n for n in sorted(q.get("native", {}))]
+    controls = dict(packs=active, mode="greenfield" if p["managed"] else "brownfield")
+    if not active:
+        return controls
+    policy = digest(
+        [{k: v for k, v in p["policy"].items() if k != "quality_retired"}, p.get("quality_revision", 1)]
+    )
+    engine = evaluator(active)
+    retired = [
+        rule
+        for rule, item in p["policy"].get("quality_retired", {}).items()
+        if (item["policy"], item["evaluator"]) == (policy, engine)
+    ]
+    return dict(
+        controls,
+        policy=policy,
+        evaluator=engine,
+        shadow=sorted(retired),
+        protected=q.get("protected", []),
+        advisory=q.get("advisory", []),
+    )
+
+
+def ingest(c, p, pins=None):
+    """Record declarations and design evidence separately from execution authority."""
+    from delivery import heads
+
+    pins = pins or heads(p)
+    reports = {k: quality_git.inspect(root, pins[k]) for k, root in p["mirrors"].items()}
+    blob = c.blob(canonical(reports).encode())
+    summary = {
+        k: dict(v["summary"], design_sources=list(v["design_sources"])[:10], skipped=len(v["skipped"]))
+        for k, v in reports.items()
+    }
+    controls = plan(p)
+    c.put(
+        "quality_intake",
+        p["id"],
+        dict(
+            project=p["id"],
+            pins=pins,
+            report=blob,
+            summary=summary,
+            controls=controls,
+            gaps=p.get("gaps", {}),
+        ),
+    )
+    if controls["packs"]:
+        from delivery import source
+
+        prior = c.get("quality_baseline", p["id"])
+        same = prior and all(prior[k] == controls[k] for k in ("policy", "evaluator"))
+        result = scan(c, p, source(p, pins), pins, pins, intake=not same)
+        allowances = {} if p["managed"] else result["allowances"]
+        if same:
+            allowances = dict(Counter(prior["allowances"]) & Counter(allowances))
+        c.put(
+            "quality_baseline",
+            p["id"],
+            dict(
+                project=p["id"],
+                scan=result["id"],
+                policy=controls["policy"],
+                evaluator=controls["evaluator"],
+                allowances=allowances,
+            ),
+        )
+
+
+def adjudicate(body, findings, controls, prior):
+    """Match by multiset, so moving a line preserves its debt and copying it does not."""
+    allowances = Counter()
+    lines_by_path = {}
+    for f in findings:
+        if f["path"] not in lines_by_path:
+            lines_by_path[f["path"]] = body[f["path"]].splitlines()
+        lines = lines_by_path[f["path"]]
+        i = f["line"] - 1
+        context = lines[i].strip() if 0 <= i < len(lines) else b""
+        key = digest([f["path"], f["rule"], f["message"], digest(context)])
+        inherited = prior[key] > 0 and f["rule"] not in controls["protected"]
+        if f["rule"].endswith(".syntax"):
+            inherited = False
+        if inherited:
+            prior[key] -= 1
+        allowances[key] += 1
+        f.update(fingerprint=key, inherited=inherited, rerun="quality.scan")
+        if f["rule"] in controls["shadow"]:
+            f["state"] = "shadow"
+        elif f["rule"] in controls["protected"]:
+            f["state"] = "blocking"
+        elif inherited:
+            f["state"] = "debt"
+        elif f["rule"] in controls["advisory"] or f["severity"] == "warning":
+            f["state"] = "advisory"
+        else:
+            f["state"] = "blocking"
+    return dict(allowances)
+
+
+def execute(body, controls, adapters):
+    findings, times = [], {}
+    for pack in controls["packs"]:
+        start = time.perf_counter()
+        batch = native.analyze(adapters[pack], body) if pack in adapters else packs.run(pack, body)
+        times[pack] = time.perf_counter() - start
+        findings.extend(dict(f, pack=pack) for f in batch)
+    return findings, times
+
+
+def scan(c, p, files, pins, bases, *, phase="history", candidate=None, edit=False, intake=False):
+    from delivery import source
+
+    controls = plan(p)
+    require(controls["packs"], "no_packs")
+    require(phase in ("history", "holdout"), "invalid_phase")
+    adapters = {"native:" + name: spec for name, spec in p["policy"]["quality"].get("native", {}).items()}
+    if edit:
+        controls["packs"] = [x for x in controls["packs"] if x not in adapters]
+    body = {k: v for k, (_, v) in files.items()}
+    prior = Counter()
+    if not p["managed"]:
+        if intake:
+            prior = None
+        else:
+            baseline = c.need("quality_baseline", p["id"])
+            require(all(baseline[k] == controls[k] for k in ("policy", "evaluator")), "refresh_baseline")
+            prior = Counter(baseline["allowances"])
+            if pins != bases:
+                base = {k: b for k, (_, b) in source(p, bases).items()}
+                old, _ = execute(base, controls, adapters)
+                prior &= Counter(adjudicate(base, old, controls, Counter()))
+    findings, times = execute(body, controls, adapters)
+    if prior is None:
+        prior = Counter(adjudicate(body, findings, controls, Counter()))
+    counts = adjudicate(body, findings, controls, prior)
+    blocking = [f for f in findings if f["state"] == "blocking"]
+    if edit:
+        return dict(findings=findings, blocking=blocking, seconds=times, pending=list(adapters))
+    proofs = {
+        name: native.prove(adapters[name]) if name in adapters else packs.prove(name)
+        for name in controls["packs"]
+    }
+    require(all(r.get("passed") and r["cases"] for r in proofs.values()), "pack_unavailable")
+    owners = {ex["rule"]: name for name, test in proofs.items() for ex in test["cases"]}
+    require(set(controls["protected"] + controls["advisory"]) <= set(owners), "unknown_rule")
+    require(all(owners.get(f["rule"]) == f["pack"] for f in findings), "unproved_rule")
+    revision = digest({path: digest(b) for path, b in body.items()})
+    case = digest([p["id"], controls["policy"], controls["evaluator"], revision])
+    report = c.blob(canonical(dict(findings=findings, proofs=proofs, controls=controls)).encode())
+    item = dict(
+        project=p["id"],
+        revision=revision,
+        policy=controls["policy"],
+        evaluator=controls["evaluator"],
+        candidate=candidate,
+        case=case,
+        phase=phase,
+        seconds=times,
+        owners=owners,
+        report=report,
+        pins=pins,
+        blocking=blocking[:40],
+        counts=dict(Counter(f["state"] for f in findings)),
+    )
+    result = c.put("quality_scan", digest([case, c.request, p["id"]]), item, 0)
+    seen = {}
+    for rule, name in owners.items():
+        key = digest([case, rule])
+        # Rechecking identical input cannot add samples, move phases or erase labels.
+        existing = c.get("quality_case", key)
+        if existing:
+            seen[rule] = dict(id=key, phase=existing["row"]["phase"], rev=existing["rev"])
+            continue
+        phase_for_rule = "live" if rule in controls["shadow"] else phase
+        row = dict(
+            case=case,
+            revision=revision,
+            policy=controls["policy"],
+            evaluator=controls["evaluator"],
+            phase=phase_for_rule,
+            findings=[f for f in findings if f["rule"] == rule],
+            seconds=times[name],
+            full_seconds=sum(times.values()),
+            defects=None,
+        )
+        c.put("quality_case", key, dict(project=p["id"], rule=rule, scan=result["id"], row=row), 0)
+        seen[rule] = dict(id=key, phase=phase_for_rule, rev=1)
+    result["cases"] = seen
+    result["allowances"] = counts
+    return result
+
+
+def trial(p, rule):
+    controls = plan(p)
+    native_rules = {r for s in p["policy"].get("quality", {}).get("native", {}).values() for r in s["cases"]}
+    require(controls["packs"] and (rule in packs.RULES or rule in native_rules), "unknown_rule")
+    return dict(
+        p["policy"]["quality"].get("trials", {}),
+        rule=rule,
+        policy=controls["policy"],
+        evaluator=controls["evaluator"],
+        revision=p.get("quality_revision", 1),
+        protected=rule in controls["protected"] or rule.endswith(".syntax"),
+    )
+
+
+def samples(c, p, spec):
+    rows = []
+    for case in c.all("quality_case"):
+        row = case["row"]
+        if case["project"] != p["id"] or case["rule"] != spec["rule"]:
+            continue
+        if any(row[k] != spec[k] for k in ("policy", "evaluator")):
+            continue
+        if row.get("covered"):
+            other = c.need("quality_case", digest([row["case"], case["covered_by"]]))
+            row["covered"] = sorted(set(row["covered"]) & set(other["row"]["defects"] or []))
+        rows.append(row)
+    return rows
+
+
+def change(c, p, rule, expected, reason, decision=None):
+    policy = p["policy"].copy()
+    retired = dict(policy.get("quality_retired", {}))
+    if decision:
+        require(rule not in retired, "already_retired")
+        retired[rule] = dict(policy=plan(p)["policy"], evaluator=plan(p)["evaluator"], decision=decision)
+    else:
+        require(rule in retired, "not_retired")
+        del retired[rule]
+    if retired:
+        policy["quality_retired"] = retired
+    else:
+        policy.pop("quality_retired", None)
+    updated = c.put("project", p["id"], dict(p, policy=policy), expected)
+    intake = c.need("quality_intake", p["id"])
+    c.put("quality_intake", p["id"], dict(intake, controls=plan(updated)))
+    return c.put(
+        "quality_change",
+        digest([p["id"], rule, c.request]),
+        dict(
+            project=p["id"],
+            rule=rule,
+            reason=reason,
+            project_revision=updated["rev"],
+            state="shadow" if decision else "active",
+            decision=decision,
+        ),
+        0,
+    )
+
+
+def review(c, p, spec, a):
+    report = c.need("quality_scan", a["scan"])
+    rule = spec["rule"]
+    require(report["project"] == p["id"] and rule in report["owners"], "wrong_scan")
+    case = c.need("quality_case", digest([report["case"], rule]))
+    require(isinstance(a.get("reference"), str) and a["reference"].strip(), "missing_reference")
+    labels = {k: a[k] for k in ("covered", "escapes", "review_seconds", "without_seconds") if k in a}
+    labels.setdefault("covered", [])
+    labels.setdefault("escapes", [])
+    labels.setdefault("review_seconds", None)
+    labels.setdefault("without_seconds", None)
+    if labels.get("covered"):
+        other = c.need("quality_case", digest([report["case"], a["covered_by"]]))
+        require(
+            other["rule"] in plan(p)["protected"]
+            and other["rule"] != rule
+            and set(labels["covered"]) <= set(other["row"]["defects"] or []),
+            "unverified_coverage",
+        )
+    observed = learning.observe(spec, dict(case["row"], defects=a["defects"], **labels))
+    observed["reference"] = digest([c.actor, a["reference"], a.get("covered_by")])
+    row = c.put(
+        "quality_case",
+        case["id"],
+        dict(case, row=observed, reference=a["reference"], covered_by=a.get("covered_by"), reviewer=c.actor),
+        a["expected"],
+    )
+    for name, active in p["policy"].get("quality_retired", {}).items():
+        bound = trial(p, name)
+        check = learning.monitor(bound, active["decision"], samples(c, p, bound), snapshot=True)
+        if check["verdict"] == "rollback":
+            row["restored"] = change(c, p, name, p["rev"], check["reason"])
+            p = c.need("project", p["id"])
+    return row
+
+
+def handle(c, op, a):
+    require(c.role == "owner", "denied")
+    if op == "quality.packs":
+        return dict(packs=packs.PACKS, rules=packs.RULES)
+    if op == "quality.prove":
+        return packs.prove(a["pack"])
+    if op == "quality.inventory":
+        if "path" in a:
+            return quality_git.inspect(a["path"], a.get("ref", "HEAD"))
+        return json.loads(c.read(c.need("quality_intake", a["project"])["report"]))
+    p = c.need("project", a["project"])
+    if op == "quality.scan":
+        from delivery import heads, source
+
+        bases = heads(p)
+        pins = a.get("pins", bases)
+        require(
+            set(pins) == set(bases)
+            and all(re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", sha) for sha in pins.values()),
+            "invalid_pins",
+        )
+        return scan(c, p, source(p, pins), pins, bases, phase=a.get("phase", "history"))
+    rule = a["rule"]
+    if op == "quality.restore":
+        return change(c, p, rule, a["expected"], "manual")
+    spec = trial(p, rule)
+    if op == "quality.review":
+        return review(c, p, spec, a)
+    result = learning.evaluate(spec, samples(c, p, spec))
+    if op == "quality.retire":
+        require(result["verdict"] == "retire" and result["proof"] == a["proof"], "insufficient_evidence")
+        return change(c, p, rule, a["expected"], result["reason"], result)
+    return result
