@@ -19,6 +19,7 @@ def pairs(old=(1,1.2),new=(1.8,),broken=False):
 class Economy(unittest.TestCase):
     def setUp(self):
         self.f=f=Factory()
+        self.recorded_at=int(time.time())-60
         self.addCleanup(f.close)
         self.p=f("project.create",id="lab",policy={"themes":["light","dark"]})
 
@@ -44,14 +45,39 @@ class Economy(unittest.TestCase):
         t=self.intent("competing resource")
         self.assertEqual(f.fail("claim",ticket=t["id"]),"storage_pressure")
 
+    def test_cash_reservations(self):
+        # No provider is launched. Reservation races exercise shared authority atomically.
+        import concurrent.futures
+        f=self.f
+        f("profile.put",id="limited",provider="claude",model="test",metered=True,authorized=True,
+           enforced_cash=.25,hard_cap_reference="reservation-only",credential="disabled",expires=int(time.time())+3600,
+           image="python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016")
+        f("cost.policy",id="factory",limits={"cash":.25})
+        f("cost.policy",id="lab",limits={"cash":.75})
+        f("configure",expected=1,slots=2)
+        # Reserve once, cancel with unknown billing, then verify the hold remains.
+        a=self.intent("first",profile="limited",budget={"cash":.25})
+        b=self.intent("second",profile="limited",budget={"cash":.25})
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            responses=list(pool.map(lambda t:f.rpc(dict(op="claim",args={"ticket":t["id"]})),[a,b]))
+        self.assertEqual(sum(x["ok"] for x in responses),1)
+        winner=next(x["result"] for x in responses if x["ok"])
+        pending=b if a["id"]==winner["ticket"] else a
+        f("ticket.cancel",ticket=winner["ticket"],expected=2,reason="remote charge unknown")
+        self.assertEqual(f.fail("claim",ticket=pending["id"]),"no_eligible_profile")
+        f("cost.usage",attempt=winner["id"],source="receipt",usage={"cash":0})
+        self.assertEqual(f("claim",ticket=pending["id"])["route"]["limits"]["cash"],.25)
+
     def test_accounting(self):
         f=self.f
         quote=f("quote",title="Expand trial",project="lab")
         self.assertEqual(quote["status"],"unpriced")
         self.assertFalse(f("status")["queue"])
         rates={"patch":dict(input=2,output=10,read=1,date="2026-01-01",source="synthetic")}
-        f("cost.policy",id="factory",prices=rates,estimator=False)
-        t=self.intent("Quote 998 boundaries",dependencies=[])
+        f("cost.policy",id="factory",prices=rates,estimator=False,templates={"feature":{"input":5000000,"output":500000}})
+        t=self.intent("Price an end-to-end feature",kind="feature")
+        self.assertEqual(t["forecast"]["api_equivalent"],15)
+        self.assertEqual(t["forecast"]["upper_usd"],24)
         attempt=f("claim",ticket=t["id"])
         f("ticket.cancel",ticket=t["id"],expected=2,reason="termination test")
         self.assertTrue(f("cost.results",ticket=t["id"])["unknown"])
@@ -64,6 +90,7 @@ class Economy(unittest.TestCase):
         receipt("final",**usage)
         res=f("cost.results",ticket=t["id"])
         self.assertEqual(res["measured_subtotal"],19.5)
+        self.assertEqual(res["variance"],.3)
         self.assertEqual(res["tallies"]["cash"],0)
         self.assertEqual(res["tallies"]["fee"],.5)
         receipt("second",sequence=3,input=7_000_000,read=1_000_000,includes_read=True,output=550_000)
@@ -78,6 +105,12 @@ class Economy(unittest.TestCase):
         self.assertEqual(f("capacity.sample",id="jobs",arrival=20,saturation=.9,healthy=True)["action"],"admission_control")
         self.assertEqual(f("capacity.sample",id="jobs",arrival=2,saturation=.5,healthy=True,
                            remaining=200,deadline=int(time.time())+10)["current"],2)
+        rows=[dict(sku=i%17,quantity=100) for i in range(500)]
+        batch=f("capacity.import",id="jobs",job="test",rows=rows)
+        self.assertEqual(batch["workers"],2)
+        self.assertEqual(batch["distinct"],17)
+        self.assertTrue(batch["cleaned"])
+        self.assertEqual(f("capacity.import",id="jobs",job="test",rows=rows),batch)
         self.assertEqual(f("capacity.sample",id="jobs",arrival=0,saturation=.1,healthy=True)["action"],"cooldown")
         self.assertEqual(f("capacity.sample",id="jobs",healthy=False)["current"],1)
 
@@ -90,8 +123,34 @@ class Economy(unittest.TestCase):
 
     def record(self, *items):
         events=[dict(id=kind+str(who),kind=kind,subject=str(who),source="ledger",cohort="new",
-                     at=int(time.time())-10,release="v2") for kind,who in items]
+                     at=self.recorded_at+(0 if kind=="exposure" else 1),release="v2") for kind,who in items]
         return self.f("objective.record",id="visits",revision=1,events=events+events)
+
+    def test_calibration(self):
+        import subprocess,tempfile
+        from pathlib import Path
+        f=self.f
+        with tempfile.TemporaryDirectory() as tmp:
+            def git(*args):
+                return subprocess.check_output(["git","-C",tmp,"-c","core.hooksPath=/dev/null",
+                    "-c","user.name=Trial","-c","user.email=a@localhost",*args],text=True)
+            git("init","-b","main")
+            (Path(tmp)/"series.txt").write_text("0\n")
+            git("add",".")
+            git("commit","-m","base")
+            f("project.adopt",id="series",repos={"work":tmp},policy={"static_only":True})
+            for i in range(8):
+                patch=f"--- a/series.txt\n+++ b/series.txt\n@@ -1 +1 @@\n-{i}\n+{i+1}\n"
+                t=f("ticket.submit",title=f"Change {i}",project="series",scope=["work/**"],acceptance=["increment"],
+                  edits=[patch],authorized=True)
+                t=f("run",ticket=t["id"])
+                self.assertEqual(t["state"],"completed")
+                f("cost.usage",attempt=t["last_attempt"],source="historical",usage={"input":100+i*2,"output":10+i})
+            rows=f("cost.list")["calibration"]
+            self.assertTrue(rows[0]["adopt"])
+            self.assertEqual(rows[0]["held_out"],3)
+            f("cost.usage",attempt=t["last_attempt"],source="late",usage={"input":1000000,"output":15000})
+            self.assertFalse(f("cost.list")["calibration"][0]["adopt"])
 
     def test_j6_trials(self):
         f=self.f
@@ -180,6 +239,7 @@ class Economy(unittest.TestCase):
         t=f("run",ticket=t["id"],until="commit")
         candidate=f("record",kind="candidate",id=t["candidate"])
         arguments=dict(diagnostic=incident["id"],base=sha,candidate=candidate["pins"]["app"])
+        self.assertEqual(f.fail("check.run",candidate=t["candidate"]),"reproduction_required")
         result=f("reproduce",**arguments)
         self.assertEqual(result["state"],"verified_locally",result)
         self.assertEqual(f("reproduce",bundle=result["id"])["state"],"verified_locally")
@@ -192,3 +252,7 @@ class Economy(unittest.TestCase):
         self.assertEqual(f("record",kind="deployment",id="lab")["active"],first["release"])
         self.define()
         self.assertEqual(self.record(("eligible",1),("click",1))["state"],"insufficient")
+        healthy=f("release.observe",release=first["release"],event="healthy",samples=240,
+                  errors=0,p95=85,duplicates=0,healthy=True)
+        self.assertEqual(healthy["state"],"active")
+        self.assertEqual(self.record(("capacity",1),("exposure",1),("complaint",1))["state"],"guardrail")

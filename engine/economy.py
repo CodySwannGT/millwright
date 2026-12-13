@@ -7,7 +7,7 @@ import math
 import shutil
 from statistics import mean, median
 
-from core import require, digest, now, uid
+from core import require, digest, now, uid, canonical
 
 OPS = {
     "quote": "project,title,[scope,profile] — forecast without implementation",
@@ -15,6 +15,7 @@ OPS = {
     "cost.list": "[ticket] — attempts with quotas, route and settlement",
     "cost.usage": "attempt,source,usage — append unique measured receipt or correction",
     "cost.results": "ticket,[family] — actual coverage, forecast and variance",
+    "capacity.import": "id,job,rows — run local bounded deduplicating product import",
     "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
     "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
 }
@@ -49,7 +50,8 @@ def _rates(c, t, policy):
     table = dict(policy.get("prices", {}))
     for profile in _options(t):
         p = c.get("profile", profile, {})
-        if p.get("price") and p.get("model"):
+        if p.get("price") and p.get("model") and isinstance(p["price"],dict) and all(
+                numeric(p["price"][k]) for k in KINDS if k in p["price"]):
             table.setdefault(p["model"], p["price"])
     return table
 
@@ -73,7 +75,7 @@ def forecast(c, ticket):
     # One setup, then incremental effort per acceptance boundary. No recursive inference.
     units = max(1, len(ticket.get("acceptance", []))) + len(ticket.get("dependencies", []))
     size = 10_000 + 5_000 * units
-    default = {"input": size, "output": size//10}
+    default = policy.get("templates",{}).get(ticket.get("kind"), {"input": size, "output": size//10})
     case = _class(ticket)
     previous = c.get("calibration", digest([case,profile]), {})
     enabled = policy.get("estimator", True) and previous.get("adopt")
@@ -103,7 +105,7 @@ def _available(c, t, policy):
         require(p["project"] == t["project"] and len(scopes)<20, "invalid_parent")
         scopes.append(("ticket:"+parent, {**LIMITS, **p.get("budget", {})}))
         parent = p.get("parent")
-    left = GLOBAL.copy()
+    left = policy["ceilings"][0].copy()
     ledger = c.all("reservation")
     for scope, limits in scopes:
         for k in LIMITS:
@@ -137,9 +139,11 @@ def reserve(c, ticket, attempt_id):
         cap = p.get("enforced_cash") if p.get("metered") else 0
         reasons = []
         if not p.get("enabled") or role not in p.get("roles", [role]): reasons.append("authority")
+        if t.get("scope") and p.get("projects") and t["project"] not in p["projects"]: reasons.append("project")
         if p.get("expires", now()+1)<=now() or p.get("blocked_until",0)>now(): reasons.append("unavailable")
         if t.get("mandatory") and mismatch: reasons.append("mandatory")
-        if not numeric(cap) or cap > left["cash"]: reasons.append("cash")
+        if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
+            reasons.append("cash")
         if p.get("quota",1e12) <= used: reasons.append("quota")
         if p.get("quality",1)<t.get("min_quality",0) or not set(t.get("tools",[]))<=set(p.get("tools",[])):
             reasons.append("capability")
@@ -182,6 +186,10 @@ def _receipt(c, r, source, usage, terminal=False):
     if prior:
         require(prior["usage"]==usage,"receipt_conflict")
         return r
+    require(isinstance(source,str) and source and isinstance(usage,dict),"invalid_source")
+    if usage.get("replaces"):
+        prior=c.need("receipt",digest([r["id"],usage["replaces"]]))
+        require(prior["attempt"]==r["id"],"correction_scope")
     for k in (*KINDS, "seconds","compute","cash","fee","storage","quota","sequence","ci","services"):
         if k in usage and usage[k] is not None:
             require(numeric(usage[k]), "invalid_usage", k)
@@ -191,13 +199,19 @@ def _receipt(c, r, source, usage, terminal=False):
     receipts = [x for x in c.all("receipt") if x["attempt"]==r["id"]]
     removed = {x["usage"].get("replaces") for x in receipts}
     lines = {}
+    known={x["source"] for x in receipts}
+    unresolved=set()
     for row in receipts:
         u = row["usage"]
+        if u.get("included_in") and u["included_in"] not in known:
+            unresolved.add(u["included_in"])
         if u.get("included_in") or row["source"] in removed:
             continue
         model = u.get("model") or r["model"]
         if "sequence" in u:
             stream = (u.get("stream","session"), model)
+            if stream in lines and lines[stream]["sequence"]==u["sequence"]:
+                require(lines[stream]==u,"cumulative_conflict")
             if stream in lines and lines[stream]["sequence"]>=u["sequence"]:
                 continue
         else:
@@ -207,6 +221,7 @@ def _receipt(c, r, source, usage, terminal=False):
     subtotal, unpriced = 0, []
     total = {}
     complete = False
+    gaps = 0
     for u in lines.values():
         counts = {k:u[k] for k in KINDS if numeric(u.get(k)) and not u.get("inferred")}
         if u.get("includes_read") and "input" in counts:
@@ -218,7 +233,9 @@ def _receipt(c, r, source, usage, terminal=False):
                 unpriced.append(u.get("model") or r["model"])
             else:
                 subtotal += charge
-            complete |= {"input","output"}<=counts.keys()
+            full = {"input","output"}<=counts.keys()
+            complete |= full
+            gaps += int(not full)
             for k,n in counts.items():
                 sums[k]=sums.get(k,0)+n
         for k in ("cash","fee","seconds","compute","storage","quota","ci","services"):
@@ -229,11 +246,11 @@ def _receipt(c, r, source, usage, terminal=False):
         r["observed"]={k:usage.get(k) for k in ("model","effort","version","outcome")}
         r["mismatch"]=bool(r["requested"]["mandatory"] and any(
             r["requested"].get(k) and usage.get(k)!=r["requested"][k] for k in ("model","effort")))
-    elapsed = total.get("seconds",r["elapsed"])
+    elapsed = max(total.get("seconds",0),r["elapsed"])
     debit = dict(cash=total.get("cash",r["limits"]["cash"]),seconds=elapsed,compute=total.get("compute",elapsed),
-                 storage=total.get("storage",0),quota=total.get("quota",1),experiments=r["limits"]["experiments"])
+                 storage=total.get("storage",0),quota=max(1,total.get("quota",1)),experiments=r["limits"]["experiments"])
     r.update(status="settled", debit=debit, usage=sums,actual=total, equivalent=subtotal,unpriced=unpriced,
-             coverage="reported" if complete else "partial" if sums else "unknown",
+             missing_sources=sorted(unresolved), coverage="reported" if complete and not gaps and not unresolved else "partial" if sums else "unknown",
              overrun=[k for k in debit if debit[k]>r["limits"][k]])
     result = c.put("reservation",r["id"],r)
     calibrate(c, r)
@@ -257,6 +274,10 @@ def calibrate(c, r):
                       sum(group[0]["forecast"]["baseline"].values())))
     cases.sort(key=lambda v:v[0])
     if len(cases)<8:
+        key=digest([r["comparable"],r["profile"]])
+        old=c.get("calibration",key,{})
+        if old.get("adopt"):
+            c.put("calibration",key,dict(old,n=len(cases),adopt=False,reason="insufficient_after_correction"))
         return
     train,test = cases[:len(cases)*2//3], cases[len(cases)*2//3:]
     predictor = {k:round(median(x[1][k] for x in train)) for k in KINDS}
@@ -288,6 +309,45 @@ def _summary(c, a):
                 committed={k:sum(x["debit"][k] for x in group) for k in LIMITS})
 
 
+def run_import(c,state,a):
+    """Partition a local product import across measured ephemeral execution slots."""
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier, current_thread
+    from time import perf_counter
+    rows=a["rows"]
+    require(0<len(rows)<=10000 and all(set(r)=={"sku","quantity"} and type(r["sku"]) is int
+        and type(r["quantity"]) is int and 0<=r["quantity"]<=10**6 and 0<=r["sku"]<10**9 for r in rows),"invalid_inventory")
+    key=digest([state["project"],state["id"],a["job"]])
+    previous=c.get("import",key)
+    if previous:
+        require(previous["source"]==digest(rows),"import_conflict")
+        return previous
+    require(state.get("action") not in ("freeze_missing_measurement","admission_control"),"import_deferred")
+    size=min(state["current"],len(rows))
+    start=perf_counter()
+    wait=Barrier(size,timeout=5)
+    def partition(index):
+        wait.wait()
+        slots={}
+        for item in rows[index::size]:
+            k=item["sku"]
+            slots[k]=slots.get(k,0)+item["quantity"]
+        return current_thread(),perf_counter()-start,slots
+    with ThreadPoolExecutor(size) as pool:
+        parts=list(pool.map(partition,range(size)))
+    require(not any(t.is_alive() for t,_,_ in parts),"cleanup_failed")
+    merged={}
+    for _,_,group in parts:
+        for sku,quantity in group.items():
+            merged[sku]=merged.get(sku,0)+quantity
+    ref=c.blob(canonical(sorted(merged.items())).encode())
+    seconds=perf_counter()-start
+    return c.put("import",key,dict(project=state["project"],capacity=state["id"],revision=state["rev"],
+        workers=size,source=digest(rows),snapshot=ref,lines=len(rows),distinct=len(merged),
+        started_in=min(t for _,t,_ in parts),wall=seconds,throughput=len(rows)/seconds,
+        slot_seconds=seconds*size,cash=0,cleaned=True))
+
+
 def capacity(c, op, a):
     key = a["id"]
     if op=="capacity.set":
@@ -296,6 +356,8 @@ def capacity(c, op, a):
         return c.put("capacity",key,dict(a,current=a["floor"],changed=0,low=0,cost=0),a.get("expected",0))
     state = c.need("capacity",key)
     n = state["current"]
+    if op=="capacity.import":
+        return run_import(c,state,a)
     target,action = n,"freeze_missing_measurement"
     if a.get("healthy") is False:
         target,action = state.get("prior",n),"restore"
@@ -334,6 +396,9 @@ def handle(c,op,a):
             c.need("project",key)
             key="project-"+key
         require(a.get("mode","economical") in MODES and all(k in LIMITS and numeric(n) for k,n in a.get("limits",{}).items()),"invalid_policy")
+        for value in a.get("templates",{}).values():
+            require(set(value)=={"input","output"} and all(numeric(v) for v in value.values()),"invalid_template")
+        require(all(numeric(v) for v in a.get("weights",[1,1,1])) and len(a.get("weights",[1,1,1]))==3,"invalid_weights")
         for rate in a.get("prices",{}).values():
             require(all(numeric(rate[k]) for k in KINDS if k in rate) and rate.get("source") and rate.get("date"),"invalid_price")
         return c.put("allowance",key,a,a.get("expected",0))
@@ -362,3 +427,20 @@ import economy_replay
 import economy_learn
 OPS.update(economy_replay.OPS)
 OPS.update(economy_learn.OPS)
+
+
+def replay_pending(c,t):
+    """Automatic replay only for bounded, approved checkout diagnostics."""
+    for d in c.all("diagnostic"):
+        if d["ticket"]!=t["id"]:
+            continue
+        cand=c.need("candidate",t["candidate"])
+        project=c.need("project",t["project"])
+        if not project.get("managed") or "app" not in cand["pins"]:
+            continue
+        pins=cand["pins"]["app"]
+        if any(r["spec"]["diagnostic"]["id"]==d["id"] and r["spec"]["refs"]["candidate"]==pins
+               for r in c.all("comparison")):
+            continue
+        sizes=sorted({1,10,17,40,d["size"]})
+        c.call("reproduce",dict(diagnostic=d["id"],base=cand["bases"]["app"],candidate=pins,sizes=sizes))

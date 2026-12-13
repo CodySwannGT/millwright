@@ -1,0 +1,65 @@
+# Costs, evidence and learning
+
+The operator commands below use the same authority and request ledger as ticket dispatch. Run them through the CLI on a disposable installation. The executable cases in `tests/test_economy.py` include complete payloads and cleanup. Use the Docker image and browser described in [delivery](delivery.md).
+
+```sh
+PYTHONPATH=tests python3 -m unittest -v test_economy
+```
+
+## Forecasts and limits
+
+```sh
+millwright project.create '{"id":"lab","policy":{"themes":["light","dark"]}}'
+millwright quote '{"project":"lab","title":"Let customers join a waitlist","kind":"feature"}'
+millwright cost.policy '{"id":"factory","mode":"economical","limits":{"cash":0},"prices":{"patch":{"input":2,"output":10,"read":1,"source":"fictional","date":"2026-01-01"}},"templates":{"feature":{"input":5000000,"output":500000}}}'
+millwright quote '{"project":"lab","title":"Let customers join a waitlist","kind":"feature"}'
+```
+
+A quote creates a durable forecast and leaves the work queue untouched. The first request has no rates, so it returns an unpriced range. The second uses the illustrative contract counts and rates. It yields a $15 central API equivalent with a $24 upper estimate and zero metered authority. The offline patch tool itself uses zero model tokens. Prices are USD per million tokens. Use your own approved published rates and dated sources for budgeting. For an update, supply the prior record revision in `expected`. The project policy uses the project's identifier instead of `factory`.
+
+Intake records the original forecast on the ticket. Refinement appends revisions. The first claim freezes execution scope. Empirical calibration becomes eligible after eight completed comparable tickets with complete coverage. The training prefix and chronological holdout use the same area, role, scope, risk, dependency count, task kind, project and initial profile. Each sample includes all its retries. A candidate median must improve mean absolute error by over 10% on the holdout. Corrections, cancellations, late usage and subsequent withdrawn outcomes can change that decision. A historical upper bound uses a training quantile. Small samples, changes to the workload, model aliases and repeated evaluations on growing history limit the inference. No coverage guarantee follows from this heuristic.
+
+Use `cost.list` with optional `ticket` to inspect routing alternatives, excluded profiles, limits and settlements. `cost.results` takes a ticket ID and optional `family:true`. Family totals include descendants once through their reservation scope. Cash enforcement intersects the factory, project, ancestors and ticket ceilings, independent of any estimate. Each level defaults to zero new cash. Metered dispatch also needs a provisioned hard cap and a separately authorized coding profile. Verify that the declared external enforcement exists before granting access. In a live deployment, the actual provider is responsible for enforcing it. A missing terminal receipt keeps the maximum committed cash reserved. The other dimensions are elapsed seconds, compute slot-seconds, quota units, storage bytes, and experiment attempts. Configure modes economical, balanced, performance, high-assurance, adaptive or custom. For custom routing, `weights` scales expected cost, elapsed seconds and quota fraction. A ticket's `profiles` list bounds the choice. Role, tools, identity exclusions, minimum quality, quota, expiration and mandatory model or effort settings filter routes first. Only profiles still eligible can win a learned preference.
+
+Usage measurement preserves individual receipts. The following delayed receipt records cache-inclusive input. Reusing the source with different data is rejected. Replace a prior receipt with a new source and `usage.replaces`. Cumulative measurements use a monotone `sequence` within each stream and model. A child already counted by a parent carries `included_in` with the parent's source identifier.
+
+```sh
+millwright cost.usage '{"attempt":"ATTEMPT","source":"usage-7","usage":{"model":"patch","stream":"session","sequence":7,"input":7000000,"read":1000000,"includes_read":true,"output":550000,"cash":0,"fee":0.5}}'
+millwright cost.results '{"ticket":"TICKET","family":true}'
+```
+
+Absent or inferred counts remain outside measured totals. Always inspect unknown coverage, missing sources and outstanding cash. CPU, artifact growth and provider-specific quota consumption require reliable meters. The current admission limits are accounting reservations, with lease expiration, local pressure checks and Docker workload limits. They do not enforce a per-project filesystem quota on the controller. Reserve operational headroom. The scheduler does not infer a monthly subscription balance, a utility bill or the cost of future production traffic.
+
+## Product capacity
+
+`capacity.set` registers an independently authorized floor, maximum, per-slot row rate, expected startup delay and cooldown. The local executor partitions inventory imports across that many threads, then verifies cleanup and stores a content-addressed merged snapshot. Use `capacity.sample` for measured arrivals, database saturation, health and optionally remaining rows with a Unix deadline. Missing measurements freeze admission, saturation defers new imports, and a failed adjustment restores the prior allocation. Three low-demand reports outside cooldown make reduction eligible. The controller scales the included local job executor only. An operator must measure and provide the original service floor and rates.
+
+```sh
+millwright capacity.set '{"id":"imports","project":"lab","floor":1,"max":2,"rate":8,"startup":1,"cooldown":60}'
+millwright capacity.sample '{"id":"imports","arrival":10,"saturation":0.3,"healthy":true}'
+millwright capacity.import '{"id":"imports","job":"batch-1","rows":[{"sku":7,"quantity":4},{"sku":7,"quantity":2}]}'
+```
+
+## Checkout replay
+
+`test_economy.Economy.test_j4_replay` delivers an appointment change, looks up its actual Git revision and supplies a minimized stock-query sample. `diagnostic.capture` accepts ticket, release, revision, size, queries and count. Exclude private fields before transmission. A diagnostic binds verification to a comparison. The managed product uses Python with SQLite. Its inventory, order and payment stores and delayed callbacks stay inside each disposable workload. The distinct cart size, turnover, latency, retries and test concurrency are synthetic.
+
+For inspection use `run` with `until:"commit"`, then call `reproduce` with the diagnostic record ID, ticket candidate's `bases.app` in `base` and `pins.app` in `candidate`. Optional sizes, seed, runs and latencies change both arms. The probe runs affected, integration-base and candidate code in alternating order and repeats on clean stores. It compares query scaling, totals, payment attempts, effects, reservations, overlap, declines and latency. Each arm reports median, p95, sample count and population standard deviation, with raw observations referenced by hash. The criterion requires per-item stock lookups on both earlier revisions, one candidate query, at least 20% reduction in the largest cart median under injected latency, and intact correctness in both rounds. A different mechanism, missing substitute or failed build leaves the claim unresolved.
+
+`reproduce` with only `bundle` replays the preserved inputs in clean containers without the original worktree. A restored controller needs the same package, protected artifacts and pinned Docker image. The local release gate reads the comparison and validates the inputs and evidence again. For a suspended inspection use `run` with the current ticket and the attempt fence in `continue`. A locally verified comparison leaves exposure pending. Use `release.observe` with trustworthy deployment observations and separately evaluate the business objective.
+
+The trace callback runs in the same process as application code. The host recomputes expected results, validates sample dimensions and issues the verdict. The counters themselves are unsuitable as the sole defense against an actively deceptive candidate. The app has a stateful SQLite payment substitute with lost receipts, reorder and decline tests. These tests establish no provider compatibility, exact production latency, or crash-safe distributed transaction across independent services.
+
+## Objectives and local feedback
+
+An objective has a project, metric, cohort, denominator, source, privacy rules, baseline, attribution window in seconds, minimum population, guardrail limits and stop criteria. `objective.set` writes a dated revision to the private intelligence repository. `objective.record` takes the objective ID, revision and events. Each event carries a unique ID, pseudonymous subject, cohort, source, kind, release, event time in Unix seconds and optional amount. Use a trusted backend adapter to supply approved aggregates or synthetic fixtures. Never put private identity into identifiers. Store capacity separately, set `weighted:true` for sums, and look up outcomes with `objective.result`. Only eligible exposed subjects count. Clicks cannot stand in for completed visits. Zero capacity leaves the rate undefined. Delayed refunds change the tally. A complaint over the bound withdraws affected experiment permissions.
+
+A standing `grant` can name parameter ranges, protected promises, a scope, trial limit, expiration, cohort exposure maximum, minimum gain and separate investigate, change, expose and adopt permissions. `learning.scan` opens normal tickets for competing endpoints under proactive delegation. `experiment.start` supports directed evaluation. The evaluator takes paired holdout results from a trusted independent harness. Present each case and repeat once, with the same inputs and budget, actual attempts, acceptance and guardrail observations. Only the controller accepts evaluation data. At least eight pairs spanning four cases and two repetitions are required. The lower gain estimate subtracts two standard errors. A regression on a critical case disqualifies a winner. `experiment.expose` records a limited cohort decision. Increasing beyond 10% requires prior canary, adequate business evidence and adoption authority. `experiment.reverse` records withdrawal. Intent and verification gates still apply to delivery. Recording an experiment decision alone does not change deployed behavior. The tests use synthetic evaluator observations, distinct from running a live customer experiment or qualifying a real inference provider.
+
+`learning.add` stores a scoped optional lesson linked to a ticket and case. A launch records bytes supplied. This measures inclusion, not whether a model used the advice. Idle maintenance opens a review ticket when due. `learning.compare` evaluates a route or guidance-removal trial. A supported removal deactivates the lesson and an observed regression restores it. `learning.drift` limits a profile on the implicated work class. A missing instrument returns unavailable. `learning.status` summarizes queue state, retries, occupancy, incidents, missing usage and corrections. The owner controls the integrity and provenance of input trials. The software does not generate general model replays on its own.
+
+`learning.report` compares the rendered button on original and affected Orchard releases using offline Chromium. Supply the project, surface, theme and approved RGB expectation. Optionally identify specific release IDs in `first` and `current`. A new preference uses `intent:"preference"`. Project policy can supply default themes and protected exceptions. A correction keeps the earlier evidence while excluding a mistaken completion from calibration. The supplied rendered diagnosis covers the sample sign-in component, without generic inference over arbitrary application surfaces.
+
+## Private contribution path
+
+Sharing is off initially. An owner can enable `learning.sharing` and use `learning.propose` for a generic topic in the allowlist (timeout, contradiction or pagination). It emits an Ed25519-signed synthetic proposal with no free-form project text. Transfer through an approved private channel. Independently authenticate the sender's `learning.identity` public key, register it with `learning.trust`, then provide the proposal and destination project to `learning.receive`. A valid signature allows deduplication into an untrusted investigation ticket. Only normal verification and separate platform signing can authorize release. Receiving platform updates requires no contribution grant.

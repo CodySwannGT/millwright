@@ -4,9 +4,8 @@ import math
 import re
 import statistics
 import time
-from pathlib import Path
 
-from core import require, digest, now, uid, canonical, Error
+from core import require, digest, uid, canonical, Error
 from delivery_checks import PYTHON, RUNTIME, tar, cmd
 
 OPS = {
@@ -17,9 +16,9 @@ OPS = {
 
 def snapshot(c, path, sha):
     require(re.fullmatch('[0-9a-f]{40,64}',sha), "expected_commit")
-    status, data = cmd("git","-C",path,"cat-file","blob",sha+":checkout.py",check=False)
-    require(status==0,"missing_input",sha)
-    return c.blob(data.encode())
+    from knowledge import git
+    require(int(git(path,"cat-file","-s",sha+":checkout.py"))<=2<<20,"input_limit")
+    return c.blob(git(path,"cat-file","blob",sha+":checkout.py",binary=True))
 
 
 def collect(c, source, probe, recipe):
@@ -53,12 +52,15 @@ def assess(c,data,recipe):
     cases = data["cases"]
     expected = {(size,d,w,n,r) for size in recipe["sizes"] for d in recipe["latencies"]
                 for w,n in ((False,1),(True,2)) for r in range(recipe["runs"])}
+    import random
     for row in cases:
         size,delay,warm,n = row["size"],row["delay"],row["warm"],row["threads"]
         key = (size,delay,warm,n,row["run"])
         if key not in expected:
             raise ValueError
         expected.remove(key)
+        if row["items"] != random.Random(recipe["seed"]+row["run"]).sample(range(256),size):
+            raise ValueError
         total = sum(100+i for i in row["items"])
         if not (len(set(row["items"]))==size and row["decline"]["actual"]=="declined"
                 and row["repeat"]["actual"]==total and row["paid"]==n and row["tries"]==2*n+1
