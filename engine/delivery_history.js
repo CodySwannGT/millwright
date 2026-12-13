@@ -1,0 +1,58 @@
+// Build-bound offline notes. Public history only. No network or persistence.
+(() => {
+  const history = __MW_HISTORY__;
+  const es = (document.documentElement.lang || navigator.language).startsWith('es');
+  const select = (en, spanish) => es ? spanish : en;
+  const host = document.createElement('aside');
+  host.setAttribute('aria-label',select('Release information','Información de versión'));
+  const root = host.attachShadow({mode:'open'});
+  function el(tag,parent,text=''){
+    const n=document.createElement(tag);
+    n.textContent=text;
+    parent.append(n);
+    return n;
+  }
+  el('style',root,`:host{all:initial;font:16px/1.5 system-ui;color:#192630}
+    button{color:#16314d;background:#fff;border:1px solid #678;min-height:40px;
+           font:inherit;cursor:pointer;border-radius:8px;padding:4px 12px}
+    button:hover{background:#edf5ff} button:focus-visible{outline:3px solid #1372cc}
+    button.version{position:fixed;bottom:8px;right:8px;z-index:2147483646}
+    dialog{max-width:min(30rem,80vw);max-height:75vh;color:#16243c;
+           background:#fff;border:none;border-radius:15px;padding:20px;overflow:auto}
+    dialog::backdrop{background:#00153090}
+    h2,h3,p{margin:0 0 10px;overflow-wrap:anywhere}
+    section{border-top:1px solid #dedede;margin-top:15px;padding:15px 0}
+    nav{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}`);
+  const v=history[0].version;
+  const button=el('button',root,'v'+v);
+  button.className='version';
+  button.setAttribute('aria-label',select('Version '+v+', view release notes','Versión '+v+', ver novedades'));
+  const dialog=el('dialog',root);
+  dialog.setAttribute('aria-label',select('Release history','Historial de versiones'));
+  const nav=el('nav',dialog);
+  const next=el('button',nav,select('Newer','Siguiente'));
+  const older=el('button',nav,select('Older','Anterior'));
+  const close=el('button',nav,select('Close','Cerrar'));
+  const body=el('section',dialog);
+  body.setAttribute('aria-live','polite');
+  let i=0;
+  function show(n){
+    i=n;
+    const release=history[i];
+    body.replaceChildren();
+    el('h2',body,select('Version ','Versión ')+release.version);
+    el('time',body,release.date);
+    for(const note of release.notes){
+      const data=es && note.es || note;
+      el('h3',body,data.title);
+      el('p',body,data.body);
+    }
+    older.disabled=i===history.length-1;
+    next.disabled=i===0;
+  }
+  button.onclick=()=>{show(0);dialog.showModal()};
+  next.onclick=()=>show(i-1);
+  older.onclick=()=>show(i+1);
+  close.onclick=()=>dialog.close();
+  document.body.append(host);
+})();

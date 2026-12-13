@@ -1,0 +1,680 @@
+"""Git CAS, protected build/verification, progressive release and recovery."""
+import base64
+import datetime
+import fnmatch
+import json
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from core import Error, require, now, digest, uid, canonical
+import delivery_checks as checks
+
+OPS = {
+    "git.prepare":"ticket,attempt • create anchored worktrees",
+    "git.commit":"ticket,attempt • scope check and commit a candidate",
+    "git.land":"candidate • advance each trunk with compare-and-swap",
+    "git.pr":"candidate • inspect review package",
+    "git.prune":"attempt • remove clean, merged worktrees only",
+    "check.plan":"ticket • resolve executor plan and controls",
+    "check.edit":"attempt • scan current worktrees",
+    "check.run":"candidate[,fresh] • independently package and verify",
+    "check.show":"candidate • protected report and check history",
+    "release.run":"candidate • promote verified artifact",
+    "release.observe":"release,event,samples,errors,p95,duplicates,healthy • canary verdict",
+    "release.rollback":"release • explicit application recovery",
+    "release.list":"project • inspect manifests, receipts and exposure",
+    "release.readback":"release • verify signature and actual target",
+    "release.preview":"release,path • isolated local HTTP GET",
+    "release.stop":"project • stop local product containers",
+    "release.correct":"release,note • append an editorial correction",
+    "notes.feed":"project[,release,audience] • current and past customer notes",
+    "notes.draft":"project[,audience,format] • prepare unsent copy",
+    "environment.prepare":"candidate • start a disposable verified app",
+    "environment.reset":"environment • replace isolated runtime",
+    "environment.stop":"environment • destroy disposable runtime",
+    "schema.evolve":"project,table,key,old,new,action • expand/backfill/switch/retire",
+}
+
+GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
+       "-c", "user.name=Millwright", "-c", "user.email=worker@localhost",
+       "-c", "commit.gpgsign=false", "-c", "protocol.allow=never"]
+
+
+def safe(s):
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", s), "bad_name", s)
+    return s
+
+
+def git(repo, *args, binary=False):
+    env = dict(PATH=os.environ["PATH"], GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull,
+               GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    r = subprocess.run([*GIT, "-C", repo, *args], env=env, capture_output=True, timeout=45)
+    require(not r.returncode, "git_failed", r.stderr.decode(errors="replace")[-500:])
+    return r.stdout if binary else r.stdout.decode().strip()
+
+
+def mirrors(project):
+    return project["mirrors"]
+
+
+def heads(project):
+    return {n:git(path, "rev-parse", "refs/heads/"+project["branch"]) for n,path in mirrors(project).items()}
+
+
+def source(project, pins):
+    files, total = {}, 0
+    for key, path in mirrors(project).items():
+        tree = git(path, "ls-tree", "-rzl", pins[key], binary=True)
+        for line in tree.split(b"\0")[:-1]:
+            fields, p = line.split(b"\t",1)
+            mode, kind, sha, size = fields.split()
+            require(mode in (b"100644", b"100755") and kind == b"blob", "unsupported_file", p.decode())
+            total += int(size)
+            require(total < 96*1024*1024 and len(files) < 20_000, "source_budget")
+            files[key+"/"+p.decode()] = int(mode[-3:],8), git(path,"cat-file","blob",sha,binary=True)
+    return files
+
+
+def guard(c, ticket, attempt):
+    from work import current
+    t = c.need("ticket", ticket)
+    require(t.get("attempt") == attempt, "stale_attempt")
+    current(c, ticket)
+    return t
+
+
+def prepare(c, a):
+    attempt = safe(a["attempt"])
+    t = guard(c, a["ticket"], attempt)
+    p = c.need("project", t["project"])
+    existing = c.get("workspace", attempt)
+    if existing:
+        require(existing["ticket"] == t["id"] and not existing.get("removed"), "wrong_workspace")
+        return existing
+    root = c.home/"workspaces"/attempt
+    root.mkdir(parents=True, exist_ok=True)
+    bases = heads(p)
+    paths, metadata = {}, {}
+    branch = "agent/"+safe(t["id"])+"-"+attempt
+    for name, path in mirrors(p).items():
+        folder = root/safe(name)
+        require(not folder.exists(), "recover_workspace", str(folder))
+        git(path,"worktree","add","-b",branch,str(folder),bases[name])
+        paths[name] = str(folder)
+        metadata[name] = digest((folder/".git").read_bytes())
+    return c.put("workspace",attempt,dict(paths=paths,ticket=t["id"],project=p["id"],branch=branch,
+                                          bases=bases,metadata=metadata,created=now()))
+
+
+def changed_paths(base, root):
+    return git(root,"diff","--cached","--name-only","--no-renames","-z",base,"--",binary=True).decode().split("\0")[:-1]
+
+
+def validate(w):
+    for n,path in w["paths"].items():
+        gitfile = Path(path)/".git"
+        require(not Path(path).is_symlink() and not gitfile.is_symlink()
+                and digest(gitfile.read_bytes())==w["metadata"][n], "workspace_changed")
+        require(git(path,"branch","--show-current")==w["branch"], "branch_changed")
+
+
+def commit(c, a):
+    w = c.need("workspace",a["attempt"])
+    require(w["ticket"] == a["ticket"], "wrong_workspace")
+    t = guard(c, w["ticket"], w["id"])
+    validate(w)
+    changed, pins = {}, dict(w["bases"])
+    for n, path in w["paths"].items():
+        git(path,"add","-A","--",".")
+        names = changed_paths(w["bases"][n],path)
+        for filename in names:
+            require(any(fnmatch.fnmatchcase(n+"/"+filename, rule)
+                        or fnmatch.fnmatchcase(filename,rule) for rule in t["scope"]),
+                    "scope", n+"/"+filename)
+            item = Path(path)/filename
+            if item.exists():
+                require(not item.is_symlink() and not checks.PRIVATE.search(filename)
+                        and not checks.SECRET.search(item.read_bytes()), "private_file", filename)
+        if names:
+            changed[n] = names
+    require(changed, "no_change")
+    for n in changed:
+        path = w["paths"][n]
+        head = git(path, "rev-parse", "HEAD")
+        require(git(path, "merge-base", head, w["bases"][n]) == w["bases"][n], "base_changed")
+        for subject in git(path, "log", "--format=%s", w["bases"][n]+"..HEAD").splitlines():
+            require(t["id"] in subject, "missing_ticket")
+        if git(path, "diff", "--cached", "--name-only", "HEAD"):
+            git(path, "commit", "-m", t["id"]+" "+t["title"][:120])
+        pins[n] = git(path,"rev-parse","HEAD")
+    cid = digest([w["id"],pins])[:32]
+    candidate = c.put("candidate",cid,dict(project=t["project"],ticket=t["id"],attempt=w["id"],
+                                            bases=w["bases"],pins=pins,changed=changed,created=now()))
+    c.put("workspace", w["id"], dict(w,candidate=cid))
+    return candidate
+
+
+def plan(p, t):
+    policy = p.get("policy",{})
+    tests = list(policy.get("checks",[]))
+    if policy.get("product"):
+        tests.append(dict(id="product",argv=["python3","-m","unittest","-v"],cwd="app",
+                          minimum=2,cases=["test_slot","test_order"]))
+    controls, conflicts = [], []
+    for repo, root in mirrors(p).items():
+        for hook in sorted((Path(root)/"hooks").glob("*")):
+            if not hook.name.endswith(".sample") and os.access(hook,os.X_OK):
+                controls.append([repo,hook.name,digest(hook.read_bytes()),"disabled in controller"])
+                if hook.name not in policy.get("known_hooks",[]):
+                    conflicts.append("unregistered hook "+hook.name)
+    ids = [s["id"] for s in tests]
+    if len(set(ids)) != len(ids):
+        conflicts.append("duplicate check")
+    for rule in policy.get("required",[]):
+        if rule not in ids:
+            conflicts.append("missing executor "+rule)
+    return dict(commands=tests,controls=controls,conflicts=conflicts,
+                browser=policy.get("product",False),image=checks.image(policy),
+                authority="controller",ticket=t["id"],edit="static",push="local only",scope="all pinned components",
+                claims=t["acceptance"],exclusions=t.get("exclusions",[]),
+                inputs={f.name:digest(f.read_bytes()) for f in [*checks.ROOT.glob("delivery*.*"),checks.ROOT/"economy_verify.py"]})
+
+
+def validate_note(note):
+    for data in (note, note.get("es",note)):
+        for k in ("title","body"):
+            v = data.get(k,"")
+            require(isinstance(v,str) and 0 < len(v.strip()) <= 700 and v == v.strip()
+                    and not re.search(r"[<>@]|https?://|\b[A-Z]{2,}-\d+|\b(private|secret|confidential|password|token|CVE|guarantee|faster|speedup|instant|100%)\b|\d+%",v,re.I)
+                    and not checks.SECRET.search(v.encode()), "unsafe_note", k)
+    out = {k:note[k] for k in ("title","body")}
+    if "es" in note:
+        out["es"] = {k:note["es"][k] for k in ("title","body")}
+    return out
+
+
+def changes(t):
+    note = t.get("note")
+    audience = "public"
+    if note:
+        audience = safe(note.get("audience","public"))
+        public = validate_note(note)
+    elif t.get("scenario")=="waitlist":
+        public = dict(title="Join the waitlist for an earlier visit",
+                      body="Choose Join waitlist in Appointments. Keep your visit until you accept another time. Declining an offer keeps your booking.",
+                      es=dict(title="Lista de espera",body="Elige la lista de espera en Citas. Tu reserva se mantiene hasta que aceptes otro horario."))
+    elif t.get("scenario")=="checkout":
+        public = dict(title="Checkout update",body="This version includes changes to order processing.")
+    else:
+        public = dict(title="Maintenance",body="No customer-facing changes announced in this version.",
+                      es=dict(title="Mantenimiento",body="No se anuncian novedades en esta versión."))
+    return dict(id=t.get("feature",t["id"]),audience=audience,note=public,
+                tickets=[t["id"]],before=t.get("before"),after=t["acceptance"])
+
+
+def feed(c, project, audience="public", release=None):
+    state = c.get("deployment",project,{})
+    rid = release or state.get("active")
+    result = []
+    seen = set()
+    while rid:
+        require(rid not in seen, "release_cycle")
+        seen.add(rid)
+        r = c.need("release",rid)
+        require(r["project"]==project and r["state"] in ("active","retired","withdrawn","canary","paused"),"not_serving")
+        m = r["manifest"]
+        correction = c.get("correction",rid)
+        if r["state"] == "withdrawn":
+            notes = [{"title":"Withdrawn","body":"An earlier version has been restored."}]
+        else:
+            notes = [change["note"] for change in m["changes"] if change["audience"] in ("public",audience)]
+            if notes and correction:
+                notes = [correction["note"]]
+        result.append(dict(version=m["version"],date=m["date"],notes=notes))
+        rid = m.get("previous")
+    return result
+
+
+def recipe(c, candidate, p, t):
+    spec = plan(p,t)
+    d = c.get("deployment",p["id"],{})
+    previous = d.get("active")
+    history = feed(c,p["id"])
+    change = changes(t)
+    record = dict(version="1."+str(d.get("sequence",0)+1)+".0",
+                  date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
+                  notes=[change["note"]] if change["audience"]=="public" else [])
+    manifest = dict(schema=1,project=p["id"],ticket=t["id"],candidate=candidate["id"],pins=candidate["pins"],
+                    version=record["version"],date=record["date"],changes=[change],previous=previous,
+                    policy=digest(p["policy"]),deployment=d.get("sequence",0),config=p["policy"].get("configuration",{}))
+    return spec, manifest, [record,*history]
+
+
+def preflight(c, cand):
+    w = c.need("workspace",cand["attempt"])
+    require(w.get("candidate")==cand["id"] and not w.get("removed"),"superseded")
+    validate(w)
+    for n,path in w["paths"].items():
+        require(git(path,"rev-parse","HEAD")==cand["pins"][n]
+                and not git(path,"status","--porcelain"), "uncommitted_changes", n)
+    t = guard(c, cand["ticket"], cand["attempt"])
+    p = c.need("project", t["project"])
+    spec, manifest, history = recipe(c,cand,p,t)
+    key = digest([spec,manifest,history,t.get("design"),t.get("scenario"), t.get("dependencies")])
+    return t,p,spec,manifest,history,key
+
+
+def report(c, candidate, key):
+    run = c.need("proof",candidate)
+    require(run["passed"] and run["key"]==key and run["verifier"]==c.instance,"proof_required")
+    for ref in run["evidence"]:
+        c.read(ref)
+    return run
+
+
+def verify(c, a):
+    cid = a["candidate"]
+    cand = c.need("candidate",cid)
+    t,p,spec,manifest,history,key = preflight(c,cand)
+    policy = p["policy"]
+    old = c.get("proof",cid,{})
+    if not a.get("fresh") and old.get("key")==key and old["passed"]:
+        return dict(report(c,cid,key), cached=True)
+    require(old.get("state")!="running" or old["updated"]+600<now(),"busy")
+    require(not any(s["state"]=="running" and s["updated"]+600>now() for s in c.all("proof")),
+            "ci_capacity")
+    started = time.monotonic()
+    run = dict(state="running",passed=False,verifier=c.instance,key=key,plan=spec,
+               candidate=cid,project=p["id"],ticket=t["id"],start=now(),run=uid(),cached=False,evidence=[])
+    c.put("proof",cid,run)
+    c.commit()
+    try:
+        require(not spec["conflicts"],"control_conflict",str(spec["conflicts"]))
+        files = source(p,cand["pins"])
+        scan = checks.scan(files,policy)
+        run["evidence"].append(c.blob(canonical(scan).encode()))
+        run["findings"] = scan["findings"][:40]
+        if scan["findings"]:
+            baseline = checks.scan(source(p,cand["bases"]),policy)
+            run["inherited"] = [f for f in scan["findings"] if f in baseline["findings"]][:40]
+            raise Error("static_failure",str(run["findings"][0]))
+        if spec["browser"]:
+            script = (checks.ROOT/"delivery_history.js").read_text().replace("__MW_HISTORY__",canonical(history)).encode()
+            files["app/millwright.js"] = (0o644,script)
+            manifest["script"] = digest(script)
+        files["MILLWRIGHT-RELEASE.json"] = (0o644,canonical(history).encode())
+        artifact = c.blob(checks.tar(files))
+        manifest.update(artifact=artifact,inventory=scan["inventory"])
+        run.update(manifest=manifest,evidence=[*run["evidence"],artifact],tests=[])
+        require(spec["commands"] or policy.get("static_only") is True, "missing_check", "register protected checks")
+        c.unlock()
+        try:
+            path = c.home/"artifacts"/artifact
+            for test in spec["commands"]:
+                run["tests"].append(checks.test_command(path,policy,test))
+            if spec["browser"] and all(r["state"]=="passed" for r in run["tests"]):
+                run["integrated"] = checks.integrated(path,policy,t,history,manifest["script"])
+        finally:
+            c.lock()
+        require(preflight(c,cand)[-1]==key,"superseded")
+        run["state"] = next((r["state"] for r in run["tests"] if r["state"]!="passed"),"passed")
+        run["passed"] = run["state"]=="passed"
+    except (Error, OSError, ValueError) as e:
+        run.update(state="failed",reason=getattr(e,"code","verification_error"),message=str(e)[:1200])
+    for test in run.get("tests",[]):
+        log = test.pop("log")
+        test["log_ref"] = c.blob(log.encode())
+        run["evidence"].append(test["log_ref"])
+        if test["state"]!="passed":
+            test["detail"] = log[-800:]
+    run["seconds"] = time.monotonic()-started
+    c.put("verification",run["run"],run)
+    return c.put("proof",cid,run)
+
+
+def land(c, a):
+    cand = c.need("candidate",a["candidate"])
+    t,p,_,_,_,key = preflight(c,cand)
+    proof = report(c,cand["id"],key)
+    current = heads(p)
+    for n, base in cand["bases"].items():
+        require(current[n] in (base,cand["pins"][n]),"stale_base",n)
+    order = list(dict.fromkeys([*p["policy"].get("landing_order",[]),*cand["changed"]]))
+    pr = dict(ticket=t["id"],project=p["id"],claims=t["acceptance"],risk=t.get("risk"),
+              dependencies=t.get("dependencies",[]),rollback=t.get("recovery"),pins=cand["pins"],
+              evidence=proof["evidence"],verified_run=proof["run"],state="landing")
+    c.put("pr",cand["id"],pr)
+    c.commit()
+    for n in order:
+        if n in cand["changed"] and current[n]!=cand["pins"][n]:
+            git(mirrors(p)[n],"update-ref","-m","Integrate "+t["id"],"refs/heads/"+p["branch"],
+                cand["pins"][n],cand["bases"][n])
+            c.event("land",cand["id"],dict(component=n,sha=cand["pins"][n]))
+            c.commit()
+    require(heads(p)==cand["pins"],"integration_race")
+    c.put("verified",p["id"],dict(candidate=cand["id"],pins=cand["pins"],verification=proof["run"]))
+    return c.put("pr",cand["id"],dict(pr,state="landed"))
+
+
+def sign(c, manifest):
+    key, pub = c.home/"keys"/"release.pem", c.home/"release.pub"
+    if not key.exists():
+        checks.cmd("openssl","genpkey","-algorithm","ED25519","-out",key)
+        key.chmod(0o600)
+    checks.cmd("openssl","pkey","-in",key,"-pubout","-out",pub)
+    fingerprint = c.blob(pub.read_bytes())
+    c.put("release_trust",fingerprint,dict(enabled=True))
+    with tempfile.TemporaryDirectory() as tmp:
+        msg, sig = Path(tmp)/"msg", Path(tmp)/"sig"
+        msg.write_text(canonical(manifest))
+        checks.cmd("openssl","pkeyutl","-sign","-rawin","-inkey",key,"-in",msg,"-out",sig)
+        return dict(signer=fingerprint,signature=c.blob(sig.read_bytes()))
+
+
+def authenticate(c, r):
+    m = r["manifest"]
+    require(c.need("release_trust",r["signer"])["enabled"] and digest(m) == r["id"],"untrusted_release")
+    for ref in [r["signer"],r["signature"],m["artifact"],*m["evidence"]]:
+        c.read(ref)
+    with tempfile.TemporaryDirectory() as tmp:
+        msg = Path(tmp)/"msg"
+        msg.write_text(canonical(m))
+        root = c.home/"artifacts"
+        checks.cmd("openssl","pkeyutl","-verify","-rawin","-pubin","-inkey",root/r["signer"],
+                   "-in",msg,"-sigfile",root/r["signature"])
+    return c.home/"artifacts"/m["artifact"]
+
+
+def remote(c, r, target, send=False):
+    import ops, urllib.request, urllib.error, hmac
+    ref = target["credential"]
+    origin = target["origin"].rstrip("/")
+    require(origin == c.need("grant",ref).get("url"),"unapproved_target")
+    token = ops.secret(c,ref,"deploy",r["project"])
+    path = "/releases/"+r["id"]
+    def request(method, data=b""):
+        mac = hmac.new(token.encode(),(method+"\n"+path+"\n"+digest(data)).encode(),"sha256").hexdigest()
+        req = urllib.request.Request(origin+path,method=method,headers={"X-Signature":mac,
+              "Idempotency-Key":r["id"],"Content-Type":"application/json"},data=data or None)
+        try:
+            with urllib.request.build_opener(ops.NoRedirect,urllib.request.ProxyHandler({})).open(req,timeout=10) as reply:
+                return json.loads(reply.read(100000))
+        except urllib.error.HTTPError as e:
+            if e.code==404 and method=="GET":
+                return None
+            raise Error("deployment_uncertain",str(e.code))
+        except (OSError,ValueError):
+            raise Error("deployment_uncertain")
+    receipt = request("GET")
+    if send and receipt is None:
+        envelope = dict(manifest=r["manifest"],signer=r["signer"],
+                        signature=base64.b64encode(c.read(r["signature"])).decode(),
+                        artifact=base64.b64encode(c.read(r["manifest"]["artifact"])).decode())
+        request("PUT",canonical(envelope).encode())
+        receipt = request("GET")
+    require(receipt and receipt.get("release")==r["id"] and receipt.get("artifact")==r["manifest"]["artifact"]
+            and receipt.get("healthy") is True, "deployment_uncertain")
+    return {k:receipt[k] for k in ("release","artifact","healthy")}
+
+
+def production(c, r, install=False):
+    p = c.need("project",r["project"])
+    policy = p["policy"]
+    artifact = authenticate(c,r)
+    require(digest(policy)==r["manifest"]["policy"],"policy_changed")
+    if "remote_target" in policy:
+        require(not r.get("canary"),"unsupported_remote_canary")
+        return remote(c,r,policy["remote_target"],install)
+    if not policy.get("product"):
+        root = c.home/"targets"/safe(p["id"])/r["id"]
+        if install and not root.exists():
+            root.mkdir(parents=True)
+            shutil.copyfile(artifact,root/"application.tar")
+        require(digest((root/"application.tar").read_bytes())==r["manifest"]["artifact"],"target_mismatch")
+        return dict(path=str(root),artifact=r["manifest"]["artifact"])
+    name = r["container"]
+    if install and name not in checks.cmd("docker","ps","-a","--format","{{.Names}}")[1].splitlines():
+        checks.launch(artifact,policy,["python3","server.py"],"app",True,name,r["id"])
+    instance = checks.readback(name,r["id"])
+    response = checks.response(name,"/millwright.js")
+    require(response["status"]==200 and digest(base64.b64decode(response["content"]))==r["manifest"]["script"],
+            "serving_version")
+    return dict(container=name,instance=instance,artifact=r["manifest"]["artifact"])
+
+
+def activate(c, r):
+    d = c.need("deployment",r["project"])
+    require(d.get("pending")==r["id"] and d.get("active")==r["manifest"]["previous"],"stale_activation")
+    if d.get("active"):
+        prior = c.need("release",d["active"])
+        c.put("release",prior["id"],dict(prior,state="retired"))
+    c.put("deployment",r["project"],dict(d,active=r["id"],pending=None))
+    return c.put("release",r["id"],dict(r,state="active",exposure=100,flag=None))
+
+
+def promote(c, a):
+    cid = a["candidate"]
+    existing = next((r for r in c.all("release") if r["manifest"]["candidate"]==cid),None)
+    if existing and existing["state"]!="installing":
+        return existing
+    cand = c.need("candidate",cid)
+    t,p,_,_,_,key = preflight(c,cand)
+    proof = report(c,cid,key)
+    require(c.need("verified",p["id"])["candidate"]==cid and heads(p)==cand["pins"],"stale_candidate")
+    d = c.get("deployment",p["id"],dict(sequence=0))
+    if not existing:
+        require(not d.get("pending"),"pending_canary")
+        manifest = dict(proof["manifest"],evidence=proof["evidence"],verifier=proof["verifier"],run=proof["run"])
+        rid = digest(manifest)
+        r = c.put("release",rid,dict(project=p["id"],manifest=manifest,created=now(),canary=bool(t.get("canary")),
+                   state="installing",stages=["development"],container="mw-"+uid() if p["policy"].get("product") else None,
+                   **sign(c,manifest)))
+        c.put("deployment",p["id"],dict(d,pending=rid))
+        c.commit()
+    else:
+        r,rid = existing,existing["id"]
+        require(d.get("pending")==rid and r["manifest"]["run"]==proof["run"], "stale_candidate")
+    artifact = authenticate(c,r)
+    if "staging" not in r["stages"]:
+        if r.get("container"):
+            c.unlock()
+            try:
+                stage = checks.integrated(artifact,p["policy"],t,
+                            [*recipe(c,cand,p,t)[2]],r["manifest"]["script"])
+            finally:
+                c.lock()
+        else:
+            stage = {"artifact":digest(artifact.read_bytes())}
+        r = c.put("release",rid,dict(r,stages=["development","staging"],staging=stage))
+        c.commit()
+    require(preflight(c,cand)[-1]==key and heads(p)==cand["pins"] and c.need("deployment",p["id"]).get("pending")==rid,
+            "stale_candidate")
+    receipt = production(c,r,True)
+    r = dict(r,receipt=receipt,stages=[*r["stages"],"production-equivalent"])
+    c.put("deployment",p["id"],dict(d,pending=rid,sequence=d["sequence"]+1))
+    if r["canary"]:
+        return c.put("release",rid,dict(r,state="canary",exposure=5,
+                     flag=dict(owner=t["id"],expires=now()+86400,goal=t["acceptance"])))
+    return activate(c,r)
+
+
+def rollback(c, r, reason):
+    d = c.need("deployment",r["project"])
+    require(r["state"] in ("active","paused","canary") and r["id"]==(d.get("pending") or d.get("active")),
+            "stale_release")
+    previous = r["manifest"]["previous"]
+    p = c.need("project",r["project"])
+    require("remote_target" not in p["policy"], "manual_remote_reconciliation")
+    if previous:
+        old = c.need("release",previous)
+        c.put("release",previous,dict(old,state="active",receipt=production(c,old,True)))
+    c.put("deployment",r["project"],dict(d,active=previous,pending=None))
+    c.put("incident",r["id"],dict(project=r["project"],ticket=r["manifest"]["ticket"],cause=reason,restored=previous))
+    result = c.put("release",r["id"],dict(r,state="withdrawn",exposure=0,flag=None,reason=reason))
+    c.commit()
+    checks.remove(r.get("container"))
+    return result
+
+
+def observe(c, a):
+    r = c.need("release",a["release"])
+    key = digest([r["id"],a["event"]])
+    prior = c.get("observation",key)
+    if prior:
+        require(prior["sample"]==a,"event_conflict")
+        return r
+    require(r["state"] in ("paused","canary","active"),"stale_release")
+    c.put("observation",key,dict(project=r["project"],release=r["id"],sample=a))
+    complete = all(k in a for k in ("samples","errors","p95","duplicates","healthy"))
+    if r.get("flag") and now()>=r["flag"]["expires"]:
+        return rollback(c,r,"expired canary")
+    if a.get("healthy") is False or a.get("duplicates",0)>0 or (complete and a["samples"]>0 and
+            (a["errors"]/a["samples"]>.02 or a["p95"]>1000)):
+        return rollback(c,r,"health regression")
+    if r["state"]=="active":
+        return r
+    if not complete or a["samples"]<100:
+        return c.put("release",r["id"],dict(r,state="paused",reason="insufficient telemetry"))
+    from work import current
+    current(c,r["manifest"]["ticket"])
+    require(r["manifest"]["pins"]==heads(c.need("project",r["project"])),"stale_candidate")
+    production(c,r)
+    return activate(c,dict(r,reason="healthy cohort"))
+
+
+def environment(c, op, a):
+    if op=="environment.prepare":
+        run = c.need("proof",a["candidate"])
+        require(run["passed"] and run["plan"]["browser"],"unmet_requirements")
+        e = dict(candidate=run["candidate"],artifact=run["manifest"]["artifact"],project=run["project"],
+                 generation=0,id=uid())
+    else:
+        e = c.need("environment",a["environment"])
+        require(e["state"]=="ready", "wrong_generation")
+        if "generation" in a:
+            require(e["generation"]==a["generation"], "wrong_generation")
+        checks.remove(e["container"])
+        if op=="environment.stop":
+            return c.put("environment",e["id"],dict(e,state="stopped"))
+    c.read(e["artifact"])
+    name = "mw-"+uid()
+    try:
+        checks.launch(c.home/"artifacts"/e["artifact"],c.need("project",e["project"])["policy"],
+                      ["python3","server.py"],"app",True,name,e["id"])
+        instance = checks.readback(name,e["id"])
+    except Exception:
+        checks.remove(name)
+        raise
+    return c.put("environment",e["id"],dict(e,state="ready",container=name,instance=instance,generation=e["generation"]+1))
+
+
+def evolve(c, a):
+    """Explicit local SQLite target only. Column copy is reversible until retirement."""
+    import sqlite3
+    p = c.need("project",a["project"])
+    path = c.home/"targets"/safe(p["id"])/"data.sqlite"
+    require(path.is_file() and not path.is_symlink() and p["policy"].get("sqlite_migrations"),"schema_authority")
+    table,key,old,new = (safe(a[k]) for k in ("table","key","old","new"))
+    require(all(re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*",v) for v in [table,key,old,new]),"invalid_identifier")
+    ident = digest([p["id"],table,key,old,new])
+    action = a["action"]
+    with sqlite3.connect(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("CREATE TABLE IF NOT EXISTS _mw_schema(id TEXT PRIMARY KEY,phase TEXT,switched INTEGER)")
+        phase, at = db.execute("SELECT phase,switched FROM _mw_schema WHERE id=?",(ident,)).fetchone() or ("initial",0)
+        if action=="expand" and phase=="initial":
+            db.execute(f"ALTER TABLE {table} ADD COLUMN {new}")
+            for event,suffix in [("INSERT","i"),("UPDATE OF "+old,"u")]:
+                db.execute(f"CREATE TRIGGER mw{ident}{suffix} AFTER {event} ON {table} BEGIN UPDATE {table} SET {new}=NEW.{old} WHERE {key}=NEW.{key}; END")
+            phase = "copy"
+        elif action=="backfill" and phase=="copy":
+            db.execute(f"UPDATE {table} SET {new}={old} WHERE {key} IN (SELECT {key} FROM {table} WHERE {old} IS NOT {new} LIMIT ?)",(max(1,min(a.get("batch",100),1000)),))
+        elif action=="switch" and phase=="copy":
+            require(not db.execute(f"SELECT 1 FROM {table} WHERE {old} IS NOT {new}").fetchone(),"unreconciled")
+            phase, at = "switched",now()
+        elif action=="rollback" and phase=="switched":
+            phase, at = "copy",0
+        elif action=="retire" and phase=="switched":
+            require(now()-at>=p["policy"].get("recovery_window",86400) and a.get("irreversible") is True,"recovery_window")
+            for suffix in ("i","u"):
+                db.execute(f"DROP TRIGGER mw{ident}{suffix}")
+            db.execute(f"ALTER TABLE {table} DROP COLUMN {old}")
+            phase = "retired"
+        else:
+            raise Error("invalid_transition")
+        db.execute("INSERT OR REPLACE INTO _mw_schema VALUES (?,?,?)",(ident,phase,at))
+        remain = 0 if phase=="retired" else db.execute(f"SELECT COUNT(*) FROM {table} WHERE {old} IS NOT {new}").fetchone()[0]
+    return c.put("schema",ident,dict(project=p["id"],phase=phase,remaining=remain,read=new if phase in ("switched","retired") else old))
+
+
+def handle(c,op,a):
+    if op=="git.prepare": return prepare(c,a)
+    if op=="git.commit": return commit(c,a)
+    if op=="git.land": return land(c,a)
+    if op=="git.pr": return c.need("pr",a["candidate"])
+    if op=="git.prune":
+        w = c.need("workspace",a["attempt"])
+        validate(w)
+        p = c.need("project",w["project"])
+        require(c.need("pr",w["candidate"])["state"]=="landed","unmerged")
+        for n,path in w["paths"].items():
+            require(not git(path,"status","--porcelain","--ignored") and not git(path,"stash","list"),"at_risk")
+            require(git(path,"merge-base",heads(p)[n],"HEAD")==git(path,"rev-parse","HEAD"),"at_risk")
+        for n,path in w["paths"].items():
+            git(mirrors(p)[n],"worktree","remove",path)
+            git(mirrors(p)[n],"branch","-d",w["branch"])
+        return c.put("workspace",w["id"],dict(w,removed=True))
+    if op=="check.plan":
+        t = c.need("ticket",a["ticket"])
+        return plan(c.need("project",t["project"]),t)
+    if op=="check.edit":
+        w = c.need("workspace",a["attempt"])
+        validate(w)
+        files = {}
+        for n,path in w["paths"].items():
+            for item in Path(path).rglob("*"):
+                if item.is_file() and not item.is_symlink() and item.name!=".git":
+                    files[n+"/"+str(item.relative_to(path))] = (0o644,item.read_bytes())
+        return checks.scan(files,c.need("project",w["project"])["policy"])
+    if op=="check.run": return verify(c,a)
+    if op=="check.show": return [r for r in c.all("verification") if r["candidate"]==a["candidate"]]
+    if op=="release.run": return promote(c,a)
+    if op=="release.observe": return observe(c,a)
+    if op=="release.rollback": return rollback(c,c.need("release",a["release"]),a.get("reason","operator rollback"))
+    if op=="release.list": return [r for r in c.all("release") if r["project"]==a["project"]]
+    if op=="release.readback": return production(c,c.need("release",a["release"]))
+    if op=="release.preview":
+        r=c.need("release",a["release"])
+        require(r["state"] in ("active","canary","paused") and r["container"],"not_serving")
+        production(c,r)
+        return checks.response(r["container"],a.get("path","/"))
+    if op=="release.stop":
+        stopped=[]
+        for r in c.all("release"):
+            if r["project"]==a["project"] and r.get("container"):
+                checks.remove(r["container"])
+                stopped.append(r["container"])
+        return {"stopped":stopped}
+    if op=="release.correct":
+        r=c.need("release",a["release"])
+        require(r["state"] in ("active","retired"),"not_serving")
+        return c.put("correction",r["id"],dict(note=validate_note(a["note"]),project=r["project"]),a["expected"])
+    if op in ("notes.feed","notes.draft"):
+        audience = a.get("audience","public")
+        require(audience=="public" or c.role=="owner", "audience")
+        entries = feed(c,a["project"],audience,a.get("release") if op=="notes.feed" else None)
+        if op=="notes.feed":
+            return dict(schema=1,history=entries)
+        fmt=a.get("format","digest")
+        require(fmt in ("digest","blog","notification","email"), "format")
+        lines=["Version "+entry["version"]+" · "+entry["date"]+"\n"+note["title"]+"\n"+note["body"]
+               for entry in entries for note in entry["notes"]]
+        return dict(format=fmt,body="\n\n".join(lines),id=digest([fmt,audience,entries]),sent=False)
+    if op.startswith("environment."): return environment(c,op,a)
+    if op=="schema.evolve": return evolve(c,a)
+    raise Error("unknown_operation")

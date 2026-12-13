@@ -1,0 +1,64 @@
+// Supply captured responses from the isolated running build to a clean browser.
+const {chromium}=require("playwright");
+const assert=require("node:assert/strict");
+const {createHash}=require("node:crypto");
+const read=require("node:fs").readFileSync;
+const {html,script,history,design}=JSON.parse(read(0));
+(async()=>{
+  const browser=await chromium.launch({
+    chromiumSandbox:true,
+    args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
+          '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']
+  });
+  const evidence=[];
+  try{
+    for(const [width,locale,colorScheme] of [[320,'en-US','light'],[1220,'es-ES','dark']]){
+      const c=await browser.newContext({viewport:{width,height:700},locale,colorScheme,
+                                        serviceWorkers:'block',acceptDownloads:false});
+      c.setDefaultTimeout(2400);
+      const headers={'Content-Security-Policy':"default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'none'; form-action 'none'"};
+      await c.route('**/*',r=>{
+        const url=r.request().url();
+        if(url==='https://example.invalid/')return r.fulfill({headers,contentType:'text/html;charset=utf-8',body:html});
+        if(url==='https://example.invalid/millwright.js')return r.fulfill({contentType:'text/javascript',body:script});
+        return r.abort();
+      });
+      const p=await c.newPage();
+      await p.goto("https://example.invalid/");
+      await c.setOffline(true);
+      const version=history[0].version;
+      const button=p.getByRole("button",{name:new RegExp('^(Version|Versión) '+version.replaceAll(".","\\.")+",")});
+      assert.equal(await button.innerText(),"v"+version);
+      const box=await button.boundingBox();
+      assert.ok(box.width>32&&box.height>30&&box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=700);
+      assert.ok(await button.evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>=14));
+      const themeChecks=[];
+      for(const rule of design||[]){
+        const value=await p.locator(rule.selector).evaluate((e,prop)=>getComputedStyle(e).getPropertyValue(prop),rule.property);
+        assert.equal(value,rule[colorScheme],rule.selector);
+        themeChecks.push({selector:rule.selector,property:rule.property,value});
+      }
+      await button.focus();
+      await p.keyboard.press("Enter");
+      const d=p.getByRole("dialog");
+      await d.waitFor();
+      const es=(await d.getAttribute('aria-label')).startsWith('Historial');
+      for(const [i,release] of history.entries()){
+        if(i)await d.getByText(es?'Anterior':'Older',{exact:true}).click();
+        const text=await d.innerText();
+        assert.ok(text.includes(release.version));
+        for(const note of release.notes){
+          const content=es&&note.es||note;
+          assert.ok(text.includes(content.title)&&text.includes(content.body));
+        }
+      }
+      const picture=await p.screenshot();
+      await p.keyboard.press("Escape");
+      assert.equal(await d.isVisible(),false);
+      evidence.push({width,locale,colorScheme,es,version,themeChecks,browsed:history.length,offline:true,
+                     screenshot:createHash('sha256').update(picture).digest('hex')});
+      await c.close();
+    }
+    process.stdout.write(JSON.stringify({browser:browser.version(),evidence}));
+  }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
