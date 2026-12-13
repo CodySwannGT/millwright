@@ -1,0 +1,12 @@
+--- a/checkout.py
++++ b/checkout.py
+@@ -51,7 +51,8 @@
+             if previous[1] != cart:
+                 raise ValueError('changed cart')
+             return previous[0]
+-        rows = [db.execute('SELECT n,cents FROM stock WHERE sku=?', (i,)).fetchone() for i in ids]
++        marks = ','.join('?' * len(ids))
++        rows = db.execute('SELECT n,cents FROM stock WHERE sku IN (' + marks + ')', ids).fetchall()
+         if len(rows) != len(ids) or any(row is None or row[0] < 1 for row in rows):
+             return 'sold out'
+         total = sum(row[1] for row in rows)

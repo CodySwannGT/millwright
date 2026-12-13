@@ -1,0 +1,66 @@
+--- a/booking.py
++++ b/booking.py
+@@ -28,7 +28,26 @@
+         db.execute('BEGIN IMMEDIATE')
+         db.execute('INSERT OR IGNORE INTO booking(id,slot) VALUES(?,?)', (key, 14))
+         record = db.execute('SELECT * FROM booking WHERE id=?', (key,)).fetchone()
+-        if action != 'status':
++        if action == 'join':
++            db.execute('UPDATE booking SET waiting=1 WHERE id=?', (key,))
++        elif action == 'offer':
++            if not record['waiting'] or type(slot) is not int or not 0 < slot < record['slot']:
++                raise ValueError('not eligible')
++            if record['offer'] and slot != record['offer']:
++                raise ValueError('offer pending')
++            if not record['offer']:
++                event = key + '/' + str(record['generation'] + 1)
++                db.execute('UPDATE booking SET offer=?,generation=generation+1 WHERE id=?', (slot, key))
++                db.execute('INSERT INTO outbox(event,booking,slot) VALUES(?,?,?)', (event,key,slot))
++        elif action in ('accept', 'decline'):
++            if record['offer']:
++                if slot != record['offer']:
++                    raise ValueError('stale offer')
++                chosen = slot
++                db.execute('UPDATE booking SET slot=?,waiting=0,offer=NULL WHERE id=?', (chosen, key))
++                db.execute('INSERT INTO events(event,booking,kind) VALUES(?,?,?)',
++                           (key + '/' + str(record['generation']), key, action))
++        elif action != 'status':
+             raise ValueError('unsupported action')
+         current = dict(db.execute('SELECT * FROM booking WHERE id=?', (key,)).fetchone())
+         current['attempts'] = db.execute('SELECT COALESCE(sum(tries),0) FROM outbox WHERE booking=?', (key,)).fetchone()[0]
+--- a/index.html
++++ b/index.html
+@@ -41,6 +41,22 @@
+   const booking = await response.json()
+   document.querySelector('#slot').textContent = booking.slot + ':00'
+   actions.replaceChildren()
++  function button(label, command){
++    const node = document.createElement('button')
++    node.textContent = label
++    node.onclick = () => visit(command)
++    actions.append(node)
++  }
++  let message = 'Your appointment is confirmed.'
++  if(booking.offer) {
++    message = 'A visit at ' + booking.offer + ':00 is available. Your original visit stays booked until you accept.'
++    button('Accept','accept')
++    button('Decline','decline')
++  } else if(booking.waiting) {
++    message = 'You are on the waitlist. Your original visit stays booked.'
++    button('Simulate earlier opening','offer')
++  } else if(booking.slot > 10) button('Join waitlist','join')
++  document.querySelector('#status').textContent = message
+ }
+ visit('status')
+ </script>
+--- a/test_app.py
++++ b/test_app.py
+@@ -20,3 +20,8 @@
+         self.assertEqual(checkout.checkout(self.db, 'one', [1, 2], 'timeout'), 203)
+         self.assertEqual(checkout.checkout(self.db, 'one', [2, 1]), 203)
+         self.assertEqual(checkout.checkout(self.db, 'two', [1, 3], 'decline'), 'declined')
++
++    def test_decision(self):
++        booking.appointment(self.db, 'one','join')
++        booking.appointment(self.db, 'one','offer', 10)
++        self.assertEqual(booking.appointment(self.db, 'one','accept', 10)['slot'], 10)

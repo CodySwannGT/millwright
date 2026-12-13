@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Orchard • Appointments</title>
+<script src="/millwright.js" defer></script>
+<style>
+:root {color-scheme:light dark; font: 17px/1.5 system-ui; background:#faf8ee; color:#16352b; --brand:#165944; --sign:#b3261e;}
+@media(prefers-color-scheme:dark) { :root {background:#132920;color:#fffdee;--brand:#347354;--sign:#713288;} }
+body {max-width:46rem;margin:auto;padding:1rem 1.2rem 6rem;}
+header {display:flex;justify-content:space-between;align-items:center;font-family:Georgia,serif;font-size:1.5rem;}
+main {margin-top:12vh;}
+section {border-block:1px solid #81a391;padding:1rem 0;}
+h1 {font:normal clamp(2rem,7vw,4rem)/1.15 Georgia,serif;letter-spacing:-.04em;}
+small {font:600 .85rem system-ui;letter-spacing:.06em;}
+button {font:600 .95rem system-ui;background:var(--brand);color:white;border:0;border-radius:2rem;padding:.8rem 1.1rem;cursor:pointer;}
+button:focus-visible {outline:3px solid currentColor; outline-offset:-5px;}
+button.sign-in {background:var(--sign);}
+</style>
+</head>
+<body>
+<header>✻ Orchard <button class="sign-in" onclick="login(this)">Sign in</button></header>
+<main>
+<small>YOUR APPOINTMENTS</small>
+<h1>Home comfort visit</h1>
+<section><strong>Saturday, June 19</strong> · <span id="slot">14:00</span>
+<p aria-live="polite" id="status">Your appointment is confirmed.</p>
+<div id="actions"></div></section>
+<p>Practice account · All appointments and notifications stay on this device.</p>
+</main>
+<script>
+function login(control){
+  control.textContent = control.textContent === 'Sign in' ? 'Sign out' : 'Sign in'
+}
+const actions = document.querySelector('#actions')
+async function visit(action){
+  const response = await fetch('/api/booking', {method:'POST',headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({id:'guest',action,slot:10})})
+  if(!response.ok) throw new Error('Please refresh and try again.')
+  const booking = await response.json()
+  document.querySelector('#slot').textContent = booking.slot + ':00'
+  actions.replaceChildren()
+}
+visit('status')
+</script>
+</body>
+</html>

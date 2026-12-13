@@ -1,0 +1,11 @@
+--- a/index.html
++++ b/index.html
+@@ -7,7 +7,7 @@
+ <script src="/millwright.js" defer></script>
+ <style>
+ :root {color-scheme:light dark; font: 17px/1.5 system-ui; background:#faf8ee; color:#16352b; --brand:#165944; --sign:#b3261e;}
+-@media(prefers-color-scheme:dark) { :root {background:#132920;color:#fffdee;--brand:#347354;--sign:#713288;} }
++@media(prefers-color-scheme:dark) { :root {background:#132920;color:#fffdee;--brand:#347354;--sign:#b3261e;} }
+ body {max-width:46rem;margin:auto;padding:1rem 1.2rem 6rem;}
+ header {display:flex;justify-content:space-between;align-items:center;font-family:Georgia,serif;font-size:1.5rem;}
+ main {margin-top:12vh;}
