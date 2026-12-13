@@ -91,7 +91,21 @@ For [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-cli/)
 
 ## Health, export and recovery
 
-Use `millwright health`, `doctor`, `status` and `audit verify` for independent views. Health can atomically write --heartbeat PATH for an independently scheduled watchdog. External schedulers record --id and --stage using schedule record. Register expected and --due EPOCH before launch, then started, progress and one of success, empty or failed. Missing terminals, invalid clock inputs, low disk and overdue backups require explicit investigation. Monitor volume limits and service logs independently. Do not delete unique edits, stashes, unverified artifacts or interrupted attempts to regain capacity. Archive with --hash DIGEST. With --apply, hot storage is retained when the journal, request ledger or live records reference it. Use --restore to validate and restore the cold copy.
+Use `millwright health --controller --deep` to check the private service socket and scheduler freshness, inspect deadlines, credentials, workers and cache ages, and rehash current index and proof artifacts plus the latest backup. For standalone operation omit --controller. Autonomous mode always checks controller availability. Use --heartbeat PATH to write a minimal freshness marker to a dedicated path polled by an independent watchdog. Alert on stale timestamps and nonzero alert counts. A current empty cycle is useful evidence of idle work. It cannot clear a missed terminal event for a different job.
+
+Set persistent budgets in bytes. These examples reserve 1 GiB free on the device, set an 8 GiB admission threshold for logical instance data and limit disposable scheduler samples to 64 KiB.
+
+```sh
+millwright health configure --expected 0 --disk-floor 1073741824 --max-bytes 8589934592 --log-bytes 65536
+millwright health refresh
+millwright record --kind health_policy --id limits
+```
+
+Use the recorded revision for subsequent policy updates. Each scheduler start and explicit health refresh reconciles storage pressure. A pressure hold stops admissions until space recovers. Recovery releases only its own unmodified hold. The default free space floor is 256 MiB. The optional instance threshold defaults to zero, which disables the full tree traversal at each scheduler start. These controls leave existing evidence and active work intact. Capacity can still grow as the protected journal records new events. Enforce a filesystem quota and leave recovery headroom. Use an external log limit for the service manager.
+
+The scheduler rotates sanitized samples in logs/scheduler.jsonl at complete line boundaries. The default limit is 256 KiB. A missing log is recreated on the next terminal event. If the checksum changes, preserve the disputed file elsewhere before allowing regeneration. No operator logs are pruned. Keep the immutable audit records as the source for recovery. An unavailable monitor is itself an alert.
+
+Use `millwright health`, `doctor`, `status` and `audit verify` for independent views. External schedulers record --id and --stage using schedule record. Register expected and --due EPOCH before launch, then started, progress and one of success, empty or failed. Missing terminals, invalid clock inputs, low disk and overdue backups require explicit investigation. Monitor volume limits and service logs independently. Do not delete unique edits, stashes, unverified artifacts or interrupted attempts to regain capacity. Archive with --hash DIGEST. With --apply, hot storage is retained when the journal, request ledger or live records reference it. Use --restore to validate and restore the cold copy.
 
 ```sh
 age-keygen -o "$RECOVERY_KEY"

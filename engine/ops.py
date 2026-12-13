@@ -32,6 +32,8 @@ OPS = {
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
     "schedule.record": "Record {id,stage:expected|started|progress|success|empty|failed,due?,time?}",
     "health": "Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}",
+    "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
+    "health.refresh": "Reconcile configured storage admission hold {deep?}",
     "backup": "Consistent encrypted snapshot {recipient,output}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",
@@ -339,54 +341,6 @@ def preflight(c, a):
         ready=all(checks.values()) and all(checks["tools"].values()),
         required="commission worker, verify restart and qualify each native login separately",
     )
-
-
-def monitor(c, op, a):
-    if op == "schedule.record":
-        stage = a["stage"]
-        rec = c.get("schedule", a["id"])
-        require(stage in {"expected", "started", "progress", "success", "empty", "failed"}, "INVALID_STAGE")
-        require(
-            (rec is None and stage == "expected")
-            or (rec and rec["stage"] == "expected" and stage == "started")
-            or (
-                rec
-                and rec["stage"] in ("started", "progress")
-                and stage in ("progress", "success", "empty", "failed")
-            ),
-            "INVALID_SEQUENCE",
-        )
-        t = a.get("time", now())
-        require(type(t) == int and (not rec or t >= rec["time"]) and t <= now() + 60, "INVALID_TIME")
-        return c.put("schedule", a["id"], dict(stage=stage, time=t, due=(rec or a)["due"]))
-    alerts = []
-    for r in c.all("schedule"):
-        if any(type(r.get(k)) != int for k in ("due", "time")):
-            alerts.append(["invalid_clock", r["id"]])
-        elif r["stage"] == "failed" or (r["stage"] not in ("success", "empty") and r["due"] < now()):
-            alerts.append(["missed_or_failed", r["id"]])
-    for kind in ("binding", "grant"):
-        for r in c.all(kind):
-            if r.get("enabled", True) and r["expires"] < now() + 3600:
-                alerts.append(["expiring", kind, r["id"]])
-    for r in c.all("attempt"):
-        if r.get("state") == "active" and r.get("expires", 2**62) < now():
-            alerts.append(["orphan_job", r["id"]])
-    for r in c.all("cache"):
-        if r["updated"] < now() - a.get("max_cache_age", 604800):
-            alerts.append(["stale_cache", r["id"]])
-    if max([r["updated"] for r in c.all("backup")] + [0]) < now() - a.get("max_backup_age", 86400):
-        alerts.append(["backup_overdue"])
-    free = shutil.disk_usage(c.home).free
-    if free < a.get("disk_floor", 2**30):
-        alerts.append(["low_disk"])
-    for tool in ["git", "docker", "age", "openssl"]:
-        if not shutil.which(tool):
-            alerts.append(["missing_tool", tool])
-    report = dict(alerts=alerts, free=free, time=now(), load=os.getloadavg())
-    if a.get("heartbeat"):
-        write(Path(a["heartbeat"]), canonical(dict(time=now(), alert_count=len(alerts))))
-    return report
 
 
 def archive(c, a):
@@ -712,7 +666,9 @@ def handle(c, op, a):
         return enroll(c, op, a)
     if op.startswith("credential."):
         return credential(c, op, a)
-    if op in ("schedule.record", "health"):
+    if op in ("schedule.record", "health", "health.configure", "health.refresh"):
+        from ops_health import monitor
+
         return monitor(c, op, a)
     if op in ("backup", "offboard"):
         return backup(c, a, op == "offboard")

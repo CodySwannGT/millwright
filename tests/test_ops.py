@@ -388,3 +388,69 @@ class Recovery(unittest.TestCase):
         self.assertEqual(f("platform.status", prefix=prefix)["active"], second["sha256"])
         self.assertEqual(initial, hashes(f.home / "repos"))
         self.assertEqual(f("record", kind="attempt", id=lease["id"]), lease)
+
+
+class HealthFaults(unittest.TestCase):
+    def test_fault_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            f = Factory(root / "health")
+            f("project.create", id="probe")
+            index = f("record", kind="index", id="probe")
+            evidence = f.home / "artifacts" / index["blob"]
+            saved = evidence.read_bytes()
+            heartbeat = root / "heartbeat"
+            baseline = f("health", controller=True, heartbeat=str(heartbeat))
+            self.assertIn(["controller_disconnected"], baseline["alerts"])
+            self.assertIn(["missing_scheduler_proof"], baseline["alerts"])
+            self.assertEqual(json.loads(heartbeat.read_text())["alert_count"], len(baseline["alerts"]))
+            f("health.configure", expected=0, log_bytes=256, max_bytes=baseline["storage"]["bytes"] + 4_000_000)
+            pressure = f.home / "logs" / "operator-owned.log"
+            pressure.write_bytes(b"x" * 5_000_000)
+            f("tick")
+            full = f("health")
+            self.assertIn(["storage_ceiling"], full["alerts"])
+            self.assertTrue(full["storage"]["automatic"])
+            self.assertEqual(pressure.stat().st_size, 5_000_000)
+            pressure.unlink()
+            f("tick")
+            self.assertFalse(f("health")["storage"]["paused"])
+            f("health.configure", expected=1, max_bytes=1)
+            f("health.refresh")
+            f("pause")
+            f("health.configure", expected=2, max_bytes=0)
+            self.assertTrue(f("health.refresh")["storage"]["paused"])
+            f("resume")
+            f("tick")
+            ring = f.home / "logs" / "scheduler.jsonl"
+            self.assertLessEqual(ring.stat().st_size, 256)
+            self.assertEqual(json.loads(ring.read_text().splitlines()[-1])["stage"], "empty")
+            ring.unlink()
+            self.assertIn(["missing_or_changed_telemetry"], f("health")["alerts"])
+            f("tick")
+            self.assertNotIn(["missing_or_changed_telemetry"], f("health")["alerts"])
+            f("archive", hash=index["blob"])
+            evidence.write_bytes(b"corrupt")
+            alert = ["changed_instrument_output", "index", "probe", index["blob"]]
+            self.assertIn(alert, f("health", deep=True)["alerts"])
+            f("archive", hash=index["blob"], restore=True)
+            self.assertEqual(evidence.read_bytes(), saved)
+            self.assertNotIn(alert, f("health", deep=True)["alerts"])
+            self.assertGreater(f("audit.verify")["count"], 15)
+
+    def test_controller_loss(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            f = Factory(Path(tmp) / "service")
+            proc = subprocess.Popen([BIN, "serve"], env=dict(os.environ, MW_HOME=str(f.home)))
+            try:
+                for _ in range(30):
+                    if (f.home / "logs/scheduler.jsonl").exists():
+                        break
+                    time.sleep(0.1)
+                report = f("health", controller=True)
+                self.assertNotIn(["controller_disconnected"], report["alerts"])
+                self.assertEqual(report["last_scheduler_cycle"]["stage"], "empty")
+            finally:
+                proc.terminate()
+                proc.wait(timeout=10)
+            self.assertIn(["controller_disconnected"], f("health", controller=True)["alerts"])
