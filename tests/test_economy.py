@@ -231,7 +231,14 @@ class Economy(unittest.TestCase):
         first=self.run_change("Appointment wording","copy")
         release=f("record",kind="release",id=first["release"])
         sha=release["manifest"]["pins"]["app"]
-        t=self.intent("Batch stock lookups",edits=["checkout.patch"],scenario="checkout",canary=True)
+        storm=[dict(id="cart-"+str(i),payload=dict(subject="checkout-stock",service="checkout",
+              release=first["release"],state="regression",trace="trace-"+str(i),metric="stock-queries",value=40))
+              for i in range(800)]
+        signals=f("signals.batch",project="lab",events=storm+storm[:20])
+        self.assertEqual(len({s["ticket"] for s in signals}),1)
+        self.assertEqual(f("record",kind="episode",id=signals[0]["episode"])["count"],800)
+        t=self.intent("Batch stock lookups",edits=["checkout.patch"],scenario="checkout",canary=True,
+                      parent=signals[0]["ticket"])
         event=dict(ticket=t["id"],release=first["release"],revision=sha,count=800,size=40,queries=40,address="unsafe")
         incident=f("diagnostic.capture",**event)
         self.assertNotIn("address",incident)
