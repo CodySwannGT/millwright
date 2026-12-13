@@ -14,6 +14,7 @@ from pathlib import Path
 
 import delivery_checks as checks
 import delivery_environment
+import quality
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
 
@@ -265,6 +266,7 @@ def plan(p, t):
         if rule not in ids:
             conflicts.append("missing executor " + rule)
     return dict(
+        quality=quality.plan(p),
         commands=tests,
         remote=remote,
         controls=controls,
@@ -543,6 +545,13 @@ def verify(c, a):
     try:
         require(not spec["conflicts"], "control_conflict", str(spec["conflicts"]))
         files = source(p, cand["pins"])
+        if spec["quality"]["packs"]:
+            result = quality.scan(c, p, files, cand["pins"], cand["bases"], candidate=cid)
+            run["quality"] = result["id"]
+            run["evidence"].append(result["report"])
+            if result["blocking"]:
+                run["findings"] = result["blocking"][:40]
+                raise Error("quality_failure", str(run["findings"][0]))
         scan = checks.scan(files, policy)
         run["evidence"].append(c.blob(canonical(scan).encode()))
         run["findings"] = scan["findings"][:40]
@@ -612,7 +621,7 @@ def verify(c, a):
         run["passed"] = run["state"] == "passed"
     except (Error, OSError, ValueError) as e:
         reason = getattr(e, "code", "verification_error")
-        state = "unavailable" if reason in ("service_unavailable", "executor_unavailable") else "failed"
+        state = "unavailable" if reason in ("service_unavailable", "executor_unavailable", "pack_unavailable") else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     for test in run.get("tests", []):
         log = test.pop("log")
@@ -1101,7 +1110,11 @@ def handle(c, op, a):
             for item in Path(path).rglob("*"):
                 if item.is_file() and not item.is_symlink() and item.name != ".git":
                     files[n + "/" + str(item.relative_to(path))] = (0o644, item.read_bytes())
-        return checks.scan(files, c.need("project", w["project"])["policy"])
+        p = c.need("project", w["project"])
+        result = checks.scan(files, p["policy"])
+        if quality.plan(p)["packs"]:
+            result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)
+        return result
     if op == "check.exception":
         proof = c.need("proof", a["candidate"])
         require(

@@ -156,6 +156,9 @@ def index(c, p):
                     line,
                 ):
                     rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed"))
+    import quality
+
+    quality.ingest(c, p, sources)
     data = c.blob(canonical(rows).encode())
     return c.put(
         "index",
@@ -176,6 +179,9 @@ def adopt(c, op, a):
     require(not c.get("project", id), "exists")
     branch = safe(a.get("branch", "main"))
     policy = a.get("policy", {})
+    import quality
+
+    quality.validate(policy)
     root = c.home / "repos" / id
     root.mkdir(exist_ok=True)
     managed = op == "project.create"
@@ -304,6 +310,7 @@ def brief(c, t, role):
         intent=[c.get("decision", k) for k in t.get("rules", [])],
         pins=pins(c, t),
         knowledge=ctx,
+        quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
     )
 
@@ -419,7 +426,17 @@ def handle(c, op, a):
     if op == "project.policy":
         project = c.need("project", a["project"])
         require(c.role == "owner" and isinstance(a["policy"], dict), "denied")
-        new = c.put("project", project["id"], dict(project, policy=a["policy"]), a["expected"])
+        import quality
+
+        quality.validate(a["policy"])
+        require("quality_retired" not in a["policy"], "use_quality_retire")
+        new = c.put(
+            "project",
+            project["id"],
+            dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
+            a["expected"],
+        )
+        quality.ingest(c, new)
         return curate(c, "project", new)
     if op == "ontology.impact":
         project = a["project"]

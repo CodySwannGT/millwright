@@ -62,6 +62,7 @@ def registry():
             "agents",
             "signals",
             "delivery",
+            "quality",
             "economy",
             "ops",
         )
