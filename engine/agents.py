@@ -317,7 +317,7 @@ def execute(cmd, name, env, cwd, spec, timeout):
         return stdout.read()
 
 
-def launch(c, t, w, x):
+def launch(c, t, w, x, *, returned=None, expected_tree=None):
     from work import current
 
     route = x["route"]
@@ -340,7 +340,13 @@ def launch(c, t, w, x):
         for n, path in w["paths"].items():
             shutil.copytree(path, paths[n], ignore=shutil.ignore_patterns(".git"))
         if provider == "offline":
-            spec["patches"] = patches(c, t, w)
+            # The enrolled worker computed a delta from the restored checkout. Only
+            # scheduled transformations are eligible for checkpoint deduplication.
+            if returned is not None:
+                require(returned and set(returned) <= set(w["paths"]), "invalid_patch")
+                spec["patches"] = returned
+            else:
+                spec["patches"] = patches(c, t, w)
             cmd = [sys.executable, "-IB", str(c.root / "engine/offline.py")]
             name = None
         else:
@@ -374,6 +380,8 @@ def launch(c, t, w, x):
                 all(not t.get(k) or t[k] == r.get(k) for k in ("model", "effort")), "unconfirmed_settings"
             )
         files = tree(paths)
+        if returned is not None:
+            require(digest(files) == expected_tree, "returned_tree_mismatch")
         changed = set(k for k in set(prior) | set(files) if prior.get(k) != files.get(k))
         require(
             all(
@@ -569,7 +577,8 @@ def remote(c, op, a):
     ws = c.need("workspace", x["id"])
     require(all(isinstance(v, str) and "\n" in v for v in a["patches"].values()), "invalid_patch")
     require(c.need("profile", x["route"]["profile"])["provider"] == "offline", "denied")
-    launch(c, dict(t, edits=[a["patches"]]), ws, x)
+    require(isinstance(a.get("tree"), str) and len(a["tree"]) == 64, "missing_returned_tree")
+    launch(c, t, ws, x, returned=a["patches"], expected_tree=a["tree"])
     cand = c.call("git.commit", dict(ticket=t["id"], attempt=x["id"]))
     work.transition(c, t, "verifying", "remote patch awaiting independent verification", candidate=cand["id"])
     return dict(candidate=cand["id"], state="submitted")

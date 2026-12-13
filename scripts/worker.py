@@ -198,7 +198,14 @@ def work(a):
         if patch:
             patches[repo] = patch
     require(patches, "no change")
-    args = dict(attempt=lease["attempt"], fence=lease["fence"], patches=patches)
+    contents = {
+        item.relative_to(p / "source").as_posix(): [
+            hashlib.sha256(item.read_bytes()).hexdigest(), bool(item.stat().st_mode & 0o111)
+        ]
+        for item in (p / "source").rglob("*") if item.is_file()
+    }
+    tree = hashlib.sha256(json.dumps(contents, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    args = dict(attempt=lease["attempt"], fence=lease["fence"], patches=patches, tree=tree)
     rid = hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
     result = rpc(a, "worker.return", args, request=rid)
     atomic(p / "receipt", result)
