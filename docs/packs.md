@@ -49,7 +49,7 @@ The Python pack uses the controller's CPython AST, compiler and tokenizer on UTF
 
 ### TypeScript and React
 
-The `react` pack uses Node and the Babel parser bundled with the controller's pinned Playwright dependency. The adapter passes a synthetic filename based on the extension and ignores candidate configuration. Keep the locked Playwright bundle with the release. Re-run proof when upgrading it. This pack parses JS, JSX, TS and TSX, including module-specific extensions. It does not type-check a module graph or render the UI.
+The `react` pack uses Node and the controller's pinned Babel parser. The adapter uses declaration mode for TypeScript declarations, supports legacy parameter decorators and ignores candidate configuration. Keep the locked parser with the release. Re-run proof when upgrading it. This pack parses JS, JSX, TS and TSX, including module-specific extensions. It does not type-check a module graph or render the UI.
 
 | Rule | Trigger and interpretation |
 | --- | --- |

@@ -42,6 +42,9 @@ class Runtime(unittest.TestCase):
         self.assertTrue(charter.startswith("# Rule 1. Don't fight the Bitter Lesson."))
         self.assertIn("product owner, project owner and code owner", charter)
         self.assertIn("independent checks", charter)
+        self.assertIn("Design for agents first", charter)
+        self.assertIn("scoped MCP tools", charter)
+        self.assertIn("portable skills", charter)
         mirror = f("record", kind="project", id="orchard")["mirrors"]["app"]
         self.assertEqual(git(mirror, "show", "main:AGENTS.md"), charter)
         self.assertEqual(git(mirror, "show", "main:CLAUDE.md"), "@AGENTS.md")

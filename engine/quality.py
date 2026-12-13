@@ -36,8 +36,8 @@ def evaluator(active):
             stat = Path(path).stat()
             sources[binary] = (str(Path(path).resolve()), stat.st_size, stat.st_mtime_ns)
     if "react" in active:
-        babel = here.parent / "node_modules/playwright/lib/transform/babelBundle.js"
-        require(babel.is_file(), "pack_unavailable", "Playwright Babel")
+        babel = here.parent / "node_modules/@babel/parser/lib/index.js"
+        require(babel.is_file(), "pack_unavailable", "Babel parser")
         sources["babel"] = digest(babel.read_bytes())
     return digest([sources, sys.version])
 
@@ -97,7 +97,12 @@ def ingest(c, p, pins=None):
     reports = {k: quality_git.inspect(root, pins[k]) for k, root in p["mirrors"].items()}
     blob = c.blob(canonical(reports).encode())
     summary = {
-        k: dict(v["summary"], design_sources=list(v["design_sources"])[:10], skipped=len(v["skipped"]))
+        k: dict(
+            v["summary"],
+            design_sources=list(v["design_sources"])[:10],
+            agent_sources=dict(list(v["agent_sources"].items())[:12]),
+            skipped=len(v["skipped"]),
+        )
         for k, v in reports.items()
     }
     controls = plan(p)
@@ -231,7 +236,7 @@ def scan(c, p, files, pins, bases, *, phase="history", candidate=None, edit=Fals
         blocking=blocking[:40],
         counts=dict(Counter(f["state"] for f in findings)),
     )
-    result = c.put("quality_scan", digest([case, c.request, p["id"]]), item, 0)
+    result = c.put("quality_scan", digest([case, c.request, p["id"], candidate, pins]), item, 0)
     seen = {}
     for rule, name in owners.items():
         key = digest([case, rule])

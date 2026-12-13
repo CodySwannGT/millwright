@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.1.1", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"agent-first","title":"Deliver headless user journeys","body":"New projects and work briefs carry API, MCP and skill guidance. Intake identifies existing interface artifacts. The appointment example includes an agent client interface."},
+        {"id":"typescript-parser","title":"Recognize TypeScript declaration files and parameter decorators","body":"The React pack uses a pinned parser with explicit TypeScript modes to reduce misleading syntax failures."}
+      ],
+      "limitations":["Interface discovery is evidence for investigation. Enable approved operations explicitly and test the actual user journey."]
+    },
+    {
       "version":"1.1.0", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

@@ -8,6 +8,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **Rule 1. Don't fight the Bitter Lesson.** Agents own the product, the project and the code. Give them the outcome, the tools and trustworthy feedback. Keep authority and independent verification outside the agent. See [AGENTS.md](AGENTS.md).
 
+**[Design for agents first](docs/agent-first.md).** Deliver meaningful tasks through a shared API, scoped MCP tools and portable skills. Verify that an agent can complete the journey without driving the UI. See the [appointment example](docs/product-mcp.md) and [quality review skill](skills/millwright-quality/SKILL.md).
+
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
 
 This build targets local evaluation. Read the [operator guide](docs/ops.md), [work and connector reference](docs/control.md), [delivery guide](docs/delivery.md) and [economics and learning guide](docs/economy.md) before connecting a new system. [Release history](docs/changelog.json) is also available through `millwright platform notes`. Millwright is licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY.md).

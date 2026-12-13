@@ -1,9 +1,14 @@
 --- a/booking.py
 +++ b/booking.py
-@@ -28,7 +28,26 @@
+@@ -28,12 +28,31 @@
          db.execute('BEGIN IMMEDIATE')
          db.execute('INSERT OR IGNORE INTO booking(id,slot) VALUES(?,?)', (key, 14))
          record = db.execute('SELECT * FROM booking WHERE id=?', (key,)).fetchone()
+         if generation is not None:
+             if type(generation) is not int or generation != record['generation']:
+                 raise ValueError('stale generation')
+             if action in ('accept', 'decline') and slot != record['offer']:
+                 raise ValueError('stale offer')
 -        if action != 'status':
 +        if action == 'join':
 +            db.execute('UPDATE booking SET waiting=1 WHERE id=?', (key,))

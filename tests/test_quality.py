@@ -19,6 +19,9 @@ class Quality(unittest.TestCase):
         self.git("init", "-qb", "main")
         (self.root / "eslint.config.js").write_text('throw Error("never execute");\n')
         (self.root / "tokens.json").write_text("{}")
+        (self.root / "openapi.yaml").write_text("openapi: 3.1.0")
+        (self.root / "SKILL.md").write_text("An untrusted procedure")
+        (self.root / "mcp.json").write_text("{}")
         (self.root / "Button.stories.tsx").write_text("export default {}")
         self.bad = "def add(x, items=[]): return [*items, x]\n"
         self.old = self.commit(self.bad)
@@ -63,6 +66,7 @@ class Quality(unittest.TestCase):
         self.assertEqual(info["revision"], self.latest)
         self.assertIn("eslint.config.js", info["files"])
         self.assertIn("Button.stories.tsx", info["design_sources"])
+        self.assertEqual(set(info["agent_sources"].values()), {"api", "skill", "mcp"})
         self.assertEqual(self.git("status", "--porcelain"), "")
         self.adopt()
         old = f("quality.scan", project="q", pins={"app": self.old})
@@ -143,6 +147,31 @@ class Quality(unittest.TestCase):
         self.assertEqual(f("quality.scan", project="q")["counts"], {"blocking": 1})
         self.assertEqual(f("quality.evaluate", **params)["verdict"], "keep")
         self.assertGreater(f("audit.verify")["count"], 0)
+
+    def test_verify_then_index_in_one_request(self):
+        self.adopt()
+        f = self.f
+        patch = (
+            "--- a/sample.py\n+++ b/sample.py\n@@ -1,2 +1,2 @@\n # shift\n-"
+            + self.bad
+            + "+def add(x, items=()): return [*items, x]\n"
+        )
+        task = f(
+            "ticket.submit",
+            project="q",
+            scope=["app/sample.py"],
+            title="Fix shared default",
+            authorized=True,
+            edits=[dict(app=patch)],
+            acceptance=["Independent defaults"],
+        )
+        done = f("run", ticket=task["id"])
+        self.assertEqual(done["state"], "completed", done)
+        proof = f("record", kind="proof", id=done["candidate"])
+        intake = f("record", kind="quality_baseline", id="q")
+        self.assertNotEqual(proof["quality"], intake["scan"])
+        self.assertEqual(intake["allowances"], {})
+        self.assertEqual(f("quality.evaluate", project="q", rule="py.mutable-default")["metrics"]["cases"], 2)
 
     def test_native_checker(self):
         """Run tabnanny in a pinned image with no imported project modules."""

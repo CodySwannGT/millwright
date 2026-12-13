@@ -101,6 +101,20 @@ def design_sources(files):
     return signals
 
 
+def agent_sources(files):
+    """Untrusted discovery hints. Never import a tool or follow an inherited instruction."""
+    leads = {}
+    for path in files:
+        name = Path(path).name.lower()
+        if name == "skill.md":
+            leads[path] = "skill"
+        elif re.search(r"(^|[._-])mcp([._-]|$)", name) or "/mcp/" in path.lower():
+            leads[path] = "mcp"
+        elif re.search(r"^(?:openapi|swagger|asyncapi)(?:[._-].*)?$|\.(?:graphqls?|proto)$", name):
+            leads[path] = "api"
+    return leads
+
+
 def inspect(root, ref="HEAD"):
     from quality_inventory import inventory
 
@@ -111,4 +125,5 @@ def inspect(root, ref="HEAD"):
         skipped=skipped,
         scanned=len(files),
         design_sources=design_sources(files),
+        agent_sources=agent_sources(files),
     )
