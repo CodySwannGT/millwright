@@ -6,7 +6,9 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 [First local delivery](#first-local-delivery) · [Issues](https://github.com/CodySwannGT/millwright/issues) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
-**Rule 1. Don't fight the Bitter Lesson.** Agents own the product, the project and the code. Give them the outcome, the tools and trustworthy feedback. Keep authority and independent verification outside the agent. See [AGENTS.md](AGENTS.md).
+**Rule 1. Don't fight the Bitter Lesson.** Give agents general tools, room to choose their methods and trustworthy feedback from real outcomes.
+
+**[Delegated ownership](docs/agent-first.md#delegated-ownership).** Humans set the mission, values and resource limits. They can change direction or withdraw authority. Within those boundaries, agents own the product, project and code through delivery, verification and repair. This applies when Millwright improves itself, too. See [AGENTS.md](AGENTS.md).
 
 **[Design for agents first](docs/agent-first.md).** Deliver meaningful tasks through a shared API, scoped MCP tools and portable skills. Verify that an agent can complete the journey without driving the UI. See the [appointment example](docs/product-mcp.md) and [quality review skill](skills/millwright-quality/SKILL.md).
 

@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.1.2", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"delegated-ownership","title":"Separate method choice from decision authority","body":"Agents own product and engineering decisions within a human-defined mission and resource limits. New project guidance and work briefs explain how to respond when people redirect work or withdraw authority."}
+      ],
+      "limitations":["Existing repository files are preserved. The mandate changes guidance only. Execution still requires an active grant."]
+    },
+    {
       "version":"1.1.1", "date":"2026-12-13",
       "audience":"operators",
       "changes":[
