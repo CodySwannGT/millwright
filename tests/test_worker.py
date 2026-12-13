@@ -70,6 +70,8 @@ class Enrolled(unittest.TestCase):
             result = send(*cmd, "--workspace", p / "task")
             self.assertEqual(result["state"], "submitted")
             self.assertEqual(result, send("return", "--workspace", p / "task"))
+            brief = json.loads((p / "task/context.json").read_text())
+            self.assertEqual(brief["agent_mandate"], (p / "task/source/app/AGENTS.md").read_text().strip())
             text = (p / "task/source/app/index.html").read_text()
             self.assertIn("Home comfort appointment", text)
             self.assertFalse((p / "task/source/app/.git").exists())

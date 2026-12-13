@@ -1,4 +1,6 @@
-# Millwright 1.0.0
+# Millwright 1.0.1
+
+**Rule 1. Don't fight the Bitter Lesson.** Agents own the product, the project and the code. Give them the outcome, the tools and trustworthy feedback. Keep authority and independent verification outside the agent. See [AGENTS.md](AGENTS.md).
 
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
 
@@ -27,6 +29,19 @@ Populate the locked Cargo and npm caches, browser and three Docker images once w
 | `make providers` | Opt-in contract tests using controlled endpoints, local process faults and Codex and Claude CLI version/help probes. Both native tools must be installed. No login or inference. |
 
 The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
+
+## Self-development
+
+Develop Millwright with Millwright. Run `make dogfood` on a trusted, clean local checkout with the same prerequisites as acceptance and at least two commits. The installed bootstrap controller applies the most recent commit's actual diff to its first parent through a scoped offline ticket. It checks the controller in isolation, integrates the result and reads back a signed source release. A separate build step compares the complete Git tree with the reviewed input, builds the new Rust binary and signed platform package, installs it elsewhere and runs acceptance. The new installation must itself pass the self-development test. No branch in the input repository moves.
+
+For a new change, stage only reviewed files and use a separate trusted installation. The native build runs code with your local account's privileges. Use a dedicated account or VM with no production secrets. Never pass an untrusted index or checkout.
+
+```sh
+python3 -B scripts/dogfood.py --staged --bin "$prefix/current/bin/millwright" \
+    --title "Describe the change" --out /private/new-run-directory
+```
+
+The run directory contains the private authority, ticket trace, resulting source clone, signed feed in source/dist, installed replacement and acceptance evidence. Keep it private. Inspect result.json for the verified state and candidate commit before promoting anything. A completed source ticket alone does not qualify a platform release. The offline adapter applies supplied edits. It does not invent them. The same project operations support authorized native profiles. No update or publication is automatic here.
 
 ## First local delivery
 

@@ -89,6 +89,7 @@ def inputs():
         "README.md",
         "Cargo.lock",
         "AGENTS.md",
+        "CLAUDE.md",
         "THIRD_PARTY.md",
     ):
         if (ROOT / name).is_file():

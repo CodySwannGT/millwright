@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Have an installed factory apply a reviewed local change, then build and test its exact tree."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def git(*args, cwd=ROOT):
+    return subprocess.check_output(
+        ["git", "-c", "core.hooksPath=/dev/null", *args], cwd=cwd
+    ).decode()
+
+
+def require(ok, reason):
+    if not ok:
+        raise RuntimeError(reason)
+
+
+def main():
+    os.umask(0o077)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--bin", type=Path, help="independently trusted installed controller")
+    parser.add_argument("--out", type=Path, help="new private directory for source, authority and evidence")
+    parser.add_argument("--staged", action="store_true", help="use reviewed index instead of last commit")
+    parser.add_argument("--title", default="Rebuild Millwright from the reviewed change")
+    args = parser.parse_args()
+    if args.staged:
+        base = git("rev-parse", "HEAD").strip()
+        tree = git("write-tree").strip()
+    else:
+        require(not git("status", "--porcelain"), "use a clean checkout or --staged")
+        base = git("rev-parse", "HEAD^").strip()
+        tree = git("rev-parse", "HEAD^{tree}").strip()
+    diff = ["diff", "--no-ext-diff", "--no-textconv", "--no-renames"]
+    patch = git(*diff, "--binary", base, tree, "--")
+    paths = git(*diff, "--name-only", "-z", base, tree, "--").split("\0")[:-1]
+    require(patch and paths, "empty change")
+    if args.out:
+        out = args.out.resolve()
+        out.mkdir()
+    else:
+        (ROOT / "target").mkdir(exist_ok=True)
+        out = Path(tempfile.mkdtemp(prefix="dogfood-", dir=ROOT / "target"))
+    print("Self-development evidence", out, flush=True)
+    py = [sys.executable, "-B"]
+    if args.bin:
+        exe = args.bin.resolve(strict=True)
+    else:
+        subprocess.run(["make", "build"], cwd=ROOT, check=True)
+        subprocess.run(
+            [*py, "scripts/release.py", "install", "--prefix", out / "bootstrap",
+             "--feed", ROOT / "dist", "--trust", ROOT / "dist/trust.pem"], cwd=ROOT, check=True
+        )
+        exe = (out / "bootstrap/current/bin/millwright").resolve(strict=True)
+
+    def rpc(op, **kw):
+        reply = subprocess.run(
+            [exe, "rpc"], cwd=out, env=dict(os.environ, MW_HOME=str(out / "authority")),
+            input=json.dumps(dict(schema=1, op=op, args=kw)), text=True, capture_output=True, timeout=600,
+        )
+        with (out / "trace.jsonl").open("a") as log:
+            log.write(reply.stdout.strip() + "\n")
+        require(reply.returncode == 0, f"{op} failed. See {out}/trace.jsonl")
+        return json.loads(reply.stdout)["result"]
+
+    seed = out / "base.git"
+    git("init", "--quiet", "--bare", "-b", "main", str(seed))
+    git("fetch", "--quiet", "--no-tags", str(ROOT), base + ":refs/heads/main", cwd=seed)
+    rpc("setup")
+    require(rpc("commission")["qualified"], "controller failed commissioning")
+    probe = """import sys
+sys.path.insert(0, "engine")
+import core
+ops = core.registry()
+assert {"claim", "check.run", "git.commit", "release.run", "project.create"} <= ops.keys()
+assert core.canonical({"b": 1, "a": 2}) == '{"a":2,"b":1}'
+print("controller operations and canonical ordering verified")
+"""
+    policy = dict(checks=[dict(id="controller", cwd="factory", argv=["python3", "-ISc", probe],
+                              cases=["controller operations and canonical ordering verified"])])
+    project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
+    ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
+                 authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=patch)],
+                 acceptance=["Load controller operations", "Preserve canonical ordering"])
+    done = rpc("run", ticket=ticket["id"])
+    require(done["state"] == "completed", f"ticket {done['state']}, inspect trace")
+    proof = rpc("record", kind="proof", id=done["candidate"])
+    receipt = rpc("release.readback", release=done["release"])
+    require(proof["passed"] and receipt["artifact"] == proof["manifest"]["artifact"], "unverified delivery")
+    mirror = project["mirrors"]["factory"]
+    checkout = out / "source"
+    git("clone", "--quiet", "--no-local", "--single-branch", mirror, str(checkout))
+    commit = git("rev-parse", "HEAD", cwd=checkout).strip()
+    require(git("rev-parse", "HEAD^", cwd=checkout).strip() == base, "unexpected parent")
+    require(git("rev-parse", "HEAD^{tree}", cwd=checkout).strip() == tree, "unreviewed source tree")
+    require(commit == proof["manifest"]["pins"]["factory"], "candidate moved")
+    require(not git("status", "--porcelain", cwd=checkout), "dirty source")
+    record = dict(ticket=ticket["id"], base=base, tree=tree, commit=commit, controller=str(exe),
+                  source_release=done["release"], artifact=receipt["artifact"], audit=rpc("audit.verify"))
+
+    def save(state):
+        (out / "result.json").write_text(json.dumps(dict(record, state=state), indent=2) + "\n")
+        print(state, commit, flush=True)
+
+    save("source_verified")
+    # Only the locally reviewed tree can reach the native compiler. Never use on unreviewed input.
+    for command in (["make", "build"], ["cargo", "test", "--frozen"]):
+        subprocess.run(command, cwd=checkout, check=True)
+    release = json.loads((checkout / "dist/stable.json").read_text())
+    require(release["revision"] == commit and not release["dirty"], "build provenance mismatch")
+    record["platform"] = release["sha256"]
+    save("built")
+    subprocess.run([*py, "scripts/accept.py", "accept", "--prefix", out / "installed",
+                    "--evidence", out / "accept"], cwd=checkout, check=True)
+    run = json.loads((out / "accept/run.json").read_text())
+    require(run["exit_code"] == 0 and run["package"] == release, "untested platform")
+    record["trace"] = run["trace_sha256"]
+    save("verified")
+
+
+if __name__ == "__main__":
+    main()

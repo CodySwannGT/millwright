@@ -20,3 +20,7 @@ test:
 accept demo recovery providers: build
 	cargo test --frozen
 	python3 -B scripts/accept.py $@
+
+.PHONY: dogfood
+dogfood:
+	python3 -B scripts/dogfood.py

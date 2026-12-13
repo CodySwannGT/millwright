@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.0.1", "date":"2026-12-13",
+      "audience":"local operators",
+      "changes":[
+        {"id":"agent-ownership","title":"Give agents end-to-end ownership","body":"Agents receive the Bitter Lesson first and own the product, project and code within their authority. New projects inherit both agent guides."},
+        {"id":"self-build","title":"Build Millwright through Millwright","body":"Run make dogfood to replay a reviewed local change through a private factory and test the resulting installed package."}
+      ],
+      "limitations":["Use trusted source only. The local build and tests do not authorize rollout."]
+    },
+    {
       "version":"1.0.0", "date":"2026-12-13",
       "audience":"local operators",
       "changes":[

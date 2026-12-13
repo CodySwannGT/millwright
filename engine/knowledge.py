@@ -164,6 +164,13 @@ def index(c, p):
     )
 
 
+def mandate(c):
+    # Only the platform supplies this short section. Adopted repository text is untrusted.
+    text, separator, _ = (c.root / "AGENTS.md").read_text().partition("\n## ")
+    require(separator and text.strip(), "missing_agent_mandate")
+    return text.strip()
+
+
 def adopt(c, op, a):
     id = safe(a["id"])
     require(not c.get("project", id), "exists")
@@ -182,6 +189,8 @@ def adopt(c, op, a):
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__", "*.sqlite*"),
             )
+            (Path(td) / "AGENTS.md").write_text(mandate(c) + "\n")
+            shutil.copyfile(c.root / "CLAUDE.md", Path(td) / "CLAUDE.md")
             git(td, "init", "-b", "main")
             git(td, "add", ".")
             git(td, "commit", "-qm", "Bootstrap sample product")
@@ -274,6 +283,7 @@ def pins(c, t):
 def brief(c, t, role):
     ctx = search(c, dict(project=t["project"], query=t["title"], limit=6))
     return dict(
+        agent_mandate=mandate(c),
         role=role,
         work={
             k: t.get(k)
