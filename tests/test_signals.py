@@ -342,3 +342,19 @@ class Routes(unittest.TestCase):
         self.assertEqual(self.f.fail("chat.receive", **args), "replay")
         self.assertEqual(self.f.fail("chat.receive", **self.signed("slack", answer)), "decision_denied")
         self.assertNotIn(self.secret.encode(), (self.f.home / "state.db").read_bytes())
+
+    def test_digest(self):
+        f = self.f
+        self.route("slack", ["chat", "notify"], preference="digest", thread="101")
+        f("ticket.submit", project="east", title="private subject")
+        f("project.create", id="west")
+        f("ticket.submit", project="west", title="other client")
+        f("tick")
+        f("ticket.submit", project="east", title="later")
+        f("tick")
+        self.assertEqual(len(self.requests), 1)
+        message = self.requests[0][-1]
+        self.assertEqual(message["thread_ts"], "101")
+        self.assertNotIn("private", message["text"])
+        self.assertNotIn("other", message["text"])
+        self.assertEqual(f("list", kind="digest")[0]["counts"], {"submitted": 1})

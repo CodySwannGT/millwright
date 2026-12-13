@@ -314,6 +314,7 @@ def launch(c, t, w, x):
 
     route = x["route"]
     p = c.need("profile", route["profile"])
+    require(p["rev"] == route["profile_revision"], "profile_changed")
     provider = p["provider"]
     spec = json.loads(c.read(x["context"]))
     spec.update(

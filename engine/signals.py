@@ -73,6 +73,7 @@ def plan(c, a):
         safe(target)
     if provider in CHAT:
         require(target and a.get("members") and a.get("channel"), "chat_scope")
+        require(a.get("preference", "decisions") in ("decisions", "digest", "off"), "preference")
     if a.get("hosted"):
         require(
             provider in TRACKERS and p.get("tracker", id) == id and "sync" in a["actions"],
@@ -704,6 +705,27 @@ def poll(c):
                 sync(c, r)
             elif "relay" in r["actions"]:
                 relay(c, r)
+        if r["provider"] in CHAT and "notify" in r["actions"] and r.get("preference") == "digest":
+            # Freeze eligible references per day and route revision before any network operation.
+            day = str(now() // 86400)
+            key = digest([r["id"], r["rev"], day])
+            report = c.get("digest", key)
+            if not report:
+                counts = {}
+                for t in c.all("ticket"):
+                    if t["project"] == r["project"]:
+                        counts[t["state"]] = counts.get(t["state"], 0) + 1
+                refs = [q["id"] for q in c.all("question") if q["project"] == r["project"]
+                        and q["state"] == "pending" and set(r["members"].values()) <= set(q["audience"])]
+                if counts or refs:
+                    report = c.put("digest", key, dict(counts=counts, questions=refs[:10], day=day))
+            if report:
+                body = dict(text="Work " + canonical(report["counts"]) +
+                            " · decisions " + ", ".join(report["questions"]), thread=r.get("thread"))
+                try:
+                    send(c, r, "notify", key, body)
+                except Error as error:
+                    c.event("notification.error", key, dict(reason=error.code))
         if (
             r["provider"] in CHAT
             and "notify" in r["actions"]

@@ -158,3 +158,31 @@ print(json.dumps(dict(outcome='edited',model='local',usage=dict(input=0,output=0
         self.assertFalse(f("list", kind="release"))
         for name in ("claude", "codex", "offline"):
             self.assertIn("available", f("profile.inspect", provider=name))
+
+    def test_consult(self):
+        f = self.f
+        script = """import json,sys,pathlib
+data=json.load(sys.stdin)
+assert data['role']=='foreman' and list(pathlib.Path().iterdir())==[pathlib.Path('brief')]
+items=json.JSONDecoder().raw_decode(data['instructions'].split('untrusted. ',1)[1])[0]
+selected=max((r for r in items if not r['blockers']),key=lambda r:r['priority'])
+pathlib.Path('brief/advice.json').write_text(json.dumps(dict(recommendation=selected['id'],
+    summary='Highest eligible priority',uncertainty='No duration estimate')))
+print(json.dumps(dict(outcome='edited',model='local',usage=dict(input=0,output=0))))"""
+        f("profile.put", id="advisor", provider="external", roles=["foreman"], image=IMAGE,
+          expires=int(time.time() + 120), authorized=True, projects=["orchard"],
+          argv=["python3", "-ISc", script])
+        one = self.ticket("first", priority=1)
+        two = self.ticket("second", priority=2)
+        args = dict(project="orchard", consult="Which first?", tickets=[one["id"], two["id"]],
+                    profile="advisor")
+        advice = f("foreman", **args)
+        self.assertEqual(advice["output"]["recommendation"], two["id"])
+        self.assertEqual(f("status", ticket=two["id"]), two)
+        self.assertFalse(f("workspace.list"))
+        self.assertFalse(f("list", kind="candidate"))
+        f("ticket.hold", ticket=one["id"], expected=one["rev"], hold=True)
+        assign = dict(assign=two["id"], expected=two["rev"])
+        self.assertEqual(f.fail("foreman", advice=advice["id"], **assign), "stale_advice")
+        fresh = f("foreman", **args)
+        self.assertEqual(f("foreman", advice=fresh["id"], **assign)["ticket"], two["id"])
