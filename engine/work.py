@@ -92,6 +92,11 @@ def blockers(c,t,admit=True,worker='local'):
     w=c.need('worker',worker)
     active=[a for a in c.all('attempt') if a['state']=='active']
     if not w['enabled']:reasons.append('revoked')
+    if t.get('external') and not p.get('tracker') and t.get('external_closed'):reasons.append('closed')
+    if p['policy'].get('profiles') and not set(t.get('profiles') or [t['profile']])<=set(p['policy']['profiles']):
+        reasons.append('profile_denied')
+    if p['policy'].get('allowed_scope') and not all(any(fnmatch.fnmatchcase(path,rule) for rule in p['policy']['allowed_scope']) for path in t['scope']):
+        reasons.append('scope_denied')
     if sum(a['worker']==worker for a in active)>=w['slots']:reasons.append('worker_busy')
     reserve=s.get('incident_reserve',0) if t.get('kind')!='incident' else 0
     if len(active)>=s['slots']-reserve:reasons.append('capacity')
@@ -281,6 +286,10 @@ def handle(c,op,a):
     if op=='doctor':return dict(host=c.call('preflight',{}),health=c.call('health',{}),audit=c.call('audit.verify',{}),workers=c.all('worker'))
     if op=='commission':return agents.commission(c,a)
     if op=='tick':
+        job='scheduler-'+uid()
+        c.call('schedule.record',dict(id=job,stage='expected',due=now()+1200))
+        c.call('schedule.record',dict(id=job,stage='started'))
+        c.commit()
         recover(c)
         if (ROOT/'engine/signals.py').exists():
             import signals
@@ -290,7 +299,12 @@ def handle(c,op,a):
             agents.qualified(c,'local')
             for t in order(c):
                 if not blockers(c,t):
-                    try:return run(c,dict(ticket=t['id']))
+                    try:
+                        c.call('schedule.record',dict(id=job,stage='progress'))
+                        result=run(c,dict(ticket=t['id']))
+                        c.call('schedule.record',dict(id=job,stage='success'))
+                        return result
                     except Error as e:c.event('dispatch.error',t['id'],dict(code=e.code))
             economy.maintain(c)
+        c.call('schedule.record',dict(id=job,stage='empty'))
         return {'state':'idle'}

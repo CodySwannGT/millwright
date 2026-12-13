@@ -25,7 +25,7 @@ def safe(s):
 
 ROOT=Path(__file__).resolve().parents[1]
 def registry():
-    return {op:(m,desc) for name in ('work','knowledge','agents','signals','delivery','economy','ops')
+    return {op:(m,desc) for name in ('access','work','knowledge','agents','signals','delivery','economy','ops')
             if (ROOT/'engine'/f'{name}.py').exists()
             for m in [importlib.import_module(name)] for op,desc in m.OPS.items()}
 

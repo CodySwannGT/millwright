@@ -17,12 +17,15 @@ def invoke(q):
     r.update(instance=c.instance)
     try:
         require(q.get('target',c.instance)==c.instance,'wrong_instance')
-        if restricted:
+        if restricted and str(q.get('token','')).startswith('inspect:'):
+            import access
+            access.authorize(c,q['token'],op,a)
+        elif restricted:
             import ops
             c.actor,c.role=ops.authenticate(c,q.get('token',''))
             allowed={'worker':{'worker.pull','worker.return','worker.heartbeat'},'enroll':{'join'}}
             require(op in allowed.get(c.role,set()),'denied')
-        key=c.actor+'/'+req
+        key=c.role+'/'+c.actor+'/'+(digest(q['token'])+'/' if restricted else '')+req
         fp=digest([op,a,c.instance,c.role])
         prev=c.db.execute('select * from requests where id=?',(key,)).fetchone()
         if prev:
@@ -31,6 +34,7 @@ def invoke(q):
             return json.loads(prev['response'])
         c.db.execute('insert into requests values(?,?,NULL)',(key,fp))
         result=c.call(op,a)
+        if c.role=='inspector':result=access.filter_result(c,op,result)
         r.update(instance=c.instance,result=result,revision=result.get('rev',0) if isinstance(result,dict) else 0)
         if isinstance(result,dict): r['evidence']=result.get('evidence',[])
         if c.db.in_transaction:
@@ -47,7 +51,10 @@ def invoke(q):
 
 if __name__=='__main__':
     os.umask(0o077)
-    try: print(canonical(invoke(json.load(sys.stdin))))
+    try:
+        q=json.load(sys.stdin)
+        print(canonical(invoke(q)))
     except Exception as e:
         if os.environ.get('MW_DEBUG'): import traceback; traceback.print_exc()
-        print(canonical(dict(schema=1,ok=False,reason=getattr(e,'code','invalid_input' if isinstance(e,(ValueError,KeyError,TypeError)) else 'operation_failed'),message=str(e) if isinstance(e,Error) else type(e).__name__,next='Check arguments and doctor.')))
+        q=locals().get('q',{})
+        print(canonical(dict(schema=1,ok=False,request=q.get('request') or uid(),target=q.get('op'),evidence=[],revision=None,instance=None,reason=getattr(e,'code','invalid_input' if isinstance(e,(ValueError,KeyError,TypeError)) else 'operation_failed'),message=str(e) if isinstance(e,Error) else type(e).__name__,next='Check arguments and doctor.')))

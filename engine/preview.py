@@ -3,13 +3,16 @@ import base64,http.server,os,sys,time,sqlite3,json
 from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parent))
 import delivery_checks as checks
-env,generation,expires=sys.argv[1:]
+env,generation,expires,grant=sys.argv[1:]
 token=input().strip()
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args): pass
     def do_GET(self):
         if time.time()>=int(expires) or self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port):return self.send_error(403)
         with sqlite3.connect(Path(os.environ['MW_HOME'])/'state.db') as db:
+            if grant:
+                g=db.execute("select data from records where kind='access' and id=?",(grant,)).fetchone()
+                if not g or not json.loads(g[0])['enabled']:return self.send_error(403)
             e=json.loads(db.execute("select data from records where kind='environment' and id=?",(env,)).fetchone()[0])
         if e['state']!='ready' or str(e['generation'])!=generation:return self.send_error(410)
         if self.path=='/'+token:

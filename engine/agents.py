@@ -174,6 +174,9 @@ def launch(c,t,w,x):
         else:
             require(p['authorized'] and p['expires']>now(),'reauthenticate')
             cmd,name=native(c,p,spec,tmp)
+            endpoint=subprocess.check_output(['docker','context','inspect','--format','{{ .Endpoints.docker.Host }}'],text=True,timeout=10).strip()
+            require(endpoint.startswith('unix:///'),'private_docker_required')
+            env['DOCKER_HOST']=endpoint
             if p.get('metered'):
                 import ops
                 env['ANTHROPIC_API_KEY' if provider=='claude' else 'CODEX_API_KEY']=ops.secret(c,p['credential'],'inference',t['project'])
@@ -290,7 +293,7 @@ def handle(c,op,a):
                     and a.get('hard_cap_reference') and a.get('credential'),'unbounded_meter')
         if a['provider']=='external':require(isinstance(a.get('argv'),list) and a['argv'],'argv')
         meta={k:v for k,v in a.items() if k in ('provider','expires','authorized','model','roles','effort','metered','enforced_cash','image',
-                 'volume','network','credential','hard_cap_reference','argv','resume','timeout','quota','quality','price','identity','tools','enabled')}
+                 'volume','network','credential','projects','quota_start','expected_cost','expected_seconds','hard_cap_reference','argv','resume','timeout','quota','quality','price','identity','tools','enabled')}
         meta.setdefault('enabled',True)
         return c.put('profile',safe(a['id']),meta,a.get('expected',0))
     if op.startswith('worker.'):return remote(c,op,a)
@@ -301,7 +304,7 @@ def handle(c,op,a):
         e=envs[0];require(e['generation']==a['generation'],'wrong_generation')
         ttl=a.get('ttl',120);require(1<=ttl<=900,'ttl')
         token=uid()
-        p=subprocess.Popen([sys.executable,'-IB',str(c.root/'engine/preview.py'),e['id'],str(e['generation']),str(now()+ttl)],
+        p=subprocess.Popen([sys.executable,'-IB',str(c.root/'engine/preview.py'),e['id'],str(e['generation']),str(now()+ttl),getattr(c,'grant',{}).get('id','')],
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,start_new_session=True,text=True)
         p.stdin.write(token+'\n');p.stdin.close()
         port=int(p.stdout.readline())
