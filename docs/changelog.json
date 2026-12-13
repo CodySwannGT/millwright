@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.2.0", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"guidance","title":"Review the instructions agents actually use","body":"Project intake scans committed guidance for drift and costly workflow patterns. Run guidance audit to recheck current mirror heads and see recorded lesson usage through the CLI or project-scoped MCP tool."},
+        {"id":"budget","title":"Show agents the time available","body":"Worker briefs distinguish requested resources from effective limits and include an absolute deadline and a timestamped reading of remaining seconds."}
+      ],
+      "limitations":["Advisory checks cannot establish that a rule helps or hurts. Explicit source references improve coverage. Keep mandatory controls intact. Time estimates describe the launch instant and never grant additional authority."]
+    },
+    {
       "version":"1.1.4", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

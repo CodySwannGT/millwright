@@ -15,6 +15,7 @@ import quality_packs as packs
 import quality_native as native
 
 OPS = {
+    "guidance.audit": "Review project instructions, harness patterns and observed usage {project}",
     "quality.inventory": "Read committed Git controls without execution {path,ref?} or {project}",
     "quality.packs": "List opt-in static checks",
     "quality.prove": "Run paired controls {pack}",
@@ -102,6 +103,7 @@ def ingest(c, p, pins=None):
             design_sources=list(v["design_sources"])[:10],
             agent_sources=dict(list(v["agent_sources"].items())[:12]),
             skipped=len(v["skipped"]),
+            guidance=v["guidance"]["summary"],
         )
         for k, v in reports.items()
     }
@@ -362,6 +364,9 @@ def review(c, p, spec, a):
 
 def handle(c, op, a):
     require(c.role == "owner", "denied")
+    if op == "guidance.audit":
+        import guidance
+        return guidance.audit(c, a)
     if op == "quality.packs":
         return dict(packs=packs.PACKS, rules=packs.RULES)
     if op == "quality.prove":

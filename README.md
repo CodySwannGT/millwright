@@ -42,6 +42,10 @@ Populate the locked Cargo and npm caches, browser and three Docker images once w
 
 The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
 
+## Agent guidance
+
+[Review instructions and orchestration](docs/guidance.md) with `millwright guidance audit --project PROJECT`. Project intake checks committed guidance against the source it cites. Findings are advisory. At launch, workers receive [their effective limits and deadline](docs/budget-signal.md).
+
 ## Project quality
 
 [Inspect existing rules and adopt a baseline](docs/quality.md) or start with no inherited allowances. [Python, Ruby and React checks](docs/packs.md) are optional. Millwright checks its own source on self-builds. Use [measured rule reviews](docs/quality-learning.md) to challenge a rule while protecting independently verified outcomes.

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 import delivery_checks as checks
@@ -292,13 +293,46 @@ def parse(provider, stdout):
         raise Error("invalid_output")
 
 
-def execute(cmd, name, env, cwd, spec, timeout):
+def launch_budget(c, x, spec):
+    """Expose the actual admitted reservation, without leaking route or credential details."""
+    route = x["route"]
+    booked = c.need("reservation", x["id"])
+    require(booked["status"] == "reserved" and booked["limits"] == route["limits"], "stale_reservation")
+    profile = c.need("profile", route["profile"])
+    require(profile["rev"] == route["profile_revision"], "profile_changed")
+    # Include attempts persisted by earlier versions, whose leases did not account for profile expiry.
+    expires = min(x["expires"], profile.get("expires", x["expires"]))
+    stamp = time.time()
+    require(stamp >= x["started"], "clock_regressed")
+    require(expires > stamp, "agent_timeout")
+    return dict(
+        requested=spec["work"]["budget"],
+        limits=booked["limits"],
+        started_at=x["started"],
+        as_of=stamp,
+        expires=expires,
+        remaining_seconds=expires - stamp,
+        profile_expires=profile.get("expires"),
+        attempt=x["id"],
+        policy=route["policy"],
+    )
+
+
+def execute(cmd, name, env, cwd, spec):
+    payload = canonical(spec).encode()
+    deadline = spec["budget"]["expires"]
     with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
+        remaining = min(spec["budget"]["remaining_seconds"], deadline - time.time())
+        require(remaining > 0, "agent_timeout")
+        end = time.monotonic() + remaining
         p = subprocess.Popen(
             cmd, env=env, cwd=cwd, stdout=stdout, stderr=stderr, stdin=subprocess.PIPE, start_new_session=True
         )
         try:
-            p.communicate(canonical(spec).encode(), timeout=timeout)
+            timeout = min(end - time.monotonic(), deadline - time.time())
+            if timeout <= 0:
+                raise subprocess.TimeoutExpired(cmd, 0)
+            p.communicate(payload, timeout=timeout)
         except subprocess.TimeoutExpired:
             os.killpg(p.pid, signal.SIGKILL)
             p.wait()
@@ -368,10 +402,12 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                     c, p["credential"], "inference", t["project"]
                 )
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
-        x = c.put("attempt", x["id"], dict(x, launching=True, container=name, assignment=digest(spec)))
+        spec["budget"] = launch_budget(c, x, spec)
+        x = c.put("attempt", x["id"], dict(x, launching=True, container=name,
+                                           launch_budget=spec["budget"], assignment=digest(spec)))
         c.unlock()
         try:
-            raw = execute(cmd, name, env, tmp, spec, max(1, x["expires"] - now()))
+            raw = execute(cmd, name, env, tmp, spec)
             r = parse(provider, raw)
         finally:
             c.lock()
@@ -554,13 +590,18 @@ def remote(c, op, a):
         }
         require(len(canonical(files)) < 12 << 20, "transfer_limit")
         work.transition(c, c.need("ticket", t["id"]), "implementing", "remote worker acquired")
+        modes = {name: v[1] for name, v in tree(ws["paths"]).items()}
+        economy.check_storage(c, x["id"], ws["paths"])
+        brief = json.loads(c.read(x["context"]))
+        brief["budget"] = launch_budget(c, x, brief)
+        c.put("attempt", x["id"], dict(x, transfer_budget=brief["budget"]))
         return dict(
             attempt=x["id"],
             fence=x["fence"],
-            expires=x["expires"],
-            context=json.loads(c.read(x["context"])),
+            expires=brief["budget"]["expires"],
+            context=brief,
             files=files,
-            modes={name: v[1] for name, v in tree(ws["paths"]).items()},
+            modes=modes,
             bases=ws["bases"],
         )
     x = c.need("attempt", a["attempt"])

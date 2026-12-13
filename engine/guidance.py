@@ -1,0 +1,105 @@
+"""Read-only rule discovery and measured context costs, separate from enforcement."""
+
+from collections import Counter
+from pathlib import Path
+
+from core import digest, now, require
+import guidance_facts
+import guidance_patterns
+import quality_git
+
+
+def inspect(files):
+    """Use only decoded, bounded text. Degradation must be visible on a partial tree."""
+    text = {}
+    omitted = Counter()
+    remaining = 32 << 20
+
+    def priority(path):
+        return Path(path).name.lower() not in {"agents.md", "claude.md", "skill.md"}
+
+    for path in sorted(files, key=priority):
+        data = files[path]
+        if len(data) > 1 << 20 or len(data) > remaining or len(text) >= 10000:
+            omitted["size_or_count"] += 1
+            continue
+        try:
+            text[path] = data.decode("utf-8")
+        except UnicodeError:
+            omitted["encoding"] += 1
+            continue
+        remaining -= len(data)
+    results = []
+    counts = Counter()
+    for scanner in (guidance_facts, guidance_patterns):
+        try:
+            rows = scanner.scan(text)
+        except (ValueError, TypeError, RecursionError, OverflowError, KeyError, IndexError):
+            # A malformed declaration must not disable project intake or look clean.
+            omitted[scanner.__name__] += 1
+            continue
+        for row in rows:
+            counts[row["code"]] += 1
+            if len(results) < 200:
+                results.append(row)
+    summary = dict(
+        advisory=True, scanned=len(text), omitted=dict(omitted), counts=dict(counts),
+        truncated=sum(counts.values()) - len(results),
+    )
+    return dict(summary=summary, findings=results)
+
+
+def observations(c, project):
+    """Count receipts separately from worker acknowledgement and causal evidence."""
+    lessons = [x for x in c.all("lesson") if x["project"] == project]
+    reservations = [r for r in c.all("reservation") if r["project"] == project]
+    budgets = []
+    for r in reservations:
+        attempt = c.get("attempt", r["id"], {})
+        budget = attempt.get("launch_budget") or attempt.get("transfer_budget")
+        if budget:
+            budgets.append(budget)
+    at = now()
+    return dict(
+        attempts=len(reservations),
+        attempts_with_budget_signal=len(budgets),
+        shortened_leases=sum(
+            b["expires"] - b["started_at"] < b["requested"]["seconds"]
+            for b in budgets if isinstance(b.get("requested"), dict) and type(b["requested"].get("seconds")) in (int, float)
+        ),
+        optional_lessons=len(lessons),
+        active_due=sum(x["active"] and x["due"] <= at for x in lessons),
+        deliveries=sum(x.get("deliveries", 0) for x in lessons),
+        acknowledged=sum(x.get("acknowledged", 0) for x in lessons),
+        delivered_bytes=sum(x.get("bytes", 0) for x in lessons),
+        review_seconds=sum(x.get("review_seconds", 0) for x in lessons),
+    )
+
+
+def audit(c, args):
+    """Re-evaluate fresh mirror heads and current analyzers even after an upgrade."""
+    from delivery import heads
+    from knowledge import mandate
+
+    require(set(args) == {"project"}, "project_required")
+    project = c.need("project", args["project"])
+    pins = heads(project)
+    intake = c.need("quality_intake", project["id"])
+    repos = {}
+    charter = mandate(c).encode()
+    for name, revision in pins.items():
+        _, files, skipped = quality_git.snapshot(project["mirrors"][name], revision)
+        report = dict(inspect(files), skipped=len(skipped))
+        if project["managed"]:
+            # Compare the bootstrap file only for projects created by this factory.
+            # A deliberate local customization can be correct.
+            report["matches_current_mandate"] = files.get("AGENTS.md", b"").strip() == charter
+        repos[name] = report
+    analyzers = [digest(Path(mod.__file__).read_bytes()) for mod in (guidance_facts, guidance_patterns)]
+    return dict(
+        schema=1, project=project["id"], advisory=True, pins=pins, intake_pins=intake["pins"],
+        gaps=project.get("gaps", {}), repositories=repos,
+        analyzer=digest([digest(Path(__file__).read_bytes()), *analyzers]),
+        mandate_sha256=digest(charter), observed=observations(c, project["id"]),
+        limits="Static leads and recorded usage only. No verdict on necessity, authority or benefit.",
+    )
