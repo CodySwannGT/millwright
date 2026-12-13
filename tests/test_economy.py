@@ -377,6 +377,18 @@ class Economy(unittest.TestCase):
         self.assertEqual(changed["state"], "completed")
         self.assertEqual(f("learning.status", project="lab")["corrections"], 1)
 
+        project = f("record", kind="project", id="lab")
+        surfaces = {"navigation": dict(path="app/index.html", selector="header", property="display",
+                                       aliases=["masthead"], audience="staff")}
+        f("project.policy", project="lab", expected=project["rev"], policy=dict(project["policy"], surfaces=surfaces))
+        observation = dict(project="lab", surface="masthead", theme="dark", expected="flex",
+                           first=first["release"], current=changed["release"])
+        self.assertEqual(f.fail("learning.report", **observation), "wrong_audience")
+        view = f("learning.report", **observation, audience="staff")
+        self.assertEqual(view["state"], "not_reproduced")
+        self.assertEqual(view["current"]["render"]["dark"]["value"], "flex")
+        self.assertEqual(view["surface"], "navigation")
+
     def test_j4_replay(self):
         f = self.f
         self.addCleanup(f, "release.stop", project="lab")

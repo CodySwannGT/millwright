@@ -22,8 +22,8 @@ OPS = {
     "configure": "Set {expected,autonomous?,slots?,incident_reserve?}",
     "claim": "Reserve {ticket,expected?,worker?}",
     "run": "Run next eligible or {ticket,expected?,until?}",
-    "suspend": "Save portable draft {attempt,fence,wait:{commit,run,check,number}}",
-    "callback": "Record authoritative {run,check,number,commit,result}",
+    "suspend": "Save portable draft {attempt,fence,wait:{project,repo,commit,run,check,number}}",
+    "callback": "Record authoritative {project,repo,run,check,number,commit,result}",
     "recover": "Reconcile expired leases and waits",
     "tick": "Reconcile and dispatch when enabled",
     "foreman": "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",
@@ -594,17 +594,27 @@ def handle(c, op, a):
         require(current(c, slot["ticket"])["fence"] == a["fence"], "stale_attempt")
         t = c.need("ticket", slot["ticket"])
         require(t["state"] in ("planning", "implementing", "verifying") and not slot.get("launching"), "busy")
-        wait = {k: a["wait"][k] for k in ("run", "commit", "number", "check")}
+        wait = {k: a["wait"][k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        workspace = c.need("workspace", slot["id"])
+        pins = (c.need("candidate", workspace["candidate"])["pins"]
+                if workspace.get("candidate") else workspace["bases"])
+        require(wait["project"] == t["project"] and wait["repo"] in pins and
+                pins[wait["repo"]] == wait["commit"], "wrong_revision")
+        require(type(wait["number"]) is int and wait["number"] > 0 and wait["run"] and wait["check"],
+                "invalid_wait")
         cp = agents.snapshot(c, t, slot)
         result = finish(c, slot, "waiting", "external check pending", checkpoint=cp, wait=wait)
         return next((x for x in recover(c) if x["id"] == t["id"]), result)
     if op == "callback":
-        wait = {k: a[k] for k in ("run", "commit", "number", "check")}
+        wait = {k: a[k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        require(a["result"] in ("success", "failure", "cancelled", "unavailable", "inconclusive"),
+                "invalid_outcome")
         key = digest(wait)
         old = c.get("callback", key)
         if old:
             require(old["result"] == a["result"], "conflicting_callback")
             return old
+        require(any(t.get("wait") == wait for t in c.all("ticket")), "unknown_wait")
         r = c.put("callback", key, dict(wait, result=a["result"]))
         recover(c)
         return r

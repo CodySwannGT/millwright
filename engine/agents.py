@@ -125,6 +125,14 @@ def restore(c, t, w):
 
 
 def patches(c, t, w):
+    if t.get("checkpoint") and t.get("wait"):
+        import knowledge
+        cp = c.need("checkpoint", t["checkpoint"])
+        prior = c.need("attempt", cp["attempt"])
+        if (cp["ticket"] == t["id"] and cp.get("candidate") and prior["state"] == "waiting"
+                and prior["version"] == t.get("version", 0) and prior["intent"] == knowledge.pins(c, t)):
+            # The saved tree already includes this edit and any newer uncommitted draft.
+            return {}
     choices = t.get("edits", [])
     choice = choices[min(len(choices), t["tries"]) - 1] if choices else {}
     if isinstance(choice, str):

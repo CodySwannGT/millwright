@@ -116,3 +116,7 @@ PYTHONPATH=tests python3 -m unittest -v test_economy.ProtectedTrials.test_distri
 ```
 
 The three-installation exercise checks duplicate delivery, missing approval, an untrusted publisher, tampering, a locally inconclusive comparison, a local win, actual route selection and revocation. This channel currently distributes route preferences for independently provisioned local methods. Ordinary platform packages follow their own update path.
+
+### Historical design checks
+
+For independently reproducible reports on static HTML, register surfaces in the project policy. For example, use `{"surfaces":{"navigation":{"aliases":["masthead"],"path":"app/index.html","selector":"header","property":"display","audience":"staff"}}}`. Supply the project, surface or alias, expected computed property value, theme, audience and first and current release IDs to learning.report. A preference also takes intent set to preference. Aliases are resolved under the current policy revision. An ambiguous alias or missing target cannot prove a defect. The operator is responsible for authorizing the inspection. The offline renderer reads the exact delivered HTML, disables script and requests, and checks both light and dark layouts. It cannot reproduce styles dependent on a separate stylesheet, scripts or live state. Use a protected browser scenario for those.

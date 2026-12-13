@@ -290,7 +290,7 @@ class Control(unittest.TestCase):
         w = f("record", kind="workspace", id=a1["attempt"])
         folder = Path(w["paths"]["app"])
         (folder / "test_regression.py").write_text("import main\nassert main.n==2\n")
-        wait = dict(commit=git(folder, "rev-parse", "HEAD"), run="7", number=1, check="test")
+        wait = dict(project="demo", repo="app", commit=git(folder, "rev-parse", "HEAD"), run="7", number=1, check="test")
         slot = f("record", kind="attempt", id=w["id"])
         waiting = f("suspend", attempt=w["id"], fence=slot["fence"], wait=wait)
         self.assertIsNone(waiting["attempt"])
@@ -298,7 +298,10 @@ class Control(unittest.TestCase):
         b1 = f("run", ticket=b["id"], until="commit")
         prior = f("list", kind="attempt")
         self.assertEqual(f("foreman", ticket=a["id"])["state"], "waiting")
+        for change in [dict(repo="other"), dict(project="other"), dict(number=2)]:
+            self.assertEqual(f.fail("callback", **dict(wait, **change), result="success"), "unknown_wait")
         cb = f("callback", **wait, result="success")
+        self.assertEqual(f.fail("callback", **wait, result="failure"), "conflicting_callback")
         self.assertEqual(cb, f("callback", **wait, result="success"))
         self.assertEqual(prior, f("list", kind="attempt"))
         self.assertEqual(f.fail("claim", ticket=a["id"]), "ineligible")
@@ -306,7 +309,7 @@ class Control(unittest.TestCase):
         x = f("record", kind="attempt", id=b1["attempt"])
         done = f("run", ticket=b["id"], **{"continue": x["fence"]})
         self.assertEqual(done["state"], "completed")
-        f("ticket.revise", ticket=a["id"], expected=f("status", ticket=a["id"])["rev"], changes={"edits": []})
+        self.assertEqual(f("status", ticket=a["id"])["state"], "ready")
         verified = f("run", ticket=a["id"], until="verify")
         mirror = f("record", kind="project", id="demo")["mirrors"]["app"]
         remote = self.base / "publish.git"

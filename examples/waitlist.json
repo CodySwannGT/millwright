@@ -4,7 +4,7 @@
   "title":"Let customers join a waitlist for earlier appointments",
   "authorized":true,
   "value":"Offer earlier slots without losing confirmed bookings",
-  "scope":["app/booking.py","app/index.html"],
+  "scope":["app/booking.py","app/index.html","app/test_app.py"],
   "risk":"routine",
   "dependencies":[],
   "budget":{"cash":0,"seconds":600},

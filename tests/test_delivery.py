@@ -57,16 +57,8 @@ class Delivery(unittest.TestCase):
         self.assertIn("id", quote)
         self.assertEqual(before, git(root, "show-ref"))
         self.assertEqual(f("list", kind="ticket"), [])
-        t = f(
-            "ticket.submit",
-            project="orchard",
-            title="Earlier appointment waitlist",
-            scope=["app/**"],
-            authorized=True,
-            scenario="waitlist",
-            edits=["waitlist-broken.patch", "waitlist.patch"],
-            acceptance=["keep original through decline", "accept only once", "one notice despite retry"],
-        )
+        request = json.loads((Path(__file__).resolve().parents[1] / "examples/waitlist.json").read_text())
+        t = f("ticket.submit", **dict(request, project="orchard"))
         self.assertTrue(f("explain", ticket=t["id"])["eligible"])
         broken = f("run", ticket=t["id"])
         self.assertEqual(broken["state"], "repair", broken)
