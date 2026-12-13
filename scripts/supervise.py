@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Keep the old runtime while work is active. Run under launchd/systemd."""
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import time
+
+
+def call(exe, *args):
+    out=subprocess.run([exe,*args],capture_output=True,timeout=45,check=True)
+    return json.loads(out.stdout)['result']
+
+
+def supervise(prefix):
+    current=Path(prefix)/'current'
+    stopping=False
+    def stop(sig,frame):
+        nonlocal stopping
+        stopping=True
+    signal.signal(signal.SIGINT,stop)
+    signal.signal(signal.SIGTERM,stop)
+    resume_revision=None
+    while not stopping:
+        pinned=current.resolve(strict=True)
+        exe=pinned/'bin/millwright'
+        child=subprocess.Popen([exe,'serve'])
+        try:
+            while not stopping and child.poll() is None:
+                time.sleep(2)
+                if resume_revision is not None and current.resolve()==pinned:
+                    # An intervening operator revision must survive the switch.
+                    try:
+                        status=call(exe,'status')['instance']
+                        if status['rev']==resume_revision and status['paused']:
+                            call(exe,'resume','--expected',str(resume_revision))
+                    finally:
+                        resume_revision=None
+                if current.resolve()!=pinned:
+                    try:
+                        status=call(exe,'status')['instance']
+                        if not status['paused']:
+                            held=call(exe,'pause','--expected',str(status['rev']))
+                            resume_revision=held['rev']
+                        leases=call(exe,'list','--kind','attempt')
+                        if any(x['state']=='active' for x in leases):
+                            continue
+                        break
+                    except (subprocess.SubprocessError,ValueError,KeyError,OSError):
+                        continue
+            if not stopping and child.poll() is not None:
+                raise RuntimeError('controller stopped')
+        finally:
+            if child.poll() is None:
+                child.terminate()
+                child.wait(timeout=30)
+
+
+if __name__=='__main__':
+    os.umask(0o077)
+    supervise(sys.argv[1])

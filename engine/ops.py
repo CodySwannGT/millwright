@@ -1,0 +1,496 @@
+"""Private control-plane operations. No inherited project commands run here."""
+import contextlib
+import fcntl
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import secrets
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import urllib.parse
+import urllib.request
+import uuid
+
+from core import Error, require, digest, now, uid, canonical
+
+OPS = {
+    'provision':'Reconcile installation {config,host?} over pinned SSH or locally',
+    'preflight':'Report host compatibility, encryption, pressure and restart prerequisites',
+    'invite':'Create single-use invitation {id,output,ttl?,roles?,slots?}',
+    'join':'Redeem invitation via restricted SSH or locally {file,output}',
+    'worker.revoke':'Fence worker {id}',
+    'credential.grant':'Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}',
+    'credential.revoke':'Invalidate grant and unlink credential {ref}',
+    'credential.use':'Broker scoped authenticated GET {ref,action,project,ticket?}',
+    'schedule.record':'Record {id,stage:expected|started|progress|success|empty|failed,due?,time?}',
+    'health':'Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}',
+    'backup':'Consistent encrypted snapshot {recipient,output}',
+    'archive':'Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}',
+    'restore':'Fresh host only {file,identity,sha256}',
+    'offboard':'Revoke, export and retire writer {recipient,output,instance}',
+    'update':'Pull platform feed {prefix,feed,channel?,stage_only?}',
+    'platform.rollback':'Switch to previous healthy platform {prefix}',
+    'platform.status':'Read installed platform state {prefix}',
+    'project.migrate':'Inspect Lisa roots {from:lisa,roots:[path]} or {apply|resume|status|rollback:plan-id}',
+    'migration.callback':'Gate writer callback {id,generation,source,key}',
+}
+
+
+def write(path, data, exclusive=False):
+    if isinstance(data, str):
+        data = data.encode()
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    if exclusive:
+        try:
+            os.link(f.name, path)
+        finally:
+            os.unlink(f.name)
+    else:
+        os.replace(f.name, path)
+
+
+def private(path):
+    st = path.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid()
+            and not st.st_mode & 0o077 and st.st_size <= 65536, 'UNSAFE_CREDENTIAL')
+    return path.read_text().strip()
+
+
+def identifier(s):
+    require(re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9._:-]{0,99}', s), 'INVALID_ID')
+    return s
+
+
+def fence(c):
+    """Guard the lifetime of even unlocked effects, sharing only a tiny lock file across hosts."""
+    if getattr(c, '_writer_lock', None):
+        return
+    meta = c.home/'writer.json'
+    if not meta.exists():
+        require(not c.get('writer','primary'),'WRITER_AUTHORITY_OFFLINE')
+        root = c.home.parent/'.mw-fences'
+        root.mkdir(mode=0o700, exist_ok=True)
+        require(root.stat().st_uid == os.getuid() and not root.is_symlink()
+                and not root.stat().st_mode & 0o077, 'UNSAFE_AUTHORITY')
+        auth = root/uid()
+        token = secrets.token_hex(32)
+        write(auth, digest(token), True)
+        try:
+            write(meta, canonical(dict(path=str(auth),token=token)), True)
+        except FileExistsError:
+            auth.unlink()
+    record = json.loads(private(meta))
+    p = Path(record['path'])
+    require(p.exists(), 'WRITER_AUTHORITY_OFFLINE')
+    c._writer_lock = p.open('rb')
+    fcntl.flock(c._writer_lock, fcntl.LOCK_SH)
+    require(c._writer_lock.read().decode() == digest(record['token']), 'WRITER_FENCED')
+    if not c.get('writer','primary'):
+        c.put('writer','primary',dict(authority=digest(str(p))))
+
+
+def authenticate(c, token):
+    if token.startswith('invite:'):
+        _, code, fresh = token.split(':')
+        require(re.fullmatch('[a-f0-9]{64}',fresh), 'INVALID_TOKEN')
+        i = c.need('invitation',digest(code))
+        require(not i['used'] and i['expires'] > now(), 'EXPIRED_INVITATION')
+        c.joinhash = (i['id'],digest(fresh))
+        return i['worker'],'enroll'
+    w = c.get('binding',digest(token))
+    require(w and w['expires'] > now(), 'UNAUTHENTICATED')
+    worker = c.need('worker',w['worker'])
+    require(worker['enabled'] and worker['generation']==w['generation'], 'WORKER_REVOKED')
+    return w['worker'],'worker'
+
+
+def enroll(c,op,a):
+    if op == 'invite':
+        wid = identifier(a['id'])
+        require(wid not in ('local','owner'), 'RESERVED_ID')
+        code = secrets.token_hex(32)
+        ttl = a.get('ttl',600)
+        slots = a.get('slots',1)
+        require(0 < ttl <= 3600 and 1 <= slots <= 128, 'OUT_OF_RANGE')
+        old = c.get('worker',wid,{})
+        require(not old.get('enabled'), 'WORKER_EXISTS')
+        i = c.put('invitation',digest(code),dict(worker=wid,expires=now()+ttl,used=False,
+                  roles=a.get('roles',['ci']),slots=slots, prior=old.get('generation',0)))
+        write(Path(a['output']), code+'\n',True)
+        return i
+    if op == 'join':
+        if c.role == 'enroll':
+            code, binding = c.joinhash
+        else:
+            require(c.role=='owner','DENIED')
+            code = digest(private(Path(a['file'])))
+            fresh = secrets.token_hex(32)
+            binding = digest(fresh)
+        i = c.need('invitation',code)
+        require(not i['used'] and i['expires'] > now(), 'EXPIRED_INVITATION')
+        wid = i['worker']
+        old = c.get('worker',wid,{})
+        require(not old.get('enabled') and old.get('generation',0)==i['prior'],'STALE_INVITATION')
+        require(not c.get('binding',binding), 'REUSED_CREDENTIAL')
+        if c.role != 'enroll':
+            write(Path(a['output']),fresh+'\n',True)
+        c.put('invitation',code,dict(i,used=True))
+        c.put('binding',binding,dict(worker=wid,generation=i['prior']+1,expires=now()+30*86400))
+        return c.put('worker',wid,dict(enabled=True,qualified=False,roles=i['roles'],
+                     generation=i['prior']+1,slots=i['slots']))
+    w = c.need('worker',a['id'])
+    return c.put('worker',w['id'],dict(w,qualified=False,enabled=False,generation=w['generation']+1))
+
+
+def secret(c,ref,action,project,ticket=None):
+    g = c.get('grant',ref,{})
+    ok = g.get('expires',0)>now() and g.get('enabled') and g['project']==project and \
+        g['action']==action and c.actor in g['actors'] and g.get('ticket')==ticket
+    c.event('credential.audit',ref,dict(actor=c.actor,project=project,action=action,
+            ticket=ticket,permitted=bool(ok),mode='broker',expires=g.get('expires')))
+    require(ok, 'CREDENTIAL_SCOPE')
+    value = private(c.home/'keys'/g['file'])
+    if g.get('bitwarden'):
+        # Official CLI only. Empty HOME excludes stale state, hooks and operator login.
+        with tempfile.TemporaryDirectory() as home:
+            argv = ['bws','secret','get',g['bitwarden'],'--output','json']
+            if g.get('vault_url'):
+                argv.extend(['--server-url',g['vault_url']])
+            r = subprocess.run(argv,
+                     env=dict(PATH=os.environ['PATH'],HOME=home,BWS_ACCESS_TOKEN=value),
+                     capture_output=True,timeout=30)
+            require(r.returncode==0,'VAULT_UNAVAILABLE')
+            doc = json.loads(r.stdout)
+            require(doc.get('id')==g['bitwarden'],'VAULT_MISMATCH')
+            value = doc['value']
+    require(value and '\n' not in value and '\r' not in value,'MALFORMED_CREDENTIAL')
+    return value
+
+
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        raise Error('REDIRECT_DENIED')
+
+
+def credential(c,op,a):
+    ref = a['ref']
+    require(re.fullmatch(r'(secret://)?[a-zA-Z0-9_./:-]{1,200}',ref),'INVALID_REF')
+    root = c.home/'keys'
+    root.mkdir(mode=0o700,exist_ok=True)
+    old = c.get('grant',ref)
+    if op == 'credential.use':
+        require(old and old.get('url') and a['action']=='read','CREDENTIAL_SCOPE')
+        try:
+            token = secret(c,ref,a['action'],a['project'],a.get('ticket'))
+        except Error:
+            c.commit()
+            raise
+        request = urllib.request.Request(old['url'],headers={'Authorization':'Bearer '+token})
+        with urllib.request.build_opener(NoRedirect,urllib.request.ProxyHandler({})).open(request,timeout=10) as r:
+            return {'status':r.status,'digest':digest(r.read(1048576))}
+    require(c.role=='owner','DENIED')
+    if op=='credential.grant':
+        value = private(Path(a['file']))
+        require(value and a['expires']>now() and isinstance(a['actors'],list),'INVALID_GRANT')
+        url = a.get('url')
+        if url:
+            p = urllib.parse.urlparse(url)
+            require(not p.username and not p.password and not p.query and
+                    (p.scheme=='https' or p.scheme=='http' and p.hostname=='127.0.0.1'),'INSECURE_ENDPOINT')
+        bws = a.get('bitwarden')
+        if bws:
+            require(str(uuid.UUID(bws))==bws,'INVALID_VAULT_ID')
+        vault_url = a.get('vault_url')
+        if vault_url:
+            endpoint=urllib.parse.urlparse(vault_url)
+            require(endpoint.scheme=='https' and endpoint.hostname and not endpoint.query
+                    and not endpoint.username and not endpoint.password,'INSECURE_ENDPOINT')
+        file = uid()
+        write(root/file,value,True)
+        result = c.put('grant',ref,dict(enabled=True,file=file,url=url,bitwarden=bws,vault_url=vault_url,
+              expires=a['expires'],actors=a['actors'],project=a['project'],action=a['action'],ticket=a.get('ticket')))
+    else:
+        require(old,'UNKNOWN_GRANT')
+        result = c.put('grant',ref,dict(old,enabled=False))
+    c.commit()
+    if old:
+        (root/old['file']).unlink(missing_ok=True)
+    return result
+
+
+def probe(command):
+    try:
+        p = subprocess.run(command,capture_output=True,timeout=6)
+        if p.returncode==0:
+            return p.stdout.decode().strip()
+    except (OSError,subprocess.TimeoutExpired):
+        pass
+
+
+def preflight(c,a):
+    system = platform.system()
+    arch = platform.machine()
+    host = platform.node()
+    if system=='Darwin':
+        encrypted = probe(['fdesetup','status'])=='FileVault is On.'
+        ram = int(probe(['sysctl','-n','hw.memsize']) or 0)
+    else:
+        src = probe(['findmnt','-no','SOURCE','-T',str(c.home)])
+        encrypted = bool(src and 'crypt' in (probe(['lsblk','-sno','TYPE',src]) or '').split())
+        ram = os.sysconf('SC_PHYS_PAGES') * os.sysconf('SC_PAGE_SIZE')
+    checks = dict(identity=host==a.get('hostname',host),non_root=os.getuid()!=0,
+        platform=(system,arch) in [('Linux','x86_64'),('Darwin','arm64')],
+        encryption=encrypted, memory=ram>=a.get('ram',2**31),
+        disk=shutil.disk_usage(c.home).free>=a.get('disk',2**30),
+        tools={name:shutil.which(name) for name in ['git','openssl','age','node','python3','docker']},
+        container=bool(probe(['docker','info','--format','{{.ServerVersion}}'])),
+        restart=bool(shutil.which('launchctl' if system=='Darwin' else 'systemctl')),
+        native_session='unqualified')
+    return dict(hostname=host,system=system,arch=arch,memory=ram,checks=checks,
+        ready=all(checks.values()) and all(checks['tools'].values()),
+        required='commission worker, verify restart and qualify each native login separately')
+
+
+def monitor(c,op,a):
+    if op=='schedule.record':
+        stage = a['stage']
+        rec = c.get('schedule',a['id'])
+        require(stage in {'expected','started','progress','success','empty','failed'},'INVALID_STAGE')
+        require((rec is None and stage=='expected') or
+                (rec and rec['stage']=='expected' and stage=='started') or
+                (rec and rec['stage'] in ('started','progress') and stage in ('progress','success','empty','failed')),
+                'INVALID_SEQUENCE')
+        t = a.get('time',now())
+        require(type(t)==int and (not rec or t>=rec['time']) and t<=now()+60,'INVALID_TIME')
+        return c.put('schedule',a['id'],dict(stage=stage,time=t,due=(rec or a)['due']))
+    alerts = []
+    for r in c.all('schedule'):
+        if any(type(r.get(k))!=int for k in ('due','time')):
+            alerts.append(['invalid_clock',r['id']])
+        elif r['stage']=='failed' or (r['stage'] not in ('success','empty') and r['due']<now()):
+            alerts.append(['missed_or_failed',r['id']])
+    for kind in ('binding','grant'):
+        for r in c.all(kind):
+            if r.get('enabled',True) and r['expires'] < now()+3600:
+                alerts.append(['expiring',kind,r['id']])
+    for r in c.all('attempt'):
+        if r.get('state')=='active' and r.get('expires',2**62)<now():
+            alerts.append(['orphan_job',r['id']])
+    for r in c.all('cache'):
+        if r['updated'] < now()-a.get('max_cache_age',604800):
+            alerts.append(['stale_cache',r['id']])
+    if max([r['updated'] for r in c.all('backup')]+[0]) < now()-a.get('max_backup_age',86400):
+        alerts.append(['backup_overdue'])
+    free = shutil.disk_usage(c.home).free
+    if free < a.get('disk_floor',2**30):
+        alerts.append(['low_disk'])
+    for tool in ['git','docker','age','openssl']:
+        if not shutil.which(tool):
+            alerts.append(['missing_tool',tool])
+    report = dict(alerts=alerts,free=free,time=now(),load=os.getloadavg())
+    if a.get('heartbeat'):
+        write(Path(a['heartbeat']),canonical(dict(time=now(),alert_count=len(alerts))))
+    return report
+
+
+def archive(c,a):
+    h = a['hash']
+    require(re.fullmatch('[0-9a-f]{64}',h),'INVALID_HASH')
+    root = c.home/'archive'
+    root.mkdir(exist_ok=True)
+    src, dest = c.home/'artifacts'/h, root/h
+    if a.get('restore'):
+        data = dest.read_bytes()
+        require(digest(data)==h,'ARCHIVE_CORRUPT')
+        write(src,data)
+        return {'restored':h}
+    write(dest,c.read(h))
+    require(digest(dest.read_bytes())==h,'ARCHIVE_CORRUPT')
+    # Reacquire writer and re-read references before removing hot bytes.
+    c.commit()
+    refs = []
+    for table in ('events','records','requests'):
+        col = 'response' if table=='requests' else 'data'
+        if c.db.execute(f'select 1 from {table} where instr({col},?) limit 1',(h,)).fetchone():
+            refs.append(table)
+    if a.get('apply') and not refs:
+        src.unlink()
+    return dict(hash=h,protected_by=refs,hot=src.exists())
+
+
+BACKUP_DIRS = ('artifacts','archive','intelligence','repos','release.pub','migrations','checkpoints')
+
+
+def backup(c,a,retire=False):
+    if retire:
+        require(c.instance==a['instance'],'INSTANCE_MISMATCH')
+        require(not any(r.get('state')=='active' for r in c.all('attempt')),'DRAIN_FIRST')
+    dest = Path(a['output']).resolve()
+    require(not dest.is_relative_to(c.home),'USE_OFFSITE_STORAGE')
+    require(re.fullmatch(r'age1[a-z0-9]+',a['recipient']),'INVALID_RECIPIENT')
+    auth = json.loads(private(c.home/'writer.json'))
+    with tempfile.TemporaryDirectory(dir=c.home) as tmp:
+        p = Path(tmp)
+        with contextlib.closing(sqlite3.connect(c.home/'state.db')) as src, \
+             contextlib.closing(sqlite3.connect(p/'state.db')) as dst:
+            src.backup(dst)
+            require(dst.execute('pragma integrity_check').fetchone()[0]=='ok','DB_INTEGRITY')
+        (p/'restore.json').write_text(canonical(dict(schema=1,instance=c.instance,
+            home=str(c.home),authority=auth['path'],fence=digest(auth['token']))))
+        with tarfile.open(p/'backup.tgz','w:gz') as tf:
+            for n in ('restore.json','state.db'):
+                tf.add(p/n,n)
+            for n in BACKUP_DIRS:
+                base = c.home/n
+                if not base.exists():
+                    continue
+                for f in [base,*base.rglob('*')]:
+                    if f.is_file() and not f.is_symlink():
+                        rel = f.relative_to(c.home)
+                        require(not re.search(r'(^|/)(\.env(?:\..*)?|\.netrc|\.npmrc|id_rsa|.*\.pem)$',str(rel)),
+                                'PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY')
+                        tf.add(f,str(rel),recursive=False)
+        with dest.open('xb') as f:
+            subprocess.run(['age','-r',a['recipient'],p/'backup.tgz'],stdout=f,check=True)
+    rec = c.put('backup',uid(),dict(output=str(dest),bytes=dest.stat().st_size,
+                sha256=digest(dest.read_bytes()),recipient=a['recipient']))
+    if retire:
+        fcntl.flock(c._writer_lock,fcntl.LOCK_EX | fcntl.LOCK_NB)
+        invalidate(c)
+        c.commit()
+        Path(auth['path']).write_text('retired:'+digest(auth['token']))
+        for g in c.all('grant'):
+            (c.home/'keys'/g['file']).unlink(missing_ok=True)
+    return rec
+
+
+def invalidate(c):
+    old = c.need('system','instance')
+    c.put('system','instance',dict(old,paused=True,autonomous=False))
+    for kind in ('binding','invitation'):
+        for r in c.all(kind):
+            c.delete(kind,r['id'])
+    for g in c.all('grant'):
+        c.put('grant',g['id'],dict(g,enabled=False))
+    for w in c.all('worker'):
+        c.put('worker',w['id'],dict(w,generation=w['generation']+1,qualified=False,enabled=w['id']=='local'))
+    for r in c.all('attempt'):
+        if r.get('state')=='active':
+            c.put('attempt',r['id'],dict(r,state='suspended'))
+    for r in c.all('ticket'):
+        if r.get('attempt') and r['state'] not in ('closed','completed','cancelled','done'):
+            c.put('ticket',r['id'],dict(r,state='suspended',attempt=None,hold='restore requires reconciliation'))
+
+
+def restore(c,a):
+    require(not c.all('project') and not c.all('ticket') and not c.all('grant')
+            and not c.all('restore'),'FRESH_INSTANCE_REQUIRED')
+    identity = Path(a['identity'])
+    private(identity)
+    data = Path(a['file']).read_bytes()
+    require(digest(data)==a['sha256'],'BACKUP_MISMATCH')
+    with tempfile.TemporaryDirectory(dir=c.home) as tmp:
+        p = Path(tmp)
+        with (p/'backup.tgz').open('xb') as f:
+            subprocess.run(['age','-d','-i',identity],input=data,stdout=f,check=True)
+        with tarfile.open(p/'backup.tgz','r:gz') as tf:
+            for ent in tf:
+                path = Path(ent.name)
+                require(path.parts[0] in (*BACKUP_DIRS,'state.db','restore.json')
+                        and '..' not in path.parts and ent.isfile(),'INVALID_BACKUP')
+                file = p/path
+                file.parent.mkdir(parents=True,exist_ok=True)
+                with file.open('xb') as out:
+                    shutil.copyfileobj(tf.extractfile(ent),out)
+                file.chmod(0o700 if ent.mode & 0o100 else 0o600)
+        meta = json.loads((p/'restore.json').read_bytes())
+        require(meta['schema']==1,'INCOMPATIBLE')
+        auth = Path(meta['authority'])
+        require(auth.exists(),'WRITER_AUTHORITY_OFFLINE')
+        with auth.open('r+') as owner:
+            fcntl.flock(owner,fcntl.LOCK_EX | fcntl.LOCK_NB)
+            require(owner.read() in (meta['fence'],'retired:'+meta['fence']),'STALE_BACKUP')
+            with contextlib.closing(sqlite3.connect(p/'state.db')) as src:
+                require(src.execute('pragma integrity_check').fetchone()[0]=='ok','DB_INTEGRITY')
+                for tbl,n in (('records',3),('events',8),('requests',3)):
+                    c.db.execute(f'delete from {tbl}')
+                    c.db.executemany('insert into '+tbl+' values ('+','.join(['?']*n)+')',
+                                     src.execute('select * from '+tbl))
+            c.instance = meta['instance']
+            for row in c.db.execute('select * from records').fetchall():
+                if meta['home']+'/' in row['data']:
+                    c.put(row['kind'],row['id'],json.loads(row['data'].replace(meta['home']+'/',str(c.home)+'/')))
+            invalidate(c)
+            for name in BACKUP_DIRS:
+                if (p/name).exists():
+                    dest = c.home/name
+                    if dest.exists():
+                        dest.rename(c.home/('pre-restore-'+name+'-'+uid()))
+                    (p/name).rename(dest)
+            new = json.loads(private(c.home/'writer.json'))
+            # Keep a single authority file over repeated recoveries. All older
+            # writer records will fail the comparison when their lock is granted.
+            new['path'] = str(auth)
+            write(c.home/'writer.json',canonical(new))
+            record = c.put('restore',uid(),dict(source=a['sha256'],instance=c.instance,
+                      next='reconnect repositories, investigate pending effects, re-enroll and recommission'))
+            c.commit()
+            owner.seek(0)
+            owner.truncate()
+            owner.write(digest(new['token']))
+            owner.flush()
+            os.fsync(owner.fileno())
+            return record
+
+
+def platform_action(c,op,a):
+    cmd = [sys.executable,c.root/'scripts/release.py',
+           'install' if op=='update' else op.split('.')[1], '--prefix',a['prefix']]
+    if op=='update':
+        cmd.extend(['--feed',a['feed'],'--channel',a.get('channel','stable')])
+        if a.get('stage_only'):
+            cmd.append('--stage-only')
+    p = subprocess.run(cmd,capture_output=True,timeout=180)
+    require(p.returncode==0,'UPDATE_HELD','inspect independent recovery.py status and verify signed feed')
+    return json.loads(p.stdout)
+
+
+def handle(c,op,a):
+    if op in ('preflight',):
+        return preflight(c,a)
+    if op=='credential.use':
+        return credential(c,op,a)
+    if op=='join':
+        return enroll(c,op,a)
+    require(c.role=='owner','DENIED')
+    if op in ('project.migrate','migration.callback'):
+        import ops_lisa
+        return ops_lisa.handle(c,op,a)
+    if op in ('invite','worker.revoke'):
+        return enroll(c,op,a)
+    if op.startswith('credential.'):
+        return credential(c,op,a)
+    if op in ('schedule.record','health'):
+        return monitor(c,op,a)
+    if op in ('backup','offboard'):
+        return backup(c,a,op=='offboard')
+    if op=='restore':
+        return restore(c,a)
+    if op=='archive':
+        return archive(c,a)
+    if op=='provision':
+        cmd = [sys.executable,c.root/'scripts/provision.py','--config',a['config']]
+        if a.get('host'):
+            cmd.extend(['--host',a['host']])
+        return json.loads(subprocess.check_output(cmd,timeout=420))
+    return platform_action(c,op,a)

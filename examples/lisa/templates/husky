@@ -1,0 +1,4 @@
+#!/bin/sh
+# Lisa synthetic 8.10.23
+set -eu
+sh .husky/pre-push.local

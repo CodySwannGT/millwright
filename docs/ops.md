@@ -1,0 +1,133 @@
+# Operating a private installation
+
+## Trust and installation
+
+Use one non-admin OS account per trust domain and a separate VM per unrelated client. Anyone able to run the full CLI as that user has owner rights. Keep worker keys on worker hosts, SSH accounts separate, code execution in approved sandboxes and the installation, database, evidence and release keys outside all worker mounts. Use an encrypted disk, restricted private network and independently tested console recovery. Keep an approved patched OS, recovery keys and stable power available. An OS administrator or Docker administrator is trusted. Folder names alone cannot isolate users sharing a login. Do not put MW_HOME inside a project.
+
+The target pairs are Darwin arm64 and Linux x86_64. Build the Rust binary natively per target. Use Python 3.11+, Git, OpenSSL 3+ with Ed25519, age and age-keygen, Node, the locked Playwright package and its matching Chromium build and Docker with the approved images. The tested machine was Darwin arm64, with Python 3.14.3, Git 2.56.0, age 1.3.2 and OpenSSL 4.1.1. Provision the Ruby and Node image digests in engine/ops_lisa.py and Python digest in engine/delivery_checks.py before disconnecting. For macOS use the Docker Desktop VM. Linux deployments that require a VM should enroll dedicated VM workers. Qualify the actual host and VM resources before use. Neither a Linux host nor an SSH reboot was available for this build's operator exercises.
+
+After building the release binary and installing locked Node dependencies, build a private feed and install outside the tree.
+
+```sh
+umask 077
+python3 scripts/release.py build --out dist
+prefix="$HOME/mw-platform"
+python3 scripts/release.py install --prefix "$prefix" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
+export MW_HOME="$HOME/mw-example"
+export PATH="$prefix/current/bin:$PATH"
+millwright setup
+millwright preflight
+millwright doctor
+millwright commission
+millwright serve
+```
+
+For a local build the key is created at .signing/release.pem. Restrict build identities and never transport this private key to clients. For a received build, authenticate the installer and trust.pem out of band first. Never establish a trust pin from an unverified feed. Use an immutable installation per signer. Run diagnostics with Python -B to avoid modifying installed trees. The installed version includes the example and tests. Code and platform files remain separate from client data.
+
+Setup is idempotent. Preflight checks heartbeat prerequisites, architecture, encrypted volume indications, storage, Docker, memory and service tools. An unknown encryption mode needs investigation. Native authentication remains unqualified until the official client is configured and the operator has authorized that use. Commission exercises a disposable synthetic journey. Check worker qualification and pressure before enabling autonomous admission. After an OS restart, verify that storage is unlocked, the user service and private network are available and necessary integrations are authenticated.
+
+## Provisioning
+
+Use `python3 scripts/provision.py --guide --config example.json` for a guided configuration or create this file with absolute paths. Only the trust file belongs on the operator host. The feed is read by the target.
+
+```json
+{
+  "hostname":"build01.example.invalid",
+  "home":"/home/factory/mw",
+  "prefix":"/home/factory/platform",
+  "trust":"/approved/installer/trust.pem",
+  "feed":"/approved/releases",
+  "channel":"stable",
+  "disk":4294967296,
+  "ram":2147483648,
+  "service":false,
+  "watch":false
+}
+```
+
+Use `python3 scripts/provision.py --config example.json --host SSH_ALIAS`, or omit --host to install locally. From an existing controller use `millwright provision --host SSH_ALIAS --config example.json`. Use a restricted known_hosts entry and explicit private SSH alias. The installer refuses interactive login and unverified host keys. Confirm each person's authorization using the host and network identity provider. Rerun the same command after interruption. Hostname, package signatures, setup and the candidate probe are checked again. A restore configuration can include a "restore" object with file, identity and sha256 from the backup procedure, with target-side paths. No password or key material belongs in JSON.
+
+With explicit host authorization set service true to register a user launchd agent on macOS or user systemd unit on Linux. Set watch true as well to register the independent puller. Account login, Linux lingering, OS approvals and disk unlock must support the required uptime. A service definition differing from an existing unit is refused. Record returned unit labels for later teardown. Admin commands use `millwright status --host SSH_ALIAS` and require the remote SSH account to resolve millwright and MW_HOME without interactive shell setup. Never enable owner RPC on a worker key.
+
+## Worker enrollment
+
+Give the worker key a forced command like `restrict,command="/opt/mw/current/bin/millwright worker-rpc"` in the controller's authorized_keys with a dedicated restricted account environment pointing at the correct MW_HOME. A non-default home or PATH may need a trusted wrapper. Only administrator-managed forced commands should set these variables. Set host and network policy to block shell and forwarding. Keep authorization independent from the controller SSH login. Verify the target UUID out of band using `millwright setup`.
+
+```sh
+millwright invite '{"id":"builder1","roles":["implementation"],"slots":1,"ttl":600,"output":"/approved/new-invite"}'
+```
+
+Transfer the mode-600 invitation through a protected channel. On the worker, use a separately provisioned copy of the package and a fresh private credential path. The following invocations assume the shell variables identify the verified factory UUID, credential file, ticket and current revision.
+
+```sh
+python3 scripts/worker.py join --host PRIVATE --instance "$UUID" --invitation "$INVITE" --credential "$CRED"
+python3 scripts/worker.py heartbeat --host PRIVATE --instance "$UUID" --credential "$CRED"
+```
+
+Run `millwright commission --worker builder1` on the controller. For a managed project set policy.workers to ["builder1"] during creation. Submit an authorized offline ticket under that project. The worker may pull that ticket alone. Use a fresh owner-only directory under a trusted parent.
+
+```sh
+python3 scripts/worker.py pull --host PRIVATE --instance "$UUID" --credential "$CRED" --workspace "$JOB" --ticket "$TICKET" --expected "$REV"
+python3 scripts/worker.py return --host PRIVATE --instance "$UUID" --credential "$CRED" --workspace "$JOB"
+```
+
+Between pull and return, give the isolated editor access only to JOB/source and selected context from JOB/context.json. Never mount JOB itself or CRED. No project build runs on the administration host. The controller reapplies the returned patch, checks scope and owns Git and verification. For an authorized deterministic patch, replace pull and return with a single run and append --patch PATH --repo app. For interrupted pull use retry with the same workspace and endpoint. Each return uses a request ID derived from the result and lease. An accepted return is only a candidate. The owner continues with `millwright run --ticket "$TICKET" --continue "$FENCE"` using the fence recorded on the active attempt. Revoke with `millwright worker revoke --id builder1` and remove its SSH access. New enrollment changes the generation. Tokens expire after 30 days.
+
+The worker reports a host and tool fingerprint. It is self-reported. Commission verifies the controller's pipeline bound to this generation. Independent trust in the worker image, tools, limits and real editor still requires operator qualification. The shipped worker transports offline source patches up to a bounded size. CI-only service integration uses the separate signed check adapter. Tests use --local BINARY to exercise the same restricted RPC in a local process.
+
+## Secret enrollment
+
+Enroll references from operator-owned, non-symlink, mode-600 files outside the installation, repository, logs and backup set. Use a private runtime filesystem and provider-specific least privilege. The broker copies the value into MW_HOME/keys on encrypted storage. Never pass a raw secret as an argument, in a prompt, project file or ticket. Only project, ref, actor, expiry, action, operation metadata and internal handle are journaled. Remove temporary input files under your retention policy. Configure narrow approved endpoints. A local loopback HTTP endpoint is available for synthetic tests.
+
+```sh
+millwright credential grant --ref secret://portal/diag --file "$INPUT" --project portal --action read --actors '["owner"]' --expires "$EXPIRY" --url https://diagnostics.example.invalid/status
+millwright credential use --ref secret://portal/diag --project portal --action read
+millwright credential revoke --ref secret://portal/diag
+```
+
+EXPIRY is an absolute Unix timestamp. Repeat grant to rotate. The broker's read action issues a GET to the fixed destination and returns status and a digest. Optional ticket binding requires exact ticket identity on use. Other action names include deploy, ci, announce, inference, integration:ID and intake:ID. Use separate provider identities and TLS endpoints per trust boundary. Native coding logins stay in the official client. Do not enroll human subscription sessions as API keys.
+
+For [Bitwarden Secrets Manager](https://bitwarden.com/help/secrets-manager-cli/), install the approved bws binary. Add --bitwarden SECRET_UUID to a grant and use the machine account access token as the protected input file. Optionally set --vault-url to a trusted self-hosted HTTPS base. The broker launches bws secret get with BWS_ACCESS_TOKEN only in that process and an empty HOME. Synthetic testing with bws 2.1.0 reached the loopback TLS listener and rejected an untrusted certificate. Real secret access remains untested. To add a vault, implement retrieval inside ops.secret after grant validation using a fresh process environment and verify the returned secret identity. Keep authorization, audit, error scrubbing and fixed destinations invariant.
+
+## Health, export and recovery
+
+Use `millwright health`, `doctor`, `status` and `audit verify` for independent views. Health can atomically write --heartbeat PATH for an independently scheduled watchdog. External schedulers record --id and --stage using schedule record. Register expected and --due EPOCH before launch, then started, progress and one of success, empty or failed. Missing terminals, invalid clock inputs, low disk and overdue backups require explicit investigation. Monitor volume limits and service logs independently. Do not delete unique edits, stashes, unverified artifacts or interrupted attempts to regain capacity. Archive with --hash DIGEST. With --apply, hot storage is retained when the journal, request ledger or live records reference it. Use --restore to validate and restore the cold copy.
+
+```sh
+age-keygen -o "$RECOVERY_KEY"
+RECIPIENT=$(age-keygen -y "$RECOVERY_KEY")
+millwright pause
+millwright backup --recipient "$RECIPIENT" --output "$OFFSITE"
+# On a fresh installation with access to the same fencing authority
+millwright setup
+millwright restore --file "$OFFSITE" --identity "$RECOVERY_KEY" --sha256 "$DIGEST"
+millwright audit verify
+millwright doctor
+```
+
+Keep the recovery identity separately from backup data. Authenticate the digest from the backup receipt over a separate channel. Restore assumes an operator-controlled archive and digest. The SQLite snapshot, Git mirrors, intelligence, immutable artifacts, archive, sealed migration files and public release key are included. Worker bindings are invalidated, release keys, broker files and raw workspaces are excluded. Checkpoint and drain changes before backup and separately escrow the migration decryption key, release signing key, external repositories, stashes, private ignored files and customer data. The database snapshot cannot make in-flight external systems atomic.
+
+The owner cookie in writer.json references a private authority under the parent's .mw-fences directory. For cross-host recovery put that directory on independent trusted storage with reliable POSIX lock semantics mounted at the same absolute path. Never share the SQLite file. Restore needs exclusive access to the authority. If it is offline or the old generation cannot be fenced, stop and recover that authority first. The restored generation remains paused. Reconnect repos, verify the actual target state for every ambiguous effect, re-enroll credentials and workers, recommission, reconcile suspended tickets and resume. Reboot, multi-machine locking, hardware failure and crash timing inside the final restore handoff remain unverified.
+
+For transfer, drain and stop automated services first. Run offboard with --instance UUID and the same recipient/output arguments as backup. This exports encrypted data and fences the local writer. Transfer the authenticated export, recovery authority and agreed separately escrowed material. Revoke upstream grants, end private network sessions and remove owned units using launchctl bootout or systemctl --user disable --now. Verify their labels and paths match before deleting definitions. Confirm the replacement can read its evidence. Keep old media under the agreed retention policy and verify erasure separately. Offboarding intentionally does not wipe a shared host or remove arbitrary third-party registrations.
+
+## Signed upgrades
+
+The operator starts with an independently trusted key. The release manifest binds platform, architecture, schema, file inventory, source revision, digest, channel, sequence and expiry. Use stable, early, canary or conservative. Keep sequence increasing even when version strings repeat. The updater accepts local directories and HTTPS feeds. Trust rotation requires explicitly pinning the replacement public key before retiring the old one.
+
+```sh
+python3 "$prefix/recovery.py" trust --prefix "$prefix" --trust "$NEW_PUBLIC_KEY"
+python3 "$prefix/recovery.py" revoke --prefix "$prefix" --fingerprint "$OLD_KEY_SHA256"
+python3 "$prefix/recovery.py" watch --prefix "$prefix" --feed "$FEED"
+millwright update --prefix "$prefix" --feed "$FEED"
+millwright platform status --prefix "$prefix"
+millwright platform rollback --prefix "$prefix"
+```
+
+Use watch as a separate persistent job. A one-shot install on recovery.py also reconciles a staged or interrupted update. Rollback pins the last alternate healthy local release until explicit install. The service supervisor pauses admissions and drains active leases before switching controller processes. A manual serve process needs a controlled restart. Verify the new worker qualification before unattended operation. Candidate qualification here is setup and status on a clean synthetic home, plus signed package verification. Full commissioning, native hardware trust, arbitrary database format migration and ongoing health-triggered rollback require separate checks. Incompatible schema is refused.
+
+## Lisa migration
+
+Generate disposable fixtures in an empty private directory using `python3 examples/lisa/generate.py "$DIR"`. The three roots are typescript, rails and mixed. Plan multiple roots with `millwright project migrate --from lisa "$DIR/typescript" "$DIR/rails"`. The local control registry is required for apply. To bind it, add --controls with a JSON object mapping each explicit absolute root to its sibling .controls file. Planning does not execute inherited project scripts. Unknown callers and drift hold transfer. Inspect ownership, hook layers, worktrees, version skew, pending records and unknowns before authorization.
+
+Use --apply PLAN, --status PLAN, --resume PLAN or --rollback PLAN with project migrate. The interrupted handoff option --stop-after-fence leaves no writer until resume or reversal. The shadow comparison runs real local project checks in pinned no-network Node and Ruby workloads against passing and seeded failing cases. The transfer preserves overlays, rechecks effective inputs and writes a Git commit against the observed base. For the TypeScript fixture expect boot and missing-asset failures. Rails checks reject a synthetic token, absent table and incorrect application behavior. The mixed project retains its modified workflow and shared plugin, two worktrees, withdrawn lesson and unanswered chat decision. The control registry serializes the local effect receiver. It provides no fencing for providers that do not consult that registry. This adapter recognizes exact shipped synthetic template bodies and control layouts. Unsupported historical versions, remote rules, effective global plugin ownership, migrated live claims and external cleanup remain open. Never apply to customer projects based on a synthetic comparison.

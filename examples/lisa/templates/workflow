@@ -1,0 +1,5 @@
+name: Lisa
+on: pull_request
+jobs:
+  verify:
+    uses: synthetic/lisa/.github/workflows/verify.yml@0123456789abcdef0123456789abcdef01234567
