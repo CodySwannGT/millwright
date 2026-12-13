@@ -54,8 +54,20 @@ def sync_files(dst,files,reader,prior):
 
 def restore(c,t,w):
     cp=c.need('checkpoint',t['checkpoint'])
-    require(cp['ticket']==t['id'] and cp['bases']==w['bases'],'rebase_required')
-    sync_files(w['paths'],cp['files'],lambda n,h:c.read(h),tree(w['paths']))
+    require(cp['ticket']==t['id'] and cp['digest']==digest(cp['files']),'invalid_checkpoint')
+    current=tree(w['paths'])
+    target=cp['files']
+    if cp['bases']!=w['bases']:
+        import delivery
+        prior={k:[digest(data),bool(mode&0o111)] for k,(mode,data) in delivery.source(c.need('project',t['project']),cp['bases']).items()}
+        target=current.copy()
+        for k in set(prior)|set(cp['files']):
+            value=cp['files'].get(k)
+            if value==prior.get(k):continue
+            require(current.get(k) in (prior.get(k),value),'rebase_required',k)
+            if value is None:target.pop(k,None)
+            else:target[k]=value
+    sync_files(w['paths'],target,lambda n,h:c.read(h),current)
 
 def patches(c,t,w):
     choices=t.get('edits',[])
