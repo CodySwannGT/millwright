@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.4.1", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"documentation","title":"Detect stale documentation at the source","body":"Check declared Markdown facts and copied configuration against the same committed revision. Guidance audits report matches and point to drift without returning the copied text. Millwright checks its own references in CI."}
+      ],
+      "limitations":["A literal match cannot establish runtime behavior. Unmarked examples and ordinary prose require separate review."]
+    },
+    {
       "version":"1.4.0", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

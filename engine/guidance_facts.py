@@ -11,6 +11,7 @@ MAX_LINE = 4096
 MAX_SOURCE = 512_000
 MAX_READ = 4_000_000
 
+_SOURCE = "<!-- mw-source:"
 _MARKER = "<!-- mw-fact:"
 _PATH = re.compile(r"[A-Za-z0-9_@.+/-]{1,320}")
 _SHORT = re.compile(r"([A-Za-z0-9_@.+/-]{1,320})(#[^\s=]*|:[0-9]{1,8})\s*=\s*(.+)")
@@ -19,6 +20,8 @@ _VERSION = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]+)?")
 _FENCE = re.compile(r"^(`{3,}|~{3,})")
 
 _DETAILS = {
+    "invalid_excerpt": "Expected a safe source path and an immediate fenced, nonblank excerpt.",
+    "stale_excerpt": "Documented lines are absent from the referenced source.",
     "invalid_fact": "Invalid fact declaration or unsafe reference.",
     "missing_fact_source": "Referenced file unavailable in the snapshot.",
     "unreadable_fact_source": "Referenced JSON is invalid or ambiguous.",
@@ -132,6 +135,9 @@ def _validate(fact):
 
 
 def _check(fact, text):
+    if "excerpt" in fact:
+        normalized = text.replace("\r\n", "\n").replace("\r", "\n")
+        return None if f"\n{fact['excerpt']}\n" in f"\n{normalized}\n" else "stale_excerpt"
     expected = fact["equals"]
     if "line" in fact:
         index = fact["line"] - 1
@@ -164,9 +170,30 @@ def _check(fact, text):
     return None if actual == expected else "stale_fact"
 
 
-def scan(files):
+def _excerpt(lines, start, marker):
+    if not marker.endswith("-->"):
+        return None
+    source = marker[len(_SOURCE):-3].strip()
+    if not _safe(source) or start >= len(lines):
+        return None
+    match = _FENCE.match(lines[start].strip())
+    if not match:
+        return None
+    fence = match[1]
+    # The outer scanner visits this fence normally and ignores declarations inside it.
+    for end in range(start + 1, len(lines)):
+        line = lines[end].strip()
+        if len(line) >= len(fence) and not line.strip(fence[0]):
+            block = "\n".join(lines[start + 1:end])
+            return dict(source=source, excerpt=block) if block.strip() else None
+    return None
+
+
+def scan(files, coverage=None):
     """Return findings only. No includes, path resolution, execution or network."""
     findings = []
+    stats = {} if coverage is None else coverage
+    stats.update(declared=0, matched=0, excerpts=0)
 
     def emit(code, path, line, source):
         findings.append(dict(code=code, path=path, line=line, source=source, detail=_DETAILS[code]))
@@ -174,11 +201,15 @@ def scan(files):
     if len(files) > MAX_FILES:
         emit("fact_scan_limit", "AGENTS.md", 1, "AGENTS.md")
         return findings
-    guidance = [p for p in files if isinstance(p, str) and len(p) <= 320 and _guidance(p)]
+    guidance = []
+    for path, body in files.items():
+        if not isinstance(path, str) or not path.lower().endswith(".md"):
+            continue
+        if _guidance(path) or (isinstance(body, str) and (_MARKER in body or _SOURCE in body)):
+            guidance.append(path)
     budget = MAX_GUIDANCE
     read = MAX_READ
-    claims = 0
-    for path in sorted(guidance):
+    for path in sorted(guidance, key=lambda p: (not _guidance(p), p)):
         if len(findings) >= MAX_CLAIMS:
             emit("fact_scan_limit", "AGENTS.md", 1, "AGENTS.md")
             return findings
@@ -191,7 +222,9 @@ def scan(files):
             return findings
         budget -= len(text)
         fence = None
-        for number, raw in enumerate(text.split("\n"), 1):
+        lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        shorthand = _guidance(path)
+        for number, raw in enumerate(lines, 1):
             line = raw.strip()
             if fence:
                 if len(line) >= len(fence) and not line.strip(fence[0]):
@@ -201,24 +234,31 @@ def scan(files):
             if match:
                 fence = match[1]
                 continue
+            if not shorthand and not line.startswith((_SOURCE, _MARKER)):
+                continue
             if len(line) > MAX_LINE:
                 emit("fact_scan_limit", path, number, path)
                 return findings
-            try:
-                fact = _declaration(line)
-                if fact is None and not line.startswith(_MARKER):
-                    continue
-                _validate(fact)
-            except ValueError:
-                if not line.startswith(_MARKER):
-                    continue
-                fact = None
-            claims += 1
-            if claims > MAX_CLAIMS or len(findings) >= MAX_CLAIMS:
+            excerpt = line.startswith(_SOURCE)
+            if excerpt:
+                fact = _excerpt(lines, number, line)
+                stats["excerpts"] += 1
+            else:
+                try:
+                    fact = _declaration(line)
+                    if fact is None and not line.startswith(_MARKER):
+                        continue
+                    _validate(fact)
+                except ValueError:
+                    if not line.startswith(_MARKER):
+                        continue
+                    fact = None
+            stats["declared"] += 1
+            if stats["declared"] > MAX_CLAIMS or len(findings) >= MAX_CLAIMS:
                 emit("fact_scan_limit", path, number, path)
                 return findings
             if fact is None:
-                emit("invalid_fact", path, number, path)
+                emit("invalid_excerpt" if excerpt else "invalid_fact", path, number, path)
                 continue
             source = fact["source"]
             body = files.get(source)
@@ -232,4 +272,6 @@ def scan(files):
             code = _check(fact, body)
             if code:
                 emit(code, path, number, source)
+            else:
+                stats["matched"] += 1
     return findings

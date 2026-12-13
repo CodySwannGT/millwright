@@ -10,7 +10,16 @@ A submitted, refined, ready or repair ticket waiting for admission can have seve
 - `affected_tickets` counts distinct tickets across categories. `historical_tickets` counts tickets with a closed episode. `current_tickets` counts tickets with a block at the last observation whose ticket and controller revisions still match. A changed ticket or interrupted admission mode leaves open observations `unconfirmed` pending another scheduling pass. A ticket may have both open and historical episodes.
 - In `by_category`, `episodes` includes open and closed episodes. `repeat_episodes` counts recurrences after the first per ticket. `repeated_tickets` counts distinct tickets with a recurrence. The report separates `cleared`, `cancelled` and `departed` outcomes. Departure means the work left the admission queue without an observed clearance.
 - `delay_seconds` sums measurable closed intervals from first observed blockage to observed clearance, cancellation or departure. `delayed` counts positive measured intervals. A terminal cancellation uses the ticket's recorded update time. `open_age_seconds`, when available, measures age since first observation as of report time. A clock reversal or changed controller revision can make an interval unmeasurable. Check `unmeasured` for closed intervals and `age_unknown` for current ones. Times use Unix seconds. Simultaneous categories overlap, so adding category delays can double-count elapsed time.
-- The report uses the 512 most recently changed ticket records, with `truncated` set if more exist. Each retains aggregate counts, current blocks and the latest 16 closed episodes for review. `episodes` lists at most 64 samples. `omitted_episodes` counts unsampled intervals among the included records. The durable event journal retains prior revisions.
+- `TICKETS` limits the report to the most recently changed ticket records. Check `truncated` for overflow. Each retains aggregate counts, current blocks and up to `HISTORY` recent closed episodes. The report lists up to `SAMPLES` episodes. `omitted_episodes` counts unsampled intervals among the included records. The durable event journal retains prior revisions.
+
+These limits come from the [scheduler observations](../engine/friction.py).
+
+<!-- mw-source: engine/friction.py -->
+```python
+HISTORY = 16
+TICKETS = 512
+SAMPLES = 64
+```
 
 These are observations at scheduler boundaries. A short block that comes and goes between passes can be missed. An inactive scheduler can leave the last observation stale. Inspect `health` alongside long waits. A delay alone says nothing about whether a check is justified.
 

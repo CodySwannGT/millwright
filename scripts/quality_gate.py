@@ -7,6 +7,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+import guidance_facts
 import quality_git
 import quality_packs
 
@@ -23,7 +24,11 @@ def main():
         proof = quality_packs.prove(name)
         findings = quality_packs.run(name, files)
         results[name] = dict(tool=proof["tool"], controls=len(proof["cases"]), findings=findings)
-    print(json.dumps(dict(revision=revision, packs=results), indent=2))
+    documentation = {}
+    drift = guidance_facts.scan({p: b.decode("utf-8") for p, b in files.items()}, documentation)
+    print(json.dumps(dict(revision=revision, packs=results, documentation=documentation, drift=drift), indent=2))
+    if drift:
+        raise SystemExit("review documented source references")
     if any(f["severity"] == "error" for p in results.values() for f in p["findings"]):
         raise SystemExit("quality gate failed")
 

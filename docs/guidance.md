@@ -16,7 +16,7 @@ The equivalent RPC is `{"schema":1,"op":"guidance.audit","args":{"project":"port
 ## Read the evidence
 
 - Compare the mirrored revisions with the intake pins and note the analyzer and mandate digests. For a generated project, a mismatch between the bootstrap AGENTS.md and the current mandate can reflect a local edit or an upgrade. Inspect the diff before making changes.
-- [Source references](guidance-facts.md) let the checker distinguish a moved literal from a changed value. Prefer a link to authoritative configuration. If a value must be repeated, give the agent a verifiable reference such as `theme.json#/font = "Inter"` on its own line. Free-form prose can still go stale.
+- [Source references](guidance-facts.md) let the checker distinguish a moved literal from a changed value. Prefer a link to authoritative configuration. If a value must be repeated, give the agent a verifiable reference such as `theme.json#/font = "Inter"` on its own line. Use `mw-source` to bind a copied configuration block to its source. Check `summary.documentation` for coverage. Free-form prose can still go stale.
 - [Instruction and harness checks](guidance-patterns.md) identify review candidates. Confirm whether a flagged path executes, which scope applies, who owns the constraint and why. Preserve mandatory controls, release evidence, consent and spending boundaries.
 - The report counts opt-in lesson deliveries, acknowledged use, delivered bytes and review time. Acknowledgement is a worker report. Only a controlled comparison can show benefit. Attempt totals include earlier versions that lack [budget receipts](budget-signal.md). Shortened leases compare deadline minus start with explicitly requested seconds.
 
