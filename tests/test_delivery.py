@@ -267,7 +267,7 @@ class Delivery(unittest.TestCase):
                     (folder/(str(i)+".md")).write_text("item "+str(i))
                 cid=f("git.commit",**params)["id"]
                 verdict=f("check.run",candidate=cid)
-        self.assertTrue(verdict["passed"],verdict)
+                self.assertTrue(verdict["passed"],verdict)
                 f("git.land",candidate=cid,defer_release=i!=6)
                 submitted.append(t["id"])
             manifest=f("release.run",candidate=cid)["manifest"]
