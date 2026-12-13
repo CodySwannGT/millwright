@@ -172,6 +172,7 @@ def work(a):
     if a.action in ("pull", "run", "retry"):
         q = json.loads(private(p / "pending"))
         receipt = rpc(a, "worker.pull", q["args"], request=q["request"])
+        require(receipt["expires"] > time.time(), "stale lease")
         atomic(
             p / "lease",
             dict(
@@ -183,6 +184,7 @@ def work(a):
             ),
         )
         checkout(p, receipt)
+        require(receipt["expires"] > time.time(), "stale lease")
         (p / "pending").unlink()
         if a.action != "run":
             return dict(attempt=receipt["attempt"], expires=receipt["expires"], source=str(p / "source"))

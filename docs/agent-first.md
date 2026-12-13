@@ -40,7 +40,7 @@ Millwright exposes the quality review workflow through a read-only local adapter
 python3 -IB "$prefix/current/scripts/millwright_mcp.py" --project visits
 ```
 
-The service negotiates a [stdio session](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and offers quality_intake, quality_catalog and evaluate_rule. The adapter calls the installed controller API. It exposes no generic RPC bridge, shell, project selection argument, policy writes, worker credentials or release tools. Share this adapter only with a client allowed to see that project's intake metadata. The [quality review skill](../skills/millwright-quality/SKILL.md) is installed under skills. No external registration occurs.
+The service negotiates a [stdio session](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and offers quality_intake, guidance_audit, quality_catalog and evaluate_rule. The adapter calls the installed controller API. It exposes no generic RPC bridge, shell, project selection argument, policy writes, worker credentials or release tools. Share this adapter only with a client allowed to see that project's intake metadata. The [quality review skill](../skills/millwright-quality/SKILL.md) is installed under skills. No external registration occurs.
 
 ```sh
 PYTHONPATH=tests python3 -B -m unittest -v test_quality_mcp test_product_mcp

@@ -17,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class Quality:
     tools = {
+        "guidance_audit": tool(
+            "guidance_audit", "Review instruction drift, harness patterns and aggregate usage for this project.", {}, True
+        ),
         "quality_intake": tool(
             "quality_intake", "Read the selected project's pinned inventory summary and gaps.", {}, True
         ),
@@ -62,6 +65,8 @@ class Quality:
             return result({k: review[k] for k in ("verdict", "reason", "metrics")})
         if arguments:
             raise ToolError("unexpected_arguments")
+        if name == "guidance_audit":
+            return result(self.rpc("guidance.audit", project=self.project))
         if name == "quality_intake":
             intake = self.rpc("record", kind="quality_intake", id=self.project)
             return result({k: intake[k] for k in ("project", "summary", "pins", "controls", "gaps")})

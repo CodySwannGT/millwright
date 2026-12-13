@@ -27,6 +27,8 @@ class QualityTools(unittest.TestCase):
             ("tools/call", dict(name="evaluate_rule", arguments=dict(rule="py.mutable-default"))),
             ("tools/call", dict(name="quality_intake", arguments=dict(project="other"))),
             ("tools/call", dict(name="quality.retire")),
+            ("tools/call", dict(name="guidance_audit")),
+            ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
         ]
         requests = [
             dict(jsonrpc="2.0", method=m, params=p, **({} if i == 1 else {"id": i}))
@@ -42,10 +44,12 @@ class QualityTools(unittest.TestCase):
             check=True,
         )
         replies = {m["id"]: m for m in map(json.loads, run.stdout.splitlines())}
-        self.assertEqual(len(replies[2]["result"]["tools"]), 3)
+        self.assertEqual(len(replies[2]["result"]["tools"]), 4)
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
         self.assertTrue(replies[5]["result"]["isError"])
         self.assertEqual(replies[6]["error"]["code"], -32602)
+        self.assertEqual(replies[7]["result"]["structuredContent"], f("guidance.audit", project="garden"))
+        self.assertTrue(replies[8]["result"]["isError"])
         self.assertEqual(f("record", kind="project", id="garden"), before)
         self.assertTrue((ROOT / "skills/millwright-quality/SKILL.md").is_file())

@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 
 import economy
@@ -226,7 +227,7 @@ def current(c, ticket):
         and a["state"] == "active"
         and w["enabled"]
         and w["generation"] == a["generation"]
-        and a["expires"] > now(),
+        and a["expires"] > time.time(),
         "stale_attempt",
     )
     require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
@@ -301,6 +302,13 @@ def claim(c, a):
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
     route = economy.reserve(c, t, id)
+    # Anchor to the reservation, not a fresh allowance after checkout. An expiring
+    # client authorization can shorten the lease but never extends its ceiling.
+    start = route["at"]
+    reserved_until = start + route["limits"]["seconds"]
+    profile_expires = c.need("profile", route["profile"]).get("expires")
+    deadline = min(reserved_until, profile_expires) if profile_expires is not None else reserved_until
+    require(deadline > time.time(), "budget_exhausted")
     slot = c.put(
         "attempt",
         id,
@@ -309,10 +317,12 @@ def claim(c, a):
             worker=worker,
             generation=w["generation"],
             state="active",
-            started=now(),
+            started=start,
             role=t["role"],
             project_revision=c.need("project", t["project"])["rev"],
-            expires=now() + route["limits"]["seconds"],
+            expires=deadline,
+            reserved_until=reserved_until,
+            profile_expires=profile_expires,
             fence=uid(),
             intent=knowledge.pins(c, t),
             version=t.get("version", 0),

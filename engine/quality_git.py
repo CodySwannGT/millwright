@@ -116,6 +116,7 @@ def agent_sources(files):
 
 
 def inspect(root, ref="HEAD"):
+    import guidance
     from quality_inventory import inventory
 
     rev, files, skipped = snapshot(root, ref)
@@ -126,4 +127,5 @@ def inspect(root, ref="HEAD"):
         scanned=len(files),
         design_sources=design_sources(files),
         agent_sources=agent_sources(files),
+        guidance=guidance.inspect(files),
     )
