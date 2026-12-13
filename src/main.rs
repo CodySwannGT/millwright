@@ -97,7 +97,18 @@ fn serve() -> Result<()> {
     if UnixStream::connect(socket()).is_ok() {
         return Err("controller already active".into());
     }
+    let controller_lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home().join("controller.lock"))?;
+    controller_lock.try_lock()?;
     if socket().exists() {
+        use std::os::unix::fs::FileTypeExt;
+        if !fs::symlink_metadata(socket())?.file_type().is_socket() {
+            return Err("reserved socket path occupied".into());
+        }
         fs::remove_file(socket())?
     }
     let listener = UnixListener::bind(socket())?;
@@ -222,7 +233,23 @@ fn run() -> Result<bool> {
         || words.is_empty()
         || words.iter().any(|w| w == "--help");
     words.retain(|s| s != "--pretty");
-    let q = parse(words)?;
+    let mut q = parse(words)?;
+    if q["op"] == "setup" {
+        if let Some(path) = q["args"]["config"].as_str() {
+            q["args"] = read(fs::File::open(path)?)?;
+        }
+        if q["args"]["guided"] == true {
+            eprintln!("Private installation. No external charges, chat or publication enabled.");
+            eprint!("Instance label [private] > ");
+            let mut label = String::new();
+            io::stdin().read_line(&mut label)?;
+            eprint!("Concurrent heavy jobs [1] > ");
+            let mut slots = String::new();
+            io::stdin().read_line(&mut slots)?;
+            q["args"] = json!({"label":if label.trim().is_empty(){"private"}else{label.trim()},"slots":if slots.trim().is_empty(){1}else{slots.trim().parse::<u32>()?}});
+            eprintln!("Check preflight, then commission. Enable autonomous dispatch separately.");
+        }
+    }
     let result = if let Some(h) = host {
         if h.starts_with('-')
             || !h
@@ -235,6 +262,7 @@ fn run() -> Result<bool> {
         cmd.args([
             "-T",
             "-oBatchMode=yes",
+            "-oClearAllForwardings=yes",
             "-oStrictHostKeyChecking=yes",
             &h,
             "millwright",

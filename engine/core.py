@@ -25,7 +25,7 @@ def safe(s):
 
 ROOT=Path(__file__).resolve().parents[1]
 def registry():
-    return {op:(m,desc) for name in ('access','work','knowledge','agents','signals','delivery','economy','ops')
+    return {op:(m,desc) for name in ('publication','access','work','knowledge','agents','signals','delivery','economy','ops')
             if (ROOT/'engine'/f'{name}.py').exists()
             for m in [importlib.import_module(name)] for op,desc in m.OPS.items()}
 
@@ -107,7 +107,19 @@ class Context:
         require(digest(b)==h,'artifact_corrupt')
         return b
     def call(self,op,a):
-        if op=='setup': return self.need('system','instance')
+        if op=='setup':
+            s=self.need('system','instance')
+            if a:
+                require(set(a)<=set(('label','slots','mode','expected')) and type(a.get('slots',1))==int and 1<=a.get('slots',1)<=128,'invalid_setup')
+                if 'label' in a:safe(a['label'])
+                config={k:v for k,v in a.items() if k!='expected'}
+                if s.get('initial')==config:return s
+                require('initial' not in s and not self.all('attempt') and s['rev']==1,'already_configured')
+                if 'mode' in a:self.call('cost.policy',{'id':'factory','mode':a['mode']})
+                w=self.need('worker','local')
+                self.put('worker','local',dict(w,slots=a.get('slots',1),qualified=False))
+                s=self.put('system','instance',dict(s,**config,initial=config),a.get('expected',1))
+            return s
         if op=='audit.verify':
             prev='';n=0
             for r in self.db.execute('select * from events order by seq'):

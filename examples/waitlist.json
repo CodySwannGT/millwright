@@ -1,0 +1,16 @@
+{
+  "id":"VISIT-12",
+  "project":"visits",
+  "title":"Let customers join a waitlist for earlier appointments",
+  "authorized":true,
+  "value":"Offer earlier slots without losing confirmed bookings",
+  "scope":["app/booking.py","app/index.html"],
+  "risk":"routine",
+  "dependencies":[],
+  "budget":{"cash":0,"seconds":600},
+  "profile":"offline",
+  "acceptance":["Join once", "Send one simulated message after retries", "Keep the original booking on decline"],
+  "recovery":"Roll back the serving release and retain accepted bookings",
+  "scenario":"waitlist",
+  "edits":["waitlist-broken.patch","waitlist.patch"]
+}

@@ -8,6 +8,8 @@ OPS={
  'project.adopt':'Inventory local Git without checkout {id,repos:{name:path},branch?,policy?}',
  'project.refresh':'Fetch explicitly authorized source advances {project,expected}',
  'discover':'List local repository metadata {paths:[]}',
+ 'ontology.impact':'Traverse scoped linked terms, consumers, work and evidence {project,id}',
+ 'project.policy':'Replace owner-controlled policy {project,expected,policy}',
  'ontology.index':'Rebuild revision index {project}', 'ontology.search':'Retrieve source and facts {project,query,scope?,limit?}',
  'ontology.put':'Define {project,id,scope,aliases,meaning,links?,source,expected?}',
  'ontology.validate':'Check references and competing claims {project}',
@@ -187,9 +189,36 @@ def handle(c,op,a):
     if op in ('project.create','project.adopt'):return adopt(c,op,a)
     if op=='project.refresh':
         p=c.need('project',a['project']);require(p['rev']==a['expected'],'stale_revision')
+        for name in list(p['gaps']):
+            meta=inspect(p['repos'][name],p['branch'])
+            dest=c.home/'repos'/p['id']/(name+'.git')
+            require(not dest.exists(),'existing_mirror')
+            git(dest.parent,'clone','--no-local','--bare','--',meta['path'],str(dest))
+            p['inventory'][name]=meta;p['mirrors'][name]=str(dest);p['gaps'].pop(name)
         for name,path in p['mirrors'].items():
             if not p['managed']:git(path,'fetch','origin',f"refs/heads/{p['branch']}:refs/heads/{p['branch']}")
+        curate(c,'project',c.put('project',p['id'],p,p['rev']))
         return index(c,p)
+    if op=='project.policy':
+        project=c.need('project',a['project'])
+        require(c.role=='owner' and isinstance(a['policy'],dict),'denied')
+        new=c.put('project',project['id'],dict(project,policy=a['policy']),a['expected'])
+        return curate(c,'project',new)
+    if op=='ontology.impact':
+        project=a['project']
+        terms=[x for x in c.all('term') if x['project']==project]
+        reached={a['id']}
+        for _ in range(len(terms)+1):
+            before=len(reached)
+            for term in terms:
+                neighbors=set([term['id'],*term.get('links',[])])
+                if reached&neighbors:reached.update(neighbors)
+            if len(reached)==before:break
+        tickets=[t['id'] for t in c.all('ticket') if t['project']==project and reached.intersection(t.get('rules',[]))]
+        candidates=[x['id'] for x in c.all('candidate') if x['ticket'] in tickets]
+        releases=[r['id'] for r in c.all('release') if r['manifest']['ticket'] in tickets]
+        return dict(terms=sorted(reached),tickets=tickets,candidates=candidates,releases=releases,claims=[
+            x['id'] for x in c.all('claim') if x['project']==project and x['rule'] in reached])
     if op=='ontology.index':return index(c,c.need('project',a['project']))
     if op=='ontology.search':return search(c,a)
     if op=='context':return brief(c,c.need('ticket',a['ticket']),a.get('role','implementer'))

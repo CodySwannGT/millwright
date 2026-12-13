@@ -112,8 +112,10 @@ def current(c,ticket):
     t=c.need('ticket',ticket)
     a=c.need('attempt',t['attempt'])
     w=c.need('worker',a['worker'])
-    require(a['state']=='active' and w['enabled'] and w['generation']==a['generation'] and a['expires']>now(),'stale_attempt')
+    require((a['worker']=='local' or w['qualified']) and a['state']=='active' and w['enabled'] and w['generation']==a['generation'] and a['expires']>now(),'stale_attempt')
+    require(a['project_revision']==c.need('project',t['project'])['rev'],'stale_policy')
     require(a['intent']==knowledge.pins(c,t) and t.get('version',0)==a['version'],'stale_intent')
+    require(c.need('profile',a['route']['profile'])['rev']==a['route']['profile_revision'],'profile_changed')
     require(not blockers(c,t,False),'ineligible')
     return a
 
@@ -137,7 +139,7 @@ def claim(c,a):
     require(not reasons,'ineligible',canonical(reasons))
     id=uid()
     route=economy.reserve(c,t,id)
-    slot=c.put('attempt',id,dict(ticket=t['id'],worker=worker,generation=w['generation'],state='active',started=now(),role=t['role'],
+    slot=c.put('attempt',id,dict(ticket=t['id'],worker=worker,generation=w['generation'],state='active',started=now(),role=t['role'],project_revision=c.need('project',t['project'])['rev'],
                   expires=now()+route['limits']['seconds'],fence=uid(),intent=knowledge.pins(c,t),version=t.get('version',0),route=route,
                   context=c.blob(canonical(knowledge.brief(c,t,t['role'])).encode()),ticket_revision=t['rev'],runtime=digest(Path(__file__).read_bytes())))
     transition(c,t,'planning','lease reserved',attempt=id,tries=t['tries']+1,route=route,frozen=t.get('frozen',economy.forecast(c,t)))
@@ -228,7 +230,7 @@ def handle(c,op,a):
         if op=='ticket.cancel':
             if t['attempt']:return finish(c,c.need('attempt',t['attempt']),'cancelled',a['reason'])
             return transition(c,t,'cancelled',a['reason'])
-        require(not t['attempt'] and t['state']!='completed','active_or_complete')
+        require(not t['attempt'] and t['state'] not in ('completed','cancelled'),'active_or_complete')
         changes=a['changes']
         allowed='scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles instructions checkpoint'.split()
         if t.get('external'):allowed.remove('priority')
@@ -236,6 +238,9 @@ def handle(c,op,a):
             p=c.need('prd',t['prd'])
             require(all(any(fnmatch.fnmatchcase(x,s) for s in p['scope']) for x in changes.get('scope',t['scope'])),'scope_creep')
         require(set(changes)<=set(allowed),'protected')
+        if 'authorized' in changes:require(type(changes['authorized']) is bool,'invalid_authority')
+        for key in ('scope','dependencies','rules','acceptance','profiles'):
+            if key in changes:require(isinstance(changes[key],list) and all(isinstance(z,str) and z for z in changes[key]),'invalid_'+key)
         t.update(changes)
         return transition(c,t,'refined','revised',version=t.get('version',0)+1,reforecast=economy.forecast(c,t))
     if op in ('history','export'):
@@ -256,7 +261,7 @@ def handle(c,op,a):
         s=c.need('system','instance')
         if op=='configure':
             require(set(a)<=set('expected autonomous slots incident_reserve'.split()),'protected')
-            s.update(a)
+            s.update({k:v for k,v in a.items() if k!='expected'})
             require(1<=s['slots']<=128 and 0<=s.get('incident_reserve',0)<s['slots'],'capacity')
             if s['autonomous']:
                 import agents

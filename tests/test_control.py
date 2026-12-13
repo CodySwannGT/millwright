@@ -105,6 +105,12 @@ class Control(unittest.TestCase):
         self.assertEqual(f('record',kind='release',id=fixed['release'])['manifest']['intent'],{'notice':2})
         self.assertTrue(f('record',kind='proof',id=stage['candidate'])['passed'])
         self.assertTrue(f('explain',ticket=logo['id'])['eligible'])
+        from test_economy import Economy
+        follow=Economy()
+        follow.f=f
+        self.addCleanup(follow.doCleanups)
+        follow.p=f('project.create',id='lab',policy={'themes':['light','dark']})
+        follow.test_j2_followup()
     def test_J3(self):
         f=self.f
         root=self.base/'app'
@@ -135,7 +141,15 @@ class Control(unittest.TestCase):
         done=f('run',ticket=b['id'],**{'continue':x['fence']})
         self.assertEqual(done['state'],'completed')
         f('ticket.revise',ticket=a['id'],expected=f('status',ticket=a['id'])['rev'],changes={'edits':[]})
-        a2=f('run',ticket=a['id'])
+        verified=f('run',ticket=a['id'],until='verify')
+        mirror=f('record',kind='project',id='demo')['mirrors']['app']
+        remote=self.base/'publish.git'
+        git(self.base,'clone','--bare','--no-local',mirror,str(remote))
+        f('git.connect',id='localgit',repo='app',project='demo',actions=['publish'],url=str(remote),zero_charge=True)
+        push=f('git.publish',id='localgit',candidate=verified['candidate'],expected=1)
+        self.assertEqual(push['receipt'],git(remote,'rev-parse',push['ref']))
+        self.assertEqual(push,f('git.publish',id='localgit',candidate=verified['candidate'],expected=1))
+        a2=f('run',ticket=a['id'],**{'continue':f('record',kind='attempt',id=verified['attempt'])['fence']})
         self.assertNotEqual(a2['candidate'],a1['candidate'])
         self.assertEqual(a2['state'],'completed')
         head=f('record',kind='project',id='demo')['mirrors']['app']
@@ -143,6 +157,24 @@ class Control(unittest.TestCase):
         self.assertEqual(git(head,'show','main:title.txt'),'Two')
         self.assertEqual(len(f('list',kind='callback')),1)
         self.assertTrue(f('audit.verify')['head'])
+        # The same installation experiences native quota pressure and a shared service outage.
+        f('profile.put',id='exhausted',provider='codex',image='python@sha256:'+'a'*64,quota=0,
+             expires=int(time.time()+1000),authorized=True)
+        limited=f('ticket.submit',project='demo',title='subscription only',profile='exhausted',
+                  scope=['app/**'],authorized=True,acceptance=['must not spend'])
+        self.assertEqual(f.fail('claim',ticket=limited['id']),'no_eligible_profile')
+        alerts=f('signals.batch',project='demo',events=[dict(id=str(n),payload=dict(subject='scan',state='unavailable',fault='analysis')) for n in range(3)])
+        self.assertEqual(len({x['ticket'] for x in alerts}),1)
+        self.assertEqual(f('status',ticket=alerts[0]['ticket'])['kind'],'infrastructure')
+        self.assertFalse(any(r['metered'] for r in f('list',kind='reservation')))
+        self.assertEqual(f('status',ticket=b['id'])['state'],'completed')
+        from test_signals import Routes
+        scenario=Routes()
+        scenario.setUp()
+        self.addCleanup(scenario.doCleanups)
+        scenario.f=f
+        f('project.create',id='east')
+        scenario.test_crash_after_receipt()
     def test_claim_race_hold_and_evidence(self):
         f=self.f
         f('project.create',id='p')
@@ -162,6 +194,17 @@ class Control(unittest.TestCase):
         self.assertEqual(f.fail('evidence',hash=a['context']),'artifact_corrupt')
     def test_J6_self(self):
         f=self.f
+        from test_economy import Economy
+        learn=Economy()
+        learn.f=f
+        self.addCleanup(learn.doCleanups)
+        learn.recorded_at=int(time.time())-60
+        learn.p=f('project.create',id='lab',policy={'themes':['light','dark']})
+        learn.test_j6_trials()
+        for lease in f('list',kind='attempt'):
+            if lease['state']=='active':
+                subject=f('status',ticket=lease['ticket'])
+                f('ticket.cancel',ticket=subject['id'],expected=subject['rev'],reason='completed eligibility trial')
         checkout=os.environ.get('MW_SOURCE',str(ROOT))
         clone=self.base/'clone'
         git(self.base,'clone','-q','--no-local',checkout,str(clone))
@@ -176,3 +219,42 @@ class Control(unittest.TestCase):
         self.assertEqual(result['state'],'completed',result)
         self.assertEqual(path.read_text(),before)
         self.assertIn(t['id'],git(f('record',kind='project',id='mill')['mirrors']['factory'],'log','-1','--format=%s'))
+
+    def test_governance(self):
+        f=self.f
+        f('project.create',id='shop')
+        prd=f('prd.put',id='checkout',project='shop',scope=['app/**'],requirements=['queue','persist'],
+            problem='failed booking',success='durable',exclusions=['private data'],acceptance=['verify storage'],recovery='rollback')
+        denied=f('ticket.submit',project='shop',title='idea')
+        self.assertIn('authorization',f('explain',ticket=denied['id'])['reasons'])
+        args=dict(project='shop',prd='checkout',authorized=True,acceptance=['persist'],requirements=['persist'],conflicts=['schema'])
+        self.assertEqual(f.fail('ticket.submit',title='too broad',scope=['server/**'],**args),'scope_creep')
+        first=f('ticket.submit',title='storage',scope=['app/model.py'],**args)
+        self.assertIn('prd_coverage',f('explain',ticket=first['id'])['reasons'])
+        second=f('ticket.submit',title='enqueue',scope=['app/queue.py'],**dict(args,requirements=['queue']))
+        self.assertFalse(any(f('prd.coverage',id=prd['id']).values()))
+        dependent=f('ticket.submit',title='after storage',scope=['app/after'],dependencies=[first['id']],**args)
+        lease=f('foreman',assign=first['id'],expected=first['rev'])
+        self.assertIn('conflict:'+first['id'],f('explain',ticket=second['id'])['reasons'])
+        self.assertIn(first['id']+':not integrated',f('explain',ticket=dependent['id'])['reasons'])
+        f('ticket.cancel',ticket=first['id'],expected=first['rev']+1,reason='rejected')
+        self.assertIn(first['id']+':declined dependency',f('explain',ticket=dependent['id'])['reasons'])
+        self.assertEqual(f.fail('git.prepare',ticket=first['id'],attempt=lease['id']),'stale_attempt')
+
+    def test_signal_gates(self):
+        f=self.f
+        f('project.create',id='site')
+        t=f('ticket.submit',title='label',project='site',scope=['app/**'],acceptance=['correct'],authorized=True,edits=['copy.patch'])
+        result=f('run',ticket=t['id'],until='commit')
+        cand=f('record',kind='candidate',id=result['candidate'])
+        def signal(when,state,**kw):
+            return f('signals.local',id=str(when),project='site',at=when,payload=dict(dict(subject='assertion',state=state,candidate=cand['id'],commit=cand['pins']['app']),**kw))
+        self.assertEqual(signal(5,'failure')['ticket'],t['id'])
+        self.assertTrue(f('status',ticket=t['id'])['signal_hold'])
+        self.assertEqual(signal(4,'success')['disposition'],'stale')
+        self.assertEqual(signal(6,'success',commit='old')['disposition'],'superseded')
+        signal(7,'success')
+        self.assertFalse(f('status',ticket=t['id'])['signal_hold'])
+        self.assertNotEqual(signal(8,'failure',fault='flake')['ticket'],t['id'])
+        f('project.policy',project='site',expected=1,policy={'product':True,'required':['new']})
+        self.assertEqual(f.fail('check.run',candidate=cand['id']),'stale_policy')

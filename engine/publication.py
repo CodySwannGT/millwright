@@ -1,0 +1,87 @@
+"""Authenticated Git mirroring and compare-and-swap publication of mature branches."""
+import base64,os,re,subprocess,urllib.parse
+from pathlib import Path
+from core import Error,canonical,digest,require,safe
+import ops,delivery
+
+OPS={'git.connect':'Register private Git boundary {id,project,repo,url,credential?,actions,expected?,zero_charge}',
+     'git.fetch':'Observe remote branch {id,expected}, advance private mirror only by fast-forward',
+     'git.publish':'Publish verified ticket branch {id,candidate,expected,previous?,route?}'}
+
+def invoke(c,r,*args):
+    path=c.need('project',r['project'])['mirrors'][r['repo']]
+    env=dict(PATH=os.environ['PATH'],HOME='/nonexistent',GIT_CONFIG_NOSYSTEM='1',GIT_CONFIG_GLOBAL='/dev/null',
+             GIT_TERMINAL_PROMPT='0',GIT_ALLOW_PROTOCOL='https' if r.get('credential') else 'file')
+    if r.get('credential'):
+        token=ops.secret(c,r['credential'],'git:'+r['id'],r['project'])
+        auth=base64.b64encode(('x-access-token:'+token).encode()).decode()
+        env.update(GIT_CONFIG_COUNT='1',GIT_CONFIG_KEY_0='http.extraheader',GIT_CONFIG_VALUE_0='Authorization: Basic '+auth)
+    proc=subprocess.run(['git','-C',path,'-c','core.hooksPath=/dev/null','-c','http.followRedirects=false','-c','credential.helper=',*args],
+                      env=env,capture_output=True,timeout=60)
+    require(proc.returncode==0,'git_remote_error',args[0])
+    return proc.stdout.decode().strip()
+
+def head(c,r,ref):
+    row=invoke(c,r,'ls-remote','--refs',r['url'],ref)
+    if not row:return ''
+    sha,name=row.split()
+    require(name==ref and re.fullmatch('[a-f0-9]{40,64}',sha),'git_ref')
+    return sha
+
+def handle(c,op,a):
+    ident=safe(a['id'])
+    if op=='git.connect':
+        p=c.need('project',a['project'])
+        require(a['repo'] in p['mirrors'] and set(a['actions'])<=set(['fetch','publish']),'repository')
+        if a.get('credential'):
+            u=urllib.parse.urlsplit(a['url'])
+            require(u.scheme=='https' and u.hostname and not(u.username or u.password or u.query or u.fragment),'git_url')
+            grant=c.need('grant',a['credential'])
+            require(grant.get('url')==a['url'],'unapproved_target')
+        else:
+            path=Path(a['url'])
+            require(path.is_absolute() and path.resolve().is_dir() and not path.resolve().is_relative_to(c.home),'git_url')
+            a['url']=str(path.resolve())
+        require('publish' not in a['actions'] or a.get('zero_charge') is True,'spend_denied')
+        return c.put('git_remote',ident,{k:a[k] for k in ('url','repo','actions','credential','zero_charge','project') if k in a},a.get('expected',0))
+    r=c.need('git_remote',ident)
+    require(r['rev']==a['expected'] and op.split('.')[1] in r['actions'],'denied')
+    p=c.need('project',r['project']);repo=r['repo']
+    if op=='git.fetch':
+        ref='refs/heads/'+p['branch'];base=delivery.heads(p)[repo]
+        observed=head(c,r,ref)
+        require(observed,'missing_remote')
+        invoke(c,r,'fetch','--no-tags','--no-recurse-submodules',r['url'],ref)
+        invoke(c,r,'merge-base','--is-ancestor',base,observed)
+        invoke(c,r,'update-ref',ref,observed,base)
+        c.event('source.refresh',ident,dict(project=p['id'],repo=repo,prior=base,current=observed))
+        return c.call('ontology.index',dict(project=p['id']))
+    cand=c.need('candidate',a['candidate']); t,p2,_,_,_,key=delivery.preflight(c,cand)
+    require(p2['id']==p['id'] and repo in cand['changed'],'repository')
+    proof=delivery.report(c,cand['id'],key)
+    target='refs/heads/agent/'+safe(t['id'])
+    prior=a.get('previous','')
+    require(not prior or re.fullmatch(r'[a-f0-9]{40,64}',prior),'expected_ref')
+    expected=cand['pins'][repo]
+    eid=digest([c.instance,ident,r['rev'],target,expected])
+    effect=c.get('git_effect',eid)
+    if effect:require(effect['prior']==prior,'effect_conflict')
+    else:
+        effect=c.put('git_effect',eid,dict(prior=prior,ref=target,sha=expected,candidate=cand['id'],ticket=t['id'],state='pending',proof=proof['run']))
+        c.commit()
+    current=head(c,r,target)
+    if current!=expected:
+        require(current==prior and effect['state']=='pending','stale_remote')
+        require(head(c,r,'refs/heads/'+p['branch'])==cand['bases'][repo],'stale_base')
+        delivery.guard(c,t['id'],cand['attempt'])
+        if prior:invoke(c,r,'merge-base','--is-ancestor',prior,expected)
+        invoke(c,r,'push','--porcelain','--force-with-lease='+target+':'+prior,r['url'],expected+':'+target)
+        require(head(c,r,target)==expected,'remote_reconciliation')
+    if effect['state']!='confirmed':effect=c.put('git_effect',eid,dict(effect,state='confirmed',receipt=expected))
+    if a.get('route'):
+        route=c.need('route',a['route'])
+        require(route['project']==p['id'] and r['url'].removesuffix('.git').endswith('/'+route['target']),'route')
+        args=dict(route=a['route'],action='pr',key=eid,body=dict(title=t['id']+' '+t['title'],head=target[11:],base=p['branch'],
+                 body=canonical(dict(claims=t['acceptance'],risk=t['risk'],dependencies=t['dependencies'],evidence=proof['run'],rollback=t['recovery']))))
+        return dict(push=effect,pull_request=c.call('integrations.send',args))
+    return effect
