@@ -154,7 +154,7 @@ def reserve(c, ticket, attempt_id):
             cost = p.get("expected_cost",cap)
             duration = p.get("expected_seconds",60)
             score = (weights[0]*cost + weights[1]*duration + weights[2]*used/max(1,p.get("quota",1e12))) / max(.01,p.get("acceptance",1))
-            rank.append((0 if learned.get("profile")==name and learned.get("until",0)>now() else 1,score,len(rank),name))
+            rank.append((0 if learned.get("profile")==name and learned.get("revision")==p["rev"] and learned.get("until",0)>now() else 1,score,len(rank),name))
         options[name] = dict(excluded=reasons,score=score)
     require(rank,"no_eligible_profile",str(options))
     name = min(rank)[-1]

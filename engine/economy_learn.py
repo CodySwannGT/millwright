@@ -8,6 +8,8 @@ from core import Error, require, digest, canonical, now, uid, safe
 from knowledge import curate
 
 OPS={
+ "learning.register":"id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
+ "learning.run":"id — execute both arms of an approved local evaluation suite",
  "objective.set":"id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant]",
  "objective.record":"id,revision,events — idempotent minimized backend observations",
  "objective.result":"id,[revision] — recompute outcome with delayed corrections",
@@ -215,7 +217,8 @@ def maintain(c):
                     try:propose(c,o,name,value)
                     except Error as e:
                         if e.code not in ("protected_commitment","trial_limit","delegation_required"):raise
-    return dict(lessons=len(c.all("lesson")),experiments=len(c.all("experiment")))
+    import economy_trials
+    return dict(lessons=len(c.all("lesson")),experiments=len(c.all("experiment")),evaluation=economy_trials.due(c))
 
 
 def compare(c,op,a):
@@ -231,8 +234,9 @@ def compare(c,op,a):
             c.put("restriction",ident,dict(profile=a["profile"],tool=a["tool"],active=failed,result=r))
     elif a["kind"]=="route":
         if accepted or failed:
-            c.need("profile",a["candidate"])
-            c.put("choice",key,dict(profile=a["candidate"] if accepted else None,result=r,until=now()+7*86400))
+            profile=c.need("profile",a["candidate"])
+            c.put("choice",key,dict(profile=a["candidate"] if accepted else None,
+                  revision=profile["rev"],result=r,until=now()+7*86400))
     elif a["kind"]=="guidance":
         l=c.need("lesson",a["lesson"])
         require(l["project"]==t["project"],"scope")
@@ -289,6 +293,11 @@ def upstream(c,op,a):
 
 
 def handle(c,op,a):
+    if op in ("learning.register","learning.run"):
+        import economy_trials
+        if op=="learning.register":return economy_trials.register(c,a)
+        require(set(a)=={"id"},"protected_evaluation")
+        return economy_trials.run(c,c.need("suite",a["id"]))
     if op.startswith("objective."):return objective(c,op,a)
     if op.startswith("experiment."):return experiment(c,op,a)
     if op=="learning.add":

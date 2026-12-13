@@ -63,3 +63,40 @@ A standing `grant` can name parameter ranges, protected promises, a scope, trial
 ## Private contribution path
 
 Sharing is off initially. An owner can enable `learning.sharing` and use `learning.propose` for a generic topic in the allowlist (timeout, contradiction or pagination). It emits an Ed25519-signed synthetic proposal with no free-form project text. Transfer through an approved private channel. Independently authenticate the sender's `learning.identity` public key, register it with `learning.trust`, then provide the proposal and destination project to `learning.receive`. A valid signature allows deduplication into an untrusted investigation ticket. Only normal verification and separate platform signing can authorize release. Receiving platform updates requires no contribution grant.
+
+## Running executable comparisons automatically
+
+To test a real local method, enroll authorized, unmetered external profiles and register a protected casebook with `learning.register`. Both profiles need permission for the evaluation role. Require no credentials, volumes, network or metered quota. The owner keeps independent expected results in controller storage. Registration pins the profile revisions and evaluator program. The example below tests optional guidance against the same method without it. Replace the expiration and identifiers with the authorized values. Use a lesson linked to a ticket where that profile has actually received the guidance.
+
+```json
+{
+  "id":"sum-review",
+  "kind":"guidance",
+  "lesson":"style",
+  "baseline":"local",
+  "candidate":"local",
+  "metric":"context",
+  "due":0,
+  "until":1800000000,
+  "runs":3,
+  "interval":604800,
+  "cases":[
+    {"input":[2,4],"expected":6},
+    {"input":[-3,7],"expected":4},
+    {"input":[9,1,2],"expected":12},
+    {"input":[0,0],"expected":0}
+  ]
+}
+```
+
+The CLI accepts the document on stdin with `millwright learning.register -`. Idle autonomous scans select one due casebook at a time. Use `learning.scan` to exercise this without enabling autonomous work or `learning.run '{"id":"sum-review"}'` for an immediate authorized run. The controller opens a maintenance ticket, reserves the execution slot and a bounded experiment, releases its database lock during execution and checks the assignment fence, profile revisions, evaluation program and target between invocations. Each arm runs separately with one isolated, networkless Docker process per input and repetition. An interrupted run consumes the reserved attempt. Inspect `list` for kinds `suite` and `evaluation` and register a new revision after diagnosis.
+
+The executable receives JSON on standard input with fields `work` (the held-out input), `guidance` (a list of optional instructions) and `parameters` (the scoped treatment for a product experiment). Return one JSON answer on stdout. A dual-purpose profile can also handle ordinary coding assignments using the separate editing protocol. Expected answers, other cases, acceptance policy and scoring stay outside the workload. Each invocation gets a five-second limit, including process startup. Use synthetic data only. Executables can see each input when called, so refresh the held-out population when it stops being representative.
+
+Three measures are built in. The context measure requires an exact result and scores serialized input bytes. Elapsed time requires an exact result and includes Docker startup. The distance measure takes coordinate pairs in `input`, requires each zero-based stop index exactly once, and independently sums the path from the origin and back. A missing stop fails the trial even if it shortens travel. Compare routes or drift by selecting `kind` and supplying the source ticket in `ticket`. A route preference applies to comparable future assignments only after other admission checks. Supply `kind` equal to `experiment` and an experiment ID in `experiment` to compare candidate algorithms under an existing objective grant. A failed baseline or missing instrument leaves the trial unavailable. Explicitly authorized imports of externally evaluated pairs remain available for other domains. Self-reported scores from a candidate are never consumed by the executable evaluator.
+
+```sh
+PYTHONPATH=tests python3 -m unittest -v test_economy.ProtectedTrials
+```
+
+The exercise runs an actual local optimizer, rejects a method that skips stops, applies a qualified routing decision to the next worker claim and removes a redundant instruction after the same executable handled a real edit. This establishes the mechanism on disposable local tools. It cannot predict a hosted model's behavior, judge unregistered task types or establish a business effect in a live cohort.

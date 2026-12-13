@@ -1,0 +1,199 @@
+"""Protected executable comparisons. Only task input crosses into each trial."""
+import json
+import math
+import random
+import time
+from pathlib import Path
+
+import delivery_checks as checks
+from core import Error, canonical, digest, now, require, safe, uid
+
+READ_LIMIT = 64 * 1024
+
+
+def profile(c,name):
+    p=c.need("profile",name)
+    require(p["provider"]=="external" and p.get("enabled") and p.get("authorized")
+            and p["expires"]>now() and not p.get("metered") and not p.get("credential")
+            and not p.get("volume") and p.get("network","none")=="none"
+            and p.get("quota") is None and "evaluation" in p.get("roles",["evaluation"]),
+            "isolated_evaluator_required")
+    checks.image(p)
+    return p
+
+
+def target(c,s):
+    if s["kind"]=="experiment":
+        ex=c.need("experiment",s["experiment"])
+        require(ex["state"] in ("proposed","inconclusive","unavailable") and ex["until"]>now()
+                and c.need("objective",ex["objective"])["rev"]==ex["revision"],"closed")
+        return ex,ex["ticket"]
+    if s["kind"]=="guidance":
+        l=c.need("lesson",s["lesson"])
+        require(l["profile"]==s["candidate"]==s["baseline"],"guidance_profile")
+        return l,l["ticket"]
+    t=c.need("ticket",s["ticket"])
+    require(s["kind"] in ("route","drift"),"unsupported")
+    return t,t["id"]
+
+
+def register(c,a):
+    """Only a trusted evaluator provisions cases and defines the comparison."""
+    require(c.role=="owner" and set(a)<={"id","kind","ticket","lesson","experiment","baseline","candidate",
+            "cases","metric","due","until","interval","repeats","runs","expected"},"protected_evaluation")
+    cases=a["cases"]
+    count=a.get("repeats",2)
+    runs=a.get("runs",1)
+    require(4<=len(cases)<=10 and type(count) is int and 2<=count<=4 and type(runs) is int and 1<=runs<=12
+            and now()<a["until"] and a.get("interval",604800)>=60,"trial_bounds")
+    require(a["metric"] in ("distance","elapsed","context") and
+            (a["metric"]!="context" or a["kind"]=="guidance"),"metric")
+    require(len({digest(case["input"]) for case in cases})==len(cases),"duplicate_case")
+    for case in cases:
+        if a["metric"]=="distance":
+            points=case["input"]
+            require(isinstance(points,list) and 3<=len(points)<=128 and all(isinstance(p,list) and len(p)==2
+                and all(type(x) is int and abs(x)<=1000 for x in p) for p in points),"invalid_points")
+        else:
+            require("expected" in case,"missing_oracle")
+        require(len(canonical(case).encode())<READ_LIMIT,"case_size")
+    obj,tid=target(c,a)
+    pins={name:profile(c,name)["rev"] for name in [a["baseline"],a["candidate"]]}
+    sid=safe(a["id"])
+    prev=c.get("suite",sid)
+    require(not prev or prev["state"]!="running" or prev["expires"]<=now(),"busy")
+    return c.put("suite",sid,dict({k:v for k,v in a.items() if k not in ("cases","expected")},
+        project=obj["project"],ticket=tid,profiles=pins,casebook=c.blob(canonical(cases).encode()),
+        repeats=count,remaining=runs,interval=a.get("interval",604800),state="ready",due=a.get("due",now()),
+        evaluator=digest(Path(__file__).read_bytes())),a.get("expected",0))
+
+
+def score(case,metric,answer,length,elapsed):
+    if metric=="distance":
+        points=case["input"]
+        require(isinstance(answer,list) and len(answer)==len(points) and all(type(i) is int for i in answer)
+                and sorted(answer)==list(range(len(points))),"skipped_stop")
+        path=[[0,0]]+[points[i] for i in answer]+[[0,0]]
+        return sum(math.dist(a,b) for a,b in zip(path,path[1:]))
+    require(canonical(answer)==canonical(case["expected"]),"wrong_answer")
+    return elapsed if metric=="elapsed" else length
+
+
+def execute(profile,case,metric,guidance,parameter):
+    # Do not mount host folders. No sibling cases, targets, verdicts or costs are sent.
+    prompt=canonical(dict(work=case["input"],guidance=guidance,parameters=parameter)).encode()
+    name="mw-"+uid()
+    budget={"context":2*READ_LIMIT,"distance":10**6,"elapsed":5}[metric]
+    started=time.monotonic()
+    try:
+        rc,out=checks.cmd("docker","run","--rm","-i","--name",name,*checks.RUNTIME,
+                          "--workdir=/tmp",checks.image(profile),*profile["argv"],stdin=prompt,
+                          check=False,timeout=5)
+    except Error:
+        checks.remove(name)
+        raise
+    duration=time.monotonic()-started
+    require(rc not in (125,126,127),"instrument_unavailable")
+    try:
+        require(rc==0 and len(out)<=READ_LIMIT,"trial_exit")
+        value=score(case,metric,json.loads(out),len(prompt),duration)
+        passed=True
+    except (Error,TypeError,ValueError,RecursionError):
+        value=budget
+        passed=False
+    return dict(inputs=digest(case["input"]),accepted=passed,regression=not passed,guardrails=passed,
+                attempts=[value],budget=budget,seconds=duration,context_bytes=len(prompt),output=digest(out),exit=rc)
+
+
+def check(c,s,target_rev,lease):
+    import work
+    require(work.current(c,lease["ticket"])["id"]==lease["id"] and not c.need("system","instance")["paused"]
+            and c.need("suite",s["id"])["rev"]==s["rev"] and s["until"]>now(),"trial_superseded")
+    require(s["evaluator"]==digest(Path(__file__).read_bytes()),"evaluator_changed")
+    for name,rev in s["profiles"].items():
+        require(profile(c,name)["rev"]==rev,"profile_changed")
+    require(target(c,s)[0]["rev"]==target_rev,"target_changed")
+
+
+def award(c,s,rows):
+    if s["kind"]=="experiment":
+        e=c.call("experiment.evaluate",dict(id=s["experiment"],pairs=rows))
+        return e["result"]
+    args=dict(ticket=s["ticket"],kind=s["kind"],candidate=s["candidate"],pairs=rows)
+    if s["kind"]=="guidance":
+        args["lesson"]=s["lesson"]
+    if s["kind"]=="drift":
+        return c.call("learning.drift",dict(args,profile=s["candidate"],tool=s["evaluator"]))
+    return c.call("learning.compare",args)
+
+
+def run(c,s):
+    import work
+    require(c.role=="owner" and s["remaining"]>0 and s["until"]>now() and s["state"]=="ready","closed")
+    target_record,tid=target(c,s)
+    profiles=[profile(c,s[key]) for key in ("baseline","candidate")]
+    require(all(s["profiles"][p["id"]]==p["rev"] for p in profiles),"profile_changed")
+    cases=json.loads(c.read(s["casebook"]))
+    batch=uid()
+    calls=2*len(cases)*s["repeats"]
+    t=c.call("ticket.submit",dict(project=s["project"],title="Qualify "+s["id"],source=batch,
+        scope=["evaluation/"+s["id"]],acceptance=["preserve every protected holdout",s["metric"]],
+        authorized=True,experiment=s["id"],profile=s["candidate"],role="evaluation",
+        budget=dict(cash=0,seconds=calls*6+10,experiments=1)))
+    lease=work.claim(c,dict(ticket=t["id"]))
+    s=c.put("suite",s["id"],dict(s,state="running",batch=batch,expires=lease["expires"],
+              remaining=s["remaining"]-1),s["rev"])
+    rows=[]
+    started=time.monotonic()
+    optional=[target_record["instruction"]] if s["kind"]=="guidance" else []
+    parameter={target_record["parameter"]:target_record["value"]} if s["kind"]=="experiment" else {}
+    failure=None
+    try:
+        for n in range(s["repeats"]):
+            random.Random(batch+str(n)).shuffle(cases)
+            for case in cases:
+                row=dict(case=digest(case["input"]),repeat=n,instrument=True,held_out=True)
+                for i in ((0,1) if len(rows)%2==0 else (1,0)):
+                    check(c,s,target_record["rev"],lease)
+                    require(lease["expires"]>now()+5,"trial_budget")
+                    c.unlock()
+                    try:
+                        obs=execute(profiles[i],case,s["metric"],optional if i==0 else [],parameter if i==1 else {})
+                    finally:
+                        c.lock()
+                    row["new" if i else "old"]=obs
+                rows.append(row)
+        check(c,s,target_record["rev"],lease)
+        require(all(r["old"]["accepted"] for r in rows),"baseline_failed")
+        result=award(c,s,rows)
+    except Error as exc:
+        failure=exc.code
+        result=dict(verdict="unavailable",reason=failure)
+    if c.need("attempt",lease["id"])["state"]=="active":
+        work.finish(c,lease,"suspended" if failure else "completed","qualification "+result["verdict"])
+    result=c.put("evaluation",batch,dict(project=s["project"],ticket=t["id"],target=tid,
+        suite=s["id"],revision=s["rev"],profiles=s["profiles"],evaluator=s["evaluator"],casebook=s["casebook"],
+        metric=s["metric"],result=result,evidence=[c.blob(canonical(rows).encode())],
+        pairs=len(rows),seconds=time.monotonic()-started,cash=0))
+    if c.need("suite",s["id"]).get("batch")==batch:
+        done=not s["remaining"] or (s["kind"]=="experiment" and not failure and
+                                     result["verdict"] not in ("inconclusive","unavailable"))
+        c.put("suite",s["id"],dict(s,state="finished" if done else "ready",due=now()+s["interval"]))
+    return result
+
+
+def due(c):
+    for s in sorted(c.all("suite"),key=lambda s:s["due"]):
+        if s["state"]=="running" and now()>=s["expires"]:
+            c.put("suite",s["id"],dict(s,state="interrupted"))
+        elif s["state"]=="ready" and s["due"]<=now():
+            c.db.execute("SAVEPOINT schedule")
+            try:
+                return run(c,s)
+            except Error as exc:
+                # Before launch there are no effects. Never roll back a committed run.
+                if c.need("suite",s["id"])["rev"]==s["rev"]:
+                    c.db.execute("ROLLBACK TO schedule")
+                    c.put("suite",s["id"],dict(s,reason=exc.code,due=now()+s["interval"]))
+                    return dict(deferred=exc.code)
+                raise

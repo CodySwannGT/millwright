@@ -256,3 +256,70 @@ class Economy(unittest.TestCase):
                   errors=0,p95=85,duplicates=0,healthy=True)
         self.assertEqual(healthy["state"],"active")
         self.assertEqual(self.record(("capacity",1),("exposure",1),("complaint",1))["state"],"guardrail")
+
+
+class ProtectedTrials(unittest.TestCase):
+    """The grader alone knows correctness and computes the cost of a route."""
+    def setUp(self):
+        self.f=Factory()
+        self.addCleanup(self.f.close)
+        self.f("project.create",id="trial")
+        self.expiry=int(time.time())+1200
+        self.cases=[{"input":[[n,0],[100+n,0],[2*n,0],[101+n,0]]} for n in (1,2,3,4)]
+
+    def profile(self,name,code):
+        self.f("profile.put",id=name,provider="external",model="python",authorized=True,expires=self.expiry,
+          image="python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+          argv=["python3","-c","import json,sys; spec=json.load(sys.stdin); work=spec['work']\n"+code])
+
+    def test_held_out(self):
+        f=self.f
+        code="""ids=list(range(len(work)))
+if spec['parameters'].get('lookahead',0):
+    ids.sort(key=lambda i:work[i][0])
+print(json.dumps(ids))"""
+        self.profile("dispatch",code)
+        self.profile("drops","print(json.dumps(list(range(len(work)-1))))")
+        self.profile("sorted","print(json.dumps(sorted(range(len(work)),key=lambda i:work[i][0])))")
+        f("objective.set",id="miles",project="trial",metric="completion",cohort="new",source="backend",
+            baseline=.1,window=0,min_sample=2,denominator="capacity",guardrails={"miss":0},
+            privacy="synthetic",stop="miss",grant=dict(investigate=True,change=True,trials=1,scope=["app/**"],
+              minimum=.05,parameters={"lookahead":[0,1]},until=self.expiry))
+        exp=f("experiment.start",id="miles",revision=1,parameter="lookahead",value=1)
+        suite=dict(id="dispatch",experiment=exp["id"],kind="experiment",baseline="dispatch",candidate="dispatch",
+                   until=self.expiry,cases=self.cases,metric="distance")
+        f("learning.register",**suite)
+        self.assertEqual(f.fail("learning.run",id="dispatch",pairs=[]),"protected_evaluation")
+        job=f("learning.scan")["evaluation"]
+        self.assertEqual(job["result"]["verdict"],"accepted",job)
+        self.assertEqual(job["pairs"],8)
+        self.assertEqual(f("record",kind="experiment",id=exp["id"])["state"],"accepted")
+        self.assertEqual(f.fail("learning.run",id="dispatch"),"closed")
+        t=f("ticket.submit",project="trial",title="Order the stops",profiles=["dispatch","sorted"],
+             scope=["app/**"],acceptance=["all stops"],authorized=True)
+        for contender,verdict in (("drops","regression"),("sorted","accepted")):
+            f("learning.register",id=contender,kind="route",ticket=t["id"],baseline="dispatch",candidate=contender,
+              until=self.expiry,cases=self.cases,metric="distance")
+            job=f("learning.run",id=contender)
+            self.assertEqual(job["result"]["verdict"],verdict,job)
+        self.assertEqual(f("claim",ticket=t["id"])["route"]["profile"],"sorted")
+
+    def test_removal(self):
+        f=self.f
+        self.profile("local", """if isinstance(work,dict):
+    from pathlib import Path
+    Path('app/summary.txt').write_text(work['title'])
+    print(json.dumps(dict(outcome='edited')))
+else:
+    print(json.dumps(sum(work)))""")
+        t=f("ticket.submit",project="trial",title="Write summary",profile="local",scope=["app/**"],
+            acceptance=["save title"],authorized=True)
+        f("learning.add",id="style",profile="local",ticket=t["id"],case="retained total",
+          instruction="Review the numbers and remember to include the final term.",due=1)
+        t=f("run",ticket=t["id"],until="commit")
+        f("ticket.cancel",ticket=t["id"],expected=t["rev"],reason="retained guidance example")
+        f("learning.register",id="trim",kind="guidance",lesson="style",baseline="local",candidate="local",
+          metric="context",until=self.expiry,cases=[{"input":[i,-1,20],"expected":i+19} for i in range(4)])
+        result=f("learning.scan")["evaluation"]
+        self.assertEqual(result["result"]["verdict"],"accepted",result)
+        self.assertFalse(f("record",kind="lesson",id="style")["active"])
