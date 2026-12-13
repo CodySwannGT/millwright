@@ -1,0 +1,364 @@
+"""Local forecasting, admission, routing, and accounting.
+
+The estimate is descriptive. Reservation uses limits imposed on all enclosing
+scopes and never takes a spending authorization from a forecast.
+"""
+import math
+import shutil
+from statistics import mean, median
+
+from core import require, digest, now, uid
+
+OPS = {
+    "quote": "project,title,[scope,profile] — forecast without implementation",
+    "cost.policy": "id (factory/project),[mode,limits,prices,estimator,expected]",
+    "cost.list": "[ticket] — attempts with quotas, route and settlement",
+    "cost.usage": "attempt,source,usage — append unique measured receipt or correction",
+    "cost.results": "ticket,[family] — actual coverage, forecast and variance",
+    "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
+    "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
+}
+MODES = {
+    "economical": (1, .05, .2), "balanced": (1, .2, .2),
+    "performance": (.2, 1, .1), "high-assurance": (1, .25, .1),
+    "adaptive": (1, .15, .15), "custom": (1, .1, .1),
+}
+KINDS = ("input", "output", "read", "write")
+LIMITS = dict(cash=0, seconds=900, compute=900, quota=16, storage=4 << 30, experiments=6)
+GLOBAL = dict(cash=0, seconds=10**9, compute=10**9, quota=10**9, storage=1 << 42, experiments=1000)
+
+
+def numeric(x):
+    return type(x) in (int, float) and math.isfinite(x) and x >= 0
+
+
+def _policy(c, project):
+    factory = c.get("allowance", "factory", {})
+    local = c.get("allowance", "project-"+project, {})
+    base = {**factory, **local}
+    base["ceilings"] = [{**GLOBAL, **p.get("limits", {})} for p in (factory, local)]
+    return base
+
+
+def _class(t):
+    return digest([t["project"], t.get("area"), t.get("risk"), t.get("kind"),
+                   t.get("role", "implementation"), sorted(t.get("scope", [])), len(t.get("dependencies", []))])
+
+
+def _rates(c, t, policy):
+    table = dict(policy.get("prices", {}))
+    for profile in _options(t):
+        p = c.get("profile", profile, {})
+        if p.get("price") and p.get("model"):
+            table.setdefault(p["model"], p["price"])
+    return table
+
+
+def equivalent(tokens, model, rates):
+    price = rates.get(model, {})
+    if not tokens or any(n and not numeric(price.get(k)) for k, n in tokens.items()):
+        return None
+    return sum(price.get(k, 0)*n for k,n in tokens.items()) / 1_000_000
+
+
+def _options(t):
+    return t.get("profiles") or [t.get("profile") or "offline"]
+
+
+def forecast(c, ticket):
+    policy = _policy(c, ticket["project"])
+    rates = _rates(c, ticket, policy)
+    profile = _options(ticket)[0]
+    model = ticket.get("model") or c.get("profile", profile, {}).get("model") or "default"
+    # One setup, then incremental effort per acceptance boundary. No recursive inference.
+    units = max(1, len(ticket.get("acceptance", []))) + len(ticket.get("dependencies", []))
+    size = 10_000 + 5_000 * units
+    default = {"input": size, "output": size//10}
+    case = _class(ticket)
+    previous = c.get("calibration", digest([case,profile]), {})
+    enabled = policy.get("estimator", True) and previous.get("adopt")
+    expected = previous["median"] if enabled else default
+    exposure = equivalent(expected, model, rates)
+    return dict(estimator="historical/1" if enabled else "broad/1", comparable=case,
+                pricing=rates, currency="USD", priced_at=now(), profile=profile, model=model,
+                tokens=expected, baseline=default, api_equivalent=exposure,
+                upper_usd=None if exposure is None else exposure * (previous["factor"] if enabled else 1.6),
+                range_factor=[.45, previous["factor"] if enabled else 1.6],
+                confidence="limited" if enabled else "low", status="unpriced" if exposure is None else "priced",
+                scope=ticket.get("scope", []), objective=ticket.get("title"), assumptions={
+                    "shared_setup": "one per feature", "risk":"one review and repair allowance",
+                    "operating_cost": "unknown", "stage_weights":{"investigate":.1,"implement":.35,"test":.2,
+                    "review":.1,"repair":.15,"deploy":.05,"observe":.05}},
+                alternatives=["leave unchanged","measure demand","deliver scope"],
+                cash_cap=ticket.get("budget",{}).get("cash",0), capacity_seconds=ticket.get("budget",{}).get("seconds",900))
+
+
+def _available(c, t, policy):
+    tid = t["id"]
+    scopes = [("factory", policy["ceilings"][0]), ("project:"+t["project"], policy["ceilings"][1]),
+              ("ticket:"+tid, {**LIMITS, **t.get("budget", {})})]
+    parent = t.get("parent")
+    while parent:
+        p = c.need("ticket", parent)
+        require(p["project"] == t["project"] and len(scopes)<20, "invalid_parent")
+        scopes.append(("ticket:"+parent, {**LIMITS, **p.get("budget", {})}))
+        parent = p.get("parent")
+    left = GLOBAL.copy()
+    ledger = c.all("reservation")
+    for scope, limits in scopes:
+        for k in LIMITS:
+            require(numeric(limits[k]), "invalid_budget", k)
+            used = sum(x["debit"][k] for x in ledger if scope in x["scopes"])
+            left[k] = min(left[k],limits[k]-used)
+    return left, [s for s,_ in scopes], ledger
+
+
+def reserve(c, ticket, attempt_id):
+    t = ticket
+    require(not c.get("reservation", attempt_id), "duplicate_reservation")
+    policy = _policy(c,t["project"])
+    left, scopes, ledger = _available(c,t,policy)
+    mode = policy.get("mode","economical")
+    weights = policy.get("weights", MODES[mode])
+    role = t.get("role","implementation")
+    exp = int(bool(t.get("experiment")))
+    optional = exp or role == "maintenance"
+    free = shutil.disk_usage(c.home).free
+    require(free > policy.get("reserve_disk", 256<<20) * (2 if optional else 1), "storage_pressure")
+    require(left["experiments"]>=exp and min(left[k] for k in ("quota","storage","seconds","compute"))>=1,
+            "budget_exhausted")
+    rank = []
+    options = {}
+    learned = c.get("choice", digest([_class(t), role]), {})
+    for name in _options(t):
+        p = c.get("profile", name, {})
+        mismatch = any(t.get(k) and p.get(k)!=t[k] for k in ("model","effort"))
+        used = sum(x["debit"]["quota"] for x in ledger if x["profile"]==name and x["at"]>=p.get("quota_start",0))
+        cap = p.get("enforced_cash") if p.get("metered") else 0
+        reasons = []
+        if not p.get("enabled") or role not in p.get("roles", [role]): reasons.append("authority")
+        if p.get("expires", now()+1)<=now() or p.get("blocked_until",0)>now(): reasons.append("unavailable")
+        if t.get("mandatory") and mismatch: reasons.append("mandatory")
+        if not numeric(cap) or cap > left["cash"]: reasons.append("cash")
+        if p.get("quota",1e12) <= used: reasons.append("quota")
+        if p.get("quality",1)<t.get("min_quality",0) or not set(t.get("tools",[]))<=set(p.get("tools",[])):
+            reasons.append("capability")
+        if p.get("identity",name) in t.get("exclude_identities",[]): reasons.append("independence")
+        if c.get("restriction",digest([name,_class(t)]),{}).get("active"): reasons.append("drift")
+        score = None
+        if not reasons:
+            cost = p.get("expected_cost",cap)
+            duration = p.get("expected_seconds",60)
+            score = (weights[0]*cost + weights[1]*duration + weights[2]*used/max(1,p.get("quota",1e12))) / max(.01,p.get("acceptance",1))
+            rank.append((0 if learned.get("profile")==name and learned.get("until",0)>now() else 1,score,len(rank),name))
+        options[name] = dict(excluded=reasons,score=score)
+    require(rank,"no_eligible_profile",str(options))
+    name = min(rank)[-1]
+    p = c.need("profile",name)
+    bound = int(min(left["seconds"],left["compute"],p.get("timeout",900)))
+    require(bound>0,"budget_exhausted")
+    debit = dict(cash=p["enforced_cash"] if p.get("metered") else 0,
+                 seconds=bound,compute=bound,quota=1,experiments=exp,storage=min(left["storage"],free))
+    estimate = t.get("forecast") or forecast(c,t)
+    return c.put("reservation", attempt_id, dict(project=t["project"], ticket=t["id"], role=role,
+        profile=name, provider=p.get("provider"), model=p.get("model"), effort=p.get("effort"),
+        recommendation=t.get("profile"), requested={k:t.get(k) for k in ("model","effort","mandatory")},
+        profile_revision=p["rev"], policy=mode, policy_digest=digest(policy), ticket_revision=t.get("rev"),
+        reason="eligible paired winner or minimum expected cost through acceptance",
+        alternatives=options, scopes=scopes, debit=debit, limits=debit, at=now(), status="reserved",
+        forecast=estimate, metered=bool(p.get("metered")), comparable=_class(t)))
+
+
+def settle(c, ticket, attempt_id, usage):
+    r = c.need("reservation",attempt_id)
+    if r["status"] != "reserved":
+        return r
+    return _receipt(c, r, "terminal", usage or {}, True)
+
+
+def _receipt(c, r, source, usage, terminal=False):
+    key = digest([r["id"],source])
+    prior = c.get("receipt",key)
+    if prior:
+        require(prior["usage"]==usage,"receipt_conflict")
+        return r
+    for k in (*KINDS, "seconds","compute","cash","fee","storage","quota","sequence","ci","services"):
+        if k in usage and usage[k] is not None:
+            require(numeric(usage[k]), "invalid_usage", k)
+    c.put("receipt",key,dict(attempt=r["id"], source=source,usage=usage,actor=c.actor))
+    if not terminal and r["status"]=="reserved":
+        return r
+    receipts = [x for x in c.all("receipt") if x["attempt"]==r["id"]]
+    removed = {x["usage"].get("replaces") for x in receipts}
+    lines = {}
+    for row in receipts:
+        u = row["usage"]
+        if u.get("included_in") or row["source"] in removed:
+            continue
+        model = u.get("model") or r["model"]
+        if "sequence" in u:
+            stream = (u.get("stream","session"), model)
+            if stream in lines and lines[stream]["sequence"]>=u["sequence"]:
+                continue
+        else:
+            stream = row["source"]
+        lines[stream] = u
+    sums = {}
+    subtotal, unpriced = 0, []
+    total = {}
+    complete = False
+    for u in lines.values():
+        counts = {k:u[k] for k in KINDS if numeric(u.get(k)) and not u.get("inferred")}
+        if u.get("includes_read") and "input" in counts:
+            counts["input"] -= counts.get("read",0)
+            require(counts["input"]>=0, "cache_overlap")
+        if counts:
+            charge = equivalent(counts,u.get("model") or r["model"],r["forecast"]["pricing"])
+            if charge is None:
+                unpriced.append(u.get("model") or r["model"])
+            else:
+                subtotal += charge
+            complete |= {"input","output"}<=counts.keys()
+            for k,n in counts.items():
+                sums[k]=sums.get(k,0)+n
+        for k in ("cash","fee","seconds","compute","storage","quota","ci","services"):
+            if numeric(u.get(k)):
+                total[k]=total.get(k,0)+u[k]
+    if terminal:
+        r["elapsed"]=max(0,now()-r["at"])
+        r["observed"]={k:usage.get(k) for k in ("model","effort","version","outcome")}
+        r["mismatch"]=bool(r["requested"]["mandatory"] and any(
+            r["requested"].get(k) and usage.get(k)!=r["requested"][k] for k in ("model","effort")))
+    elapsed = total.get("seconds",r["elapsed"])
+    debit = dict(cash=total.get("cash",r["limits"]["cash"]),seconds=elapsed,compute=total.get("compute",elapsed),
+                 storage=total.get("storage",0),quota=total.get("quota",1),experiments=r["limits"]["experiments"])
+    r.update(status="settled", debit=debit, usage=sums,actual=total, equivalent=subtotal,unpriced=unpriced,
+             coverage="reported" if complete else "partial" if sums else "unknown",
+             overrun=[k for k in debit if debit[k]>r["limits"][k]])
+    result = c.put("reservation",r["id"],r)
+    calibrate(c, r)
+    return result
+
+
+def calibrate(c, r):
+    # Group retries by ticket and evaluate the estimator on chronologically later outcomes.
+    tickets = {}
+    for x in c.all("reservation"):
+        if x["comparable"]==r["comparable"]:
+            tickets.setdefault(x["ticket"],[]).append(x)
+    cases = []
+    for tid, group in tickets.items():
+        group.sort(key=lambda x:x["at"])
+        t = c.get("ticket",tid,{})
+        if (group[0]["profile"] != r["profile"] or any(x.get("coverage")!="reported" for x in group)
+                or t.get("state") not in ("done","closed","completed","complete") or c.get("correction",tid)):
+            continue
+        cases.append((group[0]["at"],{k:sum(x["usage"].get(k,0) for x in group) for k in KINDS},
+                      sum(group[0]["forecast"]["baseline"].values())))
+    cases.sort(key=lambda v:v[0])
+    if len(cases)<8:
+        return
+    train,test = cases[:len(cases)*2//3], cases[len(cases)*2//3:]
+    predictor = {k:round(median(x[1][k] for x in train)) for k in KINDS}
+    actual = [sum(x[1].values()) for x in test]
+    fit = sum(predictor.values())
+    baseline = mean(abs(y-x[2]) for y,x in zip(actual,test))
+    mae = mean(abs(y-fit) for y in actual)
+    upper = sorted(sum(x[1].values()) for x in train)[math.ceil(.9*len(train))-1]
+    data = dict(n=len(cases),held_out=len(test),baseline_mae=baseline,mae=mae,median=predictor,
+                coverage=mean(y<=upper for y in actual),factor=max(1,upper/max(1,fit)),adopt=mae<baseline*.9 and fit>0)
+    key = digest([r["comparable"],r["profile"]])
+    old = c.get("calibration",key,{})
+    if any(old.get(k)!=v for k,v in data.items()):
+        c.put("calibration",key,data)
+
+
+def _summary(c, a):
+    t = c.need("ticket", a["ticket"])
+    group = [x for x in c.all("reservation") if x["ticket"]==t["id"] or
+             (a.get("family") and "ticket:"+t["id"] in x["scopes"])]
+    unknown = [x["id"] for x in group if x.get("coverage")!="reported" or x.get("unpriced")]
+    usd = sum(x.get("equivalent",0) for x in group)
+    plan = t.get("forecast",{})
+    estimate = plan.get("api_equivalent")
+    return dict(ticket=t["id"],attempts=len(group),forecast=plan,measured_subtotal=usd,unknown=unknown,
+                variance=None if unknown or not estimate or not group else round(usd/estimate-1,8),
+                tallies={k:sum(x.get("actual",{}).get(k,0) for x in group) for k in ("fee","cash","ci","services")},
+                unconfirmed_cash=[x["id"] for x in group if x["metered"] and "cash" not in x.get("actual",{})],
+                committed={k:sum(x["debit"][k] for x in group) for k in LIMITS})
+
+
+def capacity(c, op, a):
+    key = a["id"]
+    if op=="capacity.set":
+        c.need("project",a["project"])
+        require(1<=a["floor"]<=a["max"]<=32 and a["rate"]>0 and a["startup"]>=0 and a["cooldown"]>0, "invalid_floor")
+        return c.put("capacity",key,dict(a,current=a["floor"],changed=0,low=0,cost=0),a.get("expected",0))
+    state = c.need("capacity",key)
+    n = state["current"]
+    target,action = n,"freeze_missing_measurement"
+    if a.get("healthy") is False:
+        target,action = state.get("prior",n),"restore"
+    elif all(numeric(a.get(k)) for k in ("arrival","saturation")) and a.get("healthy"):
+        demand = a["arrival"]
+        if a.get("remaining"):
+            demand += a["remaining"]/max(1,a["deadline"]-now()-state["startup"])
+        load = demand/(state["rate"]*n)
+        state["low"] = state["low"]+1 if load<.3 else 0
+        if a["saturation"]>.8:
+            action = "admission_control"
+        elif now()-state["changed"]<state["cooldown"]:
+            action = "cooldown"
+        elif load>.8:
+            if n<state["max"] and state.get("splittable",True):
+                target,action=n+1,"expand"
+            else:
+                action="admission_control"
+        elif state["low"]>=3 and n>state["floor"]:
+            target,action=n-1,"reduce"
+        else:
+            action="hold"
+    if target!=n:
+        state.update(prior=n,current=target,changed=now(),low=0)
+    state.update(action=action,sample=a)
+    return c.put("capacity",key,state)
+
+
+def handle(c,op,a):
+    if op=="quote":
+        c.need("project",a["project"])
+        return c.put("quote",uid(),forecast(c,a))
+    if op=="cost.policy":
+        key=a["id"]
+        if key!="factory":
+            c.need("project",key)
+            key="project-"+key
+        require(a.get("mode","economical") in MODES and all(k in LIMITS and numeric(n) for k,n in a.get("limits",{}).items()),"invalid_policy")
+        for rate in a.get("prices",{}).values():
+            require(all(numeric(rate[k]) for k in KINDS if k in rate) and rate.get("source") and rate.get("date"),"invalid_price")
+        return c.put("allowance",key,a,a.get("expected",0))
+    if op=="cost.list":
+        return {"attempts":[x for x in c.all("reservation") if not a.get("ticket") or x["ticket"]==a["ticket"]],"calibration":c.all("calibration")}
+    if op=="cost.results":
+        return _summary(c,a)
+    if op=="cost.usage":
+        return _receipt(c,c.need("reservation",a["attempt"]),a["source"],a["usage"])
+    if op.startswith("capacity."):
+        return capacity(c,op,a)
+    if op=="reproduce" or op.startswith("diagnostic."):
+        return economy_replay.handle(c,op,a)
+    return economy_learn.handle(c,op,a)
+
+
+def maintain(c):
+    return economy_learn.maintain(c)
+
+
+def lessons(c,ticket):
+    return economy_learn.lessons(c,ticket)
+
+
+import economy_replay
+import economy_learn
+OPS.update(economy_replay.OPS)
+OPS.update(economy_learn.OPS)

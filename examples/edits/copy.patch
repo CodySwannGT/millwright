@@ -1,0 +1,11 @@
+--- a/index.html
++++ b/index.html
+@@ -23,7 +23,7 @@
+ <header>✻ Orchard <button class="sign-in" onclick="login(this)">Sign in</button></header>
+ <main>
+ <small>YOUR APPOINTMENTS</small>
+-<h1>Home comfort visit</h1>
++<h1>Home comfort appointment</h1>
+ <section><strong>Saturday, June 19</strong> · <span id="slot">14:00</span>
+ <p aria-live="polite" id="status">Your appointment is confirmed.</p>
+ <div id="actions"></div></section>

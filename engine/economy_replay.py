@@ -1,0 +1,153 @@
+"""Portable protected comparisons. Candidate code only runs inside a networkless workload."""
+import json
+import math
+import re
+import statistics
+import time
+from pathlib import Path
+
+from core import require, digest, now, uid, canonical, Error
+from delivery_checks import PYTHON, RUNTIME, tar, cmd
+
+OPS = {
+    "diagnostic.capture": "ticket,release,revision,count,queries,size — minimized stock diagnostic",
+    "reproduce": "diagnostic,base,candidate,[repo,sizes,latencies,runs,seed] or bundle — independent paired checkout replay",
+}
+
+
+def snapshot(c, path, sha):
+    require(re.fullmatch('[0-9a-f]{40,64}',sha), "expected_commit")
+    status, data = cmd("git","-C",path,"cat-file","blob",sha+":checkout.py",check=False)
+    require(status==0,"missing_input",sha)
+    return c.blob(data.encode())
+
+
+def collect(c, source, probe, recipe):
+    payload = tar({"checkout.py":(0o444,c.read(source)),"probe.py":(0o444,c.read(probe))})
+    container = "mw-probe-"+uid()
+    c.unlock()
+    try:
+        code, out = cmd("docker","run","--rm","--name",container,*RUNTIME,"-i",PYTHON,
+            "sh","-ec",'cd /tmp && tar xf - && python3 probe.py "$1"',"--",canonical(recipe),
+            stdin=payload,timeout=90,check=False)
+    finally:
+        cmd("docker","rm","-f",container,check=False)
+        c.lock()
+    if code!=0:
+        return dict(valid=False,error="probe_failed",log_digest=digest(out))
+    try:
+        data=json.loads(out)
+        return assess(c,data,recipe)
+    except (KeyError,TypeError,ValueError,IndexError,ZeroDivisionError):
+        return dict(valid=False,error="invalid_sample",log_digest=digest(out))
+
+
+def stats(values):
+    return dict(n=len(values),median=statistics.median(values),
+        p95=sorted(values)[math.ceil(.95*len(values))-1],sd=statistics.pstdev(values))
+
+
+def assess(c,data,recipe):
+    errors, batches,original = 0,True,True
+    groups = {}
+    cases = data["cases"]
+    expected = {(size,d,w,n,r) for size in recipe["sizes"] for d in recipe["latencies"]
+                for w,n in ((False,1),(True,2)) for r in range(recipe["runs"])}
+    for row in cases:
+        size,delay,warm,n = row["size"],row["delay"],row["warm"],row["threads"]
+        key = (size,delay,warm,n,row["run"])
+        if key not in expected:
+            raise ValueError
+        expected.remove(key)
+        total = sum(100+i for i in row["items"])
+        if not (len(set(row["items"]))==size and row["decline"]["actual"]=="declined"
+                and row["repeat"]["actual"]==total and row["paid"]==n and row["tries"]==2*n+1
+                and row["effects"]==[[str(j),total] for j in range(n)] and row["reservations"]==size*n
+                and len(row["samples"])==n):
+            errors+=1
+        for s in row["samples"]:
+            errors+=s["actual"]!=total
+            batches &= s["queries"]==1
+            original &= s["queries"]==size
+            group=groups.setdefault(str(key[:4]),{"latency":[],"queries":[]})
+            group["latency"].append(s["elapsed_ms"])
+            group["queries"].append(s["queries"])
+    valid=not expected and not errors and data["overlap"]==["101","sold out"] and data["charged"]==1
+    largest=max(recipe["sizes"])
+    timings=groups[str((largest,max(recipe["latencies"]),False,1))]["latency"]
+    return dict(valid=valid,errors=errors,single=batches,per_item=original,raw=c.blob(canonical(data).encode()),
+                large=stats(timings),versions=[data[k] for k in ("python","sqlite","arch")],
+                groups={k:{name:stats(seq) for name,seq in group.items()} for k,group in groups.items()})
+
+
+def handle(c,op,a):
+    if op=="diagnostic.capture":
+        t=c.need("ticket",a["ticket"])
+        require(all(type(a[k]) is int and 0<a[k]<=10**9 for k in ("size","queries","count")),"invalid_sample")
+        require(re.fullmatch("[a-zA-Z0-9._-]{1,80}",a["release"]) and re.fullmatch("[a-f0-9]{40,64}",a["revision"]),"invalid_release")
+        data={k:a[k] for k in ("ticket","release","revision","count","size","queries")}
+        release=c.need("release",a["release"])
+        require(release["project"]==t["project"] and a["revision"] in release["manifest"]["pins"].values(),"wrong_revision")
+        return c.get("diagnostic",digest(data)) or c.put("diagnostic",digest(data),dict(data,project=t["project"],actor=c.actor,operation="stock lookup"))
+    if "bundle" in a:
+        require(set(a)=={"bundle"},"immutable_bundle")
+        spec=c.need("comparison",a["bundle"])["spec"]
+        require(spec["image"]==PYTHON and spec["probe"]==digest((c.root/"engine/economy_probe.py").read_bytes()),"environment_changed")
+    else:
+        diag=c.need("diagnostic",a["diagnostic"])
+        project=c.need("project",diag["project"])
+        name=a.get("repo","app")
+        path=project["mirrors"][name]
+        t=c.need("ticket",diag["ticket"])
+        cand=c.need("candidate",t["candidate"])
+        require(a["candidate"]==cand["pins"][name] and a["base"]==cand["bases"][name],"stale_comparison")
+        refs=dict(affected=diag["revision"],base=a["base"],candidate=a["candidate"])
+        recipe=dict(sizes=a.get("sizes",[1,10,17,40]),latencies=a.get("latencies",[0,1]),runs=a.get("runs",3),seed=a.get("seed",71))
+        require(len(set(recipe["sizes"])) in range(3,9) and 1 in recipe["sizes"] and diag["size"] in recipe["sizes"]
+                and all(type(s) is int and 1<=s<=128 for s in recipe["sizes"]) and max(recipe["sizes"])>=10
+                and 0 in recipe["latencies"] and len(recipe["latencies"])<=3 and .5<=max(recipe["latencies"])<=3
+                and all(0<=x<=3 for x in recipe["latencies"]) and 3<=recipe["runs"]<=10,"invalid_recipe")
+        spec=dict(diagnostic=diag,refs=refs,image=PYTHON,recipe=recipe,
+                  probe=c.blob((c.root/"engine/economy_probe.py").read_bytes()),
+                  source={k:snapshot(c,path,sha) for k,sha in refs.items()},
+                  threshold="per-item queries to one, largest cart median improvement >=20%, no invariant failures")
+    started=time.monotonic()
+    bid=uid()
+    c.put("comparison",bid,dict(spec=spec,state="running"))
+    samples=[]
+    try:
+        for order in (("affected","base","candidate"),("candidate","base","affected")):
+            for arm in order:
+                result=collect(c,spec["source"][arm],spec["probe"],spec["recipe"])
+                samples.append(dict(result,arm=arm))
+    except Error as ex:
+        samples.append(dict(error=ex.code,valid=False))
+    d=spec["diagnostic"]
+    proved=(len(samples)==6 and all(s["valid"] for s in samples)
+            and d["size"]>1 and d["queries"]==d["size"] and d["count"]>1
+            and all(s["single"] if s["arm"]=="candidate" else s["per_item"] for s in samples)
+            and all(samples[j]["large"]["median"]<.8*min(samples[i]["large"]["median"] for i in pair)
+                    for j,pair in [(2,(0,1)),(3,(4,5))]))
+    return c.put("comparison",bid,dict(spec=spec,samples=samples,seconds=time.monotonic()-started,
+        reviewer=c.actor,state="verified_locally" if proved else "unresolved",exposure="pending",
+        evidence=[s["raw"] for s in samples if "raw" in s],spent_usd=0,
+        rerun='millwright reproduce \'{"bundle":"'+bid+'"}\'',
+        limits="SQLite and deterministic round-trip latency. In-process trace counters. Local test payments only."))
+
+
+def gate(c,candidate):
+    summaries=[]
+    for d in c.all("diagnostic"):
+        if d["ticket"]!=candidate["ticket"]:
+            continue
+        comparisons=[r for r in c.all("comparison") if r["spec"]["diagnostic"]["id"]==d["id"]
+                     and r["spec"]["refs"]["candidate"] in candidate["pins"].values()]
+        require(comparisons and comparisons[-1]["state"]=="verified_locally","reproduction_required",d["id"])
+        r=comparisons[-1]
+        spec=r["spec"]
+        require(spec["image"]==PYTHON and spec["probe"]==digest((c.root/"engine/economy_probe.py").read_bytes()),
+                "environment_changed")
+        for ref in [*r["evidence"],*spec["source"].values(),spec["probe"]]:
+            c.read(ref)
+        summaries.append(dict(bundle=r["id"],spec=digest(spec),evidence=r["evidence"]))
+    return summaries
