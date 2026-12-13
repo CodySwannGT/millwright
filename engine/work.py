@@ -1,0 +1,291 @@
+"""One queue. An execution lease and a verification result have independent lifetimes."""
+import subprocess,fnmatch
+from core import *
+import knowledge,economy
+
+OPS={
+ 'ticket.submit':'Capture {project,title,scope,acceptance,authorized?,edits?,rules?,dependencies?,risk?,budget?}',
+ 'ticket.revise':'Refine {ticket,expected,changes}', 'ticket.hold':'Set persistent {ticket,expected,hold}', 'ticket.cancel':'Cancel {ticket,expected,reason}',
+ 'status':'Read queue or {ticket}', 'explain':'Eligibility snapshot {ticket}', 'history':'Events {ticket?,after?,limit?}',
+ 'pause':'Pause admissions','resume':'Resume admissions','configure':'Set {expected,autonomous?,slots?,incident_reserve?}',
+ 'claim':'Reserve {ticket,expected?,worker?}', 'run':'Run next eligible or {ticket,expected?,until?}',
+ 'suspend':'Save portable draft {attempt,fence,wait:{commit,run,check,number}}',
+ 'callback':'Record authoritative {run,check,number,commit,result}', 'recover':'Reconcile expired leases and waits',
+ 'tick':'Reconcile and dispatch when enabled','foreman':'Inspect eligible work {ticket?} or delegate {assign,expected}',
+ 'doctor':'Local health, qualification and audit','commission':'Run qualification {worker?}','export':'Export versioned redacted journal',
+}
+
+def transition(c,t,state,why,**fields):
+    return c.put('ticket',t['id'],{**t,**fields,'state':state,'cause':why},t['rev'])
+
+def submit(c,a):
+    project=c.need('project',a['project'])
+    require(isinstance(a['title'],str) and a['title'].strip(),'title')
+    identity=a.get('dedup') or digest([project['id'],a['title'].lower().strip(),a.get('scope'),a.get('acceptance'),a.get('source')])
+    for prior in c.all('ticket'):
+        if prior.get('dedup')==identity and prior['project']==a['project']:
+            c.event('duplicate',prior['id'],dict(source=a.get('source','local')))
+            return prior
+    id=safe(a.get('id','MW-'+uid()[:10]))
+    parent=a.get('parent')
+    depth=0
+    if parent:
+        p=c.need('ticket',parent); depth=p.get('depth',0)+1
+        require(p['project']==a['project'] and depth<=6 and len([x for x in c.all('ticket') if x.get('parent')==parent])<24,'fanout')
+    t=dict(title=a['title'],project=a['project'],id=id,priority=0,dependencies=[],rules=[],acceptance=[],scope=[],risk='routine',value=a['title'],
+           source='local',profile='offline',recovery='restore previous verified manifest',budget=dict(cash=0,seconds=900),max_attempts=4,role='implementation')
+    for key in ('priority dependencies rules acceptance scope risk value source profile profiles recovery budget max_attempts role parent kind objective prd requirements exclusions '
+                'edits scenario canary note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions').split():
+        if key in a:t[key]=a[key]
+    for key in ('dependencies','rules','scope','acceptance'):
+        require(isinstance(t[key],list) and all(isinstance(v,str) and v for v in t[key]),'invalid_'+key)
+    require(0<t['max_attempts']<=12 and type(t['priority'])==int,'bounds')
+    if t.get('prd'):
+        prd=c.need('prd',t['prd'])
+        require(prd['project']==a['project'] and set(t.get('requirements',[]))<=set(prd['requirements']),'prd_scope')
+        require(all(any(fnmatch.fnmatchcase(x,s) for s in prd['scope']) for x in t['scope']),'scope_creep')
+        t['exclusions']=prd.get('exclusions',[])
+    t.update(created=now(),depth=depth,dedup=identity,actor=c.actor,authorized=a.get('authorized') is True and c.role=='owner',
+             state='submitted',tries=0,hold=False,attempt=None,cause='intake')
+    t['forecast']=economy.forecast(c,t)
+    return c.put('ticket',id,t,0)
+
+def dependency(c,t,key):
+    d=c.get('ticket',key)
+    if not d or d['project']!=t['project']:return 'unknown dependency'
+    if d['state'] in ('cancelled','rejected'):return 'declined dependency'
+    cand=c.get('candidate',d.get('candidate'))
+    if not cand or not c.get('pr',cand['id'],{}).get('state')=='landed':return 'not integrated'
+    p=c.need('project',d['project'])
+    for name,sha in cand['pins'].items():
+        try: knowledge.git(p['mirrors'][name],'merge-base','--is-ancestor',sha,'refs/heads/'+p['branch'])
+        except Error:return 'absent from target'
+    return None
+
+def blockers(c,t,admit=True,worker='local'):
+    reasons=[]
+    p=c.need('project',t['project'])
+    s=c.need('system','instance')
+    if t.get('hold'):reasons.append('held')
+    if not t.get('authorized'):reasons.append('authorization')
+    if p['gaps']:reasons.append('incomplete_inventory')
+    if p.get('tracker'):
+        sync=c.get('sync',p['tracker'],{})
+        if not sync.get('complete') or sync.get('updated',0)<now()-300 or not t.get('external'):reasons.append('tracker_incomplete')
+    if t.get('dispute') or t.get('signal_hold'):reasons.append('reconciliation')
+    for field in ('value','scope','acceptance','risk','recovery','budget'):
+        if not t.get(field):reasons.append('missing_'+field)
+    if t.get('prd') and any(c.call('prd.coverage',{'id':t['prd']}).values()):reasons.append('prd_coverage')
+    pins=knowledge.pins(c,t)
+    for rule in t.get('rules',[]):
+        if rule not in pins:reasons.append('decision:'+rule)
+    for q in c.all('question'):
+        if q['state']=='pending' and t['id'] in q['tickets']:reasons.append('question:'+q['id'])
+    for dep in t.get('dependencies',[]):
+        problem=dependency(c,t,dep)
+        if problem:reasons.append(dep+':'+problem)
+    if not admit:return reasons
+    if s['paused']:reasons.append('paused')
+    if t['state'] not in ('submitted','ready','repair','refined'):reasons.append(t['state'])
+    if t.get('tries',0)>=t.get('max_attempts',4):reasons.append('attempt_limit')
+    w=c.need('worker',worker)
+    active=[a for a in c.all('attempt') if a['state']=='active']
+    if not w['enabled']:reasons.append('revoked')
+    if sum(a['worker']==worker for a in active)>=w['slots']:reasons.append('worker_busy')
+    reserve=s.get('incident_reserve',0) if t.get('kind')!='incident' else 0
+    if len(active)>=s['slots']-reserve:reasons.append('capacity')
+    if len([x for x in c.all('proof') if x['state']=='running' and now()-x['updated']<600])>=s['slots']:reasons.append('ci_backpressure')
+    for x in active:
+        o=c.need('ticket',x['ticket'])
+        if o['project']==t['project'] and (set(t.get('conflicts',[])+t.get('rules',[]))&set(o.get('conflicts',[])+o.get('rules',[])) or
+                any(fnmatch.fnmatchcase(a,b) or fnmatch.fnmatchcase(b,a) for a in o['scope'] for b in t['scope'])):
+            reasons.append('conflict:'+o['id'])
+    return reasons
+
+def current(c,ticket):
+    t=c.need('ticket',ticket)
+    a=c.need('attempt',t['attempt'])
+    w=c.need('worker',a['worker'])
+    require(a['state']=='active' and w['enabled'] and w['generation']==a['generation'] and a['expires']>now(),'stale_attempt')
+    require(a['intent']==knowledge.pins(c,t) and t.get('version',0)==a['version'],'stale_intent')
+    require(not blockers(c,t,False),'ineligible')
+    return a
+
+def order(c):
+    return sorted(c.all('ticket'),key=lambda t:(-(t.get('kind')=='incident'),-t.get('priority',0)-(now()-t.get('created',now()))//1800,t['updated'],t['id']))
+
+def explain(c,t):
+    reasons=blockers(c,t)
+    return dict(ticket=t['id'],revision=t['rev'],state=t['state'],eligible=not reasons,reasons=reasons,at=now(),
+                next='claim' if not reasons else 'recheck on relevant revision, callback or scheduler tick',worker_reserved=bool(t.get('attempt')),authority=t.get('actor'))
+
+def claim(c,a):
+    worker=a.get('worker','local')
+    w=c.need('worker',worker)
+    if a.get('ticket'):t=c.need('ticket',a['ticket'])
+    else:
+        t=next((x for x in order(c) if not blockers(c,x,worker=worker)),None)
+        require(t,'idle')
+    require(t['rev']==a.get('expected',t['rev']),'stale_revision')
+    reasons=blockers(c,t,worker=worker)
+    require(not reasons,'ineligible',canonical(reasons))
+    id=uid()
+    route=economy.reserve(c,t,id)
+    slot=c.put('attempt',id,dict(ticket=t['id'],worker=worker,generation=w['generation'],state='active',started=now(),role=t['role'],
+                  expires=now()+route['limits']['seconds'],fence=uid(),intent=knowledge.pins(c,t),version=t.get('version',0),route=route,
+                  context=c.blob(canonical(knowledge.brief(c,t,t['role'])).encode()),ticket_revision=t['rev'],runtime=digest(Path(__file__).read_bytes())))
+    transition(c,t,'planning','lease reserved',attempt=id,tries=t['tries']+1,route=route,frozen=t.get('frozen',economy.forecast(c,t)))
+    return slot
+
+def finish(c,slot,state,why,**fields):
+    t=c.need('ticket',slot['ticket']); x=c.need('attempt',slot['id'])
+    require(t['attempt']==slot['id'] and x['state']=='active','stale_attempt')
+    usage=x.get('usage',{})
+    economy.settle(c,t,x['id'],dict(usage,seconds=now()-x['started'],outcome=state))
+    c.put('attempt',x['id'],dict(x,state=state,reason=why,ended=now()))
+    return transition(c,t,state,why,attempt=None,last_attempt=x['id'],**fields)
+
+def run(c,a):
+    import agents
+    if a.get('continue'):
+        slot=current(c,a['ticket']);require(slot['fence']==a['continue'],'stale_attempt')
+    else:slot=claim(c,a)
+    tid=slot['ticket']; t=c.need('ticket',tid)
+    params=dict(ticket=tid,attempt=slot['id'])
+    c.commit()
+    try:
+        if t['state']=='planning':
+            ws=c.call('git.prepare',params)
+            if t.get('checkpoint'):agents.restore(c,t,ws)
+            t=transition(c,t,'implementing','workspace anchored')
+            c.commit()
+            if a.get('until')=='planning':return t
+            agents.launch(c,t,ws,slot)
+        if t['state']=='implementing':
+            current(c,tid)
+            candidate=c.call('git.commit',params)
+            t=transition(c,t,'verifying','candidate committed',candidate=candidate['id'],checkpoint=None)
+            c.commit()
+            if a.get('until')=='commit':return t
+        args={'candidate':t['candidate']}
+        if t['state']=='verifying':
+            proof=c.call('check.run',args)
+            if not proof['passed']:
+                return finish(c,slot,'suspended' if proof['state']=='unavailable' else 'repair',proof.get('reason',proof['state']),evidence=proof['evidence'])
+            t=transition(c,t,'integrating','independent proof',evidence=proof['evidence'])
+            c.commit()
+            if a.get('until')=='verify':return t
+        if t['state']=='integrating':
+            c.call('git.land',args)
+            t=transition(c,t,'staging','landed combination')
+            c.commit()
+            if a.get('until')=='land':return t
+        require(t['state']=='staging','invalid_state')
+        rel=c.call('release.run',args)
+        result=finish(c,slot,'completed' if rel['state']=='active' else 'observing','release '+rel['state'],release=rel['id'])
+        c.commit()
+        knowledge.index(c,c.need('project',t['project']))
+        return result
+    except Error as e:
+        c.lock()
+        if c.need('ticket',tid)['attempt']!=slot['id']:raise
+        c.event('interrupted',tid,dict(code=e.code,message=str(e)[:450]))
+        finish(c,slot,'suspended',e.code)
+        c.commit()
+        raise
+
+def recover(c):
+    import agents
+    recovered=[]
+    for x in c.all('attempt'):
+        if x['state']!='active':continue
+        t=c.need('ticket',x['ticket'])
+        try: current(c,t['id'])
+        except Error as e:
+            cp=None
+            if c.get('workspace',x['id']):
+                try:cp=agents.snapshot(c,t,x)
+                except (Error,OSError):pass
+            recovered.append(finish(c,x,'suspended',e.code,checkpoint=cp))
+    for t in c.all('ticket'):
+        if t['state']=='waiting' and (r:=c.get('callback',digest(t['wait']))):
+            recovered.append(transition(c,t,'ready' if r['result']=='success' else 'suspended','callback '+r['result']))
+    return recovered
+
+def handle(c,op,a):
+    if op=='ticket.submit':return submit(c,a)
+    if op in ('ticket.hold','ticket.cancel','ticket.revise'):
+        t=c.need('ticket',a['ticket'])
+        require(t['rev']==a['expected'],'stale_revision')
+        if op=='ticket.hold':return c.put('ticket',t['id'],dict(t,hold=bool(a['hold'])))
+        if op=='ticket.cancel':
+            if t['attempt']:return finish(c,c.need('attempt',t['attempt']),'cancelled',a['reason'])
+            return transition(c,t,'cancelled',a['reason'])
+        require(not t['attempt'] and t['state']!='completed','active_or_complete')
+        changes=a['changes']
+        allowed='scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles instructions checkpoint'.split()
+        if t.get('external'):allowed.remove('priority')
+        require(set(changes)<=set(allowed),'protected')
+        t.update(changes)
+        return transition(c,t,'refined','revised',version=t.get('version',0)+1,reforecast=economy.forecast(c,t))
+    if op in ('history','export'):
+        out=[]
+        for r in c.db.execute('select * from events where seq>? order by seq',(a.get('after',0),)):
+            ev=dict(r);ev['data']=json.loads(r['data'])
+            if a.get('ticket') and a['ticket'] not in (r['id'],ev['data']['body'].get('ticket') if isinstance(ev['data']['body'],dict) else None):continue
+            if op=='export' and r['kind'] in ('grant','binding','invitation'):continue
+            out.append(ev)
+            if len(out)>=a.get('limit',500):break
+        return out
+    if op=='foreman' and a.get('assign'):return claim(c,dict(ticket=a['assign'],expected=a['expected']))
+    if op=='status' and a.get('ticket'):return c.need('ticket',a['ticket'])
+    if op in ('status','foreman','explain'):
+        if a.get('ticket'):return explain(c,c.need('ticket',a['ticket']))
+        return dict(instance=c.need('system','instance'),queue=[explain(c,t) for t in order(c)],workers=c.all('worker'),now=now())
+    if op in ('pause','resume','configure'):
+        s=c.need('system','instance')
+        if op=='configure':
+            require(set(a)<=set('expected autonomous slots incident_reserve'.split()),'protected')
+            s.update(a)
+            require(1<=s['slots']<=128 and 0<=s.get('incident_reserve',0)<s['slots'],'capacity')
+            if s['autonomous']:
+                import agents
+                agents.qualified(c,'local')
+        else:s.update(paused=op=='pause')
+        return c.put('system','instance',s,a.get('expected',s['rev']))
+    if op=='claim':return claim(c,a)
+    if op=='run':return run(c,a)
+    if op=='suspend':
+        import agents
+        slot=c.need('attempt',a['attempt'])
+        require(current(c,slot['ticket'])['fence']==a['fence'],'stale_attempt')
+        t=c.need('ticket',slot['ticket'])
+        require(t['state'] in ('planning','implementing','verifying') and not slot.get('launching'),'busy')
+        wait={k:a['wait'][k] for k in ('run','commit','number','check')}
+        cp=agents.snapshot(c,t,slot)
+        result=finish(c,slot,'waiting','external check pending',checkpoint=cp,wait=wait)
+        return next((x for x in recover(c) if x['id']==t['id']),result)
+    if op=='callback':
+        wait={k:a[k] for k in ('run','commit','number','check')}
+        key=digest(wait);old=c.get('callback',key)
+        if old:require(old['result']==a['result'],'conflicting_callback');return old
+        r=c.put('callback',key,dict(wait,result=a['result']))
+        recover(c);return r
+    if op=='recover':return recover(c)
+    import agents
+    if op=='doctor':return dict(host=c.call('preflight',{}),health=c.call('health',{}),audit=c.call('audit.verify',{}),workers=c.all('worker'))
+    if op=='commission':return agents.commission(c,a)
+    if op=='tick':
+        recover(c)
+        if (ROOT/'engine/signals.py').exists():
+            import signals
+            signals.poll(c)
+        s=c.need('system','instance')
+        if s['autonomous'] and not s['paused']:
+            agents.qualified(c,'local')
+            for t in order(c):
+                if not blockers(c,t):
+                    try:return run(c,dict(ticket=t['id']))
+                    except Error as e:c.event('dispatch.error',t['id'],dict(code=e.code))
+            economy.maintain(c)
+        return {'state':'idle'}
