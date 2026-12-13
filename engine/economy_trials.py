@@ -269,6 +269,7 @@ def run(c, s, judge_only=False):
     require(
         c.role == "owner" and s["remaining"] > 0 and s["until"] > now() and s["state"] == "ready", "closed"
     )
+    require(s["evaluator"] == digest(Path(__file__).read_bytes()), "evaluator_changed")
     target_record, tid = target(c, s)
     profiles = [profile(c, s[key]) for key in ("baseline", "candidate")]
     require(all(s["profiles"][p["id"]] == p["rev"] for p in profiles), "profile_changed")
@@ -366,8 +367,15 @@ def run(c, s, judge_only=False):
         next_due = now() + s["interval"]
         if s["kind"] == "guidance" and not failure:
             lesson = c.need("lesson", s["lesson"])
+            pending = target_record.get("review")
+            if pending and result["result"]["verdict"] in ("accepted", "regression"):
+                review = c.need("ticket", pending)
+                if (review["rev"] == 1 and review["state"] == "submitted"
+                        and not review["authorized"] and review["role"] == "maintenance"):
+                    work.transition(c, review, "cancelled", "superseded by protected comparison", evaluation=batch)
+                pending = None
             c.put("lesson", s["lesson"], dict(
-                lesson, last_review=batch, due=next_due, review=None,
+                lesson, last_review=batch, due=next_due, review=pending,
                 review_seconds=lesson.get("review_seconds", 0) + result["seconds"],
             ))
         if s.get("recurring"):
@@ -376,8 +384,24 @@ def run(c, s, judge_only=False):
     return result
 
 
-def due(c):
+def covers(c, suite, at):
+    return (suite["kind"] == "guidance" and suite["until"] > at
+            and (suite["state"] in ("ready", "running")
+                 or (suite.get("recurring") and suite["state"] == "finished"))
+            and suite["evaluator"] == digest(Path(__file__).read_bytes())
+            and all((p := c.get("profile", name, {})).get("rev") == rev and p["expires"] > at
+                    for name, rev in suite["profiles"].items()))
+
+
+def due(c, guidance_only=False):
     for s in sorted(c.all("suite"), key=lambda s: s["due"]):
+        if guidance_only and s["kind"] != "guidance":
+            continue
+        if s["state"] == "running" and now() >= s["expires"]:
+            c.put("suite", s["id"], dict(s, state="interrupted"))
+            continue
+        if s["until"] <= now() or (s["kind"] == "guidance" and not covers(c, s, now())):
+            continue
         if (s.get("recurring") and s["state"] == "finished" and now() < s["until"]
             and (s["due"] <= now() or ("review_after" in s and
                  review_clock(c, s) >= s["clock"] + s["review_after"]))):
@@ -390,9 +414,7 @@ def due(c):
                     merged[digest(case["input"])] = case
             s = c.put("suite", s["id"], dict(s, cycle=cycle, remaining=s["runs"],
                       casebook=c.blob(canonical(list(merged.values())).encode()), state="ready", due=now()))
-        if s["state"] == "running" and now() >= s["expires"]:
-            c.put("suite", s["id"], dict(s, state="interrupted"))
-        elif s["state"] == "ready" and s["due"] <= now():
+        if s["state"] == "ready" and s["due"] <= now():
             c.db.execute("SAVEPOINT schedule")
             try:
                 return run(c, s)

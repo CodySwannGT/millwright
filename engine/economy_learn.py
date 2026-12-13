@@ -21,7 +21,7 @@ OPS = {
     "experiment.expose": "id,expected,cohort,percent — record authorized decision and delivery ticket",
     "experiment.reverse": "id,reason — withdraw decision",
     "learning.scan": "Reconcile local history, review triggers and delegated objectives",
-    "learning.add": "id,ticket,case,instruction,profile,due — optional guidance",
+    "learning.add": "id,ticket,case,profile,due and either instruction or shared — optional guidance",
     "learning.compare": "ticket,pairs,kind (route or guidance),candidate,[lesson] — assess blinded comparisons",
     "learning.drift": "ticket,profile,pairs,tool — qualify against incumbent",
     "learning.report": "project,surface,theme,expected,[first,current,intent] — investigate previous design outcome",
@@ -423,9 +423,46 @@ def lessons(c, ticket, supplied=None, used=None):
             c.put("lesson", l["id"], dict(
                 l, uses=l.get("acknowledged", 0) + int(acknowledged),
                 acknowledged=l.get("acknowledged", 0) + int(acknowledged),
+                acknowledged_revision=ticket["route"]["profile_revision"] if acknowledged
+                                      else l.get("acknowledged_revision"),
                 deliveries=l.get("deliveries", 0) + 1, bytes=l["bytes"] + len(instruction),
             ))
     return selected
+
+
+def discover_reviews(c):
+    import economy_trials
+
+    covered_ids = {s["lesson"] for s in c.all("suite") if economy_trials.covers(c, s, now())}
+    for l in c.all("lesson"):
+        covered = l["id"] in covered_ids
+        if l["due"] <= now() and l["active"] and not l.get("review") and not covered:
+            t = c.call(
+                "ticket.submit",
+                dict(
+                    project=l["project"],
+                    title="Test removal of guidance " + l["id"],
+                    source=digest([l["id"], l["rev"]]),
+                    role="maintenance",
+                    scope=["intelligence/**"],
+                    acceptance=[l["case"]],
+                    authorized=False,
+                ),
+            )
+            c.put("lesson", l["id"], dict(l, review=t["id"]))
+
+
+def review_guidance(c):
+    import economy_trials
+    import work
+
+    system = c.need("system", "instance")
+    if system["paused"] or not system["autonomous"]:
+        return
+    if any(t.get("kind") == "incident" and not work.blockers(c, t) for t in c.all("ticket")):
+        return
+    discover_reviews(c)
+    economy_trials.due(c, guidance_only=True)
 
 
 def maintain(c):
@@ -437,22 +474,7 @@ def maintain(c):
     import economy_routes
     for choice in c.all("choice"):
         economy_routes.monitor(c, choice)
-    for l in c.all("lesson"):
-        covered = any(s.get("lesson") == l["id"] and (s["state"] in ("ready", "running") or s.get("recurring"))
-                      and s["until"] > now() for s in c.all("suite"))
-        if l["due"] <= now() and l["active"] and not l.get("review") and not covered:
-            t = c.call(
-                "ticket.submit",
-                dict(
-                    project=l["project"],
-                    title="Test removal of guidance " + l["id"],
-                    role="maintenance",
-                    scope=["intelligence/**"],
-                    acceptance=[l["case"]],
-                    authorized=False,
-                ),
-            )
-            c.put("lesson", l["id"], dict(l, review=t["id"]))
+    discover_reviews(c)
     for e in c.all("experiment"):
         if e.get("release") and e["state"] != "withdrawn" and c.need("release", e["release"])["state"] == "withdrawn":
             reverse(c, e, "technical rollback")
@@ -516,9 +538,10 @@ def compare(c, op, a, evaluation=None):
     elif a["kind"] == "guidance":
         l = c.need("lesson", a["lesson"])
         require(l["project"] == t["project"], "scope")
-        if not l.get("acknowledged") and r["verdict"] == "accepted":
+        revision = c.need("profile", l["profile"])["rev"]
+        if l.get("acknowledged_revision") != revision and r["verdict"] == "accepted":
             r["verdict"] = "unobserved"
-        else:
+        elif evaluation is not None:
             c.put(
                 "lesson",
                 l["id"],
@@ -647,16 +670,23 @@ def handle(c, op, a):
     if op.startswith("experiment."):
         return experiment(c, op, a)
     if op == "learning.add":
+        import guidance
+
         t = c.need("ticket", a["ticket"])
+        require(c.role == "owner", "denied")
+        if "shared" in a:
+            catalog = guidance.shared(c)
+            require("instruction" not in a and safe(a["shared"]) in catalog, "invalid_lesson")
+            a = dict(a, instruction=catalog[a["shared"]])
         require(
-            a.get("instruction")
+            isinstance(a.get("instruction"), str) and a["instruction"]
             and len(a["instruction"].encode()) <= 4096
             and a.get("case")
             and type(a.get("due")) is int
             and c.get("profile", a["profile"]),
             "invalid_lesson",
         )
-        record = {k: a[k] for k in ("ticket", "profile", "instruction", "case", "due", "area") if k in a}
+        record = {k: a[k] for k in ("ticket", "profile", "instruction", "case", "due", "area", "shared") if k in a}
         recurrence = digest([t["project"], a["profile"], a.get("area"), a["case"]])
         return c.put("lesson", safe(a["id"]), dict(record, project=t["project"], active=True, uses=0,
                      recurrence=recurrence, created=now(), deliveries=0, acknowledged=0, bytes=0), 0)

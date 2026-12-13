@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.4.0", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"maintenance","title":"Review optional guidance under sustained load","body":"Ordinary autonomous dispatch checks due guidance after preserving its result. A shorter mandate keeps ownership and authorization intact. Enroll optional supplements by name. A changed profile restores its guidance for fresh evaluation."},
+        {"id":"queue","title":"See where work waits","body":"Guidance audit and the project-scoped MCP tool now report observed queue delays, repeated blocks and review coverage. Classify an episode with friction review and supporting evidence."},
+        {"id":"quality","title":"Retire eligible rules under explicit authority","body":"Inspect project-wide quality evidence. Owners can opt individual rules into automatic shadowing after protected comparisons. Confirmed losses restore enforcement."}
+      ],
+      "limitations":["Sampling can miss short waits. Optional trials add elapsed time and require an authorized evaluator. A review or a quiet queue alone cannot justify changing a control."]
+    },
+    {
       "version":"1.3.0", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

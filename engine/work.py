@@ -731,15 +731,34 @@ def handle(c, op, a):
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             agents.qualified(c, "local")
+            import friction
+
+            eligible = []
             for t in order(c):
-                if not blockers(c, t):
+                closed = t["state"] in ("completed", "cancelled", "rejected")
+                reasons = [] if closed else blockers(c, t)
+                friction.observe(c, t, reasons)
+                if not closed and not reasons:
+                    eligible.append(t)
+            for t in eligible:
+                try:
+                    c.call("schedule.record", dict(id=job, stage="progress"))
+                    result = run(c, dict(ticket=t["id"]))
+                except Error as e:
+                    c.event("dispatch.error", t["id"], dict(code=e.code))
+                    continue
+                c.call("schedule.record", dict(id=job, stage="success"))
+                if t.get("kind") != "incident" and c.all("lesson"):
+                    # Preserve the dispatch before optional work releases the database lock.
+                    c.commit()
                     try:
-                        c.call("schedule.record", dict(id=job, stage="progress"))
-                        result = run(c, dict(ticket=t["id"]))
-                        c.call("schedule.record", dict(id=job, stage="success"))
-                        return result
+                        import economy_learn
+                        economy_learn.review_guidance(c)
                     except Error as e:
-                        c.event("dispatch.error", t["id"], dict(code=e.code))
+                        c.db.rollback()
+                        c.lock()
+                        c.event("maintenance.deferred", job, dict(reason=e.code))
+                return result
             economy.maintain(c)
         c.call("schedule.record", dict(id=job, stage="empty"))
         return {"state": "idle"}
