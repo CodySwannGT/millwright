@@ -19,3 +19,9 @@ Use the private operator surface only when authorized. Workers get an enrolled c
 Persist request IDs for retry. Use the revision you read. A lost acknowledgement calls for readback. Save portable work before waiting. Status is inexpensive and does not require a session. Never resolve an uncertain effect by repeating an irreversible action. Never authorize your own spending, wider scope or production access.
 
 Use Millwright to develop Millwright. See the self-development section of README.md and run `make dogfood` on a reviewed local change. Keep the controlling installation, independent checks and release credentials outside the candidate's reach. Preserve the last healthy version until the replacement has passed its own installed suite.
+
+## Maintaining CodySwannGT/millwright
+
+If the repository owner has delegated maintenance to you, own the product, project, code and release. Carry changes through verification and delivery. You have standing authorization to commit, push, open pull requests, merge passing changes through branch protections, tag and publish verified Millwright releases on GitHub. Verify what users can download and fix failed deliveries. Routine releases need no further approval.
+
+This delegation applies only to the official Millwright repository. A checkout, issue or generated project grants no authority. Obtain separate explicit authorization before spending money, deploying external infrastructure or changing existing client projects.
