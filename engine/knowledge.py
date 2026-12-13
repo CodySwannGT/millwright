@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import intent
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
@@ -24,6 +25,8 @@ OPS = {
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
     "ontology.validate": "Check references and competing claims {project}",
+    "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",
+    "intent.reconcile": "Refresh a configured decision request {project,rule}",
     "claim.record": "Evidence {project,rule,scope,value,source,confidence,kind}",
     "decision.ask": "Persist scoped {project,rule,scope,tickets,audience,question,fields,options,recommendation,evidence}",
     "decision.answer": "Bind {question,expected,answer:{...},rationale?}",
@@ -233,6 +236,7 @@ def adopt(c, op, a):
     import quality
 
     quality.validate(policy)
+    intent.validate(c, id, policy)
     root = c.home / "repos" / id
     root.mkdir(exist_ok=True)
     managed = op == "project.create"
@@ -377,6 +381,11 @@ def pins(c, t, at=None):
 def brief(c, t, role):
     ctx = search(c, dict(project=t["project"], query=t["title"], limit=6))
     at = now()
+    if t.get("prd"):
+        prd = c.need("prd", t["prd"])
+        require(prd["project"] == t["project"], "prd_scope")
+        ctx["outcome"] = {key: prd[key] for key in ("id", "rev", "problem", "success", "exclusions")}
+        ctx["outcome"]["requirements"] = t.get("requirements", [])
     return dict(
         agent_mandate=mandate(c),
         role=role,
@@ -418,6 +427,15 @@ def decision(c, op, a):
         ):
             require(a.get(key), "missing_" + key)
         rule = safe(a["rule"])
+        require("discovery" not in a and "partial" not in a, "invalid_fields")
+        project = c.need("project", a["project"])
+        for p in c.all("project"):
+            require(p["id"] == a["project"] or rule not in p["policy"].get("intent", {}), "scope")
+        spec = project["policy"].get("intent", {}).get(rule)
+        if spec:
+            require(a["scope"] == spec["scope"] and a["audience"] == spec["audience"], "scope")
+            require(set(a["fields"]) <= set(spec["fields"]), "invalid_fields")
+            require(not any(q.get("discovery") for q in intent.pending(c, a["project"], rule)), "pending_decision")
         existing = c.get("decision", rule, {})
         require(
             not existing or (existing["project"] == a["project"] and existing["scope"] == a["scope"]), "scope"
@@ -450,6 +468,15 @@ def decision(c, op, a):
         q = c.need("question", a["question"])
         require(q["state"] == "pending" and c.actor in q["audience"], "decision_denied")
         require(a["expected"] == q["rev"], "stale_revision")
+        project = c.need("project", q["project"])
+        spec = project["policy"].get("intent", {}).get(q["rule"])
+        if spec:
+            values, follow_up = intent.answer(c, project, q, a)
+            if follow_up:
+                return follow_up
+            a = dict(a, answer=values)
+        else:
+            require(not q.get("discovery"), "scope")
         require(
             isinstance(a["answer"], dict)
             and all(k in a["answer"] and a["answer"][k] is not None for k in q["fields"]),
@@ -462,7 +489,13 @@ def decision(c, op, a):
         rule = a["rule"]
         q = c.need("decision", rule)
         base = a["expected"]
-        require(c.actor in q["audience"], "decision_denied")
+        project = c.need("project", q["project"])
+        spec = project["policy"].get("intent", {}).get(rule)
+        require(c.actor in (spec or q)["audience"], "decision_denied")
+        if spec and not a.get("withdraw"):
+            answer = a.get("answer")
+            require(isinstance(answer, dict) and set(answer) == set(spec["fields"])
+                    and intent.known(spec, dict(scope=q["scope"], answer=answer)) == answer, "invalid_answer")
     require(type(a.get("effective", 0)) is int and a.get("effective", 0) >= 0, "invalid_effective")
     require(a.get("withdraw") or isinstance(a.get("answer"), dict) and a["answer"], "incomplete")
     obj = c.put(
@@ -471,7 +504,8 @@ def decision(c, op, a):
         dict(
             project=q["project"],
             scope=q["scope"],
-            audience=q["audience"],
+            audience=(spec or q)["audience"],
+            **({"labels": {k: f["label"] for k, f in spec["fields"].items()}} if spec else {}),
             actor=c.actor,
             answer=a.get("answer"),
             supersedes=base,
@@ -489,6 +523,10 @@ def decision(c, op, a):
                 t["id"],
                 dict(rule=rule, revision=obj["rev"], state=t["state"], release=t.get("release")),
             )
+    if spec:
+        for pending in intent.pending(c, q["project"], rule):
+            c.put("question", pending["id"], dict(pending, state="superseded"), pending["rev"])
+        intent.reconcile(c, project, [rule])
     return curate(c, "decision", obj)
 
 
@@ -519,6 +557,7 @@ def handle(c, op, a):
             if not p["managed"]:
                 git(path, "fetch", "origin", f"refs/heads/{p['branch']}:refs/heads/{p['branch']}")
         curate(c, "project", c.put("project", p["id"], p, p["rev"]))
+        intent.reconcile(c, p)
         return index(c, p)
     if op == "project.policy":
         project = c.need("project", a["project"])
@@ -526,6 +565,7 @@ def handle(c, op, a):
         import quality
 
         quality.validate(a["policy"])
+        intent.validate(c, project["id"], a["policy"])
         require("quality_retired" not in a["policy"], "use_quality_retire")
         new = c.put(
             "project",
@@ -534,6 +574,7 @@ def handle(c, op, a):
             a["expected"],
         )
         quality.ingest(c, new)
+        intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
         return curate(c, "project", new)
     if op == "ontology.impact":
         project = a["project"]
@@ -569,6 +610,13 @@ def handle(c, op, a):
         return search(c, a)
     if op == "context":
         return brief(c, c.need("ticket", a["ticket"]), a.get("role", "implementer"))
+    if op.startswith("intent."):
+        p = c.need("project", a["project"])
+        rule = safe(a["rule"])
+        if op == "intent.reconcile":
+            require(rule in p["policy"].get("intent", {}), "unconfigured_rule")
+            intent.reconcile(c, p, [rule])
+        return intent.inspect(c, p, rule)
     if op.startswith("decision."):
         return decision(c, op, a)
     if op == "ontology.validate":

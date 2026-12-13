@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 
 import economy
+import intent
 import knowledge
 import scopes
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
@@ -114,7 +115,9 @@ def submit(c, a):
         cause="intake",
     )
     t["forecast"] = economy.forecast(c, t)
-    return c.put("ticket", id, t, 0)
+    saved = c.put("ticket", id, t, 0)
+    intent.reconcile(c, project, set(t["rules"]).intersection(project["policy"].get("intent", {})))
+    return saved
 
 
 def dependency(c, t, key):
@@ -166,7 +169,9 @@ def blockers(c, t, admit=True, worker="local"):
         reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
-        if rule not in pins:
+        spec = p["policy"].get("intent", {}).get(rule)
+        if rule not in pins or (spec and len(intent.known(spec, knowledge.governing(c, rule, t["project"])))
+                                < len(spec["fields"])):
             reasons.append("decision:" + rule)
     for q in c.all("question"):
         if q["state"] == "pending" and t["id"] in q["tickets"]:
@@ -487,7 +492,15 @@ def run(c, a):
         if c.need("ticket", tid)["attempt"] != slot["id"]:
             raise
         c.event("interrupted", tid, dict(code=e.code, message=str(e)[:450]))
-        finish(c, slot, "suspended", e.code)
+        latest = c.need("ticket", tid)
+        if e.code == "stale_intent" and latest["state"] == "integrating":
+            try:
+                cp = agents.snapshot(c, latest, slot)
+            except (Error, OSError):
+                cp = None
+            interrupted(c, latest, slot, e.code, cp)
+        else:
+            finish(c, slot, "suspended", e.code)
         c.commit()
         raise
 
@@ -498,6 +511,16 @@ def alive(pid):
     except ProcessLookupError:
         return False
     return True
+
+
+def interrupted(c, t, slot, code, checkpoint):
+    # A verified draft can be retried with fresh intent only before any landing
+    # began. Leave uncertain effects suspended for explicit reconciliation.
+    retry = (code == "stale_intent" and checkpoint and t["state"] == "integrating"
+             and not c.get("pr", t["candidate"]) and not slot.get("launching")
+             and slot["version"] == t.get("version", 0)
+             and slot["intent"] != knowledge.pins(c, t))
+    return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
 
 
 def recover(c):
@@ -527,7 +550,7 @@ def recover(c):
                     cp = agents.snapshot(c, t, x)
                 except (Error, OSError):
                     pass
-            recovered.append(finish(c, x, "suspended", e.code, checkpoint=cp))
+            recovered.append(interrupted(c, t, x, e.code, cp))
     for t in c.all("ticket"):
         if t["state"] == "waiting" and (r := c.get("callback", digest(t["wait"]))):
             recovered.append(
@@ -546,10 +569,15 @@ def handle(c, op, a):
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
             return c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+        project = c.need("project", t["project"])
+        rules = set(t["rules"])
         if op == "ticket.cancel":
             if t["attempt"]:
-                return finish(c, c.need("attempt", t["attempt"]), "cancelled", a["reason"])
-            return transition(c, t, "cancelled", a["reason"])
+                result = finish(c, c.need("attempt", t["attempt"]), "cancelled", a["reason"])
+            else:
+                result = transition(c, t, "cancelled", a["reason"])
+            intent.reconcile(c, project, rules.intersection(project["policy"].get("intent", {})))
+            return result
         require(not t["attempt"] and t["state"] not in ("completed", "cancelled"), "active_or_complete")
         changes = a["changes"]
         allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles instructions checkpoint".split()
@@ -578,9 +606,11 @@ def handle(c, op, a):
                     "invalid_" + key,
                 )
         t.update(changes)
-        return transition(
+        result = transition(
             c, t, "refined", "revised", version=t.get("version", 0) + 1, reforecast=economy.forecast(c, t)
         )
+        intent.reconcile(c, project, (rules | set(t["rules"])).intersection(project["policy"].get("intent", {})))
+        return result
     if op in ("history", "export"):
         out = []
         for r in c.db.execute("select * from events where seq>? order by seq", (a.get("after", 0),)):
@@ -687,6 +717,13 @@ def handle(c, op, a):
         c.call("schedule.record", dict(id=job, stage="started"))
         c.commit()
         recover(c)
+        # Scheduled withdrawals can become effective without another write.
+        for decision in c.all("decision"):
+            if decision.get("withdrawn") and decision["effective"] <= now():
+                p = c.need("project", decision["project"])
+                key = decision["id"]
+                if key in p["policy"].get("intent", {}) and not intent.pending(c, p["id"], key):
+                    intent.reconcile(c, p, [key])
         if (ROOT / "engine/signals.py").exists():
             import signals
 

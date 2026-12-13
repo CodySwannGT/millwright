@@ -44,11 +44,48 @@ def repo(path, files):
     git(path, "commit", "-m", "baseline")
 
 
+# This deterministic external worker sees two fresh copies of the fixture and
+# the brief. It has no decision history, control database or prepared diffs.
+NOTICE_WORKER = r"""import json,os,pathlib,re,sys
+task=json.load(sys.stdin)
+assert "patches" not in task and "MW_HOME" not in os.environ
+decision,=task["intent"]
+assert decision["id"]=="notice" and decision["scope"]=="residential"
+assert task["pins"]=={"notice":decision["rev"]}
+answer=decision["answer"]
+hours=answer["hours"]
+assert type(hours) is int and hours>0
+assert type(answer["existing"]) is bool and type(answer["inclusive"]) is bool
+operator=">=" if answer["inclusive"] else ">"
+expression=f"seconds {operator} {hours} * 3600"
+for name in task["bases"]:
+    assert name+"/rule.py" in task["work"]["scope"]
+    assert not pathlib.Path(name,".git").exists()
+    rule=pathlib.Path(name,"rule.py")
+    source=rule.read_text()
+    pattern=r"seconds (?:>=|>) [0-9]+ [*] 3600"
+    if not answer["existing"]:
+        prior=re.search(pattern,source).group()
+        expression_for_repo=f"({prior} if existing else {expression})"
+    else:
+        expression_for_repo=expression
+    changed,n=re.subn(pattern,expression_for_repo,source)
+    assert n==1
+    rule.write_text(changed)
+print(json.dumps(dict(outcome="edited",session=task["request"],model="local",usage=dict(input=0,output=0))))
+"""
+
+# The verifier is a separate protected program. It receives values from
+# governing decisions at execution time rather than inspecting worker output.
 BOUNDARY = """import sys,json,datetime
 from api.rule import eligible
 from web.rule import eligible as displayed
+from api.service import cancel
+from web.portal import can_cancel
 hours=int(sys.argv[1])
 inclusive=json.loads(sys.argv[2])
+existing=json.loads(sys.argv[3])
+assert existing and inclusive
 for old in [True,False]:
     for sec in [30*3600,18*3600,24*3600,36*3600,hours*3600-1,hours*3600,hours*3600+1]:
         expected=sec>=hours*3600 if inclusive else sec>hours*3600
@@ -62,6 +99,23 @@ then=datetime.datetime.fromisoformat('2026-03-07T02:00:00-05:00')
 assert eligible((start-then).total_seconds(),True,'routine')==(hours<=24)
 assert displayed(hours*3600,True,'routine')
 assert not eligible(hours*3600-1,True,'routine')
+# Compare actual instants. Exercise the visible option and the final mutation.
+clock=int(then.timestamp())
+for old in [False, True]:
+    for delta in [-1,0,1]:
+        visit=dict(start=clock+hours*3600+delta, existing=old, kind="routine")
+        assert can_cancel(visit,clock)==(delta>=0)
+        assert cancel(visit,clock)==(delta>=0)
+        assert bool(visit.get("cancelled"))==(delta>=0)
+    for changed in ["clock", "reschedule"]:
+        visit=dict(start=clock+hours*3600, existing=old, kind="routine")
+        assert can_cancel(visit,clock)
+        if changed=="reschedule":
+            visit["start"]-=1
+        now=clock+int(changed=="clock")
+        assert not cancel(visit,now) and not visit.get("cancelled")
+        assert not can_cancel(visit,now)
+assert displayed(30*3600,True,"routine")==eligible(30*3600,True,"routine")== (hours<=30)
 print('boundary suite passed',hours)
 """
 
@@ -80,6 +134,8 @@ class Control(unittest.TestCase):
     def test_J2(self):
         # Use the exact same signed message protocol and bounded transport as all other conversations.
         from test_signals import Routes
+        from test_runtime import IMAGE
+        import json
 
         fixture = Routes()
         fixture.setUp()
@@ -88,6 +144,24 @@ class Control(unittest.TestCase):
         fixture.route("slack", ["chat", "notify"])
         fixture.route("teams", ["chat"])
         old = {"api": 12, "web": 48}
+        adapters = {
+            "api": {"service.py": """from .rule import eligible
+def cancel(visit,now):
+    if not eligible(visit["start"]-now,visit["existing"],visit["kind"]):
+        return False
+    visit["cancelled"]=True
+    return True
+""",
+                    "test_helper.py": """def reminder_due(seconds):
+    return seconds <= 24 * 3600
+assert reminder_due(24 * 3600)
+assert not reminder_due(24 * 3600 + 1)
+"""},
+            "web": {"portal.py": """from .rule import eligible
+def can_cancel(visit,now):
+    return eligible(visit["start"]-now,visit["existing"],visit["kind"])
+"""},
+        }
         for name, h in old.items():
             root = self.base / name
             repo(
@@ -96,6 +170,7 @@ class Control(unittest.TestCase):
                     "rule.py": rule(h),
                     "README.md": "Helper assumes 24 hours.\n",
                     "install.sh": "touch NEVER_EXECUTE\n",
+                    **adapters[name],
                 },
             )
             (root / "README.md").write_text("dirty\n")
@@ -103,6 +178,19 @@ class Control(unittest.TestCase):
             id="calendar",
             repos={k: str(self.base / k) for k in old},
             policy=dict(
+                intent=dict(notice=dict(
+                    scope="residential",
+                    audience=["director"],
+                    fields=dict(
+                        hours=dict(type="integer", label="Elapsed hours of notice for routine visits",
+                                   sources=[dict(repo=name, path="rule.py", before="seconds >= ", after=" * 3600")
+                                            for name in old] + [
+                                       dict(repo="api", path="README.md", before="Helper assumes ", after=" hours.")
+                                   ]),
+                        inclusive=dict(type="boolean", label="Does exactly the cutoff qualify?"),
+                        existing=dict(type="boolean", label="Does this include existing bookings?"),
+                    ),
+                )),
                 checks=[
                     dict(
                         id="intent",
@@ -112,13 +200,46 @@ class Control(unittest.TestCase):
                             BOUNDARY,
                             dict(decision="notice", field="hours"),
                             dict(decision="notice", field="inclusive"),
+                            dict(decision="notice", field="existing"),
                         ],
                         cases=["boundary suite passed"],
                     )
                 ]
             ),
         )
-        f("project.adopt", **args)
+        project = f("project.adopt", **args)
+        f("profile.put", id="policy-worker", provider="external", model="local", projects=["calendar"],
+          image=IMAGE, argv=["python3","-ISc",NOTICE_WORKER], authorized=True, expires=int(time.time())+600)
+        mirrors = project["mirrors"]
+        bases = {name:git(root, "rev-parse", "main") for name,root in mirrors.items()}
+        # Replay the adopted versions, including the unrelated passing helper,
+        # off-network at a fixed instant. Never execute the dirty working copy.
+        def replay(pins):
+            fixture_files = {
+                name+"/"+filename:git(mirrors[name], "show", pins[name]+":"+filename)
+                for name in mirrors for filename in ["rule.py", *adapters[name]]
+            }
+            script = """import json,pathlib,sys
+for name,text in json.load(sys.stdin).items():
+    path=pathlib.Path(name)
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(text)
+sys.path.insert(0,"/tmp")
+from api import test_helper
+from api.service import cancel
+from web.portal import can_cancel
+clock=1772967600
+visit=dict(start=clock+30*3600, existing=True, kind="routine")
+print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
+"""
+            return json.loads(subprocess.check_output(
+                ["docker","run","--rm","-i","--pull=never","--network=none","--read-only",
+                 "--tmpfs=/tmp:size=16m,mode=1777","--user=65534:65534","--cap-drop=ALL",
+                 "--security-opt=no-new-privileges","--pids-limit=32","--memory=128m","--cpus=1",
+                 "-w","/tmp",IMAGE,"python3","-ISBc",script],
+                input=json.dumps(fixture_files),text=True,timeout=30))
+        before = replay(bases)
+        self.assertEqual(before, dict(web=False,api=True))
         for k in old:
             self.assertFalse((self.base / k / "NEVER_EXECUTE").exists())
             self.assertEqual((self.base / k / "README.md").read_text(), "dirty\n")
@@ -134,30 +255,15 @@ class Control(unittest.TestCase):
             )
         found = f("ontology.search", project="calendar", query="visit", scope="commercial")
         self.assertEqual([r["record"]["id"] for r in found["facts"]], ["business"])
-        for source, h in old.items():
-            f(
-                "claim.record",
-                project="calendar",
-                rule="notice",
-                scope="residential",
-                value=h,
-                source=source,
-                confidence="observed",
-            )
-        self.assertEqual(len(f("ontology.validate", project="calendar")), 2)
-
-        def edits(n):
-            return {k: patch("rule.py", rule(h), rule(n)) for k, h in old.items()}
-
         t = f(
             "ticket.submit",
             project="calendar",
             title="Align cancellation",
             rules=["notice"],
             acceptance=["use elapsed hours including exact threshold"],
-            scope=["api/**", "web/**"],
+            scope=["api/rule.py", "web/rule.py"],
             authorized=True,
-            edits=[edits(24)],
+            profile="policy-worker",
         )
         second = f(
             "ticket.submit",
@@ -175,20 +281,23 @@ class Control(unittest.TestCase):
             scope=["web/logo.svg"],
             acceptance=["accessible"],
         )
-        ask = dict(
-            project="calendar",
-            rule="notice",
-            scope="residential",
-            audience=["director"],
-            tickets=[t["id"], second["id"]],
-            fields=["hours", "inclusive"],
-            question="Which elapsed notice applies to residential visits, including the exact cutoff?",
-            options=[12, 24, 48],
-            recommendation="24 inclusive",
-            evidence=["api", "web"],
-        )
-        q = f("decision.ask", **ask)
-        self.assertEqual(f("decision.ask", **ask), q)
+        inspect = dict(project="calendar",rule="notice")
+        discovery = f("intent.inspect", **inspect)
+        self.assertEqual({(o["repo"],o["path"],o["revision"],o["value"]) for o in discovery["observations"]},
+                         {("api","rule.py",bases["api"],12), ("web","rule.py",bases["web"],48),
+                          ("api","README.md",bases["api"],24)})
+        self.assertEqual(set(discovery["tickets"]), {t["id"], second["id"]})
+        self.assertEqual(discovery["conflicting"], ["hours"])
+        self.assertEqual(discovery["known"], {})
+        self.assertEqual(set(discovery["missing"]), {"hours", "inclusive", "existing"})
+        q = discovery["question"]
+        self.assertEqual(q["options"]["hours"], [12, 24, 48])
+        self.assertEqual(f("intent.inspect", **inspect)["question"], q)
+        self.assertEqual(set(q["fields"]), {"hours","inclusive","existing"})
+        self.assertEqual(q["audience"], ["director"])
+        self.assertEqual(q["scope"], "residential")
+        self.assertEqual(len([x for x in f("list",kind="question") if x["state"]=="pending"]), 1)
+        self.assertFalse(f("explain", ticket=second["id"])["eligible"])
         self.assertTrue(f("explain", ticket=logo["id"])["eligible"])
         self.assertFalse(f("explain", ticket=t["id"])["eligible"])
         for name in ("slack", "teams"):
@@ -210,44 +319,130 @@ class Control(unittest.TestCase):
                 )
             f("integrations.configure", **dict(r, id=calendar_route, project="calendar", consent=True, expected=0,
               credential="calendar-" + r["credential"], signing="calendar-" + r["signing"]))
-        self.assertEqual(f("chat.notify", route="calendar-slack", question=q["id"])["state"], "delivered")
+        notice = f("chat.notify", route="calendar-slack", question=q["id"])
+        self.assertEqual(notice["state"], "delivered")
+        self.assertEqual(notice, f("chat.notify", route="calendar-slack", question=q["id"]))
+        self.assertEqual(len(fixture.requests), 1)
+        self.assertIn(q["id"], fixture.requests[-1][2]["text"])
         reply = dict(
             op="answer",
             user="alice",
             channel="public",
             question=q["id"],
             expected=q["rev"],
-            answer=dict(hours=24, inclusive=True),
+            answer=dict(hours=24),
         )
         packet = fixture.signed("calendar-teams", reply, project="calendar")
-        f("chat.receive", **packet)
+        unauthorized = fixture.signed("calendar-teams", dict(reply, user="outsider"), project="calendar")
+        self.assertEqual(f.fail("chat.receive", **unauthorized), "audience")
+        response = f("chat.receive", **packet)
         self.assertEqual(f.fail("chat.receive", **packet), "replay")
+        partial = f("intent.inspect", **inspect)
+        boundary = partial["question"]
+        self.assertEqual(response, dict(accepted=True, rule="notice", question=q["id"],
+                                        revision=boundary["rev"], pending=boundary["fields"]))
+        self.assertEqual(partial["known"], {"hours": 24})
+        self.assertNotIn("Elapsed hours", boundary["question"])
+        self.assertEqual(boundary["id"], q["id"])
+        self.assertEqual(boundary["rev"], q["rev"] + 1)
+        self.assertEqual(f.fail("chat.receive", **fixture.signed("calendar-teams", reply, project="calendar")),
+                         "stale_revision")
+        self.assertEqual(set(boundary["fields"]), {"inclusive","existing"})
+        self.assertEqual(set(partial["missing"]), {"inclusive","existing"})
+        self.assertFalse(f("explain", ticket=t["id"])["eligible"])
+        self.assertFalse(f("list", kind="decision"))
+        self.assertEqual(f("chat.notify", route="calendar-slack", question=boundary["id"])["state"], "delivered")
+        self.assertEqual(len(fixture.requests), 2)
+        self.assertIn(boundary["question"], fixture.requests[-1][2]["text"])
+        clarified = dict(reply, question=boundary["id"], expected=boundary["rev"],
+                         answer=dict(inclusive=True, existing=True))
+        f("chat.receive", **fixture.signed("calendar-teams", clarified, project="calendar"))
+        decision = f("record", kind="decision", id="notice")
+        self.assertEqual(decision["rev"], 1)
+        self.assertEqual(decision["actor"], "director")
+        self.assertEqual(decision["source"], boundary["id"])
+        self.assertIsNone(f("intent.inspect", **inspect)["question"])
+        self.assertEqual(decision["answer"],dict(hours=24,inclusive=True,existing=True))
+        self.assertEqual(f("context",ticket=second["id"])["intent"],[decision])
+        self.assertTrue(f("explain", ticket=t["id"])["eligible"])
         stage = f("run", ticket=t["id"], until="verify")
         self.assertEqual(stage["state"], "integrating", stage)
-        question2 = f("decision.ask", **dict(ask, question="Should the applicable window be 36 hours?"))
+        first = f("record",kind="candidate",id=stage["candidate"])
+        allowed = replay(first["pins"])
+        self.assertEqual(allowed,dict(web=True,api=True))
+        self.assertEqual(first["bases"], bases)
+        # An unrelated knowledge edit must not invalidate the protected result.
+        f("ontology.put",project="calendar",id="branding",meaning="Portal logo",
+          scope="branding",source="design handbook")
+        self.assertTrue(f("check.run",candidate=first["id"])["cached"])
+        question2 = f("decision.ask", **inspect, scope="residential", audience=["director"],
+                      tickets=discovery["tickets"], fields=["hours"],
+                      question="Should the applicable window be 36 hours?",
+                      options=[24,36],recommendation="retain 24 until corrected",evidence=[decision["id"]])
+        # The original signature must not authorize a different question,
+        # even if the old scalar answer is valid for its narrower field set.
+        redirected = dict(reply, question=question2["id"], expected=question2["rev"])
+        replayed = dict(packet, envelope=dict(packet["envelope"], payload=redirected))
+        self.assertEqual(f.fail("chat.receive", **replayed), "signature")
         self.assertEqual(
             f.fail("chat.receive", **fixture.signed("calendar-teams", reply, project="calendar")), "decision_denied"
         )
+        self.assertEqual(f("record", kind="decision", id="notice"), decision)
         f(
             "chat.receive",
             **fixture.signed(
                 "calendar-teams",
-                dict(reply, question=question2["id"], answer=dict(hours=36, inclusive=True)),
+                dict(reply, question=question2["id"], expected=question2["rev"], answer=dict(hours=36)),
                 project="calendar",
             ),
         )
+        # Deliberately dispatch no reassessment, tick or worker callback.
         self.assertEqual(f.fail("git.land", candidate=stage["candidate"]), "stale_intent")
         self.assertEqual(f.fail("release.run", candidate=stage["candidate"]), "stale_intent")
         f("recover")
-        self.assertEqual(f("context", ticket=t["id"])["intent"][0]["answer"]["hours"], 36)
-        rev = f("status", ticket=t["id"])["rev"]
-        f("ticket.revise", ticket=t["id"], expected=rev, changes=dict(edits=[edits(36)], checkpoint=None))
+        governing = f("context", ticket=t["id"])["intent"][0]
+        self.assertEqual(governing["answer"],dict(hours=36,inclusive=True,existing=True))
+        self.assertEqual(governing["supersedes"], 1)
+        self.assertEqual(governing["source"], question2["id"])
+        self.assertEqual(governing["actor"], "director")
+        self.assertEqual(f("context",ticket=second["id"])["intent"],[governing])
+        stale = f("status", ticket=t["id"])
+        self.assertTrue(stale.get("checkpoint"))
+        self.assertEqual(stale["state"], "ready")
+        self.assertTrue(f("explain", ticket=t["id"])["eligible"])
         fixed = f("run", ticket=t["id"])
         self.assertEqual(fixed["state"], "completed")
         self.assertEqual(
             f("record", kind="release", id=fixed["release"])["manifest"]["intent"], {"notice": 2}
         )
-        self.assertTrue(f("record", kind="proof", id=stage["candidate"])["passed"])
+        prior = f("record", kind="proof", id=stage["candidate"])
+        self.assertTrue(prior["passed"])
+        self.assertEqual(prior["manifest"]["intent"], {"notice":1})
+        release = f("record", kind="release", id=fixed["release"])
+        corrected = replay(release["manifest"]["pins"])
+        self.assertEqual(corrected,dict(web=False,api=False))
+        self.assertEqual(f("release.readback",release=release["id"]),release["receipt"])
+        self.assertEqual(len(f("release.list", project="calendar")), 1)
+        after = f("intent.inspect", **inspect)
+        self.assertEqual(after["known"], governing["answer"])
+        self.assertEqual(after["missing"], [])
+        self.assertIsNone(after["question"])
+        self.assertEqual(after["options"]["hours"], [24, 36])
+        self.assertEqual({o["repo"]: o["revision"] for o in after["observations"]},
+                         release["manifest"]["pins"])
+        self.assertEqual(len(f("list", kind="question")), 2)
+        self.assertEqual(len(f("list", kind="decision")), 1)
+        attempts = [a for a in f("list",kind="attempt") if a["ticket"]==t["id"]]
+        self.assertEqual(len({a["container"] for a in attempts}),2)
+        self.assertEqual({a["intent"]["notice"] for a in attempts},{1,2})
+        for a in attempts:
+            self.assertEqual(a["session"],a["id"])
+            self.assertEqual(a["route"]["profile"],"policy-worker")
+        for name in old:
+            self.assertEqual(git(self.base/name,"rev-parse","HEAD"),bases[name])
+            self.assertEqual((self.base/name/"README.md").read_text(),"dirty\n")
+        print("J2 at 30 hours", before, "revision 1", allowed, "revision 2", corrected,
+              "release",release["id"],"fresh workers",len(attempts),flush=True)
         self.assertTrue(f("explain", ticket=logo["id"])["eligible"])
         from test_economy import Economy
 

@@ -745,6 +745,8 @@ def chat(c, r, e):
             q = c.need("question", x["question"])
             require(q["project"] == r["project"], "scope")
             d = c.call("decision.answer", {k: x[k] for k in ("question", "answer", "expected")})
+            if d.get("state") == "pending":
+                return dict(accepted=True, rule=q["rule"], question=d["id"], revision=d["rev"], pending=d["fields"])
             return dict(accepted=True, rule=d["id"], revision=d["rev"])
         if x["op"] in ("status", "evidence"):
             t = c.need("ticket", x["ticket"])

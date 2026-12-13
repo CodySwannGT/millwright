@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.3.0", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"intent","title":"Ask only for missing intent","body":"Link tickets to a configured rule. Compare typed observations from pinned Git sources, reuse scoped decisions and collect partial answers in one revisioned question. Inspect the evidence with intent inspect or the read-only intent_inspect MCP tool."},
+        {"id":"recovery","title":"Resume verified drafts when intent changes","body":"Fresh briefs include the linked product problem and success criteria. Recovery can requeue a checkpoint after an intent change before landing starts. Independent checks still run on the replacement."}
+      ],
+      "limitations":["Discovery requires selected sources and named rule dependencies. Observations cannot authorize a change. A partial answer cannot release work. Chat integrations remain opt-in."]
+    },
+    {
       "version":"1.2.0", "date":"2026-12-13",
       "audience":"operators",
       "changes":[
