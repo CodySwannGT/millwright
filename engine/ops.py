@@ -37,7 +37,7 @@ OPS = {
     "backup": "Consistent encrypted snapshot {recipient,output}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",
-    "offboard": "Revoke, export and retire writer {recipient,output,instance}",
+    "offboard": "Revoke, export and retire writer {recipient,output,instance,retain_until?}",
     "update": "Pull platform feed {prefix,feed,channel?,stage_only?}",
     "platform.rollback": "Switch to previous healthy platform {prefix}",
     "platform.status": "Read installed platform state {prefix}",
@@ -83,6 +83,9 @@ def fence(c):
     """Guard the lifetime of even unlocked effects, sharing only a tiny lock file across hosts."""
     if getattr(c, "_writer_lock", None):
         return
+    # A durable retirement remains effective across a crash between the SQLite
+    # commit and replacing the shared writer fence.
+    require(not c.all("retirement"), "WRITER_FENCED")
     meta = c.home / "writer.json"
     if not meta.exists():
         require(not c.get("writer", "primary"), "WRITER_AUTHORITY_OFFLINE")
@@ -462,11 +465,19 @@ def relocate_workspaces(c, meta):
 
 
 def backup(c, a, retire=False):
+    import ops_retirement
+    policy = None
+    exported = {}
     if retire:
         require(c.instance == a["instance"], "INSTANCE_MISMATCH")
         require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
+        policy = ops_retirement.plan(c, a)
+        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     dest = Path(a["output"]).resolve()
     require(not dest.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
+    if retire:
+        require(not Path(str(dest) + ".retirement.json").exists() and not Path(str(dest) + ".removed.json").exists(),
+                "EXPORT_OCCUPIED")
     require(re.fullmatch(r"age1[a-z0-9]+", a["recipient"]), "INVALID_RECIPIENT")
     auth = json.loads(private(c.home / "writer.json"))
     with tempfile.TemporaryDirectory(dir=c.home) as tmp:
@@ -486,6 +497,7 @@ def backup(c, a, retire=False):
                     workspaces=hashes,
                     home=str(c.home),
                     authority=auth["path"],
+                    retirement=policy,
                     fence=digest(auth["token"]),
                 )
             )
@@ -505,9 +517,13 @@ def backup(c, a, retire=False):
                             not re.search(r"(^|/)(\.env(?:\..*)?|\.netrc|\.npmrc|id_rsa|.*\.pem)$", str(rel)),
                             "PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY",
                         )
+                        if retire:
+                            exported[str(rel)] = ops_retirement.sha(f)
                         tf.add(f, str(rel), recursive=False)
         with dest.open("xb") as f:
             subprocess.run(["age", "-r", a["recipient"], p / "backup.tgz"], stdout=f, check=True)
+            f.flush()
+            os.fsync(f.fileno())
     rec = c.put(
         "backup",
         uid(),
@@ -519,12 +535,24 @@ def backup(c, a, retire=False):
         ),
     )
     if retire:
-        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         invalidate(c)
-        c.commit()
-        Path(auth["path"]).write_text("retired:" + digest(auth["token"]))
-        for g in c.all("grant"):
-            (c.home / "keys" / g["file"]).unlink(missing_ok=True)
+        c.put("retirement", policy["id"], dict(policy, archive=rec["sha256"]))
+        c.call("audit.verify", {})
+        grants = c.all("grant")
+        c.unlock()
+        with Path(auth["path"]).open("r+") as owner:
+            require(owner.read() == digest(auth["token"]), "WRITER_FENCED")
+            owner.seek(0)
+            owner.truncate()
+            owner.write("retired:" + digest(auth["token"]))
+            owner.flush()
+            os.fsync(owner.fileno())
+        directory = c.home / "keys"
+        require(directory.resolve() == directory, "UNSAFE_CREDENTIAL")
+        for g in grants:
+            require(re.fullmatch("[a-f0-9]{32}", g["file"]), "UNSAFE_CREDENTIAL")
+            (directory / g["file"]).unlink(missing_ok=True)
+        return ops_retirement.seal(c, rec, auth, policy, exported)
     return rec
 
 
@@ -536,6 +564,10 @@ def invalidate(c):
             c.delete(kind, r["id"])
     for g in c.all("grant"):
         c.put("grant", g["id"], dict(g, enabled=False))
+    for route in c.all("route"):
+        c.put("route", route["id"], dict(route, enabled=False))
+    for login in c.all("login"):
+        c.delete("login", login["id"])
     for profile in c.all("profile"):
         if profile.get("provider") != "offline":
             c.put("profile", profile["id"], dict(profile, enabled=False, authorized=False))
@@ -596,9 +628,14 @@ def restore(c, a):
         require(meta["schema"] == 1, "INCOMPATIBLE")
         auth = Path(meta["authority"])
         require(auth.exists(), "WRITER_AUTHORITY_OFFLINE")
+        require(auth.resolve() == auth and auth.parent.name == ".mw-fences"
+                and auth.stat().st_nlink == 1 and not auth.is_relative_to(c.home)
+                and re.fullmatch("[a-f0-9]{32}", auth.name), "UNSAFE_AUTHORITY")
         with auth.open("r+") as owner:
             fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            require(owner.read() in (meta["fence"], "retired:" + meta["fence"]), "STALE_BACKUP")
+            actual = owner.read()
+            expected = ("retired:" if meta.get("retirement") else "") + meta["fence"]
+            require(actual == expected, "STALE_BACKUP")
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 for tbl, n in (("records", 3), ("events", 8), ("requests", 3)):
@@ -608,6 +645,8 @@ def restore(c, a):
                         src.execute("select * from " + tbl),
                     )
             c.instance = meta["instance"]
+            require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
+            c.call("audit.verify", {})
             for row in c.db.execute("select * from records").fetchall():
                 if meta["home"] + "/" in row["data"]:
                     c.put(
@@ -643,6 +682,9 @@ def restore(c, a):
             owner.write(digest(new["token"]))
             owner.flush()
             os.fsync(owner.fileno())
+            if meta.get("retirement"):
+                import ops_retirement
+                ops_retirement.custody(auth, meta, a["sha256"], new)
             return record
 
 

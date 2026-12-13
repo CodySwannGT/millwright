@@ -194,19 +194,23 @@ class Control(unittest.TestCase):
         for name in ("slack", "teams"):
             r = f("record", kind="route", id=name)
             # New scoped routes for calendar, leave east untouched.
-            fixture.f("integrations.remove", id=name, expected=r["rev"])
+            self.assertEqual(f.fail("integrations.configure", **dict(r, project="calendar", consent=True,
+                             expected=r["rev"])), "route_identity")
+            calendar_route = "calendar-" + name
+            self.assertTrue(f("record", kind="route", id=name)["enabled"])
             for field, action in [("credential", "integration:"), ("signing", "intake:")]:
                 f(
                     "credential.grant",
-                    ref=r[field],
+                    ref="calendar-" + r[field],
                     file=str(fixture.path),
                     project="calendar",
-                    action=action + name,
+                    action=action + calendar_route,
                     actors=["owner"],
                     expires=int(time.time() + 600),
                 )
-            f("integrations.configure", **dict(r, project="calendar", consent=True, expected=r["rev"] + 1))
-        self.assertEqual(f("chat.notify", route="slack", question=q["id"])["state"], "delivered")
+            f("integrations.configure", **dict(r, id=calendar_route, project="calendar", consent=True, expected=0,
+              credential="calendar-" + r["credential"], signing="calendar-" + r["signing"]))
+        self.assertEqual(f("chat.notify", route="calendar-slack", question=q["id"])["state"], "delivered")
         reply = dict(
             op="answer",
             user="alice",
@@ -215,19 +219,19 @@ class Control(unittest.TestCase):
             expected=q["rev"],
             answer=dict(hours=24, inclusive=True),
         )
-        packet = fixture.signed("teams", reply, project="calendar")
+        packet = fixture.signed("calendar-teams", reply, project="calendar")
         f("chat.receive", **packet)
         self.assertEqual(f.fail("chat.receive", **packet), "replay")
         stage = f("run", ticket=t["id"], until="verify")
         self.assertEqual(stage["state"], "integrating", stage)
         question2 = f("decision.ask", **dict(ask, question="Should the applicable window be 36 hours?"))
         self.assertEqual(
-            f.fail("chat.receive", **fixture.signed("teams", reply, project="calendar")), "decision_denied"
+            f.fail("chat.receive", **fixture.signed("calendar-teams", reply, project="calendar")), "decision_denied"
         )
         f(
             "chat.receive",
             **fixture.signed(
-                "teams",
+                "calendar-teams",
                 dict(reply, question=question2["id"], answer=dict(hours=36, inclusive=True)),
                 project="calendar",
             ),

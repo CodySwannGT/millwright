@@ -6,6 +6,7 @@ deduplicate IDs and expose the resulting state through signed GET readback.
 
 import hashlib
 import hmac
+import re
 import json
 import urllib.error
 import urllib.request
@@ -149,3 +150,33 @@ def publish(c, a, draft):
     receipt = deliver(c, project, target, "announce", body)
     require(receipt["state"] == "sent", "announcement_pending")
     return dict(sent=True, draft=draft["id"], receipt=receipt["id"])
+
+
+def authenticate_sample(c, project, release, request):
+    """Verify an observer attestation before recording a new telemetry window."""
+    from ops import secret
+
+    policy = project["policy"]["telemetry"]
+    require(isinstance(policy, dict) and policy.get("source") and policy.get("credential"),
+            "invalid_observer")
+    audience = policy["source"]
+    require(request.get("source") == audience and isinstance(request.get("signature"), str)
+            and re.fullmatch(r"[0-9a-f]{64}", request["signature"]), "unsigned_telemetry")
+    sample = {k: v for k, v in request.items() if k != "signature"}
+    message = canonical(["millwright.telemetry.v1", c.instance, project["id"], sample])
+    key = secret(c, policy["credential"], "telemetry:" + audience, project["id"])
+    expected = hmac.new(key.encode(), message.encode(), hashlib.sha256).hexdigest()
+    require(hmac.compare_digest(expected, request["signature"]), "unsigned_telemetry")
+    age = policy.get("max_age", 300)
+    require(type(age) is int and 0 < age <= 3600, "invalid_observer")
+    timestamp = request.get("at")
+    sequence = request.get("sequence")
+    cursor = digest([release["id"], audience])
+    last = c.get("telemetry_cursor", cursor, {})
+    require(type(timestamp) is int and type(sequence) is int
+            and max(release["created"], now() - age, last.get("at", 0)) <= timestamp <= now()
+            and last.get("sequence", 0) < sequence <= 2**53 - 1
+            and type(request.get("cohort")) is int and request["cohort"] == release["exposure"],
+            "stale_telemetry")
+    c.put("telemetry_cursor", cursor, dict(project=project["id"], release=release["id"],
+          at=timestamp, sequence=sequence, source=audience))

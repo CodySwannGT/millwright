@@ -6,10 +6,15 @@ import re
 import statistics
 import time
 
-from core import Error, canonical, digest, require, uid
+import replay_bundle
+
+from core import Error, canonical, digest, now, require, uid
 from delivery_checks import PYTHON, RUNTIME, cmd, tar
 
 OPS = {
+    "diagnostic.export": "Write private comparison {bundle,output} and return a detached SHA-256",
+    "diagnostic.replay": "Re-evaluate {file,sha256} on an isolated installation without importing authority",
+    "diagnostic.followup": "Read post-release outcomes for {bundle}",
     "diagnostic.capture": "ticket,release,revision,count,queries,size — minimized stock diagnostic",
     "reproduce": "diagnostic,base,candidate,[repo,sizes,latencies,runs,seed] or bundle — independent paired checkout replay",
 }
@@ -124,6 +129,14 @@ def assess(c, data, recipe):
 
 
 def handle(c, op, a):
+    require(c.role == "owner", "denied")
+    if op == "diagnostic.export":
+        return replay_bundle.export(c, a)
+    if op == "diagnostic.followup":
+        comp = c.need("comparison", a["bundle"])
+        latest = c.get("replay_status", comp["id"], {})
+        return dict(bundle=comp["id"], local=comp["state"], exposure=latest.get("exposure", comp["exposure"]),
+                    observations=[v for v in c.all("replay_outcome") if v["bundle"] == comp["id"]])
     if op == "diagnostic.capture":
         t = c.need("ticket", a["ticket"])
         require(
@@ -146,9 +159,14 @@ def handle(c, op, a):
             digest(data),
             dict(data, project=t["project"], actor=c.actor, operation="stock lookup"),
         )
-    if "bundle" in a:
+    origin = None
+    if op == "diagnostic.replay":
+        spec, origin = replay_bundle.load(c, a)
+    elif "bundle" in a:
         require(set(a) == {"bundle"}, "immutable_bundle")
-        spec = c.need("comparison", a["bundle"])["spec"]
+        previous = c.need("comparison", a["bundle"])
+        spec = previous["spec"]
+        require(previous.get("environment") == replay_bundle.environment(c), "environment_changed")
         require(
             spec["image"] == PYTHON
             and spec["probe"] == digest((c.root / "engine/economy_probe.py").read_bytes()),
@@ -169,19 +187,7 @@ def handle(c, op, a):
             runs=a.get("runs", 3),
             seed=a.get("seed", 71),
         )
-        require(
-            len(set(recipe["sizes"])) in range(3, 9)
-            and 1 in recipe["sizes"]
-            and diag["size"] in recipe["sizes"]
-            and all(type(s) is int and 1 <= s <= 128 for s in recipe["sizes"])
-            and max(recipe["sizes"]) >= 10
-            and 0 in recipe["latencies"]
-            and len(recipe["latencies"]) <= 3
-            and 0.5 <= max(recipe["latencies"]) <= 3
-            and all(0 <= x <= 3 for x in recipe["latencies"])
-            and 3 <= recipe["runs"] <= 10,
-            "invalid_recipe",
-        )
+        replay_bundle.validate(recipe, diag)
         spec = dict(
             diagnostic=diag,
             refs=refs,
@@ -189,11 +195,13 @@ def handle(c, op, a):
             recipe=recipe,
             probe=c.blob((c.root / "engine/economy_probe.py").read_bytes()),
             source={k: snapshot(c, path, sha) for k, sha in refs.items()},
-            threshold="per-item queries to one, largest cart median improvement >=20%, no invariant failures",
+            threshold=replay_bundle.THRESHOLD,
         )
     started = time.monotonic()
     bid = uid()
-    c.put("comparison", bid, dict(spec=spec, state="running"))
+    kind = "independent_replay" if origin else "comparison"
+    env = replay_bundle.environment(c)
+    c.put(kind, bid, dict(spec=spec, state="running", origin=origin, environment=env))
     samples = []
     try:
         for order in (("affected", "base", "candidate"), ("candidate", "base", "affected")):
@@ -216,9 +224,11 @@ def handle(c, op, a):
         )
     )
     return c.put(
-        "comparison",
+        kind,
         bid,
         dict(
+            environment=env,
+            origin=origin,
             spec=spec,
             samples=samples,
             seconds=time.monotonic() - started,
@@ -227,7 +237,7 @@ def handle(c, op, a):
             exposure="pending",
             evidence=[s["raw"] for s in samples if "raw" in s],
             spent_usd=0,
-            rerun='millwright reproduce \'{"bundle":"' + bid + "\"}'",
+            rerun=("millwright diagnostic replay --file PATH --sha256 " + origin["sha256"]) if origin else 'millwright reproduce \'{"bundle":"' + bid + "\"}'",
             limits="SQLite and deterministic round-trip latency. Separate process for SQL timing and counts. Local test payments only.",
         ),
     )
@@ -250,7 +260,8 @@ def gate(c, candidate):
         r = comparisons[-1]
         spec = r["spec"]
         require(
-            spec["image"] == PYTHON
+            r.get("environment") == replay_bundle.environment(c)
+            and spec["image"] == PYTHON
             and spec["probe"] == digest((c.root / "engine/economy_probe.py").read_bytes()),
             "environment_changed",
         )
@@ -258,3 +269,47 @@ def gate(c, candidate):
             c.read(ref)
         summaries.append(dict(bundle=r["id"], spec=digest(spec), evidence=r["evidence"]))
     return summaries
+
+
+def observe(c, release, event):
+    """Require eligible checkout traffic for a production conclusion, independently of local proof."""
+    links = release["manifest"].get("reproductions", [])
+    if not links:
+        return True
+    sample = event.get("checkout")
+    if sample is not None:
+        fields = {"release", "cohort", "at", "eligible", "queries", "completed", "declines",
+                  "reservation_errors", "baseline_p95", "minimum_size"}
+        require(isinstance(sample, dict) and set(sample) == fields
+                and sample["release"] == release["id"]
+                and sample["cohort"] == release["exposure"]
+                and all(type(sample[k]) is int and 0 <= sample[k] <= 2**53 - 1 for k in fields - {"release"})
+                and max(release["created"], now() - 300) <= sample["at"] <= now()
+                and sample["eligible"] <= event.get("samples", 0)
+                and sample["completed"] + sample["declines"] + sample["reservation_errors"] <= sample["eligible"]
+                and sample["baseline_p95"] > 0, "invalid_telemetry")
+    confirmed = True
+    regression = False
+    for link in links:
+        comp = c.need("comparison", link["bundle"])
+        spec = comp["spec"]
+        require(digest(spec) == link["spec"] and comp["state"] == "verified_locally"
+                and spec["refs"]["candidate"] in release["manifest"]["pins"].values(), "stale_comparison")
+        state = "pending"
+        if event.get("healthy") is False or event.get("duplicates") or event.get("errors"):
+            state = "regression"
+        elif sample and sample["minimum_size"] >= spec["diagnostic"]["size"] and sample["eligible"] >= 100:
+            if sample["reservation_errors"] or sample["queries"] != sample["eligible"]:
+                state = "regression"
+            elif event.get("healthy") and event.get("p95", float("inf")) < .8 * sample["baseline_p95"] and (
+                    sample["completed"] + sample["declines"] == sample["eligible"] and sample["completed"] > 0):
+                state = "confirmed"
+            else:
+                state = "investigate_latency_or_completion"
+        confirmed &= state == "confirmed"
+        regression |= state == "regression"
+        key = digest([comp["id"], release["id"], event["event"]])
+        c.put("replay_outcome", key, dict(ticket=spec["diagnostic"]["ticket"], bundle=comp["id"],
+              release=release["id"], observation=digest([release["id"], event["event"]]), state=state))
+        c.put("replay_status", comp["id"], dict(exposure=state, followup=key))
+    return "regression" if regression else confirmed

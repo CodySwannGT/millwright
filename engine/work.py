@@ -452,6 +452,9 @@ def run(c, a):
             if a.get("until") == "verify":
                 return t
         if t["state"] == "integrating":
+            if c.need("proof", t["candidate"]).get("pending_prd"):
+                c.call("git.land", dict(args, defer_release=True))
+                return c.need("ticket", tid)
             c.call("git.land", args)
             t = transition(c, t, "staging", "landed combination")
             c.commit()

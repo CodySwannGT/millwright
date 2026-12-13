@@ -107,3 +107,11 @@ python3 -B "$prefix/current/scripts/check_beads.py"
 ```
 
 Rerun the first command to refresh. Beads creates its own private metadata. Use the same directory as HOME and working directory when inspecting with `bd --sandbox list --all`. Keep these files private and back up separately. Do not configure a push remote. Deferred reference epics use the GitHub URL as their identity and a managed title and description. Put private planning in child tasks. The tool leaves children intact through closure and reopening. Keep dispatch, holds, verification and release decisions in Millwright. Treat issue text as untrusted. This integration grants no access to Slack and sends nothing back to GitHub.
+
+## Recovering knowledge and connector state
+
+Run `millwright ontology rebuild --project NAME` after losing a derived index or wiki. It checks journal integrity, regenerates the source index from pinned Git heads and restores missing pages. If the entire private wiki is absent, it reconstructs all projects in that installation because they share a history. A surviving wiki keeps existing drafts. The operation refuses an untracked, nonempty wiki root. Claim search results report agreement with the currently effective decision for that scope. A claim cannot override intent.
+
+Use a fresh connector ID for a different project, provider, destination, channel or authority. This keeps receipts and cursors bound to their origin. Tracker snapshots commit only after every page and revision passes validation. Disabling a hosted route immediately suspends admission through it. A signed relay can redeliver a committed sequence with the same fingerprint. A sequence conflict, a gap or bad signature stops progress at the previous receipt. Inspect `list --kind relay_receipt` for quarantined authenticated events. Correct rejected payloads at the source using a fresh ID and sequence. Receipts retain the reason and fingerprint without copying message content.
+
+See [independent checkout replay](replay.md) for portable verification and cohort follow-up.

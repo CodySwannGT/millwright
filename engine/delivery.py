@@ -14,6 +14,7 @@ from pathlib import Path
 
 import delivery_checks as checks
 import delivery_environment
+import delivery_review
 import quality
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
@@ -491,12 +492,26 @@ def resolved_plan(c, p, t, candidate=None):
     return spec
 
 
+def inspection_plan(c, t, cid=None):
+    p = c.need("project", t["project"])
+    workspace = c.get("workspace", t.get("attempt") or "", {})
+    cid = cid or workspace.get("candidate") or t.get("candidate")
+    if cid:
+        return recipe(c, c.need("candidate", cid), p, t)[0]
+    plan = resolved_plan(c, p, t)
+    plan["prd_checks"] = delivery_review.resolve(
+        c, p, t, None, {"companions": {}}, c.get("deployment", p["id"], {}).get("active"))
+    return plan
+
+
 def recipe(c, candidate, p, t):
     spec = resolved_plan(c, p, t, candidate)
     d = c.get("deployment", p["id"], {})
     previous = d.get("active")
     history = feed(c, p["id"])
     entries, reconciliation = reconcile(c, p, candidate, previous)
+    groups = delivery_review.resolve(c, p, t, candidate, reconciliation, previous)
+    spec["prd_checks"] = groups
     record = dict(
         version="1." + str(d.get("sequence", 0) + 1) + ".0",
         date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
@@ -512,6 +527,8 @@ def recipe(c, candidate, p, t):
         date=record["date"],
         changes=entries,
         reconciliation=reconciliation,
+        conformance={k: dict(revision=v["revision"], digest=v["digest"], children=v["children"],
+                             pending=v["pending"], plan=digest(v["suite"])) for k, v in groups.items()},
         previous=previous,
         intent=c.need("attempt", candidate["attempt"])["intent"],
         policy=digest(p["policy"]),
@@ -651,7 +668,8 @@ def verify(c, a):
         manifest.update(artifact=artifact, inventory=scan["inventory"])
         run.update(manifest=manifest, evidence=[*run["evidence"], artifact], tests=[])
         require(
-            spec["commands"] or spec["remote"] or policy.get("static_only") is True,
+            spec["commands"] or spec["remote"] or policy.get("static_only") is True
+            or any(not group["pending"] for group in spec["prd_checks"].values()),
             "missing_check",
             "register protected checks",
         )
@@ -663,9 +681,12 @@ def verify(c, a):
             verify_batch(c, p, cand, run)
             if spec["browser"] and all(r["state"] == "passed" for r in run["tests"]):
                 run["integrated"] = checks.integrated(path, policy, t, history, manifest["script"])
+            if all(r["state"] == "passed" for r in run["tests"]):
+                delivery_review.evaluate(c, path, p, run, spec["prd_checks"])
         finally:
             c.lock()
         require(preflight(c, cand)[-1] == key, "superseded")
+        delivery_review.record(c, p, t, run)
         for remote in spec["remote"]:
             if all(x["state"] == "passed" for x in run["tests"]):
                 run["tests"].append(transport.attest(c, p, remote, manifest))
@@ -732,6 +753,7 @@ def land(c, a):
             c.read(ref)
     else:
         proof = report(c, cand["id"], key)
+    require(not proof.get("pending_prd") or a.get("defer_release") is True, "incomplete_prd")
     unresolved = [x["id"] for x in c.all("pr") if x["project"] == p["id"]
                   and x["state"] == "exception" and x["id"] != cand["id"]]
     require(not unresolved, "outstanding_exception", str(unresolved))
@@ -777,7 +799,8 @@ def land(c, a):
                 "integration_race")
     if waiver:
         return c.put("pr", cand["id"], dict(pr, state="exception", promotion=False))
-    c.put("verified", p["id"], dict(candidate=cand["id"], pins=cand["pins"], verification=proof["run"]))
+    if not proof.get("pending_prd"):
+        c.put("verified", p["id"], dict(candidate=cand["id"], pins=cand["pins"], verification=proof["run"]))
     result = c.put("pr", cand["id"], dict(pr, state="landed"))
     if a.get("defer_release"):
         from work import finish
@@ -948,6 +971,9 @@ def activate(c, r):
     from work import transition
 
     reconciliation = r["manifest"]["reconciliation"]
+    for key, binding in r["manifest"].get("conformance", {}).items():
+        require(digest(c.need("prd", key)) == binding["digest"] and not binding["pending"], "stale_prd")
+    delivery_review.close(c, r)
     for cid in reconciliation["companions"]:
         ticket = c.need("ticket", c.need("candidate", cid)["ticket"])
         if ticket["state"] == "integrated":
@@ -969,6 +995,7 @@ def promote(c, a):
     cand = c.need("candidate", cid)
     t, p, _, _, _, key = preflight(c, cand)
     proof = report(c, cid, key)
+    require(not proof.get("pending_prd"), "incomplete_prd")
     require(c.need("verified", p["id"])["candidate"] == cid and heads(p) == cand["pins"], "stale_candidate")
     d = c.get("deployment", p["id"], dict(sequence=0))
     if not existing:
@@ -1105,8 +1132,13 @@ def observe(c, a):
                  duplicates=sum(v["duplicates"] for v in cohort),
                  healthy=all(v["correct"] for v in cohort), p95=max(v["latency_ms"] for v in cohort))
     else:
-        require(set(a) <= {"release", "event", "samples", "errors", "p95", "duplicates", "healthy"},
-                "invalid_telemetry", "unregistered fields")
+        fields = {"release", "event", "samples", "errors", "p95", "duplicates", "healthy"}
+        if r["manifest"].get("reproductions"):
+            fields.add("checkout")
+        if "telemetry" in p["policy"]:
+            fields.update(("source", "at", "sequence", "cohort", "signature"))
+            transport.authenticate_sample(c, p, r, a)
+        require(set(a) <= fields, "invalid_telemetry", "unregistered fields")
     for field in ("samples", "errors", "duplicates"):
         if field in a:
             require(type(a[field]) is int and 0 <= a[field] <= 2**53 - 1, "invalid_telemetry", field)
@@ -1120,9 +1152,13 @@ def observe(c, a):
         require(type(value) in (int, float) and 0 <= value <= 2**53 - 1 and math.isfinite(value),
                 "invalid_telemetry", "p95")
     c.put("observation", key, dict(project=r["project"], release=r["id"], sample=a, request_data=original, observer=c.actor))
+    import economy_replay
+    outcome = economy_replay.observe(c, r, a)
     complete = all(k in a for k in ("samples", "errors", "p95", "duplicates", "healthy"))
     if r.get("flag") and now() >= r["flag"]["expires"]:
         return rollback(c, r, "expired canary")
+    if outcome == "regression":
+        return rollback(c, r, "checkout regression")
     if (
         a.get("healthy") is False
         or a.get("duplicates", 0) > 0
@@ -1131,6 +1167,8 @@ def observe(c, a):
         return rollback(c, r, "health regression")
     if r["state"] == "active":
         return r
+    if outcome is False:
+        return c.put("release", r["id"], dict(r, state="paused", reason="insufficient exposure"))
     if not complete or a["samples"] < minimum:
         return c.put("release", r["id"], dict(r, state="paused", reason="insufficient telemetry"))
     import knowledge
@@ -1285,8 +1323,7 @@ def handle(c, op, a):
         return c.put("workspace", w["id"], dict(w, removed=True))
     if op == "check.plan":
         t = c.need("ticket", a["ticket"])
-        return resolved_plan(c, c.need("project", t["project"]), t,
-                             c.need("candidate", a["candidate"]) if a.get("candidate") else None)
+        return inspection_plan(c, t, a.get("candidate"))
     if op == "check.edit":
         w = c.need("workspace", a["attempt"])
         validate(w)

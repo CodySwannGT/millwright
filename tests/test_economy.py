@@ -167,6 +167,15 @@ class Economy(unittest.TestCase):
         )
         for _ in range(4):
             self.assertEqual(f("capacity.sample", id="jobs", healthy=False)["current"], 1)
+        healthy = f("capacity.sample", id="jobs", healthy=True, arrival=4, saturation=.4)
+        self.assertEqual(healthy["action"],"cooldown")
+        m = f("capacity.measure", id="jobs", expected=healthy["rev"], rows=rows, demand=1)
+        self.assertEqual(m["measured"]["floor"],1)
+        self.assertGreater(m["measured"]["slot_seconds"],0)
+        for ref in m["measured"]["receipts"]:
+            self.assertTrue(f("record",kind="import",id=ref)["cleaned"])
+        self.assertEqual(f.fail("capacity.sample", id="jobs", at=1, healthy=True, arrival=999,
+                                saturation=.5), "out_of_order_sample")
 
     def define(self, plans=None, window=0):
         return self.f(
@@ -381,7 +390,6 @@ class Economy(unittest.TestCase):
         self.assertEqual(f("record", kind="deployment", id="lab")["active"], prior["release"])
         f("project.create", id="trial")
         helper.test_removal()
-        f("learning.compare", ticket=f("record",kind="lesson",id="style")["ticket"], kind="guidance", lesson="style", pairs=pairs(broken=True))
         self.assertTrue(f("record",kind="lesson",id="style")["active"])
         self.assertEqual(row["estimate"], 0)
         self.assertEqual(f("record", kind="experiment", id=trial["id"])["state"], "withdrawn")
@@ -428,6 +436,15 @@ class Economy(unittest.TestCase):
         one = destination("learning.receive", project="upstream", proposal=proposal)
         self.assertEqual(one, destination("learning.receive", project="upstream", proposal=proposal))
         self.assertEqual(one["state"], "untrusted")
+        # Keep the original installation for both the outbound contribution
+        # and the inbound qualification after opting out of further sharing.
+        f("learning.sharing", enabled=False, expected=1)
+        self.assertEqual(f.fail("learning.propose",topic="routing"),"sharing_denied")
+        destination("project.create", id="trial")
+        helper.f = destination
+        helper.cases = cases
+        self.addCleanup(helper.doCleanups)
+        helper.test_distribution(local=f)
 
     def test_j2_followup(self):
         f = self.f
@@ -531,13 +548,48 @@ class Economy(unittest.TestCase):
         self.assertEqual(f.fail("check.run", candidate=t["candidate"]), "reproduction_required")
         result = f("reproduce", **arguments)
         self.assertEqual(result["state"], "verified_locally", result)
-        self.assertEqual(f("reproduce", bundle=result["id"])["state"], "verified_locally")
+        replay = f("reproduce", bundle=result["id"])
+        self.assertEqual(replay["state"], "verified_locally")
+        # A second authority gets just the approved portable file and its independently retained digest.
+        from pathlib import Path
+        import hashlib
+        import json
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory:
+            independent = Factory(Path(directory) / "independent")
+            package = Path(directory) / "checkout.json"
+            exported = f("diagnostic.export", bundle=replay["id"], output=str(package))
+            args = dict(file=str(package), sha256=exported["sha256"])
+            self.assertEqual(independent.fail("diagnostic.replay", **dict(args, sha256="0"*64)), "bundle_mismatch")
+            document = json.loads(package.read_bytes())
+            raw = package.read_bytes()
+            del document["objects"][replay["spec"]["probe"]]
+            changed = json.dumps(document, sort_keys=True, separators=(",", ":")).encode()
+            package.write_bytes(changed)
+            self.assertEqual(independent.fail("diagnostic.replay", file=str(package),
+                             sha256=hashlib.sha256(changed).hexdigest()), "incomplete_bundle")
+            package.write_bytes(raw)
+            verified = independent("diagnostic.replay", **args)
+            self.assertEqual(verified["state"], "verified_locally")
+            self.assertEqual(verified["origin"]["bundle"], replay["id"])
+            self.assertNotEqual(verified["evidence"], replay["evidence"])
+            self.assertFalse(independent("list", kind="comparison"))
+            self.assertFalse(independent("list", kind="project"))
         slot = f("record", kind="attempt", id=t["attempt"])
         t = f("run", ticket=t["id"], **{"continue": slot["fence"]})
         self.assertEqual(t["state"], "observing", t)
         self.assertEqual(
             f("release.observe", release=t["release"], event="unknown", samples=0)["state"], "paused"
         )
+        self.assertEqual(f("diagnostic.followup", bundle=replay["id"])["exposure"], "pending")
+        generic = dict(release=t["release"], samples=150, errors=0, p95=80, duplicates=0, healthy=True)
+        self.assertEqual(f("release.observe", **generic, event="unattributed")["state"], "paused")
+        cohort = dict(release=t["release"], cohort=5, at=int(time.time()), eligible=120, queries=120,
+                      completed=119, declines=1, reservation_errors=0, baseline_p95=150, minimum_size=40)
+        self.assertEqual(f.fail("release.observe", **generic, event="other", checkout=dict(cohort, cohort=100)),
+                         "invalid_telemetry")
+        self.assertEqual(f("release.observe", **generic, event="measured", checkout=cohort)["state"], "active")
+        self.assertEqual(f("diagnostic.followup", bundle=replay["id"])["exposure"], "confirmed")
         self.assertEqual(
             f(
                 "release.observe",
@@ -552,6 +604,7 @@ class Economy(unittest.TestCase):
             "withdrawn",
         )
         self.assertEqual(f("record", kind="deployment", id="lab")["active"], first["release"])
+        self.assertEqual(f("diagnostic.followup", bundle=replay["id"])["exposure"], "regression")
         self.observed_release = first["release"]
         self.define()
         self.assertEqual(self.record(("eligible", 1), ("click", 1))["state"], "insufficient")
@@ -669,16 +722,108 @@ print(json.dumps(ids))"""
             self.assertEqual(job["result"]["verdict"], verdict, job)
         self.assertEqual(f("claim", ticket=t["id"])["route"]["profile"], "sorted")
 
+    def test_matched_costs(self):
+        # Unit challenge of the released estimator, not fabricated controller records.
+        from helper import BIN
+        from pathlib import Path
+        import sys
+        root = Path(BIN).resolve().parent.parent
+        if not (root / "engine").exists():
+            root = root.parent
+        sys.path.insert(0, str(root / "engine"))
+        try:
+            from economy_routes import episodes, compare
+        finally:
+            sys.path.pop(0)
+
+        tickets, attempts = {}, []
+        # A gets mostly easy work. B inherits the hard cases. Matching should
+        # reverse the naive ranking even though A's first calls look cheaper.
+        for profile, counts in (("A", (8,2)), ("B", (2,8))):
+            for hard, n in enumerate(counts):
+                for i in range(n):
+                    tid = profile+str(hard)+str(i)
+                    tickets[tid] = dict(state="completed")
+                    def charge(worker, cost, rev):
+                        attempts.append(dict(ticket=tid, ticket_revision=rev, at=1, profile=worker,
+                            comparable=str(hard), stratum=str(hard), profile_revision=1,
+                            debit=dict(seconds=1,cash=0,quota=1), coverage="reported", equivalent=cost))
+                    if profile == "A":
+                        charge("A", 1, 1)
+                        charge("B", 10 if hard else 1, 3)
+                    else:
+                        charge("B", 10 if hard else 1, 1)
+        def results(incidents=()):
+            return compare(list(episodes(reversed(attempts),tickets,set(),set(incidents))),"B","A")
+        matched = results()
+        a,b = matched["arms"]["A"], matched["arms"]["B"]
+        self.assertLess(a["measured_total"],b["measured_total"])
+        self.assertEqual(a["inherited"],10)
+        self.assertEqual((a["cost_per_acceptance"],b["cost_per_acceptance"]),(6.5,5.5))
+        self.assertEqual(matched["status"],"cost_regression")
+        self.assertEqual(results(["A00"])["arms"]["A"]["corrected"],1)
+        attempts[0]["coverage"]="unknown"
+        self.assertEqual(results()["status"],"uncertain")
+        self.assertIsNone(results()["arms"]["A"]["cost_per_acceptance"])
+
+    def test_delayed_correction(self):
+        f = self.f
+        self.addCleanup(f, "release.stop", project="trial")
+        self.profile("baseline", "print(json.dumps(list(range(len(work)))))")
+        self.profile("faster", """if isinstance(work,dict):
+    from pathlib import Path
+    target = Path('app/index.html')
+    target.write_text(target.read_text().replace('Home comfort visit', 'Home comfort appointment'))
+    print(json.dumps(dict(outcome='edited', model='python')))
+else:
+    print(json.dumps(sorted(range(len(work)),key=lambda i:work[i][0])))""")
+        f("cost.policy", id="trial", prices={"python":dict(input=2,output=10,date="2026-01-01",source="synthetic")})
+        def task(title):
+            return f("ticket.submit", project="trial", title=title, scope=["app/**"],
+                     acceptance=["Rendered dark sign-in background-color rgb(179, 38, 30)"],
+                     profiles=["baseline", "faster"], authorized=True)
+        t = task("Change heading and fix sign-in")
+        f("learning.register", id="paired", kind="route", baseline="baseline", candidate="faster",
+          metric="distance", cases=self.cases, until=self.expiry, ticket=t["id"])
+        self.assertEqual(f("learning.scan")["evaluation"]["result"]["verdict"], "accepted")
+        pilot = f("run", ticket=t["id"])
+        self.assertEqual(pilot["state"], "completed", pilot)
+        self.assertEqual(pilot["route"]["profile"], "faster")
+        f("learning.scan")
+        self.assertEqual(f("list",kind="choice")[0]["stage"], "observing")
+        r = f("cost.routes", project="trial", baseline="baseline", candidate="faster", ticket=t["id"])
+        self.assertEqual(r["status"], "no_overlap")
+        self.assertEqual(r["arms"]["faster"]["unknown"],1)
+        f("cost.usage", attempt=pilot["last_attempt"], source="meter", usage=dict(input=250,output=50))
+        f("learning.scan")
+        self.assertEqual(f("list",kind="choice")[0]["stage"], "adopted")
+        finding=f("learning.report", project="trial", surface="login", theme="dark",
+                  first=pilot["release"], expected="rgb(179, 38, 30)")
+        self.assertEqual(finding["state"], "incomplete")
+        retry = task("Fix the missed dark override")
+        self.assertEqual(f("claim",ticket=retry["id"])["route"]["profile"], "baseline")
+        choice=f("list",kind="choice")[0]
+        self.assertEqual((choice["stage"],choice["reason"]),("reverted","delayed_defect"))
+        f("ticket.cancel",ticket=retry["id"],expected=2,reason="reservation only")
+        r=f("cost.routes", project="trial", baseline="baseline", candidate="faster", ticket=t["id"])
+        self.assertEqual(r["arms"]["faster"]["corrected"], 1)
+        self.assertEqual(r["arms"]["faster"]["accepted"], 0)
+        self.assertIsNone(r["arms"]["faster"]["cost_per_acceptance"])
+
     def test_removal(self):
         f = self.f
         self.profile(
             "local",
             """if isinstance(work,dict):
     from pathlib import Path
-    Path('app/summary.txt').write_text(work['title'])
-    print(json.dumps(dict(outcome='edited')))
+    import hashlib
+    used = [hashlib.sha256(x.encode()).hexdigest() for x in spec["guidance"] if "final term" in x]
+    Path('app/summary.txt').write_text(work['title'] + (" include tail" if used else ""))
+    print(json.dumps(dict(outcome='edited',guidance_used=used)))
 else:
-    print(json.dumps(sum(work)))""",
+    # Migrated tasks include the final term by default. A legacy partition still needs the instruction.
+    include = work[0] >= 0 or any("final term" in x for x in spec["guidance"])
+    print(json.dumps(sum(work if include else work[:-1])))""",
         )
         t = f(
             "ticket.submit",
@@ -698,8 +843,15 @@ else:
             instruction="Review the numbers and remember to include the final term.",
             due=1,
         )
+        f("learning.add", id="ignored", profile="local", ticket=t["id"], case="doc",
+          instruction="Use numbered sections", due=self.expiry)
         t = f("run", ticket=t["id"], until="commit")
         f("ticket.cancel", ticket=t["id"], expected=t["rev"], reason="retained guidance example")
+        ignored = f("record", kind="lesson", id="ignored")
+        self.assertEqual((ignored["deliveries"], ignored["uses"]), (1, 0))
+        self.assertEqual(f("record", kind="lesson", id="style")["uses"], 1)
+        self.assertEqual(f("learning.compare", ticket=t["id"], kind="guidance", lesson="ignored",
+                           pairs=pairs())["verdict"], "unobserved")
         f(
             "learning.register",
             id="trim",
@@ -710,19 +862,36 @@ else:
             metric="context",
             until=self.expiry,
             cases=[{"input": [i, -1, 20], "expected": i + 19} for i in range(4)],
+            followups=[[{"input":[-i, 5, 3], "expected":8-i} for i in range(1,5)]],
+            runs=1, recurring=True, review_after=1,
         )
         result = f("learning.scan")["evaluation"]
         self.assertEqual(result["result"]["verdict"], "accepted", result)
         self.assertFalse(f("record", kind="lesson", id="style")["active"])
+        self.assertEqual(f("record",kind="suite",id="trim")["remaining"], 0)
+        self.assertIsNone(f("learning.scan")["evaluation"])
+        t = f("ticket.submit", project="trial", title="Legacy request", profile="local",
+              scope=["app/**"], acceptance=["save title"], authorized=True)
+        t = f("run", ticket=t["id"], until="commit")
+        f("ticket.cancel", ticket=t["id"], expected=t["rev"], reason="new task mix")
+        next_review = f("learning.scan")["evaluation"]
+        self.assertEqual(next_review["pairs"],16)
+        self.assertEqual(next_review["result"]["verdict"], "regression")
+        lesson = f("record", kind="lesson", id="style")
+        self.assertEqual((lesson["active"],lesson["decision"],lesson["uses"]),(True,"restore",1))
+        self.assertEqual(lesson["contrary"]["evaluation"],next_review["id"])
+        self.assertEqual(f("record",kind="suite",id="trim")["cycle"],1)
+        self.assertGreater(lesson["review_seconds"],0)
 
-    def test_distribution(self):
+    def test_distribution(self, local=None):
         from copy import deepcopy
 
         upstream = self.f
         origin = Factory()
-        local = Factory()
         self.addCleanup(origin.close)
-        self.addCleanup(local.close)
+        if local is None:
+            local = Factory()
+            self.addCleanup(local.close)
         local("project.create", id="downstream")
         for factory in [upstream, local]:
             self.f = factory
@@ -767,4 +936,6 @@ else:
         self.assertEqual(local("claim",ticket=t["id"])["route"]["profile"], "sorted")
         local("ticket.cancel",ticket=t["id"],expected=2,reason="rehearse revocation")
         local("learning.pin",enabled=False,expected=1,**identity)
-        self.assertEqual(local("claim",ticket=task("After revocation")["id"])["route"]["profile"], "simple")
+        final = task("After revocation")
+        self.assertEqual(local("claim",ticket=final["id"])["route"]["profile"], "simple")
+        local("ticket.cancel", ticket=final["id"], expected=2, reason="end qualification")

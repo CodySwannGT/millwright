@@ -50,6 +50,19 @@ def target(c, s):
     return t, t["id"]
 
 
+def review_clock(c, s):
+    # Comparable launches, including those after retirement, allow early review
+    # when the product is busy. The wall-clock interval covers quiet products.
+    lesson = c.need("lesson", s["lesson"])
+    return sum(
+        r["project"] == s["project"] and r["profile"] == s["candidate"]
+        and r["role"] != "evaluation" and r["status"] == "settled"
+        and bool(c.get("attempt", r["id"], {}).get("launched"))
+        and (not lesson.get("area") or c.need("ticket", r["ticket"]).get("area") == lesson["area"])
+        for r in c.all("reservation")
+    )
+
+
 def register(c, a):
     """Only a trusted evaluator provisions cases and defines the comparison."""
     require(
@@ -70,14 +83,22 @@ def register(c, a):
             "interval",
             "repeats",
             "runs",
+            "recurring",
+            "review_after",
+            "followups",
             "expected",
         },
         "protected_evaluation",
     )
     cases = a["cases"]
+    recurring = a.get("recurring", False)
+    require(type(recurring) is bool and (not recurring or a["kind"] == "guidance"), "trial_bounds")
+    require(type(a.get("review_after", 1)) is int and a.get("review_after", 1) > 0, "trial_bounds")
+    books = [cases, *a.get("followups", [])]
+    require(len(books) <= 12 and (len(books) == 1 or recurring), "trial_bounds")
     count = a.get("repeats", 2)
     runs = a.get("runs", 1)
-    if a["kind"] == "guidance" and "runs" not in a:
+    if a["kind"] == "guidance" and not recurring and "runs" not in a:
         # Revisit this protected casebook through the granted interval, even after retirement.
         interval = a.get("interval", 604800)
         require(type(interval) is int and interval >= 60, "trial_bounds")
@@ -97,8 +118,11 @@ def register(c, a):
         and (a["metric"] != "context" or a["kind"] == "guidance"),
         "metric",
     )
-    require(len({digest(case["input"]) for case in cases}) == len(cases), "duplicate_case")
-    for case in cases:
+    require(sum(map(len, books)) <= 10, "trial_bounds")
+    require(len({digest(case["input"]) for book in books for case in book}) == sum(map(len, books)), "duplicate_case")
+    for book in books:
+        require(4 <= len(book) <= 10 and len({digest(case["input"]) for case in book}) == len(book), "duplicate_case")
+    for case in (x for book in books for x in book):
         if a["metric"] == "distance":
             points = case["input"]
             require(
@@ -127,11 +151,14 @@ def register(c, a):
         "suite",
         sid,
         dict(
-            {k: v for k, v in a.items() if k not in ("cases", "expected")},
+            {k: v for k, v in a.items() if k not in ("cases", "expected", "followups")},
             project=obj["project"],
             ticket=tid,
             profiles=pins,
             casebook=c.blob(canonical(cases).encode()),
+            books=[c.blob(canonical(book).encode()) for book in books],
+            cycle=0,
+            runs=runs,
             repeats=count,
             remaining=runs,
             interval=a.get("interval", 604800),
@@ -336,12 +363,33 @@ def run(c, s, judge_only=False):
             and not failure
             and result["verdict"] not in ("inconclusive", "unavailable")
         )
-        c.put("suite", s["id"], dict(s, state="finished" if done else "ready", due=now() + s["interval"]))
+        next_due = now() + s["interval"]
+        if s["kind"] == "guidance" and not failure:
+            lesson = c.need("lesson", s["lesson"])
+            c.put("lesson", s["lesson"], dict(
+                lesson, last_review=batch, due=next_due, review=None,
+                review_seconds=lesson.get("review_seconds", 0) + result["seconds"],
+            ))
+        if s.get("recurring"):
+            s["clock"] = review_clock(c, s)
+        c.put("suite", s["id"], dict(s, state="finished" if done else "ready", due=next_due))
     return result
 
 
 def due(c):
     for s in sorted(c.all("suite"), key=lambda s: s["due"]):
+        if (s.get("recurring") and s["state"] == "finished" and now() < s["until"]
+            and (s["due"] <= now() or ("review_after" in s and
+                 review_clock(c, s) >= s["clock"] + s["review_after"]))):
+            cycle = s["cycle"] + 1
+            # Keep previous cases in each assessment. Never forget a contrary example.
+            books = s["books"][:cycle + 1]
+            merged = {}
+            for book in books:
+                for case in json.loads(c.read(book)):
+                    merged[digest(case["input"])] = case
+            s = c.put("suite", s["id"], dict(s, cycle=cycle, remaining=s["runs"],
+                      casebook=c.blob(canonical(list(merged.values())).encode()), state="ready", due=now()))
         if s["state"] == "running" and now() >= s["expires"]:
             c.put("suite", s["id"], dict(s, state="interrupted"))
         elif s["state"] == "ready" and s["due"] <= now():

@@ -402,3 +402,37 @@ class Routes(unittest.TestCase):
         self.assertEqual(f.fail("chat.receive", **self.signed("teams", chat)), "denied")
         self.route("slack", ["chat", "evidence"])
         self.assertFalse(f("chat.receive", **self.signed("slack", chat))["passed"])
+
+    def test_relay_recovery(self):
+        self.route("generic", ["relay"])
+        f = self.f
+        event = lambda i, body: self.signed("generic", body, sequence=i)
+        first = event(1, dict(subject="outage", state="alarm"))
+        second = event(2, {})
+        third = event(3, dict(subject="outage", state="resolved"))
+        self.events = [first, dict(second, signature="bad"), third]
+        result = f("integrations.sync", id="generic")
+        self.assertEqual((result["cursor"], result["reason"]), (1, "signature"))
+        self.events = [first, second, third]
+        result = f("integrations.sync", id="generic")
+        self.assertEqual(result["cursor"], 3)
+        self.assertEqual(len(result["quarantined"]), 1)
+        self.assertEqual(f("integrations.sync", id="generic")["cursor"], 3)
+        self.assertEqual(len(f("list", kind="relay_receipt")), 3)
+        self.events = [event(2, dict(subject="replacement", state="alarm"))]
+        self.assertEqual(f("integrations.sync", id="generic")["reason"], "sequence_conflict")
+
+    def test_atomic_tracker_snapshot(self):
+        self.route("github", ["sync"], hosted=True)
+        self.issues = [dict(number=i, title="Task", state="open", updated_at="2") for i in (1, 2)]
+        f = self.f
+        f("integrations.sync", id="github")
+        before = f("list", kind="ticket")
+        self.issues[0].update(title="Changed", updated_at="3")
+        self.issues[1].update(updated_at="1")
+        self.assertFalse(f("integrations.sync", id="github")["complete"])
+        self.assertEqual(f("list", kind="ticket"), before)
+        self.issues[1].update(updated_at="3")
+        self.assertTrue(f("integrations.sync", id="github")["complete"])
+        f("integrations.remove", id="github", expected=1)
+        self.assertIn("tracker_incomplete", f("explain", ticket=before[0]["id"])["reasons"])

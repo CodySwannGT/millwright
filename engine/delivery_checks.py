@@ -226,7 +226,7 @@ def remove(name):
         )
 
 
-def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id=""):
+def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b""):
     name = name or "mw-" + uid()
     require(re.fullmatch("[a-zA-Z0-9_.-]+", cwd) and cwd != "..", "invalid_directory")
     require(
@@ -240,6 +240,8 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         "--entrypoint",
         "/bin/sh",
     ]
+    if stdin:
+        args.append("-i")
     if persistent:
         args.append("-d")
     args += [
@@ -250,7 +252,7 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         cwd,
         *command,
     ]
-    return cmd(*args, timeout=min(300, policy.get("timeout", 90)), check=persistent)
+    return cmd(*args, stdin=stdin, timeout=min(300, policy.get("timeout", 90)), check=persistent)
 
 
 # Run the registered Python check with the system stdlib imported first.

@@ -43,6 +43,7 @@ class Runtime(unittest.TestCase):
         self.assertIn("product owner, project owner and code owner", charter)
         self.assertIn("Follow through", charter)
         self.assertIn("Turn findings into fixes", charter)
+        self.assertIn("Track unresolved findings across releases", charter)
         self.assertIn("Respect explicit review-only tasks", charter)
 
         self.assertIn("Delegated ownership", charter)
