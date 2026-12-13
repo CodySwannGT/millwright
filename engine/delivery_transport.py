@@ -3,99 +3,149 @@
 The receiver is independently provisioned. It must verify signed requests,
 deduplicate IDs and expose the resulting state through signed GET readback.
 """
+
 import hashlib
 import hmac
 import json
 import urllib.error
 import urllib.request
 
-from core import Error,canonical,digest,now,require
-from ops import NoRedirect,secret
+from core import Error, canonical, digest, now, require
+from ops import NoRedirect, secret
 
 
-def deliver(c,project,target,action,body):
-    origin=target["origin"].rstrip("/")
-    ref=target["credential"]
-    grant=c.need("grant",ref)
-    require(origin==grant.get("url"),"unapproved_target")
-    token=secret(c,ref,action,project).encode()
-    payload=canonical(body).encode()
-    effect=digest([c.instance,project,action,origin,ref,digest(payload)])
-    previous=c.get("delivery_effect",effect)
-    if previous and previous["state"]=="confirmed":
+def deliver(c, project, target, action, body):
+    origin = target["origin"].rstrip("/")
+    ref = target["credential"]
+    grant = c.need("grant", ref)
+    require(origin == grant.get("url"), "unapproved_target")
+    token = secret(c, ref, action, project).encode()
+    payload = canonical(body).encode()
+    effect = digest([c.instance, project, action, origin, ref, digest(payload)])
+    previous = c.get("delivery_effect", effect)
+    if previous and previous["state"] == "confirmed":
         return previous["receipt"]
-    block=c.get("delivery_outage",ref,{})
-    require(block.get("retry",0)<=now(),"service_unavailable")
-    name="checks" if action=="ci" else "announcements"
-    path="/"+name+"/"+effect
+    block = c.get("delivery_outage", ref, {})
+    require(block.get("retry", 0) <= now(), "service_unavailable")
+    name = "checks" if action == "ci" else "announcements"
+    path = "/" + name + "/" + effect
+
     def mac(message):
-        return hmac.new(token,message.encode(),hashlib.sha256).hexdigest()
-    def request(method,data=b""):
-        req=urllib.request.Request(origin+path,data=data or None,method=method,headers={
-            "Content-Type":"application/json","Idempotency-Key":effect,
-            "X-Signature":mac(method+"\n"+path+"\n"+digest(data))})
+        return hmac.new(token, message.encode(), hashlib.sha256).hexdigest()
+
+    def request(method, data=b""):
+        req = urllib.request.Request(
+            origin + path,
+            data=data or None,
+            method=method,
+            headers={
+                "Content-Type": "application/json",
+                "Idempotency-Key": effect,
+                "X-Signature": mac(method + "\n" + path + "\n" + digest(data)),
+            },
+        )
         try:
-            with urllib.request.build_opener(NoRedirect,urllib.request.ProxyHandler({})).open(req,timeout=5) as response:
-                reply=response.read(65536)
-                signature=mac("RECEIPT\n"+path+"\n"+digest(reply))
-                require(hmac.compare_digest(response.headers.get("X-Signature",""),signature),"bad_receipt")
-                observed=json.loads(reply)
-                require(observed["input"]==digest(payload) and observed["id"]==effect,"stale_receipt")
+            with urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({})).open(
+                req, timeout=5
+            ) as response:
+                reply = response.read(65536)
+                signature = mac("RECEIPT\n" + path + "\n" + digest(reply))
+                require(
+                    hmac.compare_digest(response.headers.get("X-Signature", ""), signature), "bad_receipt"
+                )
+                observed = json.loads(reply)
+                require(observed["input"] == digest(payload) and observed["id"] == effect, "stale_receipt")
                 return observed
         except urllib.error.HTTPError as e:
-            if method=="GET" and e.code==404:
+            if method == "GET" and e.code == 404:
                 return None
             raise
-    record=dict(state="pending",project=project,action=action,body_hash=digest(payload),
-                ref=ref,started=now(),attempt=(previous or {}).get("attempt",0)+1)
-    c.put("delivery_effect",effect,record)
+
+    record = dict(
+        state="pending",
+        project=project,
+        action=action,
+        body_hash=digest(payload),
+        ref=ref,
+        started=now(),
+        attempt=(previous or {}).get("attempt", 0) + 1,
+    )
+    c.put("delivery_effect", effect, record)
     c.commit()
     try:
-        receipt=request("GET")
+        receipt = request("GET")
         if receipt is None:
-            request("PUT",payload)
-            receipt=request("GET")
-        require(receipt,"unconfirmed")
-    except (OSError,ValueError,TypeError,KeyError,Error) as e:
-        c.put("delivery_outage",ref,dict(retry=now()+60,reason=type(e).__name__))
+            request("PUT", payload)
+            receipt = request("GET")
+        require(receipt, "unconfirmed")
+    except (OSError, ValueError, TypeError, KeyError, Error) as e:
+        c.put("delivery_outage", ref, dict(retry=now() + 60, reason=type(e).__name__))
         c.commit()
-        raise Error("service_unavailable",ref) from e
+        raise Error("service_unavailable", ref) from e
     # Store only protocol fields. No arbitrary receiver logs or identifiers.
-    result={k:receipt[k] for k in ("id","input","state","cases","verifier","subject") if k in receipt}
-    terminal=result.get("state") in ("passed","failed","sent")
-    c.put("delivery_effect",effect,dict(record,state="confirmed" if terminal else "waiting",receipt=result))
+    result = {k: receipt[k] for k in ("id", "input", "state", "cases", "verifier", "subject") if k in receipt}
+    terminal = result.get("state") in ("passed", "failed", "sent")
+    c.put(
+        "delivery_effect", effect, dict(record, state="confirmed" if terminal else "waiting", receipt=result)
+    )
     c.commit()
     return result
 
 
-def attest(c,p,spec,manifest):
-    require(spec.get("no_charge") is True and spec.get("cases"),"unbounded_ci")
-    subject=digest(manifest)
-    body=dict(schema=1,project=p["id"],pins=manifest["pins"],artifact=manifest["artifact"],
-              subject=subject,check=spec["id"],verifier=spec["verifier"],cases=spec["cases"])
-    receipt=deliver(c,p["id"],spec,"ci",body)
-    require(receipt.get("subject")==subject and receipt.get("verifier")==spec["verifier"],"wrong_verifier")
-    cases=receipt.get("cases",{})
-    require(receipt["state"] in ("passed","failed","skipped","inconclusive","unavailable","waiting"),"invalid_verdict")
-    missing=[case for case in spec["cases"] if cases.get(case)!="passed"]
-    state=receipt["state"]
-    if missing and state=="passed":
-        state="inconclusive"
-    return dict(rule=spec["id"],state=state,missing=missing,expected=spec["cases"],log=canonical(receipt),
-                observed=cases,verifier=spec["verifier"],effect=receipt["id"])
+def attest(c, p, spec, manifest):
+    require(spec.get("no_charge") is True and spec.get("cases"), "unbounded_ci")
+    subject = digest(manifest)
+    body = dict(
+        schema=1,
+        project=p["id"],
+        pins=manifest["pins"],
+        artifact=manifest["artifact"],
+        subject=subject,
+        check=spec["id"],
+        verifier=spec["verifier"],
+        cases=spec["cases"],
+    )
+    receipt = deliver(c, p["id"], spec, "ci", body)
+    require(
+        receipt.get("subject") == subject and receipt.get("verifier") == spec["verifier"], "wrong_verifier"
+    )
+    cases = receipt.get("cases", {})
+    require(
+        receipt["state"] in ("passed", "failed", "skipped", "inconclusive", "unavailable", "waiting"),
+        "invalid_verdict",
+    )
+    missing = [case for case in spec["cases"] if cases.get(case) != "passed"]
+    state = receipt["state"]
+    if missing and state == "passed":
+        state = "inconclusive"
+    return dict(
+        rule=spec["id"],
+        state=state,
+        missing=missing,
+        expected=spec["cases"],
+        log=canonical(receipt),
+        observed=cases,
+        verifier=spec["verifier"],
+        effect=receipt["id"],
+    )
 
 
-def publish(c,a,draft):
-    require(c.role=="owner" and draft["id"]==a["draft"] and draft["body"],"stale_or_empty_draft")
-    project=a["project"]
-    p=c.need("project",project)
-    target=p["policy"].get("destinations",{}).get(a["destination"])
-    audience=a.get("audience","public")
-    require(target and target["audience"]==audience and target["format"]==draft["format"]
-            and target["consent_until"]>now(),"destination_denied")
-    d=c.need("deployment",project)
-    require(d.get("active") and not d.get("pending"),"not_active")
-    body=dict(schema=1,format=draft["format"],audience=audience,text=draft["body"],draft=draft["id"])
-    receipt=deliver(c,project,target,"announce",body)
-    require(receipt["state"]=="sent","announcement_pending")
-    return dict(sent=True,draft=draft["id"],receipt=receipt["id"])
+def publish(c, a, draft):
+    require(c.role == "owner" and draft["id"] == a["draft"] and draft["body"], "stale_or_empty_draft")
+    project = a["project"]
+    p = c.need("project", project)
+    target = p["policy"].get("destinations", {}).get(a["destination"])
+    audience = a.get("audience", "public")
+    require(
+        target
+        and target["audience"] == audience
+        and target["format"] == draft["format"]
+        and target["consent_until"] > now(),
+        "destination_denied",
+    )
+    d = c.need("deployment", project)
+    require(d.get("active") and not d.get("pending"), "not_active")
+    body = dict(schema=1, format=draft["format"], audience=audience, text=draft["body"], draft=draft["id"])
+    receipt = deliver(c, project, target, "announce", body)
+    require(receipt["state"] == "sent", "announcement_pending")
+    return dict(sent=True, draft=draft["id"], receipt=receipt["id"])

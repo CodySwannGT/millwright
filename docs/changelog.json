@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "history": [
+    {
+      "version":"1.0.0", "date":"2026-12-13",
+      "audience":"local operators",
+      "changes":[
+        {"id":"private-control","title":"Run a private queue","body":"Initialize a private directory with setup. Commission the host before enabling autonomous dispatch."},
+        {"id":"proof","title":"Inspect delivery evidence","body":"Check the exact Git revisions, test results, signed release and target readback with check.show and release.readback."},
+        {"id":"recovery","title":"Transfer and recover","body":"Plan Lisa migration without changing the source. Keep an independent recovery identity and writer authority before attempting restore."}
+      ],
+      "limitations":["Only local synthetic workloads qualified on Apple silicon. Provider access and real deployment require separate authorization."]
+    }
+  ]
+}

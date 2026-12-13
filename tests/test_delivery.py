@@ -1,4 +1,5 @@
 """Public-CLI delivery and fault tests. All target effects stay local."""
+
 import base64
 import contextlib
 import hashlib
@@ -11,336 +12,513 @@ import tempfile
 import threading
 import time
 import unittest
-import urllib.request
 import urllib.error
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from helper import Factory
 
 
-def git(root,*args):
-    return subprocess.check_output(["git","-C",root,*args],text=True).strip()
+def git(root, *args):
+    return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
 
 
 class Delivery(unittest.TestCase):
     def setUp(self):
-        self.f=Factory()
+        self.f = Factory()
         self.addCleanup(self.f.close)
-        self.addCleanup(self.f,"release.stop",project="orchard")
+        self.addCleanup(self.f, "release.stop", project="orchard")
 
-    def candidate(self,filename,content):
-        f=self.f
-        t=f("ticket.submit",project="orchard",title=filename,scope=["app/**"],acceptance=["serve"],authorized=True)
-        attempt=f("claim",ticket=t["id"])["id"]
-        w=f("git.prepare",ticket=t["id"],attempt=attempt)
-        root=Path(w["paths"]["app"])
-        (root/filename).write_text(content)
-        return f("git.commit",ticket=t["id"],attempt=attempt)["id"],root
+    def candidate(self, filename, content):
+        f = self.f
+        t = f(
+            "ticket.submit",
+            project="orchard",
+            title=filename,
+            scope=["app/**"],
+            acceptance=["serve"],
+            authorized=True,
+        )
+        attempt = f("claim", ticket=t["id"])["id"]
+        w = f("git.prepare", ticket=t["id"], attempt=attempt)
+        root = Path(w["paths"]["app"])
+        (root / filename).write_text(content)
+        return f("git.commit", ticket=t["id"], attempt=attempt)["id"], root
 
     def test_J1(self):
-        f=self.f
-        p=f("project.create",id="orchard",policy=dict(pilot_subjects=["pilot"],audiences={"pilot":"beta"}))
-        root=p["mirrors"]["app"]
-        before=git(root,"show-ref")
-        quote=f("quote",project="orchard",title="Earlier appointment waitlist",scope=["app/**"])
-        self.assertIn("id",quote)
-        self.assertEqual(before,git(root,"show-ref"))
-        self.assertEqual(f("list",kind="ticket"),[])
-        t=f("ticket.submit",project="orchard",title="Earlier appointment waitlist",scope=["app/**"],
-            authorized=True,scenario="waitlist",edits=["waitlist-broken.patch","waitlist.patch"],
-            acceptance=["keep original through decline","accept only once","one notice despite retry"])
-        self.assertTrue(f("explain",ticket=t["id"])["eligible"])
-        broken=f("run",ticket=t["id"])
-        self.assertEqual(broken["state"],"repair",broken)
-        rejected=f("check.show",candidate=broken["candidate"])[0]
+        f = self.f
+        p = f(
+            "project.create", id="orchard", policy=dict(pilot_subjects=["pilot"], audiences={"pilot": "beta"})
+        )
+        root = p["mirrors"]["app"]
+        before = git(root, "show-ref")
+        quote = f("quote", project="orchard", title="Earlier appointment waitlist", scope=["app/**"])
+        self.assertIn("id", quote)
+        self.assertEqual(before, git(root, "show-ref"))
+        self.assertEqual(f("list", kind="ticket"), [])
+        t = f(
+            "ticket.submit",
+            project="orchard",
+            title="Earlier appointment waitlist",
+            scope=["app/**"],
+            authorized=True,
+            scenario="waitlist",
+            edits=["waitlist-broken.patch", "waitlist.patch"],
+            acceptance=["keep original through decline", "accept only once", "one notice despite retry"],
+        )
+        self.assertTrue(f("explain", ticket=t["id"])["eligible"])
+        broken = f("run", ticket=t["id"])
+        self.assertEqual(broken["state"], "repair", broken)
+        rejected = f("check.show", candidate=broken["candidate"])[0]
         self.assertFalse(rejected["passed"])
-        self.assertEqual(f("release.list",project="orchard"),[])
-        done=f("run",ticket=t["id"])
-        self.assertEqual(done["state"],"completed",done)
-        self.assertIn(done["id"],git(root,"log","-1","--format=%s","main"))
-        proof=f("check.show",candidate=done["candidate"])[0]
+        self.assertEqual(f("release.list", project="orchard"), [])
+        done = f("run", ticket=t["id"])
+        self.assertEqual(done["state"], "completed", done)
+        self.assertIn(done["id"], git(root, "log", "-1", "--format=%s", "main"))
+        proof = f("check.show", candidate=done["candidate"])[0]
         self.assertTrue(proof["passed"])
-        self.assertIn("one simulated notice after retry",proof["integrated"]["driver"])
-        self.assertEqual(len(proof["integrated"]["ui"]["evidence"][0]["journey"]),6)
+        self.assertIn("one simulated notice after retry", proof["integrated"]["driver"])
+        self.assertEqual(len(proof["integrated"]["ui"]["evidence"][0]["journey"]), 6)
         self.assertTrue(proof["integrated"]["ui"]["evidence"][1]["es"])
-        rel=f("release.list",project="orchard")[0]
-        self.assertEqual(rel["manifest"]["artifact"],proof["manifest"]["artifact"])
-        self.assertEqual(rel["receipt"],f("release.readback",release=done["release"]))
-        js=f("release.preview",release=done["release"],path="/millwright.js")
-        self.assertIn(rel["manifest"]["version"].encode(),base64.b64decode(js["content"]))
-        draft=f("notes.draft",project="orchard")
-        self.assertIn("Join the waitlist",draft["body"])
+        rel = f("release.list", project="orchard")[0]
+        self.assertEqual(rel["manifest"]["artifact"], proof["manifest"]["artifact"])
+        self.assertEqual(rel["receipt"], f("release.readback", release=done["release"]))
+        js = f("release.preview", release=done["release"], path="/millwright.js")
+        self.assertIn(rel["manifest"]["version"].encode(), base64.b64decode(js["content"]))
+        draft = f("notes.draft", project="orchard")
+        self.assertIn("Join the waitlist", draft["body"])
         self.assertFalse(draft["sent"])
-        other=f("ticket.submit",project="orchard",title="Match sign in colors",scope=["app/index.html"],
-            authorized=True,edits=["red.patch"],acceptance=["match both modes"],
-            design=[dict(selector=".sign-in",property="background-color",light="rgb(179, 38, 30)",dark="rgb(179, 38, 30)")],
-            note=dict(title="Sign in update",body="The button now uses the same color in both themes.",audience="beta"),
-            canary=True)
-        next_release=f("run",ticket=other["id"])
-        self.assertEqual(next_release["state"],"observing",next_release)
-        rid=next_release["release"]
+        other = f(
+            "ticket.submit",
+            project="orchard",
+            title="Match sign in colors",
+            scope=["app/index.html"],
+            authorized=True,
+            edits=["red.patch"],
+            acceptance=["match both modes"],
+            design=[
+                dict(
+                    selector=".sign-in",
+                    property="background-color",
+                    light="rgb(179, 38, 30)",
+                    dark="rgb(179, 38, 30)",
+                )
+            ],
+            note=dict(
+                title="Sign in update",
+                body="The button now uses the same color in both themes.",
+                audience="beta",
+            ),
+            canary=True,
+        )
+        next_release = f("run", ticket=other["id"])
+        self.assertEqual(next_release["state"], "observing", next_release)
+        rid = next_release["release"]
+
         def client(subject):
-            loc=f.home/"keys"/subject
-            gateway=f("release.gateway",project="orchard",subject=subject,output=str(loc))
-            def fetch(path,authenticated=True):
-                headers={"Authorization":"Bearer "+loc.read_text()} if authenticated else {}
-                request=urllib.request.Request(gateway["url"]+path,headers=headers)
-                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=12) as r:
-                    return r.headers["X-Millwright-Release"],r.read()
-            return gateway,fetch
-        g1,pilot=client("pilot")
-        g2,standard=client("standard")
+            loc = f.home / "keys" / subject
+            gateway = f("release.gateway", project="orchard", subject=subject, output=str(loc))
+
+            def fetch(path, authenticated=True):
+                headers = {"Authorization": "Bearer " + loc.read_text()} if authenticated else {}
+                request = urllib.request.Request(gateway["url"] + path, headers=headers)
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(
+                    request, timeout=12
+                ) as r:
+                    return r.headers["X-Millwright-Release"], r.read()
+
+            return gateway, fetch
+
+        g1, pilot = client("pilot")
+        g2, standard = client("standard")
         with self.assertRaises(urllib.error.HTTPError) as denied:
-            standard("/",False)
+            standard("/", False)
         denied.exception.close()
-        self.assertEqual(denied.exception.code,403)
-        self.assertEqual(pilot("/")[0],rid)
-        self.assertEqual(standard("/")[0],done["release"])
-        self.assertIn(b"Sign in update",pilot("/notes.json")[1])
-        self.assertNotIn(b"Sign in update",standard("/notes.json")[1])
-        self.assertEqual("paused",f("release.observe",release=rid,event="empty",samples=0)["state"])
-        self.assertEqual(pilot("/")[0],done["release"])
-        active=f("release.observe",release=rid,event="exposure",samples=240,healthy=True,errors=0,p95=80,duplicates=0)
-        self.assertEqual("active",active["state"])
-        self.assertEqual(standard("/")[0],rid)
-        self.assertNotIn(b"Sign in update",standard("/notes.json")[1])
-        self.assertEqual(active["staging"]["ui"]["evidence"][0]["browsed"],2)
-        self.assertNotIn("Sign in update",json.dumps(f("notes.feed",project="orchard")))
-        self.assertIn("Sign in update",json.dumps(f("notes.feed",project="orchard",audience="beta")))
-        self.assertEqual(f.fail("release.correct",release=rid,expected=0,note=dict(title="Private",body="MW-22")),"unsafe_note")
-        f("release.correct",release=rid,expected=0,note=dict(title="Sign in",body="Updated colors"))
-        self.assertIn("Updated colors",f("notes.draft",project="orchard",audience="beta")["body"])
-        f("release.rollback",release=rid)
-        self.assertEqual(pilot("/")[0],done["release"])
-        f("release.revoke",gateway=g1["id"])
+        self.assertEqual(denied.exception.code, 403)
+        self.assertEqual(pilot("/")[0], rid)
+        self.assertEqual(standard("/")[0], done["release"])
+        self.assertIn(b"Sign in update", pilot("/notes.json")[1])
+        self.assertNotIn(b"Sign in update", standard("/notes.json")[1])
+        self.assertEqual("paused", f("release.observe", release=rid, event="empty", samples=0)["state"])
+        self.assertEqual(pilot("/")[0], done["release"])
+        active = f(
+            "release.observe",
+            release=rid,
+            event="exposure",
+            samples=240,
+            healthy=True,
+            errors=0,
+            p95=80,
+            duplicates=0,
+        )
+        self.assertEqual("active", active["state"])
+        self.assertEqual(standard("/")[0], rid)
+        self.assertNotIn(b"Sign in update", standard("/notes.json")[1])
+        self.assertEqual(active["staging"]["ui"]["evidence"][0]["browsed"], 2)
+        self.assertNotIn("Sign in update", json.dumps(f("notes.feed", project="orchard")))
+        self.assertIn("Sign in update", json.dumps(f("notes.feed", project="orchard", audience="beta")))
+        self.assertEqual(
+            f.fail("release.correct", release=rid, expected=0, note=dict(title="Private", body="MW-22")),
+            "unsafe_note",
+        )
+        f("release.correct", release=rid, expected=0, note=dict(title="Sign in", body="Updated colors"))
+        self.assertIn("Updated colors", f("notes.draft", project="orchard", audience="beta")["body"])
+        f("release.rollback", release=rid)
+        self.assertEqual(pilot("/")[0], done["release"])
+        f("release.revoke", gateway=g1["id"])
         with self.assertRaises(urllib.error.HTTPError) as revoked:
             pilot("/")
         revoked.exception.close()
-        self.assertEqual(f("release.readback",release=done["release"]),rel["receipt"])
-        self.assertEqual(f("release.run",candidate=next_release["candidate"])["state"],"withdrawn")
-        self.assertEqual(f.fail("release.observe",release=rid,event="late",samples=100),"stale_release")
-        print("J1",json.dumps(dict(first_failure=rejected["state"],version=rel["manifest"]["version"],
-                    sha=rel["manifest"]["pins"],artifact=rel["manifest"]["artifact"],ui=proof["integrated"]["ui"],
-                    draft=draft,subsequent=active["manifest"]["version"],rollback=rel["id"])))
+        self.assertEqual(f("release.readback", release=done["release"]), rel["receipt"])
+        self.assertEqual(f("release.run", candidate=next_release["candidate"])["state"], "withdrawn")
+        self.assertEqual(f.fail("release.observe", release=rid, event="late", samples=100), "stale_release")
+        print(
+            "J1",
+            json.dumps(
+                dict(
+                    first_failure=rejected["state"],
+                    version=rel["manifest"]["version"],
+                    sha=rel["manifest"]["pins"],
+                    artifact=rel["manifest"]["artifact"],
+                    ui=proof["integrated"]["ui"],
+                    draft=draft,
+                    subsequent=active["manifest"]["version"],
+                    rollback=rel["id"],
+                )
+            ),
+        )
 
     def test_activation_controls(self):
-        f=self.f
-        f("project.create",id="orchard")
-        cid,root=self.candidate("index.html","<!doctype html><h1>Lost version control</h1>")
-        run=f("check.run",candidate=cid)
+        f = self.f
+        f("project.create", id="orchard")
+        cid, root = self.candidate("index.html", "<!doctype html><h1>Lost version control</h1>")
+        run = f("check.run", candidate=cid)
         self.assertFalse(run["passed"])
-        self.assertEqual(run["tests"][0]["state"],"passed")
-        self.assertEqual(f.fail("git.land",candidate=cid),"proof_required")
-        (root/"draft.txt").write_text("unverified draft")
-        self.assertEqual(f.fail("check.run",candidate=cid),"uncommitted_changes")
+        self.assertEqual(run["tests"][0]["state"], "passed")
+        self.assertEqual(f.fail("git.land", candidate=cid), "proof_required")
+        (root / "draft.txt").write_text("unverified draft")
+        self.assertEqual(f.fail("check.run", candidate=cid), "uncommitted_changes")
 
     def test_green_wrapper(self):
-        f=self.f
-        f("project.create",id="orchard",policy={"checks":[dict(id="required suite",argv=["true"],cases=["test_required"])]})
-        cid,_=self.candidate("readme","description")
-        run=f("check.run",candidate=cid)
-        self.assertEqual(run["state"],"inconclusive")
-        self.assertEqual(run["tests"][0]["missing"],["test_required"])
+        f = self.f
+        f(
+            "project.create",
+            id="orchard",
+            policy={"checks": [dict(id="required suite", argv=["true"], cases=["test_required"])]},
+        )
+        cid, _ = self.candidate("readme", "description")
+        run = f("check.run", candidate=cid)
+        self.assertEqual(run["state"], "inconclusive")
+        self.assertEqual(run["tests"][0]["missing"], ["test_required"])
 
     def test_schema(self):
-        f=self.f
-        f("project.create",id="orchard",policy=dict(sqlite_migrations=True))
-        root=f.home/"targets"/"orchard"
-        root.mkdir(parents=True,exist_ok=True)
+        f = self.f
+        f("project.create", id="orchard", policy=dict(sqlite_migrations=True))
+        root = f.home / "targets" / "orchard"
+        root.mkdir(parents=True, exist_ok=True)
         # Seed an external application database. No writes to factory records.
-        with contextlib.closing(sqlite3.connect(root/"data.sqlite")) as db:
-            db.executescript("create table slots(id INTEGER PRIMARY KEY,time INTEGER);insert into slots VALUES(1,14),(2,16);")
-            args=dict(project="orchard",table="slots",old="time",new="arrival",key="id")
-            f("schema.evolve",action="expand",**args)
-            self.assertEqual(f("schema.evolve",action="backfill",batch=1,**args)["remaining"],1)
-            self.assertEqual(f.fail("schema.evolve",action="switch",**args),"unreconciled")
+        with contextlib.closing(sqlite3.connect(root / "data.sqlite")) as db:
+            db.executescript(
+                "create table slots(id INTEGER PRIMARY KEY,time INTEGER);insert into slots VALUES(1,14),(2,16);"
+            )
+            args = dict(project="orchard", table="slots", old="time", new="arrival", key="id")
+            f("schema.evolve", action="expand", **args)
+            self.assertEqual(f("schema.evolve", action="backfill", batch=1, **args)["remaining"], 1)
+            self.assertEqual(f.fail("schema.evolve", action="switch", **args), "unreconciled")
             db.execute("update slots set time=5 where id=1")
             db.commit()
-            f("schema.evolve",action="backfill",**args)
-            self.assertEqual(f("schema.evolve",action="switch",**args)["read"],"arrival")
-            self.assertEqual(db.execute("select arrival from slots where id=1").fetchone()[0],5)
-            self.assertEqual(f.fail("schema.evolve",action="retire",irreversible=True,**args),"recovery_window")
-            self.assertEqual(f("schema.evolve",action="rollback",**args)["read"],"time")
+            f("schema.evolve", action="backfill", **args)
+            self.assertEqual(f("schema.evolve", action="switch", **args)["read"], "arrival")
+            self.assertEqual(db.execute("select arrival from slots where id=1").fetchone()[0], 5)
+            self.assertEqual(
+                f.fail("schema.evolve", action="retire", irreversible=True, **args), "recovery_window"
+            )
+            self.assertEqual(f("schema.evolve", action="rollback", **args)["read"], "time")
 
     def test_remote(self):
-        f=self.f
-        effects={}
-        credential=os.urandom(16).hex()
+        f = self.f
+        effects = {}
+        credential = os.urandom(16).hex()
+
         class Target(BaseHTTPRequestHandler):
-            def log_message(self,*args): pass
+            def log_message(self, *args):
+                pass
+
             def request(self):
-                data=self.rfile.read(int(self.headers.get("Content-Length",0)))
-                string=self.command+"\n"+self.path+"\n"+hashlib.sha256(data).hexdigest()
-                sig=hmac.new(credential.encode(),string.encode(),"sha256").hexdigest()
-                if not hmac.compare_digest(sig,self.headers.get("X-Signature","")):
+                data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                string = self.command + "\n" + self.path + "\n" + hashlib.sha256(data).hexdigest()
+                sig = hmac.new(credential.encode(), string.encode(), "sha256").hexdigest()
+                if not hmac.compare_digest(sig, self.headers.get("X-Signature", "")):
                     return self.send_error(403)
-                if self.command=="PUT":
-                    doc=json.loads(data)
-                    rid=self.path.split("/")[-1]
-                    if self.path in effects or self.headers.get("Idempotency-Key")!=rid:
+                if self.command == "PUT":
+                    doc = json.loads(data)
+                    rid = self.path.split("/")[-1]
+                    if self.path in effects or self.headers.get("Idempotency-Key") != rid:
                         return self.send_error(409)
                     if self.path.startswith("/rollbacks/"):
-                        previous=effects.get("/releases/"+doc["expected"])
+                        previous = effects.get("/releases/" + doc["expected"])
                         if not previous or not previous["healthy"]:
                             return self.send_error(409)
-                        previous["healthy"]=False
-                        effects[self.path]=dict(expected=doc["expected"],active=doc["restore"],artifact=doc["artifact"],applied=True)
+                        previous["healthy"] = False
+                        effects[self.path] = dict(
+                            expected=doc["expected"],
+                            active=doc["restore"],
+                            artifact=doc["artifact"],
+                            applied=True,
+                        )
                     else:
-                        art=hashlib.sha256(base64.b64decode(doc["artifact"])).hexdigest()
-                        if doc["manifest"]["artifact"]!=art:
+                        art = hashlib.sha256(base64.b64decode(doc["artifact"])).hexdigest()
+                        if doc["manifest"]["artifact"] != art:
                             return self.send_error(409)
-                        effects[self.path]=dict(release=rid,artifact=art,healthy=True)
-                if self.path not in effects:return self.send_error(404)
+                        effects[self.path] = dict(release=rid, artifact=art, healthy=True)
+                if self.path not in effects:
+                    return self.send_error(404)
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(json.dumps(effects[self.path]).encode())
-            do_GET=do_PUT=request
-        service=ThreadingHTTPServer(("127.0.0.1",0),Target)
+
+            do_GET = do_PUT = request
+
+        service = ThreadingHTTPServer(("127.0.0.1", 0), Target)
         self.addCleanup(service.server_close)
         self.addCleanup(service.shutdown)
-        threading.Thread(target=service.serve_forever,daemon=True).start()
-        origin="http://127.0.0.1:"+str(service.server_port)
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        origin = "http://127.0.0.1:" + str(service.server_port)
         with tempfile.NamedTemporaryFile() as key:
-            key.write(credential.encode()); key.flush()
-            f("credential.grant",ref="deploy",action="deploy",file=key.name,url=origin,project="orchard",
-              actors=["owner"],expires=int(time.time())+300)
-        f("project.create",id="orchard",policy=dict(remote_target=dict(origin=origin,credential="deploy")))
-        cid,_=self.candidate("docs.md","Help")
-        verdict=f("check.run",candidate=cid)
-        self.assertTrue(verdict["passed"],verdict)
-        f("git.land",candidate=cid)
-        r=f("release.run",candidate=cid)
-        self.assertEqual(r["receipt"],f("release.readback",release=r["id"]))
-        self.assertEqual(r["id"],f("release.run",candidate=cid)["id"])
-        self.assertEqual(len(effects),1)
-        self.assertEqual(f("release.rollback",release=r["id"])["state"],"withdrawn")
-        self.assertEqual(len(effects),2)
-        self.assertEqual(f.fail("release.readback",release=r["id"]),"deployment_uncertain")
-        self.assertEqual(f.fail("release.rollback",release=r["id"]),"stale_release")
-        self.assertEqual(len(effects),2)
+            key.write(credential.encode())
+            key.flush()
+            f(
+                "credential.grant",
+                ref="deploy",
+                action="deploy",
+                file=key.name,
+                url=origin,
+                project="orchard",
+                actors=["owner"],
+                expires=int(time.time()) + 300,
+            )
+        f("project.create", id="orchard", policy=dict(remote_target=dict(origin=origin, credential="deploy")))
+        cid, _ = self.candidate("docs.md", "Help")
+        verdict = f("check.run", candidate=cid)
+        self.assertTrue(verdict["passed"], verdict)
+        f("git.land", candidate=cid)
+        r = f("release.run", candidate=cid)
+        self.assertEqual(r["receipt"], f("release.readback", release=r["id"]))
+        self.assertEqual(r["id"], f("release.run", candidate=cid)["id"])
+        self.assertEqual(len(effects), 1)
+        self.assertEqual(f("release.rollback", release=r["id"])["state"], "withdrawn")
+        self.assertEqual(len(effects), 2)
+        self.assertEqual(f.fail("release.readback", release=r["id"]), "deployment_uncertain")
+        self.assertEqual(f.fail("release.rollback", release=r["id"]), "stale_release")
+        self.assertEqual(len(effects), 2)
 
     def test_attested_ci_and_publication(self):
-        f=self.f
-        effects={}
-        key=os.urandom(20).hex()
+        f = self.f
+        effects = {}
+        key = os.urandom(20).hex()
+
         def mac(s):
-            return hmac.new(key.encode(),s.encode(),"sha256").hexdigest()
+            return hmac.new(key.encode(), s.encode(), "sha256").hexdigest()
+
         def sha(data):
             return hashlib.sha256(data).hexdigest()
+
         class Receiver(BaseHTTPRequestHandler):
-            def log_message(self,*args): pass
+            def log_message(self, *args):
+                pass
+
             def exchange(self):
-                data=self.rfile.read(int(self.headers.get("Content-Length",0)))
-                if mac(self.command+"\n"+self.path+"\n"+sha(data))!=self.headers["X-Signature"]:
+                data = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+                if mac(self.command + "\n" + self.path + "\n" + sha(data)) != self.headers["X-Signature"]:
                     return self.send_error(403)
-                if self.command=="PUT":
-                    if self.path in effects:return self.send_error(409)
-                    item=json.loads(data)
-                    receipt=dict(input=sha(data),id=self.path.split("/")[-1])
+                if self.command == "PUT":
+                    if self.path in effects:
+                        return self.send_error(409)
+                    item = json.loads(data)
+                    receipt = dict(input=sha(data), id=self.path.split("/")[-1])
                     if self.path.startswith("/checks/"):
-                        receipt.update(verifier=item["verifier"],subject=item["subject"],state="passed",
-                                       cases={case:"passed" for case in item["cases"]})
+                        receipt.update(
+                            verifier=item["verifier"],
+                            subject=item["subject"],
+                            state="passed",
+                            cases={case: "passed" for case in item["cases"]},
+                        )
                     else:
                         assert "Sign in" in item["text"] and "ticket" not in item
                         receipt.update(state="sent")
-                    effects[self.path]=json.dumps(receipt).encode()
-                if self.path not in effects:return self.send_error(404)
-                payload=effects[self.path]
+                    effects[self.path] = json.dumps(receipt).encode()
+                if self.path not in effects:
+                    return self.send_error(404)
+                payload = effects[self.path]
                 self.send_response(200)
-                self.send_header("X-Signature",mac("RECEIPT\n"+self.path+"\n"+sha(payload)))
+                self.send_header("X-Signature", mac("RECEIPT\n" + self.path + "\n" + sha(payload)))
                 self.end_headers()
                 self.wfile.write(payload)
-            do_GET=do_PUT=exchange
-        service=ThreadingHTTPServer(("127.0.0.1",0),Receiver)
+
+            do_GET = do_PUT = exchange
+
+        service = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
         self.addCleanup(service.server_close)
         self.addCleanup(service.shutdown)
-        threading.Thread(target=service.serve_forever,daemon=True).start()
-        origin="http://127.0.0.1:"+str(service.server_port)
-        expires=int(time.time())+600
+        threading.Thread(target=service.serve_forever, daemon=True).start()
+        origin = "http://127.0.0.1:" + str(service.server_port)
+        expires = int(time.time()) + 600
         with tempfile.NamedTemporaryFile() as path:
-            path.write(key.encode());path.flush()
-            for ref in ("ci","announce"):
-                f("credential.grant",ref=ref,action=ref,file=path.name,url=origin,project="orchard",
-                  actors=["owner"],expires=expires)
-        remote=dict(origin=origin,credential="ci",id="peer",verifier="verifier-1",cases=["theme"],no_charge=True)
-        sink=dict(origin=origin,credential="announce",audience="public",format="email",consent_until=expires)
-        f("project.create",id="orchard",policy=dict(remote_checks=[remote],destinations={"local":sink},
-            review=dict(require_bindings=True,bindings={"colors":["browser","peer"]})))
-        ticket=f("ticket.submit",project="orchard",title="Match colors",scope=["app/index.html"],
-                 acceptance=["colors"],authorized=True,edits=["red.patch"],note=dict(title="Sign in",body="Adjusted colors"))
-        result=f("run",ticket=ticket["id"])
-        self.assertEqual(result["state"],"completed",result)
-        args=dict(project="orchard",format="email")
-        draft=f("notes.draft",**args)
-        self.assertEqual(f.fail("notes.publish",draft=draft["id"],destination="other",**args),"destination_denied")
-        send=dict(args,draft=draft["id"],destination="local")
-        self.assertTrue(f("notes.publish",**send)["sent"])
-        self.assertTrue(f("notes.publish",**send)["sent"])
-        self.assertEqual(len(effects),2)
-        f("release.correct",release=result["release"],expected=0,note=dict(title="Sign in",body="New text"))
-        self.assertEqual(f.fail("notes.publish",**send),"stale_or_empty_draft")
+            path.write(key.encode())
+            path.flush()
+            for ref in ("ci", "announce"):
+                f(
+                    "credential.grant",
+                    ref=ref,
+                    action=ref,
+                    file=path.name,
+                    url=origin,
+                    project="orchard",
+                    actors=["owner"],
+                    expires=expires,
+                )
+        remote = dict(
+            origin=origin, credential="ci", id="peer", verifier="verifier-1", cases=["theme"], no_charge=True
+        )
+        sink = dict(
+            origin=origin, credential="announce", audience="public", format="email", consent_until=expires
+        )
+        f(
+            "project.create",
+            id="orchard",
+            policy=dict(
+                remote_checks=[remote],
+                destinations={"local": sink},
+                review=dict(require_bindings=True, bindings={"colors": ["browser", "peer"]}),
+            ),
+        )
+        ticket = f(
+            "ticket.submit",
+            project="orchard",
+            title="Match colors",
+            scope=["app/index.html"],
+            acceptance=["colors"],
+            authorized=True,
+            edits=["red.patch"],
+            note=dict(title="Sign in", body="Adjusted colors"),
+        )
+        result = f("run", ticket=ticket["id"])
+        self.assertEqual(result["state"], "completed", result)
+        args = dict(project="orchard", format="email")
+        draft = f("notes.draft", **args)
+        self.assertEqual(
+            f.fail("notes.publish", draft=draft["id"], destination="other", **args), "destination_denied"
+        )
+        send = dict(args, draft=draft["id"], destination="local")
+        self.assertTrue(f("notes.publish", **send)["sent"])
+        self.assertTrue(f("notes.publish", **send)["sent"])
+        self.assertEqual(len(effects), 2)
+        f(
+            "release.correct",
+            release=result["release"],
+            expected=0,
+            note=dict(title="Sign in", body="New text"),
+        )
+        self.assertEqual(f.fail("notes.publish", **send), "stale_or_empty_draft")
 
     def test_combined_records(self):
-        f=self.f
+        f = self.f
         with tempfile.TemporaryDirectory() as tmp:
-            repos={}
-            for name in ["api","client","unchanged"]:
-                root=Path(tmp)/name
+            repos = {}
+            for name in ["api", "client", "unchanged"]:
+                root = Path(tmp) / name
                 root.mkdir()
-                git(root,"init","-b","main")
-                git(root,"-c","user.name=Fixture","-c","user.email=fixture@localhost",
-                    "-c","core.hooksPath=/dev/null","commit","-m","initial","--allow-empty")
-                repos[name]=str(root)
-            p=f("project.adopt",id="orchard",repos=repos,policy={"static_only":True})
-            parent=f("ticket.submit",title="Help documentation",project="orchard")["id"]
-            submitted=[]
+                git(root, "init", "-b", "main")
+                git(
+                    root,
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@localhost",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    "commit",
+                    "-m",
+                    "initial",
+                    "--allow-empty",
+                )
+                repos[name] = str(root)
+            f("project.adopt", id="orchard", repos=repos, policy={"static_only": True})
+            parent = f("ticket.submit", title="Help documentation", project="orchard")["id"]
+            submitted = []
             for i in range(7):
-                name=["api","client"][i%2] if i>=2 else "client"
-                title="Retracted" if i<2 else "Help"
-                t=f("ticket.submit",title="Doc "+str(i),project="orchard",parent=parent,scope=[name+"/**"],
-                    authorized=True,acceptance=["Content "+str(i)],note={"title":title,"body":"Help text revised"})
-                a=f("claim",ticket=t["id"])
-                params=dict(ticket=t["id"],attempt=a["id"])
-                w=f("git.prepare",**params)
-                folder=Path(w["paths"][name])
-                if i==1:
-                    (folder/"0.md").unlink()
+                name = ["api", "client"][i % 2] if i >= 2 else "client"
+                title = "Retracted" if i < 2 else "Help"
+                t = f(
+                    "ticket.submit",
+                    title="Doc " + str(i),
+                    project="orchard",
+                    parent=parent,
+                    scope=[name + "/**"],
+                    authorized=True,
+                    acceptance=["Content " + str(i)],
+                    note={"title": title, "body": "Help text revised"},
+                )
+                a = f("claim", ticket=t["id"])
+                params = dict(ticket=t["id"], attempt=a["id"])
+                w = f("git.prepare", **params)
+                folder = Path(w["paths"][name])
+                if i == 1:
+                    (folder / "0.md").unlink()
                 else:
-                    (folder/(str(i)+".md")).write_text("item "+str(i))
-                cid=f("git.commit",**params)["id"]
-                verdict=f("check.run",candidate=cid)
-                self.assertTrue(verdict["passed"],verdict)
-                f("git.land",candidate=cid,defer_release=i!=6)
+                    (folder / (str(i) + ".md")).write_text("item " + str(i))
+                cid = f("git.commit", **params)["id"]
+                verdict = f("check.run", candidate=cid)
+                self.assertTrue(verdict["passed"], verdict)
+                f("git.land", candidate=cid, defer_release=i != 6)
                 submitted.append(t["id"])
-            manifest=f("release.run",candidate=cid)["manifest"]
-            self.assertEqual(set(manifest["pins"]),set(repos))
-            self.assertEqual(len(manifest["changes"]),1)
-            self.assertEqual(manifest["changes"][0]["tickets"],submitted[2:])
-            self.assertEqual(manifest["reconciliation"]["cancelled"],submitted[:2])
-            self.assertNotIn("Retracted",f("notes.draft",project="orchard")["body"])
-            self.assertEqual(f("status",ticket=submitted[2])["state"],"completed")
-            self.assertEqual(f("status",ticket=submitted[1])["state"],"superseded")
+            manifest = f("release.run", candidate=cid)["manifest"]
+            self.assertEqual(set(manifest["pins"]), set(repos))
+            self.assertEqual(len(manifest["changes"]), 1)
+            self.assertEqual(manifest["changes"][0]["tickets"], submitted[2:])
+            self.assertEqual(manifest["reconciliation"]["cancelled"], submitted[:2])
+            self.assertNotIn("Retracted", f("notes.draft", project="orchard")["body"])
+            self.assertEqual(f("status", ticket=submitted[2])["state"], "completed")
+            self.assertEqual(f("status", ticket=submitted[1])["state"], "superseded")
 
     def test_control_effectiveness(self):
-        f=self.f
-        policy={"forbidden_imports":{"app/domain":["os.path"]},"banned_licenses":["UNLICENSED"],
-                "dependency_pins":{"widget":{"version":"2.0","checksum":"sha512-correct"}},
-                "advisories":["widget@1.0"]}
-        f("project.create",id="orchard",policy=policy)
-        cid,root=self.candidate("domain.py","import os.path\ncount: int = 'wrong'\n")
-        def lock(version,license_id,hash_value):
-            (root/"package-lock.json").write_text(json.dumps({"lockfileVersion":3,"packages":{
-                "node_modules/widget":dict(version=version,license=license_id,integrity=hash_value)}}))
-        lock("1.0","UNLICENSED","wrong")
-        attempt=f("record",kind="candidate",id=cid)["attempt"]
-        findings=f("check.edit",attempt=attempt)["findings"]
-        self.assertEqual({row["rule"] for row in findings},{"architecture","type","license","dependency","dependency_pin"})
-        w=f("record",kind="workspace",id=attempt)
-        rejected=f("git.commit",attempt=attempt,ticket=w["ticket"])
-        proof=f("check.run",candidate=rejected["id"])
-        self.assertEqual(proof["reason"],"static_failure")
-        self.assertEqual(f.fail("git.land",candidate=rejected["id"]),"proof_required")
-        lock("2.0","MIT","sha512-correct")
-        (root/"domain.py").write_text("import math\ncount: int = 8\n")
-        self.assertFalse(f("check.edit",attempt=attempt)["findings"])
+        f = self.f
+        policy = {
+            "forbidden_imports": {"app/domain": ["os.path"]},
+            "banned_licenses": ["UNLICENSED"],
+            "dependency_pins": {"widget": {"version": "2.0", "checksum": "sha512-correct"}},
+            "advisories": ["widget@1.0"],
+        }
+        f("project.create", id="orchard", policy=policy)
+        cid, root = self.candidate("domain.py", "import os.path\ncount: int = 'wrong'\n")
+
+        def lock(version, license_id, hash_value):
+            (root / "package-lock.json").write_text(
+                json.dumps(
+                    {
+                        "lockfileVersion": 3,
+                        "packages": {
+                            "node_modules/widget": dict(
+                                version=version, license=license_id, integrity=hash_value
+                            )
+                        },
+                    }
+                )
+            )
+
+        lock("1.0", "UNLICENSED", "wrong")
+        attempt = f("record", kind="candidate", id=cid)["attempt"]
+        findings = f("check.edit", attempt=attempt)["findings"]
+        self.assertEqual(
+            {row["rule"] for row in findings},
+            {"architecture", "type", "license", "dependency", "dependency_pin"},
+        )
+        w = f("record", kind="workspace", id=attempt)
+        rejected = f("git.commit", attempt=attempt, ticket=w["ticket"])
+        proof = f("check.run", candidate=rejected["id"])
+        self.assertEqual(proof["reason"], "static_failure")
+        self.assertEqual(f.fail("git.land", candidate=rejected["id"]), "proof_required")
+        lock("2.0", "MIT", "sha512-correct")
+        (root / "domain.py").write_text("import math\ncount: int = 8\n")
+        self.assertFalse(f("check.edit", attempt=attempt)["findings"])

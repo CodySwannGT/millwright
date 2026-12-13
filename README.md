@@ -1,0 +1,60 @@
+# Millwright 1.0.0
+
+Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
+
+This build targets local evaluation. Read the [operator guide](docs/ops.md), [work and connector reference](docs/control.md), [delivery guide](docs/delivery.md) and [economics and learning guide](docs/economy.md) before connecting a new system. [Release history](docs/changelog.json) is also available through `millwright platform notes`. The owner has not chosen a license. See [third-party notices](THIRD_PARTY.md).
+
+## Build and exercise
+
+Use a private, non-root account with an encrypted volume and Docker access. Keep unrelated tenants in separate VMs. The build requires a Git checkout, Make, a stable Rust toolchain supporting edition 2024 and File::try_lock (1.89+), Python 3.11+ with SQLite JSON functions, Node 22 and npm, Git, OpenSSL 3+ with Ed25519, age and age-keygen. Full offline conformance also uses bws 2.1.0 for a loopback TLS negative control. Playwright needs supported Chromium sandboxing and system libraries. Put the intended tools first on PATH. Reserve a few GB for the test images, browsers and working copies.
+
+| Environment | Support and qualification |
+|---|---|
+| macOS arm64 | Native Rust and Python, Docker Desktop Linux VM. Exercised on Darwin 27 arm64. |
+| Linux x86-64 | Native build and systemd user unit path. Docker Engine, preferably in a private VM. Needs independent host qualification. |
+| Private SSH | Existing verified host key and named SSH alias. No public administration endpoint. Test account, login, reboot and isolation must be qualified on each host. |
+| Offline | One heavy slot, no paid inference, hosted jobs or external notifications. The deterministic executable applies supplied transformations. |
+| Native and external clients | Pinned approved image, separate account per identity, authorized volume and constrained network as applicable. Installed CLI discovery is separate from model qualification. |
+
+Populate the locked Cargo and npm caches, browser and three Docker images once with `make deps` where network access is permitted. Preload equivalent caches directly on an air-gapped machine. Test paths never pull missing images. Run the following from the repository root.
+
+| Command | Result |
+|---|---|
+| `make build` | Frozen Rust build, offline npm install and local Ed25519-signed feed in dist |
+| `make accept` | Build, Rust tests, fresh installation and entire offline suite including real headless browsers, recovery, experiments and resource benchmark |
+| `make demo` | Installed waitlist, decision revision and one-slot interruption journeys on disposable synthetic data |
+| `make recovery` | Installation, recovery, credentials, worker takeover, receipt crash and service restart tests |
+| `make providers` | Opt-in contract tests using controlled endpoints, local process faults and Codex and Claude CLI version/help probes. Both native tools must be installed. No login or inference. |
+
+The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
+
+## First local delivery
+
+Run in a new shell from a built checkout. These commands create a fresh private installation and a synthetic project. Generated trust.pem is suitable for this local build. For installations received elsewhere authenticate the public key separately.
+
+```sh
+umask 077
+lab=$(mktemp -d)
+python3 -B scripts/release.py install --prefix "$lab/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
+export MW_HOME="$lab/factory"
+export PATH="$lab/platform/current/bin:$PATH"
+millwright setup --config examples/economical.json
+millwright preflight
+millwright commission
+millwright project create --id visits
+millwright quote '{"project":"visits","title":"Offer earlier appointments"}'
+millwright ticket submit - < examples/waitlist.json
+millwright explain --ticket VISIT-12
+millwright run --ticket VISIT-12
+millwright run --ticket VISIT-12
+millwright status --ticket VISIT-12
+millwright release list --project visits
+millwright notes draft --project visits
+millwright release stop --project visits
+```
+
+The first change fails the independent decline case. The second preserves the booking and releases. A successful RPC can contain a failed test or a suspended ticket. Read the state. For unattended execution, replace both run commands with `millwright configure --expected 2 --autonomous true` followed by `millwright serve` under supervision. This revision applies to the new example configuration above. Use `millwright status` to find the current revision elsewhere. Stop the service before removing the lab. Use `millwright --help` to discover operations.
+
+## What the evidence means
+
+A green suite establishes behavior in the exercised synthetic environments. It cannot establish actual provider entitlements, paid-account limits, customer demand, physical disaster recovery, or cross-host trust. The builder's separate evidence directory identifies the build, observed results and remaining gaps per contract ID. Do not use this build on customer systems on the strength of a local test run.

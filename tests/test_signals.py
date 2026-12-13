@@ -1,152 +1,344 @@
 """Local receiver enforces credentials, handles pagination and persists accepted effects independently."""
-import hashlib,hmac,json,os,secrets,subprocess,tempfile,threading,time,unittest
-from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
-from pathlib import Path
-from helper import Factory,BIN
+
+import hmac
+import json
+import os
+import secrets
+import subprocess
+import threading
+import time
+import unittest
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from helper import BIN, Factory
+
 
 class Routes(unittest.TestCase):
     def setUp(self):
-        self.f=Factory();self.addCleanup(self.f.close)
-        self.uuid=self.f('setup')['uuid']
-        self.f('project.create',id='east')
-        self.secret=secrets.token_hex(20)
-        self.path=self.f.home.parent/('mw-'+secrets.token_hex(16))
-        self.path.touch(mode=0o600);self.path.write_text(self.secret)
+        self.f = Factory()
+        self.addCleanup(self.f.close)
+        self.uuid = self.f("setup")["uuid"]
+        self.f("project.create", id="east")
+        self.secret = secrets.token_hex(20)
+        self.path = self.f.home.parent / ("mw-" + secrets.token_hex(16))
+        self.path.touch(mode=0o600)
+        self.path.write_text(self.secret)
         self.addCleanup(self.path.unlink)
-        self.requests=[];self.issues=[];self.pages=False;self.broken=False
-        self.received=threading.Event();self.release=threading.Event()
-        owner=self
+        self.requests = []
+        self.issues = []
+        self.pages = False
+        self.broken = False
+        self.received = threading.Event()
+        self.release = threading.Event()
+        owner = self
+
         class Receiver(BaseHTTPRequestHandler):
-            def log_message(self,*a):pass
+            def log_message(self, *a):
+                pass
+
             def do_POST(self):
-                n=int(self.headers.get('Content-Length',0));body=json.loads(self.rfile.read(n)) if n else {}
-                if self.headers.get('Authorization')!='Bearer '+owner.secret and '/bot'+owner.secret+'/' not in self.path:
-                    self.send_error(401);return
-                path=self.path.replace(owner.secret,'[redacted]')
-                owner.requests.append((self.command,path,body))
-                result={'id':'r1'}
-                if path.endswith('/issues'):
-                    owner.issues.append(dict(number=len(owner.issues)+1,title=body['title'],body=body['body'],state='open',updated_at='2026-12-10'))
-                    if body['title']=='Crash boundary':
-                        owner.received.set();owner.release.wait(10)
-                elif '/issues?' in path:
-                    if owner.pages and 'page=2' in path:
-                        if owner.broken:self.send_error(503);return
-                        result=[]
-                    else:result=owner.issues
-                elif path=='/graphql':
-                    if 'mutation' in body['query']:result={'data':{'issueCreate':{'success':True,'issue':{'id':'lin1'}}}}
-                    else:result={'data':{'team':{'issues':{'nodes':[dict(id='lin1',updatedAt='5',title='correction',state={'type':'started'},priority=2)],'pageInfo':{'hasNextPage':False}}}}}
-                elif path=='/rest/api/3/search/jql':
-                    result={'issues':[dict(key='T-1',fields=dict(summary='work',updated='3',status=dict(statusCategory=dict(key='new'))))],'isLast':True}
-                elif path.startswith('/bot'):result=dict(ok=True,result=dict(message_id=123))
-                elif path.startswith('/api/'):result=dict(ok=True,ts='11.2')
-                elif path.startswith('/events'):result={'events':owner.events}
-                self.send_response(200);self.end_headers()
-                try:self.wfile.write(json.dumps(result).encode())
-                except BrokenPipeError:pass
-            do_GET=do_POST
-        server=ThreadingHTTPServer(('127.0.0.1',0),Receiver)
-        threading.Thread(target=server.serve_forever,daemon=True).start()
-        self.addCleanup(server.server_close);self.addCleanup(server.shutdown)
-        self.origin=f'http://127.0.0.1:{server.server_port}'
-    def route(self,name,actions,**kw):
-        provider=kw.pop('provider',name)
-        args=dict(id=name,provider=provider,actions=actions,origin=self.origin,project='east',credential='auth'+name,signing='sig'+name,
-                  target='team/project' if provider=='github' else 'group',members={'alice':'director'},channel='public',**kw)
-        for field,action in [('credential','integration:'),('signing','intake:')]:
-            self.f('credential.grant',ref=args[field],file=str(self.path),project='east',action=action+name,actors=['owner'],expires=int(time.time()+600))
-        self.assertFalse(self.f('integrations.plan',**args)['enabled'])
-        return self.f('integrations.configure',**args,consent=True)
-    def signed(self,route,payload,**kw):
-        e=dict(instance=self.uuid,project='east',route=route,id=secrets.token_hex(8),at=int(time.time()),payload=payload)
+                n = int(self.headers.get("Content-Length", 0))
+                body = json.loads(self.rfile.read(n)) if n else {}
+                if (
+                    self.headers.get("Authorization") != "Bearer " + owner.secret
+                    and "/bot" + owner.secret + "/" not in self.path
+                ):
+                    self.send_error(401)
+                    return
+                path = self.path.replace(owner.secret, "[redacted]")
+                owner.requests.append((self.command, path, body))
+                result = {"id": "r1"}
+                if path.endswith("/issues"):
+                    owner.issues.append(
+                        dict(
+                            number=len(owner.issues) + 1,
+                            title=body["title"],
+                            body=body["body"],
+                            state="open",
+                            updated_at="2026-12-10",
+                        )
+                    )
+                    if body["title"] == "Crash boundary":
+                        owner.received.set()
+                        owner.release.wait(10)
+                elif "/issues?" in path:
+                    if owner.pages and "page=2" in path:
+                        if owner.broken:
+                            self.send_error(503)
+                            return
+                        result = []
+                    else:
+                        result = owner.issues
+                elif path == "/graphql":
+                    if "mutation" in body["query"]:
+                        result = {"data": {"issueCreate": {"success": True, "issue": {"id": "lin1"}}}}
+                    else:
+                        result = {
+                            "data": {
+                                "team": {
+                                    "issues": {
+                                        "nodes": [
+                                            dict(
+                                                id="lin1",
+                                                updatedAt="5",
+                                                title="correction",
+                                                state={"type": "started"},
+                                                priority=2,
+                                            )
+                                        ],
+                                        "pageInfo": {"hasNextPage": False},
+                                    }
+                                }
+                            }
+                        }
+                elif path == "/rest/api/3/search/jql":
+                    result = {
+                        "issues": [
+                            dict(
+                                key="T-1",
+                                fields=dict(
+                                    summary="work", updated="3", status=dict(statusCategory=dict(key="new"))
+                                ),
+                            )
+                        ],
+                        "isLast": True,
+                    }
+                elif path.startswith("/bot"):
+                    result = dict(ok=True, result=dict(message_id=123))
+                elif path.startswith("/api/"):
+                    result = dict(ok=True, ts="11.2")
+                elif path.startswith("/events"):
+                    result = {"events": owner.events}
+                self.send_response(200)
+                self.end_headers()
+                try:
+                    self.wfile.write(json.dumps(result).encode())
+                except BrokenPipeError:
+                    pass
+
+            do_GET = do_POST
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Receiver)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.origin = f"http://127.0.0.1:{server.server_port}"
+
+    def route(self, name, actions, **kw):
+        provider = kw.pop("provider", name)
+        args = dict(
+            id=name,
+            provider=provider,
+            actions=actions,
+            origin=self.origin,
+            project="east",
+            credential="auth" + name,
+            signing="sig" + name,
+            target="team/project" if provider == "github" else "group",
+            members={"alice": "director"},
+            channel="public",
+            **kw,
+        )
+        for field, action in [("credential", "integration:"), ("signing", "intake:")]:
+            self.f(
+                "credential.grant",
+                ref=args[field],
+                file=str(self.path),
+                project="east",
+                action=action + name,
+                actors=["owner"],
+                expires=int(time.time() + 600),
+            )
+        self.assertFalse(self.f("integrations.plan", **args)["enabled"])
+        return self.f("integrations.configure", **args, consent=True)
+
+    def signed(self, route, payload, **kw):
+        e = dict(
+            instance=self.uuid,
+            project="east",
+            route=route,
+            id=secrets.token_hex(8),
+            at=int(time.time()),
+            payload=payload,
+        )
         e.update(kw)
-        return dict(route=route,envelope=e,signature=hmac.digest(self.secret.encode(),json.dumps(e,sort_keys=True,separators=(',',':')).encode(),'sha256').hex())
+        return dict(
+            route=route,
+            envelope=e,
+            signature=hmac.digest(
+                self.secret.encode(), json.dumps(e, sort_keys=True, separators=(",", ":")).encode(), "sha256"
+            ).hex(),
+        )
+
     def test_providers(self):
-        for p in ['github','linear','jira']:
-            self.route(p,['sync','issue','pr','review','actions','deployment','check'],cost='zero',nonproduction='dev')
-            x=self.f('integrations.send',route=p,action='issue',key='one',body=dict(title='request'))
-            self.assertEqual(x['state'],'delivered',x)
-            self.assertTrue(self.f('integrations.sync',id=p)['complete'])
-        self.assertEqual(len(self.f('list',kind='ticket')),3)
-        for action,body in dict(pr=dict(title='feature',head='feature',base='main',body='Tested'),review=dict(number=3,sha='a'*40,body='inspected'),
-            check=dict(sha='a'*40,conclusion='success'),deployment=dict(sha='a'*40,environment='dev'),actions=dict(workflow='check.yml',ref='main')).items():
-            result=self.f('integrations.send',route='github',action=action,key='one',body=body)
-            self.assertEqual(result['state'],'delivered')
-        self.assertEqual([req[1].split('/')[-1] for req in self.requests[-5:]],['pulls','reviews','check-runs','deployments','dispatches'])
-        self.assertEqual(self.f.fail('integrations.send',route='github',action='deployment',key='other',body=dict(sha='a'*40,environment='prod')),'target')
+        for p in ["github", "linear", "jira"]:
+            self.route(
+                p,
+                ["sync", "issue", "pr", "review", "actions", "deployment", "check"],
+                cost="zero",
+                nonproduction="dev",
+            )
+            x = self.f("integrations.send", route=p, action="issue", key="one", body=dict(title="request"))
+            self.assertEqual(x["state"], "delivered", x)
+            self.assertTrue(self.f("integrations.sync", id=p)["complete"])
+        self.assertEqual(len(self.f("list", kind="ticket")), 3)
+        for action, body in dict(
+            pr=dict(title="feature", head="feature", base="main", body="Tested"),
+            review=dict(number=3, sha="a" * 40, body="inspected"),
+            check=dict(sha="a" * 40, conclusion="success"),
+            deployment=dict(sha="a" * 40, environment="dev"),
+            actions=dict(workflow="check.yml", ref="main"),
+        ).items():
+            result = self.f("integrations.send", route="github", action=action, key="one", body=body)
+            self.assertEqual(result["state"], "delivered")
+        self.assertEqual(
+            [req[1].split("/")[-1] for req in self.requests[-5:]],
+            ["pulls", "reviews", "check-runs", "deployments", "dispatches"],
+        )
+        self.assertEqual(
+            self.f.fail(
+                "integrations.send",
+                route="github",
+                action="deployment",
+                key="other",
+                body=dict(sha="a" * 40, environment="prod"),
+            ),
+            "target",
+        )
+
     def test_crash_after_receipt(self):
-        f=self.f;self.route('github',['issue','sync'])
-        args=dict(route='github',key='stable',action='issue',body=dict(title='Crash boundary'))
-        proc=subprocess.Popen([BIN,'integrations.send',json.dumps(args)],env=dict(os.environ,MW_HOME=str(f.home)),start_new_session=True,stdout=subprocess.DEVNULL)
-        try:self.assertTrue(self.received.wait(10))
+        f = self.f
+        self.route("github", ["issue", "sync"])
+        args = dict(route="github", key="stable", action="issue", body=dict(title="Crash boundary"))
+        proc = subprocess.Popen(
+            [BIN, "integrations.send", json.dumps(args)],
+            env=dict(os.environ, MW_HOME=str(f.home)),
+            start_new_session=True,
+            stdout=subprocess.DEVNULL,
+        )
+        try:
+            self.assertTrue(self.received.wait(10))
         finally:
             import signal
-            os.killpg(proc.pid,signal.SIGKILL);proc.wait();self.release.set()
-        effect=f('integrations.send',**args)
-        self.assertEqual(effect['state'],'uncertain')
-        ack=f('effects.reconcile',effect=effect['id'])
-        self.assertEqual(ack['state'],'delivered')
-        self.assertEqual(f('integrations.send',**args),ack)
-        self.assertEqual(len(self.issues),1)
-        self.assertEqual(f.fail('integrations.send',**dict(args,body={'title':'changed'})),'effect_conflict')
+
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            self.release.set()
+        effect = f("integrations.send", **args)
+        self.assertEqual(effect["state"], "uncertain")
+        ack = f("effects.reconcile", effect=effect["id"])
+        self.assertEqual(ack["state"], "delivered")
+        self.assertEqual(f("integrations.send", **args), ack)
+        self.assertEqual(len(self.issues), 1)
+        self.assertEqual(
+            f.fail("integrations.send", **dict(args, body={"title": "changed"})), "effect_conflict"
+        )
+
     def test_hosted(self):
-        self.route('github',['sync'],hosted=True)
-        self.pages=True;self.broken=True
-        self.issues=[dict(number=i,title=f'ticket {i}',state='open',updated_at='2025') for i in range(100)]
-        self.assertFalse(self.f('integrations.sync',id='github')['complete'])
-        self.assertFalse(self.f('list',kind='ticket'))
-        self.broken=False
-        self.assertEqual(self.f('integrations.sync',id='github')['count'],100)
-        t=self.f('list',kind='ticket')[0]
-        self.f('ticket.hold',ticket=t['id'],expected=t['rev'],hold=True)
-        self.issues[0].update(state='closed',updated_at='2026')
-        self.f('integrations.sync',id='github')
-        self.assertTrue(self.f('status',ticket=t['id'])['hold'])
-        self.assertIn('external_closed',self.f('explain',ticket=t['id'])['reasons'])
-        self.f('credential.revoke',ref='authgithub')
-        self.assertFalse(self.f('integrations.sync',id='github')['complete'])
+        self.route("github", ["sync"], hosted=True)
+        self.pages = True
+        self.broken = True
+        self.issues = [
+            dict(number=i, title=f"ticket {i}", state="open", updated_at="2025") for i in range(100)
+        ]
+        self.assertFalse(self.f("integrations.sync", id="github")["complete"])
+        self.assertFalse(self.f("list", kind="ticket"))
+        self.broken = False
+        self.assertEqual(self.f("integrations.sync", id="github")["count"], 100)
+        t = self.f("list", kind="ticket")[0]
+        self.f("ticket.hold", ticket=t["id"], expected=t["rev"], hold=True)
+        self.issues[0].update(state="closed", updated_at="2026")
+        self.f("integrations.sync", id="github")
+        self.assertTrue(self.f("status", ticket=t["id"])["hold"])
+        self.assertIn("external_closed", self.f("explain", ticket=t["id"])["reasons"])
+        self.f("credential.revoke", ref="authgithub")
+        self.assertFalse(self.f("integrations.sync", id="github")["complete"])
+
     def test_mappings(self):
-        f=self.f
-        cases=dict(cloudwatch=dict(detail=dict(alarmName='load',state=dict(value='ALARM'))),datadog=dict(alert_id=456,transition='Triggered'),
-            newrelic=dict(issueId='slow',state='ACTIVATED'),dynatrace=dict(problemId=10,status='OPEN'),posthog=dict(event='checkout'),
-            sentry=dict(data=dict(issue=dict(id='777')),action='created'),github=dict(repository=dict(full_name='team/project'),check_run=dict(id=1,head_sha='b'*40,conclusion='failure')))
-        for name,payload in cases.items():
-            self.route(name,['intake'])
-            args=self.signed(name,dict(payload,group='one',service='web',release='v2'))
-            signal=f('signals.accept',**args)
-            self.assertEqual(signal['disposition'],'episode' if name!='posthog' else 'observation')
-            self.assertEqual(f('signals.accept',**args),signal)
-            self.assertEqual(f.fail('signals.accept',**dict(args,signature='bad')),'signature')
-        self.assertEqual(len(f('list',kind='ticket')),1)
-        self.assertEqual(f.fail('signals.accept',**self.signed('sentry',{},project='west')),'wrong_project')
-        self.assertEqual(f('signals.accept',**self.signed('sentry',{}))['state'],'poison')
-        self.route('generic',['relay'])
-        self.events=[self.signed('generic',dict(subject='api',state='resolved'),at=20,sequence=1),self.signed('generic',dict(subject='api',state='alarm'),at=10,sequence=2)]
-        self.assertEqual(f('integrations.sync',id='generic')['cursor'],2)
-        self.assertTrue(f('list',kind='episode')[-1]['recovered'])
-        self.events=[self.signed('generic',{},sequence=4)]
-        self.assertEqual(f('integrations.sync',id='generic')['reason'],'cursor_gap')
-        storm=[dict(id=str(i),payload=dict(subject='load',state='alarm',metric='latency',value=i)) for i in range(1000)]
-        self.assertEqual(len(f('signals.batch',project='east',events=storm)),1000)
-        self.assertEqual(f('list',kind='episode')[-1]['count'],1000)
+        f = self.f
+        cases = dict(
+            cloudwatch=dict(detail=dict(alarmName="load", state=dict(value="ALARM"))),
+            datadog=dict(alert_id=456, transition="Triggered"),
+            newrelic=dict(issueId="slow", state="ACTIVATED"),
+            dynatrace=dict(problemId=10, status="OPEN"),
+            posthog=dict(event="checkout"),
+            sentry=dict(data=dict(issue=dict(id="777")), action="created"),
+            github=dict(
+                repository=dict(full_name="team/project"),
+                check_run=dict(id=1, head_sha="b" * 40, conclusion="failure"),
+            ),
+        )
+        for name, payload in cases.items():
+            self.route(name, ["intake"])
+            args = self.signed(name, dict(payload, group="one", service="web", release="v2"))
+            signal = f("signals.accept", **args)
+            self.assertEqual(signal["disposition"], "episode" if name != "posthog" else "observation")
+            self.assertEqual(f("signals.accept", **args), signal)
+            self.assertEqual(f.fail("signals.accept", **dict(args, signature="bad")), "signature")
+        self.assertEqual(len(f("list", kind="ticket")), 1)
+        self.assertEqual(
+            f.fail("signals.accept", **self.signed("sentry", {}, project="west")), "wrong_project"
+        )
+        self.assertEqual(f("signals.accept", **self.signed("sentry", {}))["state"], "poison")
+        self.route("generic", ["relay"])
+        self.events = [
+            self.signed("generic", dict(subject="api", state="resolved"), at=20, sequence=1),
+            self.signed("generic", dict(subject="api", state="alarm"), at=10, sequence=2),
+        ]
+        self.assertEqual(f("integrations.sync", id="generic")["cursor"], 2)
+        self.assertTrue(f("list", kind="episode")[-1]["recovered"])
+        self.events = [self.signed("generic", {}, sequence=4)]
+        self.assertEqual(f("integrations.sync", id="generic")["reason"], "cursor_gap")
+        storm = [
+            dict(id=str(i), payload=dict(subject="load", state="alarm", metric="latency", value=i))
+            for i in range(1000)
+        ]
+        self.assertEqual(len(f("signals.batch", project="east", events=storm)), 1000)
+        self.assertEqual(f("list", kind="episode")[-1]["count"], 1000)
+
     def test_chat(self):
-        t=self.f('ticket.submit',project='east',title='Question')
-        q=self.f('decision.ask',project='east',tickets=[t['id']],scope='here',rule='r',fields=['x'],audience=['director'],question='Which?',options=[1,2],recommendation='one',evidence=['observed'])
-        for p in ('slack','teams','telegram'):
-            self.route(p,['chat','notify'])
-            a=dict(route=p,question=q['id'],thread='567')
-            effect=self.f('chat.notify',**a);self.assertEqual(effect['state'],'delivered')
-            self.assertEqual(self.f('chat.notify',**a),effect)
-            for command in ('submit','status','research','draft'):
-                x=dict(op=command,ticket=t['id'],title='plan',requirements=['test'],query='policy',channel='public',user='alice')
-                self.f('chat.receive',**self.signed(p,x))
-        self.assertEqual(len(self.requests),3)
-        answer=dict(op='answer',question=q['id'],expected=q['rev'],answer={'x':1},channel='public',user='alice')
-        for denied in (dict(user='unknown'),dict(channel='bad'),dict(op='run')):
-            self.assertIn(self.f.fail('chat.receive',**self.signed('teams',dict(answer,**denied))),['audience','denied'])
-        args=self.signed('teams',answer)
-        self.assertTrue(self.f('chat.receive',**args)['accepted'])
-        self.assertEqual(self.f.fail('chat.receive',**args),'replay')
-        self.assertEqual(self.f.fail('chat.receive',**self.signed('slack',answer)),'decision_denied')
-        self.assertNotIn(self.secret.encode(),(self.f.home/'state.db').read_bytes())
+        t = self.f("ticket.submit", project="east", title="Question")
+        q = self.f(
+            "decision.ask",
+            project="east",
+            tickets=[t["id"]],
+            scope="here",
+            rule="r",
+            fields=["x"],
+            audience=["director"],
+            question="Which?",
+            options=[1, 2],
+            recommendation="one",
+            evidence=["observed"],
+        )
+        for p in ("slack", "teams", "telegram"):
+            self.route(p, ["chat", "notify"])
+            a = dict(route=p, question=q["id"], thread="567")
+            effect = self.f("chat.notify", **a)
+            self.assertEqual(effect["state"], "delivered")
+            self.assertEqual(self.f("chat.notify", **a), effect)
+            for command in ("submit", "status", "research", "draft"):
+                x = dict(
+                    op=command,
+                    ticket=t["id"],
+                    title="plan",
+                    requirements=["test"],
+                    query="policy",
+                    channel="public",
+                    user="alice",
+                )
+                self.f("chat.receive", **self.signed(p, x))
+        self.assertEqual(len(self.requests), 3)
+        answer = dict(
+            op="answer", question=q["id"], expected=q["rev"], answer={"x": 1}, channel="public", user="alice"
+        )
+        for denied in (dict(user="unknown"), dict(channel="bad"), dict(op="run")):
+            self.assertIn(
+                self.f.fail("chat.receive", **self.signed("teams", dict(answer, **denied))),
+                ["audience", "denied"],
+            )
+        args = self.signed("teams", answer)
+        self.assertTrue(self.f("chat.receive", **args)["accepted"])
+        self.assertEqual(self.f.fail("chat.receive", **args), "replay")
+        self.assertEqual(self.f.fail("chat.receive", **self.signed("slack", answer)), "decision_denied")
+        self.assertNotIn(self.secret.encode(), (self.f.home / "state.db").read_bytes())

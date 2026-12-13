@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """Offline-capable package signer and independent atomic installer/reconciler."""
+
 import argparse
-import contextlib
 import fcntl
 import gzip
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import platform
 import random
 import shutil
@@ -18,11 +17,12 @@ import tarfile
 import tempfile
 import time
 import urllib.request
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = platform.system() + '-' + platform.machine()
-CHANNELS = ['stable', 'canary', 'early', 'conservative']
-MAX = 256 * 1024 ** 2
+HOST = platform.system() + "-" + platform.machine()
+CHANNELS = ["stable", "canary", "early", "conservative"]
+MAX = 256 * 1024**2
 
 
 def require(test, reason):
@@ -35,7 +35,7 @@ def sha(data):
 
 
 def encode(obj):
-    return json.dumps(obj, sort_keys=True, separators=(',', ':')).encode()
+    return json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()
 
 
 def atomic(path, data):
@@ -52,34 +52,47 @@ def atomic(path, data):
 
 
 def run(*args, **kwargs):
-    return subprocess.run(args, check=True, capture_output=True, timeout=60,
-                          **kwargs).stdout.strip().decode()
+    return subprocess.run(args, check=True, capture_output=True, timeout=60, **kwargs).stdout.strip().decode()
 
 
 def inventory(root):
     # Check content AND execute bits after unpack and before every switch.
     rows = {}
-    for p in sorted(root.rglob('*')):
+    for p in sorted(root.rglob("*")):
         if p.is_symlink():
-            raise RuntimeError('link in release')
+            raise RuntimeError("link in release")
         if p.is_file():
             rows[str(p.relative_to(root))] = [sha(p.read_bytes()), bool(p.stat().st_mode & 0o111)]
     return sha(encode(rows))
 
 
 def inputs():
-    yield ROOT/'target/release/millwright', 'bin/millwright'
-    for name in ('engine', 'scripts', 'docs', 'examples', 'tests',
-                 'node_modules/playwright', 'node_modules/playwright-core'):
-        for p in sorted((ROOT/name).rglob('*')):
-            if p.is_file() and not any(x.startswith('.') or x == '__pycache__'
-                                       for x in p.relative_to(ROOT).parts):
-                require(not p.is_symlink(), 'package symlink')
+    yield ROOT / "target/release/millwright", "bin/millwright"
+    for name in (
+        "engine",
+        "scripts",
+        "docs",
+        "examples",
+        "tests",
+        "node_modules/playwright",
+        "node_modules/playwright-core",
+    ):
+        for p in sorted((ROOT / name).rglob("*")):
+            if p.is_file() and not any(
+                x.startswith(".") or x == "__pycache__" for x in p.relative_to(ROOT).parts
+            ):
+                require(not p.is_symlink(), "package symlink")
                 yield p, str(p.relative_to(ROOT))
-    for name in ('package-lock.json', 'package.json', 'README.md', 'Cargo.lock',
-                 'AGENTS.md', 'THIRD_PARTY.md'):
-        if (ROOT/name).is_file():
-            yield ROOT/name, name
+    for name in (
+        "package-lock.json",
+        "package.json",
+        "README.md",
+        "Cargo.lock",
+        "AGENTS.md",
+        "THIRD_PARTY.md",
+    ):
+        if (ROOT / name).is_file():
+            yield ROOT / name, name
 
 
 def build(a):
@@ -88,15 +101,18 @@ def build(a):
     d.mkdir(parents=True, exist_ok=True)
     if not key.exists():
         key.parent.mkdir(parents=True, exist_ok=True)
-        key.write_bytes(subprocess.check_output(['openssl', 'genpkey', '-algorithm', 'ED25519']))
-    require(key.stat().st_mode & 0o077 == 0, 'protect signing key with mode 600')
-    pub = run('openssl', 'pkey', '-in', key, '-pubout') + '\n'
-    atomic(d/'trust.pem', pub.encode())
+        key.write_bytes(subprocess.check_output(["openssl", "genpkey", "-algorithm", "ED25519"]))
+    require(key.stat().st_mode & 0o077 == 0, "protect signing key with mode 600")
+    pub = run("openssl", "pkey", "-in", key, "-pubout") + "\n"
+    atomic(d / "trust.pem", pub.encode())
     files = {}
     with tempfile.TemporaryDirectory(dir=d) as tmp:
-        tar = Path(tmp)/'bundle'
-        with tar.open('wb') as f, gzip.GzipFile(fileobj=f, mode='wb', filename='', mtime=0) as z, \
-                tarfile.open(fileobj=z, mode='w|') as tf:
+        tar = Path(tmp) / "bundle"
+        with (
+            tar.open("wb") as f,
+            gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=0) as z,
+            tarfile.open(fileobj=z, mode="w|") as tf,
+        ):
             for p, name in inputs():
                 data = p.read_bytes()
                 exec_bit = bool(p.stat().st_mode & 0o111)
@@ -106,203 +122,255 @@ def build(a):
                 tf.addfile(entry, io.BytesIO(data))
                 files[name] = [sha(data), exec_bit]
         digest = sha(tar.read_bytes())
-        os.replace(tar, d/(digest + '.tar.gz'))
+        os.replace(tar, d / (digest + ".tar.gz"))
         seq = a.sequence or time.time_ns()
-        m = dict(schema=1, channel=a.channel, sequence=seq, host=HOST,
-                 database=[1, 1], expires=int(time.time()) + a.lifetime,
-                 version=run(ROOT/'target/release/millwright', '--version'),
-                 revision=run('git', 'rev-parse', 'HEAD', cwd=ROOT),
-                 dirty=bool(run('git', 'status', '--porcelain', cwd=ROOT)),
-                 sha256=digest, files=sha(encode(files)), signer=sha(pub.encode()))
-        meta = d/(a.channel + '.json')
+        m = dict(
+            schema=1,
+            channel=a.channel,
+            sequence=seq,
+            host=HOST,
+            database=[1, 1],
+            expires=int(time.time()) + a.lifetime,
+            version=run(ROOT / "target/release/millwright", "--version"),
+            revision=run("git", "rev-parse", "HEAD", cwd=ROOT),
+            dirty=bool(run("git", "status", "--porcelain", cwd=ROOT)),
+            sha256=digest,
+            files=sha(encode(files)),
+            signer=sha(pub.encode()),
+        )
+        meta = d / (a.channel + ".json")
         atomic(meta, encode(m))
-        run('openssl', 'pkeyutl', '-sign', '-rawin', '-inkey', key,
-            '-in', meta, '-out', d/(a.channel + '.sig'))
+        run(
+            "openssl",
+            "pkeyutl",
+            "-sign",
+            "-rawin",
+            "-inkey",
+            key,
+            "-in",
+            meta,
+            "-out",
+            d / (a.channel + ".sig"),
+        )
     return m
 
 
 class Strict(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, *args, **kwargs):
-        raise RuntimeError('redirect denied')
+        raise RuntimeError("redirect denied")
 
 
 def get(feed, name, limit):
-    if '://' in feed:
-        require(feed.startswith('https://'), 'HTTPS required')
-        with urllib.request.build_opener(Strict).open(feed.rstrip('/')+'/'+name, timeout=15) as r:
-            data = r.read(limit+1)
+    if "://" in feed:
+        require(feed.startswith("https://"), "HTTPS required")
+        with urllib.request.build_opener(Strict).open(feed.rstrip("/") + "/" + name, timeout=15) as r:
+            data = r.read(limit + 1)
     else:
-        with (Path(feed)/name).open('rb') as f:
-            data = f.read(limit+1)
-    require(len(data) <= limit, 'oversized feed object')
+        with (Path(feed) / name).open("rb") as f:
+            data = f.read(limit + 1)
+    require(len(data) <= limit, "oversized feed object")
     return data
 
 
 def extract(data, root):
-    with tarfile.open(fileobj=io.BytesIO(data), mode='r:gz') as tf:
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tf:
         total = 0
         for e in tf:
-            dest = root/e.name
+            dest = root / e.name
             total += e.size
-            require(total <= MAX and e.isfile() and dest.resolve().is_relative_to(root)
-                    and '..' not in Path(e.name).parts and not Path(e.name).is_absolute(), 'unsafe tar entry')
+            require(
+                total <= MAX
+                and e.isfile()
+                and dest.resolve().is_relative_to(root)
+                and ".." not in Path(e.name).parts
+                and not Path(e.name).is_absolute(),
+                "unsafe tar entry",
+            )
             dest.parent.mkdir(exist_ok=True, parents=True)
-            with dest.open('xb') as f:
+            with dest.open("xb") as f:
                 shutil.copyfileobj(tf.extractfile(e), f)
             dest.chmod(0o555 if e.mode & 0o111 else 0o444)
 
 
 def probe(root, m):
-    exe = root/'bin/millwright'
-    require(inventory(root) == m['files'], 'effective tree drift')
+    exe = root / "bin/millwright"
+    require(inventory(root) == m["files"], "effective tree drift")
     with tempfile.TemporaryDirectory() as tmp:
-        env = dict(PATH=os.environ['PATH'], MW_HOME=str(Path(tmp)/'instance'),
-                   HOME=tmp, PYTHONDONTWRITEBYTECODE='1')
-        require(run(exe, '--version', env=env, cwd=tmp) == m['version'], 'version mismatch')
-        for op in ('setup', 'status'):
+        env = dict(
+            PATH=os.environ["PATH"],
+            MW_HOME=str(Path(tmp) / "instance"),
+            HOME=tmp,
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        require(run(exe, "--version", env=env, cwd=tmp) == m["version"], "version mismatch")
+        for op in ("setup", "status"):
             out = run(exe, op, env=env, cwd=tmp)
-            require(json.loads(out)['ok'], 'candidate failed '+op)
+            require(json.loads(out)["ok"], "candidate failed " + op)
 
 
 def switch(prefix, d):
-    link = prefix/'next'
+    link = prefix / "next"
     link.unlink(missing_ok=True)
-    link.symlink_to(Path('versions')/d)
-    os.replace(link, prefix/'current')
+    link.symlink_to(Path("versions") / d)
+    os.replace(link, prefix / "current")
 
 
 def reconcile(a, prefix):
-    path = prefix/'install.json'
+    path = prefix / "install.json"
     new = not path.exists()
-    state = {'keys': {}, 'revoked': [], 'versions': {}, 'sequence': 0} if new else json.loads(path.read_bytes())
+    state = (
+        {"keys": {}, "revoked": [], "versions": {}, "sequence": 0} if new else json.loads(path.read_bytes())
+    )
+
     def save():
         atomic(path, encode(state))
-    if a.action == 'status':
+
+    if a.action == "status":
         return state
-    if a.action == 'rollback':
-        prev = state.get('previous')
-        require(prev and prev != state['active'], 'no previous healthy release')
-        m = state['versions'][prev]
-        require(m['signer'] not in state['revoked'], 'previous signer revoked')
-        probe(prefix/'versions'/prev, m)
+    if a.action == "rollback":
+        prev = state.get("previous")
+        require(prev and prev != state["active"], "no previous healthy release")
+        m = state["versions"][prev]
+        require(m["signer"] not in state["revoked"], "previous signer revoked")
+        probe(prefix / "versions" / prev, m)
         switch(prefix, prev)
-        state.update(previous=state['active'], active=prev, healthy=prev, pinned=True)
+        state.update(previous=state["active"], active=prev, healthy=prev, pinned=True)
         save()
         return state
-    if a.action == 'revoke':
-        require(a.fingerprint in state['keys'], 'unknown signer')
-        state['revoked'].append(a.fingerprint)
+    if a.action == "revoke":
+        require(a.fingerprint in state["keys"], "unknown signer")
+        state["revoked"].append(a.fingerprint)
         save()
         return state
     if a.trust:
         pub = Path(a.trust).read_bytes()
-        state['keys'][sha(pub)] = pub.decode()
-    require(state['keys'], 'pin public key first')
-    if a.action == 'trust':
+        state["keys"][sha(pub)] = pub.decode()
+    require(state["keys"], "pin public key first")
+    if a.action == "trust":
         save()
         return state
-    if a.action == 'watch' and state.get('pinned'):
+    if a.action == "watch" and state.get("pinned"):
         return state
-    require(a.feed, 'specify --feed')
-    meta = get(a.feed, a.channel+'.json', 16384)
-    signature = get(a.feed, a.channel+'.sig', 256)
+    require(a.feed, "specify --feed")
+    meta = get(a.feed, a.channel + ".json", 16384)
+    signature = get(a.feed, a.channel + ".sig", 256)
     m = json.loads(meta)
-    kid = m['signer']
-    require(kid in state['keys'] and kid not in state['revoked'], 'untrusted signer')
+    kid = m["signer"]
+    require(kid in state["keys"] and kid not in state["revoked"], "untrusted signer")
     with tempfile.TemporaryDirectory(dir=prefix) as temp:
         p = Path(temp)
-        (p/'pub').write_text(state['keys'][kid])
-        (p/'meta').write_bytes(meta)
-        (p/'sig').write_bytes(signature)
-        run('openssl', 'pkeyutl', '-verify', '-rawin', '-pubin',
-            '-inkey', p/'pub', '-in', p/'meta', '-sigfile', p/'sig')
-        require(m['expires'] > time.time() and m['channel'] == a.channel and
-                m['host'] == HOST and m['schema'] == 1 and m['database'] == [1, 1], 'incompatible or expired')
-        d = m['sha256']
-        require(len(d) == 64 and bytes.fromhex(d).hex() == d, 'bad digest')
-        require(m['sequence'] > state['sequence'] or
-                (m['sequence'] == state['sequence'] and state.get('desired') == d), 'rollback attempt')
-        state.update(sequence=m['sequence'], desired=d, channel=a.channel)
+        (p / "pub").write_text(state["keys"][kid])
+        (p / "meta").write_bytes(meta)
+        (p / "sig").write_bytes(signature)
+        run(
+            "openssl",
+            "pkeyutl",
+            "-verify",
+            "-rawin",
+            "-pubin",
+            "-inkey",
+            p / "pub",
+            "-in",
+            p / "meta",
+            "-sigfile",
+            p / "sig",
+        )
+        require(
+            m["expires"] > time.time()
+            and m["channel"] == a.channel
+            and m["host"] == HOST
+            and m["schema"] == 1
+            and m["database"] == [1, 1],
+            "incompatible or expired",
+        )
+        d = m["sha256"]
+        require(len(d) == 64 and bytes.fromhex(d).hex() == d, "bad digest")
+        require(
+            m["sequence"] > state["sequence"]
+            or (m["sequence"] == state["sequence"] and state.get("desired") == d),
+            "rollback attempt",
+        )
+        state.update(sequence=m["sequence"], desired=d, channel=a.channel)
         save()
-        root = prefix/'versions'/d
+        root = prefix / "versions" / d
         root.parent.mkdir(exist_ok=True)
-        if not root.exists() or inventory(root) != m['files']:
-            data = get(a.feed, d+'.tar.gz', MAX)
-            require(sha(data) == d, 'archive integrity failure')
-            extract(data, p/'stage')
-            require(inventory(p/'stage') == m['files'], 'file integrity failure')
+        if not root.exists() or inventory(root) != m["files"]:
+            data = get(a.feed, d + ".tar.gz", MAX)
+            require(sha(data) == d, "archive integrity failure")
+            extract(data, p / "stage")
+            require(inventory(p / "stage") == m["files"], "file integrity failure")
             if root.exists():
-                root.rename(prefix/('quarantine-'+str(time.time_ns())))
-            (p/'stage').rename(root)
+                root.rename(prefix / ("quarantine-" + str(time.time_ns())))
+            (p / "stage").rename(root)
         state.update(installed=d)
         save()
         if a.stage_only:
             return state
-        if a.action == 'watch' and state.get('healthy') == d and (prefix/'current').resolve() == root:
+        if a.action == "watch" and state.get("healthy") == d and (prefix / "current").resolve() == root:
             return state
         probe(root, m)
         state.update(validated=d)
         save()
-        old = state.get('healthy')
+        old = state.get("healthy")
         switch(prefix, d)
         try:
-            probe(prefix/'current', m)
+            probe(prefix / "current", m)
         except Exception:
             if old:
                 switch(prefix, old)
             else:
-                (prefix/'current').unlink()
+                (prefix / "current").unlink()
             raise
         if old and old != d:
-            state['previous'] = old
+            state["previous"] = old
         state.update(active=d, healthy=d, pinned=False)
-        state['versions'][d] = m
+        state["versions"][d] = m
         save()
         # Deliberately never overwrite the independent bootstrap path.
-        if not (prefix/'supervise.py').exists():
-            atomic(prefix/'supervise.py', (root/'scripts/supervise.py').read_bytes())
-        if not (prefix/'recovery.py').exists():
-            atomic(prefix/'recovery.py', Path(__file__).read_bytes())
+        if not (prefix / "supervise.py").exists():
+            atomic(prefix / "supervise.py", (root / "scripts/supervise.py").read_bytes())
+        if not (prefix / "recovery.py").exists():
+            atomic(prefix / "recovery.py", Path(__file__).read_bytes())
         return state
 
 
 def main():
     os.umask(0o077)
     arg = argparse.ArgumentParser(description=__doc__)
-    arg.add_argument('action', choices=('build','install','status','trust','revoke','rollback','watch'))
-    arg.add_argument('--key', default='.signing/release.pem')
-    arg.add_argument('--out', default='dist')
-    arg.add_argument('--channel', choices=CHANNELS, default='stable')
-    arg.add_argument('--lifetime', type=int, default=30*86400)
-    arg.add_argument('--sequence', type=int)
-    arg.add_argument('--feed')
-    arg.add_argument('--trust')
-    arg.add_argument('--prefix')
-    arg.add_argument('--fingerprint')
-    arg.add_argument('--stage-only', action='store_true')
-    arg.add_argument('--interval', type=int, default=3600)
+    arg.add_argument("action", choices=("build", "install", "status", "trust", "revoke", "rollback", "watch"))
+    arg.add_argument("--key", default=".signing/release.pem")
+    arg.add_argument("--out", default="dist")
+    arg.add_argument("--channel", choices=CHANNELS, default="stable")
+    arg.add_argument("--lifetime", type=int, default=30 * 86400)
+    arg.add_argument("--sequence", type=int)
+    arg.add_argument("--feed")
+    arg.add_argument("--trust")
+    arg.add_argument("--prefix")
+    arg.add_argument("--fingerprint")
+    arg.add_argument("--stage-only", action="store_true")
+    arg.add_argument("--interval", type=int, default=3600)
     a = arg.parse_args()
-    if a.action == 'build':
+    if a.action == "build":
         print(encode(build(a)).decode())
         return
-    require(a.prefix, 'specify --prefix')
+    require(a.prefix, "specify --prefix")
     p = Path(a.prefix).resolve()
     p.mkdir(exist_ok=True, parents=True)
-    require(p.stat().st_uid == os.getuid() and p.stat().st_mode & 0o022 == 0, 'insecure prefix')
-    require(a.action != 'watch' or not a.trust, 'pin separately')
+    require(p.stat().st_uid == os.getuid() and p.stat().st_mode & 0o022 == 0, "insecure prefix")
+    require(a.action != "watch" or not a.trust, "pin separately")
     while True:
         try:
-            with (p/'.lock').open('a') as f:
+            with (p / ".lock").open("a") as f:
                 fcntl.flock(f, fcntl.LOCK_EX)
                 print(encode(reconcile(a, p)).decode(), flush=True)
         except Exception as e:
-            if a.action != 'watch':
+            if a.action != "watch":
                 raise
-            print('update held:', type(e).__name__, str(e), file=sys.stderr, flush=True)
-        if a.action != 'watch':
+            print("update held:", type(e).__name__, str(e), file=sys.stderr, flush=True)
+        if a.action != "watch":
             return
-        time.sleep(max(30, a.interval * random.uniform(.9, 1.1)))
+        time.sleep(max(30, a.interval * random.uniform(0.9, 1.1)))
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()
