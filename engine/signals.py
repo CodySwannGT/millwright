@@ -1,0 +1,379 @@
+"""Narrow provider transports, tracker reconciliation and durable signal disposition."""
+import hmac,html,json,re,urllib.request,urllib.parse,urllib.error,datetime,http.client
+from core import *
+import ops
+
+OPS={
+ 'integrations.plan':'Resolve route ownership {id,project,provider,origin?,actions,credential?,target?}',
+ 'integrations.configure':'Apply route with consent, expected revision and project allowlist',
+ 'integrations.status':'Inspect connectors and their last sync',
+ 'integrations.discover':'List configured routes, tracker and observed source files {project}',
+ 'integrations.remove':'Disable owned route {id,expected}',
+ 'integrations.sync':'Poll all pages {id}',
+ 'integrations.test':'Check connection and authentication {id}',
+ 'integrations.send':'Request scoped outbound effect {route,key,action,body}',
+ 'effects.reconcile':'Read back uncertain delivery {effect}',
+ 'signals.accept':'Verify relay signature {route,envelope,signature}',
+ 'signals.local':'Ingest private event {project,id,payload}',
+ 'signals.batch':'Ingest local events {project,events:[{id,payload}]}',
+ 'chat.receive':'Authenticate relay command {route,envelope,signature}',
+ 'chat.notify':'Notify bound audience {route,question,thread?}'}
+
+CHAT={'slack','telegram','teams'}
+TRACKERS={'github','linear','jira'}
+OBS={'cloudwatch','datadog','dynatrace','newrelic','posthog','sentry','generic'}
+ACTIONS={'read','intake','sync','chat','notify','issue','pr','check','review','deployment','actions','contain','relay'}
+def quote(x):return urllib.parse.quote(str(x),safe='')
+def plan(c,a):
+    p=c.need('project',a['project'])
+    id=safe(a['id']);provider=a['provider']
+    require(provider in CHAT|TRACKERS|OBS and set(a['actions'])<=ACTIONS,'provider')
+    origin=a.get('origin','').rstrip('/')
+    if origin:
+        u=urllib.parse.urlsplit(origin)
+        require(not (u.username or u.password or u.query or u.fragment) and u.hostname and
+                (u.scheme=='https' or (u.hostname=='127.0.0.1' and u.scheme=='http')),'insecure_origin')
+    target=a.get('target','')
+    if provider=='github':require(re.fullmatch(r'[\w.-]+/[\w.-]+',target) and '..' not in target,'repository')
+    if provider in ('linear','jira'):safe(target)
+    if provider in CHAT:require(target and a.get('members') and a.get('channel'),'chat_scope')
+    if a.get('hosted'):require(provider in TRACKERS and p.get('tracker',id)==id and 'sync' in a['actions'],'authority_conflict')
+    route={k:a[k] for k in ('project','provider','credential','signing','target','channel','members','actions','creator','hosted',
+                              'interval','auth','preference','nonproduction','source','cost','audience','service','ticket','thread') if k in a}
+    route.update(id=id,origin=origin,enabled=a.get('consent') is True,creator=a.get('creator','local'),owned=True,
+                 disclosure='minimized event metadata and explicit actions only',delay=a.get('interval','manual'),cost=a.get('cost','unknown'))
+    require(route['creator'] in ('local','tracker','evidence'),'creator')
+    if a.get('source'):
+        for other in c.all('route'):
+            if other['id']!=id and other['enabled'] and other['project']==p['id'] and other.get('source')==a['source']:
+                require(other['creator']=='evidence' or route['creator']=='evidence','duplicate_creator')
+    if a.get('interval'):require(a['interval']>=10,'rate')
+    return route
+
+def http(c,r,path,body=None,key=None,method=None):
+    require(r['enabled'] and r['origin'] and path.startswith('/'),'disabled')
+    token=ops.secret(c,r['credential'],'integration:'+r['id'],r['project'])
+    headers={'Accept':'application/json','Content-Type':'application/json','User-Agent':'Millwright/1'}
+    if r['provider']=='telegram' and path.startswith('/bot/'):
+        path='/bot'+quote(token)+path[4:]
+    else:headers['Authorization']=({'raw':'','basic':'Basic '}.get(r.get('auth'),'Bearer '))+token
+    if key:headers['Idempotency-Key']=key
+    request=urllib.request.Request(r['origin']+path,headers=headers,method=method,
+        data=canonical(body).encode() if body is not None else None)
+    try:
+        with urllib.request.build_opener(ops.NoRedirect,urllib.request.ProxyHandler({})).open(request,timeout=5) as resp:
+            raw=resp.read((4<<20)+1)
+            require(len(raw)<=4<<20,'oversize')
+            data=json.loads(raw) if raw else {}
+            if isinstance(data,dict):require(not data.get('errors') and data.get('ok',True) is not False,'provider_error')
+            return data
+    except urllib.error.HTTPError as e:raise Error('http_'+str(e.code))
+    except (OSError,ValueError,http.client.HTTPException):raise Error('unavailable')
+
+def tracked(c,r):
+    provider=r['provider'];target=r['target'];cursor=None;rows=[];seen=set()
+    for page in range(1,101):
+        if provider=='github':
+            path=f'/repos/{target}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}'
+            data=http(c,r,path)
+            require(isinstance(data,list),'invalid_page')
+            for x in data:
+                if 'pull_request' in x:continue
+                rows.append((str(x['number']),x['updated_at'],x['title'],x['state']=='closed',0,x.get('body') or ''))
+            if len(data)<100:return rows
+        elif provider=='linear':
+            data=http(c,r,'/graphql',dict(query='query($id:String!,$after:String){team(id:$id){issues(first:100,after:$after){nodes{id title description updatedAt priority state{type}} pageInfo{hasNextPage endCursor}}}}',variables=dict(id=target,after=cursor)))['data']['team']['issues']
+            for x in data['nodes']:
+                rows.append((x['id'],x['updatedAt'],x['title'],x['state']['type'] in ('completed','canceled'),5-(x.get('priority') or 5),x.get('description') or ''))
+            if not data['pageInfo']['hasNextPage']:return rows
+            cursor=data['pageInfo']['endCursor']
+        else:
+            query=dict(jql=f'project = "{target}" ORDER BY created ASC',fields=['summary','updated','status','priority','description'],maxResults=100)
+            if cursor:query.update(nextPageToken=cursor)
+            data=http(c,r,'/rest/api/3/search/jql',query)
+            for x in data['issues']:
+                f=x['fields']
+                rows.append((x['key'],f['updated'],f['summary'],f['status']['statusCategory']['key']=='done',-int((f.get('priority') or {}).get('id',0)),canonical(f.get('description'))))
+            if data.get('isLast') is True:return rows
+            cursor=data.get('nextPageToken')
+        if provider!='github':
+            require(cursor and cursor not in seen,'pagination_gap')
+            seen.add(cursor)
+    raise Error('page_budget')
+
+def clean(text):
+    require(isinstance(text,str) and len(text)<5000 and not re.search(r'(?i)(bearer |password[=:]|secret://|ghp_|sk-|@everyone|<!)',text),'sensitive')
+    return ' '.join(text.split())[:500]
+
+def sync(c,r):
+    require('sync' in r['actions'] and r['enabled'],'denied')
+    try:
+        rows=tracked(c,r)
+        require(len(rows)==len({x[0] for x in rows}),'overlap')
+        seen=set()
+        for key,rev,title,closed,priority,body in rows:
+            title=clean(title)
+            require(isinstance(rev,str) and rev,'source_revision')
+            ext=r['id']+'/'+key;seen.add(ext)
+            source=digest([r['project'],ext])
+            old=c.get('source',source,{})
+            require(old.get('revision','')<=rev,'stale_source')
+            if not old:
+                t=c.call('ticket.submit',dict(project=r['project'],title=title,priority=priority,source=r['provider'],external=ext,dedup=source,tracker_revision=rev))
+            else:t=c.need('ticket',old['ticket'])
+            if old and old['revision']==rev:require(t['title']==title,'conflicting_revision')
+            if (t['title'],t['priority'],t.get('tracker_revision'),t.get('external_closed'),t.get('dispute'))!=(title,priority,rev,closed,False):
+                changed=t['title']!=title or closed
+                t=c.put('ticket',t['id'],dict(t,title=title,priority=priority,external_closed=closed,tracker_revision=rev,
+                    dispute=False,version=t.get('version',0)+int(changed),authorized=False if changed else t['authorized']))
+            if old.get('revision')!=rev:c.put('source',source,dict(route=r['id'],revision=rev,ticket=t['id'],external=ext))
+            for marker in re.findall('mw-([a-f0-9]{64})',body):
+                e=c.get('effect',marker)
+                if e and e['route']==r['id'] and e['action']=='issue' and e['state']=='uncertain':
+                    c.put('effect',marker,dict(e,state='delivered',receipt=key))
+        for link in c.all('source'):
+            if link['route']==r['id'] and link['external'] not in seen:
+                t=c.need('ticket',link['ticket']);c.put('ticket',t['id'],dict(t,dispute=True))
+        return c.put('sync',r['id'],dict(complete=True,count=len(seen),cursor=digest(rows),failures=0))
+    except (Error,KeyError,ValueError,TypeError) as e:
+        failures=c.get('sync',r['id'],{}).get('failures',0)+1
+        return c.put('sync',r['id'],dict(complete=False,reason=getattr(e,'code','invalid_page'),failures=failures,retry=now()+min(3600,2**min(failures,11))))
+
+def outbound(r,action,b,key):
+    p=r['provider'];target=r.get('target');marker='mw-'+key
+    if action=='notify':
+        text=clean(b['text']);thread=b.get('thread')
+        if p=='slack':
+            payload=dict(channel=r['channel'],text=text,mrkdwn=False,unfurl_links=False)
+            if thread:payload.update(thread_ts=thread)
+            return '/api/chat.postMessage',payload
+        if p=='teams':
+            path='/teams/'+quote(target)+'/channels/'+quote(r['channel'])+'/messages'
+            return path+('/'+quote(thread)+'/replies' if thread else ''),dict(body=dict(contentType='text',content=text))
+        if p=='telegram':
+            payload=dict(chat_id=r['channel'],text=text)
+            if thread:payload.update(message_thread_id=thread)
+            return '/bot/sendMessage',payload
+    if action=='issue':
+        title=clean(b['title']);detail=clean(b.get('body',''))+' '+marker
+        if p=='github':return '/repos/'+target+'/issues',dict(title=title,body=detail)
+        if p=='linear':return '/graphql',dict(query='mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id}}}',variables=dict(input=dict(teamId=target,title=title,description=detail)))
+        if p=='jira':return '/rest/api/3/issue',dict(fields=dict(project=dict(key=target),summary=title,issuetype=dict(name='Task'),description=dict(type='doc',version=1,content=[dict(type='paragraph',content=[dict(type='text',text=detail)])])))
+    require(p=='github','unsupported')
+    base='/repos/'+target
+    if action=='pr':return base+'/pulls',dict(title=clean(b['title']),head=b['head'],base=b['base'],body=clean(b['body'])+' '+marker)
+    if action=='check':return base+'/check-runs',dict(name='Millwright',head_sha=b['sha'],status='completed',conclusion=b['conclusion'],external_id=marker)
+    if action=='review':return base+'/pulls/'+str(int(b['number']))+'/reviews',dict(commit_id=b['sha'],event='COMMENT',body=clean(b['body'])+' '+marker)
+    if action=='deployment':
+        require(r.get('nonproduction') and b['environment']==r['nonproduction'],'target')
+        return base+'/deployments',dict(ref=b['sha'],environment=r['nonproduction'],description=marker,auto_merge=False,production_environment=False)
+    if action=='actions':
+        require(r.get('cost')=='zero' and r.get('nonproduction'),'spend_denied')
+        return base+'/actions/workflows/'+quote(safe(b['workflow']))+'/dispatches',dict(ref=b['ref'],inputs=b.get('inputs',{}))
+    raise Error('unsupported')
+
+def send(c,r,action,key,b):
+    require(action in r['actions'] and r['enabled'],'denied')
+    eid=digest([c.instance,r['id'],action,key]);fp=digest(b)
+    old=c.get('effect',eid)
+    if old:
+        require(fp==old['fingerprint'],'effect_conflict')
+        if old['state']!='retry' or now()<old.get('after',0):return old
+    path,body=outbound(r,action,b,eid)
+    intent=c.put('effect',eid,dict(route=r['id'],revision=r['rev'],project=r['project'],state='uncertain',
+        action=action,fingerprint=fp,attempt=(old or {}).get('attempt',0)+1,precondition=digest([path,body])))
+    c.commit()
+    try:
+        require(c.need('route',r['id'])['rev']==r['rev'],'route_changed')
+        result=http(c,r,path,body,eid)
+        if r['provider']=='linear':
+            record=result['data']['issueCreate']; require(record['success'],'provider_error');result=record['issue']
+        if r['provider']=='telegram':result=result['result']
+        receipt=next((result[k] for k in ('id','key','message_id','ts') if k in result),None)
+        require(receipt or action=='actions','ambiguous')
+        return c.put('effect',eid,dict(intent,state='delivered',receipt=receipt or 'dispatch accepted',response=digest(result)))
+    except (Error,KeyError,TypeError) as e:
+        code=getattr(e,'code','invalid_response')
+        return c.put('effect',eid,dict(intent,state='retry' if code in ('http_429','http_401','CREDENTIAL_SCOPE') else 'uncertain',after=now()+15,reason=code))
+
+def mapped(provider,x):
+    if provider=='cloudwatch':return x['detail']['alarmName'],x['detail']['state']['value']
+    if provider=='datadog':return x['alert_id'],x['transition']
+    if provider=='dynatrace':return x['problemId'],x['status']
+    if provider=='newrelic':return x['issueId'],x['state']
+    if provider=='posthog':return x['event'],'measurement'
+    if provider=='sentry':return x['data']['issue']['id'],x['action']
+    if provider=='github':
+        obj=x.get('check_run',x.get('workflow_run',x.get('deployment_status',{})))
+        return obj['id'],obj.get('conclusion') or obj.get('state') or obj['status']
+    return x['subject'],x['state']
+
+def ingest(c,r,id,x,at):
+    import work
+    key=digest([r['id'],id])
+    prior=c.get('signal',key)
+    if prior:
+        require(prior['fingerprint']==digest(x),'delivery_conflict')
+        return prior
+    provider=r['provider'];project=r['project']
+    require(type(at)==int and at<=now()+300 and at>=0,'timestamp')
+    require(x.get('project',project)==project,'wrong_project')
+    if provider=='github':require(x['repository']['full_name']==r['target'],'wrong_repository')
+    try:subject,state=mapped(provider,x)
+    except (KeyError,TypeError):
+        return c.put('signal',key,dict(project=project,route=r['id'],state='poison',fingerprint=digest(x),disposition='repair mapping'))
+    state=safe(str(state).lower())
+    obj=dict(route=r['id'],project=project,subject=digest(subject),state=state,at=at,fingerprint=digest(x),disposition='observation')
+    for name in ('service','environment','release','trace','metric','candidate','commit'):
+        if x.get(name):obj[name]=safe(str(x[name]))
+    if type(x.get('value')) in (float,int):obj['value']=x['value']
+    if x.get('origin')==c.instance:return c.put('signal',key,dict(obj,disposition='echo'))
+    recovery=state in ('success','ok','resolved','recovered','closed','recovery','normal')
+    actionable=state in ('failed','failure','alarm','alert','activated','open','created','triggered','error','uncertain','unavailable','regression')
+    if not (recovery or actionable):return c.put('signal',key,obj)
+    fault=x.get('fault','assertion')
+    if r.get('creator')=='tracker':
+        link=c.get('source',digest([project,x.get('external')]))
+        return c.put('signal',key,dict(obj,disposition='linked' if link else 'pending sync',ticket=(link or {}).get('ticket')))
+    if r.get('creator')=='evidence':return c.put('signal',key,obj)
+    check=x.get('check_run') or x.get('workflow_run')
+    sha=check['head_sha'] if check else x.get('commit')
+    cand=c.get('candidate',x.get('candidate'))
+    if sha and not cand:
+        cand=next((k for k in reversed(c.all('candidate')) if k['project']==project and sha in k['pins'].values()),None)
+    if cand:
+        require(cand['project']==project,'wrong_project')
+        t=c.need('ticket',cand['ticket']);w=c.need('workspace',cand['attempt'])
+        if (sha and sha not in cand['pins'].values()) or w.get('candidate')!=cand['id'] or t.get('candidate',cand['id'])!=cand['id'] or (t.get('attempt') and t['attempt']!=cand['attempt']):
+            return c.put('signal',key,dict(obj,disposition='superseded'))
+        if fault=='assertion' and x.get('required',True):
+            check_id=digest([cand['id'],(check or {}).get('name',subject)])
+            old=c.get('gate',check_id,{})
+            if old.get('at',-1)>at:return c.put('signal',key,dict(obj,disposition='stale'))
+            c.put('gate',check_id,dict(at=at,failed=actionable,candidate=cand['id']))
+            hold=any(g['failed'] and g['candidate']==cand['id'] for g in c.all('gate'))
+            c.put('ticket',t['id'],dict(t,signal_hold=hold))
+            return c.put('signal',key,dict(obj,disposition='gate',ticket=t['id']))
+    incident=digest([project,obj.get('environment'),obj.get('service'),obj.get('release'),x.get('group',subject),fault])
+    episode=c.get('episode',incident,dict(count=0,at=-1,project=project))
+    episode.update(count=episode['count']+1,first=min(at,episode.get('first',at)))
+    if at>=episode['at']:episode.update(at=at,recovered=recovery)
+    if actionable and not episode.get('ticket'):
+        kind='infrastructure' if fault in ('runner','analysis','resource') else 'triage' if sha else 'incident'
+        ticket=work.submit(c,dict(project=project,source=provider,kind=kind,title=f'Investigate {kind} {incident[:12]}',dedup=incident))
+        episode.update(ticket=ticket['id'])
+    if fault in ('analysis','runner','resource') and cand:
+        c.put('ticket',t['id'],dict(t,signal_hold=not episode['recovered'],blocked_by=incident))
+    if actionable and not episode['recovered'] and 'contain' in r['actions'] and obj.get('release') and not episode.get('contained'):
+        deployment=c.get('deployment',project,{})
+        if (deployment.get('pending') or deployment.get('active'))==obj['release']:
+            c.call('release.rollback',dict(release=obj['release']))
+            episode['contained']=True
+    c.put('episode',incident,episode)
+    return c.put('signal',key,dict(obj,disposition='episode',episode=incident,ticket=episode.get('ticket')))
+
+def envelope(c,r,a):
+    e=a['envelope']
+    require(e['project']==r['project'] and e['instance']==c.instance and e['route']==r['id'],'wrong_project')
+    secret=ops.secret(c,r['signing'],'intake:'+r['id'],r['project'])
+    require(hmac.compare_digest(hmac.digest(secret.encode(),canonical(e).encode(),'sha256').hex(),a['signature']),'signature')
+    return e
+
+def chat(c,r,e):
+    require(r['provider'] in CHAT|TRACKERS and 'chat' in r['actions'],'denied')
+    x=e['payload'];key=digest([r['id'],e['id']])
+    require(x['channel']==r['channel'] and x['user'] in r['members'] and abs(now()-e['at'])<300,'audience')
+    actor=r['members'][x['user']]
+    require(not c.get('reply',key),'replay')
+    c.put('reply',key,dict(actor=actor,at=e['at']))
+    before=c.actor,c.role;c.actor,c.role=actor,'conversation'
+    try:
+        if x['op']=='answer':
+            q=c.need('question',x['question'])
+            require(q['project']==r['project'],'scope')
+            d=c.call('decision.answer',{k:x[k] for k in ('question','answer','expected')})
+            return dict(accepted=True,rule=d['id'],revision=d['rev'])
+        if x['op']=='status':
+            t=c.need('ticket',x['ticket']);require(t['project']==r['project'],'scope')
+            return {k:t[k] for k in ('id','rev','state','updated')}
+        if x['op']=='research':
+            matches=c.call('ontology.search',dict(project=r['project'],query=clean(x['query'])))['facts']
+            return [f['record']['id'] for f in matches]
+        if x['op']=='draft':
+            return dict(problem=clean(x['title']),project=r['project'],requirements=[clean(i) for i in x['requirements']],state='draft')
+        require(x['op']=='submit','denied')
+        t=c.call('ticket.submit',dict(project=r['project'],title=clean(x['title']),source=r['provider']))
+        return dict(ticket=t['id'],authorized=False)
+    finally:c.actor,c.role=before
+
+def poll(c):
+    for r in c.all('route'):
+        if not r['enabled']:continue
+        prior=c.get('sync',r['id'],{})
+        if r.get('interval') and now()>=max(prior.get('retry',0),prior.get('updated',0)+r['interval']):
+            if 'sync' in r['actions']:sync(c,r)
+            elif 'relay' in r['actions']:relay(c,r)
+        if r['provider'] in CHAT and 'notify' in r['actions'] and r.get('preference','decisions')=='decisions':
+            for q in c.all('question'):
+                if q['project']==r['project'] and q['state']=='pending' and set(r['members'].values())<=set(q['audience']):
+                    try:notify(c,r,dict(question=q['id']))
+                    except Error as e:c.event('notification.error',q['id'],dict(reason=e.code))
+
+def relay(c,r):
+    require('relay' in r['actions'],'denied')
+    cursor=c.get('sync',r['id'],{}).get('cursor',0)
+    try:
+        data=http(c,r,'/events?after='+str(cursor))
+        for item in data['events']:
+            e=envelope(c,r,item)
+            require(e['sequence']==cursor+1,'cursor_gap')
+            if 'chat' in r['actions']:chat(c,r,e)
+            else:ingest(c,r,e['id'],e['payload'],e['at'])
+            cursor+=1
+        return c.put('sync',r['id'],dict(cursor=cursor,complete=True))
+    except (Error,ValueError,KeyError,TypeError) as e:
+        return c.put('sync',r['id'],dict(cursor=cursor,complete=False,reason=getattr(e,'code','relay_error'),retry=now()+60))
+
+def notify(c,r,a):
+    q=c.need('question',a['question'])
+    require(q['state']=='pending' and q['project']==r['project'] and set(r['members'].values())<=set(q['audience']),'audience')
+    return send(c,r,'notify',q['id']+str(q['rev']),dict(text=q['question']+' ['+q['id']+' rev '+str(q['rev'])+']',thread=a.get('thread')))
+
+def handle(c,op,a):
+    if op in ('integrations.plan','integrations.configure'):
+        r=plan(c,a)
+        if op=='integrations.plan':return r
+        if r.get('hosted'):
+            p=c.need('project',r['project']);c.put('project',p['id'],dict(p,tracker=r['id']))
+        return c.put('route',r['id'],r,a.get('expected',0))
+    if op=='integrations.status':return [dict(route=r,sync=c.get('sync',r['id'])) for r in c.all('route')]
+    if op=='integrations.discover':
+        p=c.need('project',a['project'])
+        return dict(routes=[r for r in c.all('route') if r['project']==p['id']],tracker=p.get('tracker','local'),
+            sources=c.call('ontology.search',dict(project=p['id'],query='webhook integration workflow'))['sources'])
+    if op.startswith('signals.') and op!='signals.accept':
+        c.need('project',a['project'])
+        route=dict(id='local:'+a['project'],project=a['project'],provider='generic',actions=[])
+        results=[ingest(c,route,x['id'],x['payload'],x.get('at',now())) for x in a.get('events',[a])]
+        return results if op=='signals.batch' else results[0]
+    if op=='effects.reconcile':
+        e=c.need('effect',a['effect'])
+        if e['state']=='uncertain' and e['action']=='issue':
+            sync(c,c.need('route',e['route']))
+        return c.need('effect',e['id'])
+    r=c.need('route',a.get('route',a.get('id')))
+    if op=='integrations.remove':return c.put('route',r['id'],dict(r,enabled=False),a['expected'])
+    require(r['enabled'],'disabled')
+    if op=='integrations.test':
+        if r['provider'] in TRACKERS:return dict(count=len(tracked(c,r)))
+        if r['provider'] in CHAT:
+            path={'slack':'/api/auth.test','teams':'/teams/'+quote(r['target'])+'/channels/'+quote(r['channel']),'telegram':'/bot/getMe'}[r['provider']]
+            return dict(verified=digest(http(c,r,path)))
+        return dict(configured=True,observed=any(k['route']==r['id'] for k in c.all('signal')))
+    if op=='integrations.sync':return relay(c,r) if 'relay' in r['actions'] else sync(c,r)
+    if op=='integrations.send':return send(c,r,a['action'],a['key'],a['body'])
+    if op=='chat.notify':return notify(c,r,a)
+    e=envelope(c,r,a)
+    if op=='chat.receive':return chat(c,r,e)
+    require('intake' in r['actions'],'denied')
+    return ingest(c,r,e['id'],e['payload'],e['at'])

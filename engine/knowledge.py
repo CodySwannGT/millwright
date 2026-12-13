@@ -214,3 +214,15 @@ def handle(c,op,a):
     require(not old or old['project']==a['project'],'scope')
     if kind=='prd':a.setdefault('exclusions',[])
     return curate(c,kind,c.put(kind,id,dict(a,actor=c.actor),a.get('expected',0)))
+
+def bind_checks(c,t,spec):
+    """Resolve structured arguments only. Never interpolate a decision into command text."""
+    import copy
+    spec['commands']=copy.deepcopy(spec['commands'])
+    for command in spec['commands']:
+        for i,item in enumerate(command['argv']):
+            if isinstance(item,dict):
+                require(i>0 and item['decision'] in pins(c,t),'unbound_intent')
+                decision=c.need('decision',item['decision'])
+                require(item['field'] in decision['answer'],'unbound_intent')
+                command['argv'][i]=canonical(decision['answer'][item['field']])

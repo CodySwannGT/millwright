@@ -35,7 +35,7 @@ def submit(c,a):
     t=dict(title=a['title'],project=a['project'],id=id,priority=0,dependencies=[],rules=[],acceptance=[],scope=[],risk='routine',value=a['title'],
            source='local',profile='offline',recovery='restore previous verified manifest',budget=dict(cash=0,seconds=900),max_attempts=4,role='implementation')
     for key in ('priority dependencies rules acceptance scope risk value source profile profiles recovery budget max_attempts role parent kind objective prd requirements exclusions '
-                'edits scenario canary note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions').split():
+                'edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions').split():
         if key in a:t[key]=a[key]
     for key in ('dependencies','rules','scope','acceptance'):
         require(isinstance(t[key],list) and all(isinstance(v,str) and v for v in t[key]),'invalid_'+key)
@@ -72,6 +72,7 @@ def blockers(c,t,admit=True,worker='local'):
     if p.get('tracker'):
         sync=c.get('sync',p['tracker'],{})
         if not sync.get('complete') or sync.get('updated',0)<now()-300 or not t.get('external'):reasons.append('tracker_incomplete')
+    if t.get('external_closed'):reasons.append('external_closed')
     if t.get('dispute') or t.get('signal_hold'):reasons.append('reconciliation')
     for field in ('value','scope','acceptance','risk','recovery','budget'):
         if not t.get(field):reasons.append('missing_'+field)
@@ -169,6 +170,7 @@ def run(c,a):
             if a.get('until')=='commit':return t
         args={'candidate':t['candidate']}
         if t['state']=='verifying':
+            economy.replay_pending(c,t)
             proof=c.call('check.run',args)
             if not proof['passed']:
                 return finish(c,slot,'suspended' if proof['state']=='unavailable' else 'repair',proof.get('reason',proof['state']),evidence=proof['evidence'])
@@ -225,6 +227,9 @@ def handle(c,op,a):
         changes=a['changes']
         allowed='scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles instructions checkpoint'.split()
         if t.get('external'):allowed.remove('priority')
+        if t.get('prd'):
+            p=c.need('prd',t['prd'])
+            require(all(any(fnmatch.fnmatchcase(x,s) for s in p['scope']) for x in changes.get('scope',t['scope'])),'scope_creep')
         require(set(changes)<=set(allowed),'protected')
         t.update(changes)
         return transition(c,t,'refined','revised',version=t.get('version',0)+1,reforecast=economy.forecast(c,t))
