@@ -31,7 +31,7 @@ def invoke(q):
             return json.loads(prev['response'])
         c.db.execute('insert into requests values(?,?,NULL)',(key,fp))
         result=c.call(op,a)
-        r.update(result=result,revision=result.get('rev',0) if isinstance(result,dict) else 0)
+        r.update(instance=c.instance,result=result,revision=result.get('rev',0) if isinstance(result,dict) else 0)
         if isinstance(result,dict): r['evidence']=result.get('evidence',[])
         if c.db.in_transaction:
             if op in ('status','list','record','explain','history','evidence','audit.verify','tick','logs','workspace.list') and 'request' not in q:
