@@ -234,6 +234,33 @@ class Routes(unittest.TestCase):
             f.fail("integrations.send", **dict(args, body={"title": "changed"})), "effect_conflict"
         )
 
+    def test_hosted_intake(self):
+        f = self.f
+        params = dict(id="public", project="east", provider="github", target="team/project",
+                      actions=["sync"], origin="https://api.github.com", auth="public", hosted=True)
+        self.assertFalse(f("integrations.plan", **params)["enabled"])
+        for override in (dict(actions=["sync", "issue"]), dict(origin=self.origin), dict(credential="private")):
+            self.assertEqual(f.fail("integrations.plan", **dict(params, **override)), "public_read_only")
+        self.route("github", ["sync"], hosted=True)
+        self.route("sentry", ["intake"], creator="tracker")
+        self.route("slack", ["chat"])
+        alert = self.signed("sentry", dict(action="created", data=dict(issue=dict(id=1)), external="github/42"))
+        early = f("signals.accept", **alert)
+        self.assertEqual(early["disposition"], "pending sync")
+        chat = dict(op="submit", channel="public", user="alice", title="Checkout")
+        self.assertEqual(f.fail("chat.receive", **self.signed("slack", chat)), "hosted_issue_required")
+        chat["external"] = "github/42"
+        self.assertEqual(f.fail("chat.receive", **self.signed("slack", chat)), "pending_sync")
+        self.assertFalse(f("list", kind="ticket"))
+        self.issues = [dict(number=42, title="Checkout", state="open", updated_at="2026-12-13")]
+        for _ in range(2):
+            self.assertTrue(f("integrations.sync", id="github")["complete"])
+        reply = f("chat.receive", **self.signed("slack", chat))
+        self.assertTrue(reply["linked"])
+        self.assertEqual(f("signals.accept", **alert)["ticket"], reply["ticket"])
+        self.assertEqual(len(f("list", kind="ticket")), 1)
+        self.assertIn("authorization", f("explain", ticket=reply["ticket"])["reasons"])
+
     def test_hosted(self):
         self.route("github", ["sync"], hosted=True)
         self.pages = True

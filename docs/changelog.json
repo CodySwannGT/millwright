@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.0.2", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"read-issues","title":"Read public GitHub issues without a token","body":"A read-only route imports public issues. Hosted chat submissions link to an existing issue and early alerts reconcile when the issue arrives."},
+        {"id":"private-graph","title":"Keep private agent tasks in Beads","body":"An optional local tool creates deferred references to GitHub issues for private decomposition."}
+      ],
+      "limitations":["Beads requires a separate installation. The projection runs on demand. No outward issue writes, account enrollment or autonomous dispatch are enabled by this tool."]
+    },
+    {
       "version":"1.0.1", "date":"2026-12-13",
       "audience":"local operators",
       "changes":[

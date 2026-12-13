@@ -69,6 +69,11 @@ def plan(c, a):
     target = a.get("target", "")
     if provider == "github":
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", target) and ".." not in target, "repository")
+    if a.get("auth") == "public":
+        require(
+            provider == "github" and origin == "https://api.github.com"
+            and a["actions"] == ["sync"] and not a.get("credential"), "public_read_only"
+        )
     if provider in ("linear", "jira"):
         safe(target)
     if provider in CHAT:
@@ -132,12 +137,18 @@ def plan(c, a):
 
 def http(c, r, path, body=None, key=None, method=None):
     require(r["enabled"] and r["origin"] and path.startswith("/"), "disabled")
-    token = ops.secret(c, r["credential"], "integration:" + r["id"], r["project"])
     headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Millwright/1"}
-    if r["provider"] == "telegram" and path.startswith("/bot/"):
-        path = "/bot" + quote(token) + path[4:]
+    if r.get("auth") == "public":
+        require(r["provider"] == "github" and r["origin"] == "https://api.github.com"
+                and body is None and method in (None, "GET")
+                and path.startswith("/repos/" + r["target"] + "/issues?"), "public_read_only")
+        headers["Accept"] = "application/vnd.github+json"
     else:
-        headers["Authorization"] = ({"raw": "", "basic": "Basic "}.get(r.get("auth"), "Bearer ")) + token
+        token = ops.secret(c, r["credential"], "integration:" + r["id"], r["project"])
+        if r["provider"] == "telegram" and path.startswith("/bot/"):
+            path = "/bot" + quote(token) + path[4:]
+        else:
+            headers["Authorization"] = ({"raw": "", "basic": "Basic "}.get(r.get("auth"), "Bearer ")) + token
     if key:
         headers["Idempotency-Key"] = key
     request = urllib.request.Request(
@@ -315,6 +326,13 @@ def sync(c, r):
             if link["route"] == r["id"] and link["external"] not in seen:
                 t = c.need("ticket", link["ticket"])
                 c.put("ticket", t["id"], dict(t, dispute=True))
+        # A signed alert can precede the issue it references. Reconcile by scoped ID only.
+        for signal in c.all("signal"):
+            if signal["project"] == r["project"] and signal.get("pending_source"):
+                link = c.get("source", signal["pending_source"])
+                if link and link["route"] == r["id"] and link["external"] in seen:
+                    c.put("signal", signal["id"], dict(signal, ticket=link["ticket"],
+                          disposition="linked", pending_source=None))
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0))
     except (Error, KeyError, ValueError, TypeError) as e:
         failures = c.get("sync", r["id"], {}).get("failures", 0) + 1
@@ -548,11 +566,14 @@ def ingest(c, r, id, x, at):
         return c.put("signal", key, obj)
     fault = x.get("fault", "assertion")
     if r.get("creator") == "tracker":
-        link = c.get("source", digest([project, x.get("external")]))
+        external = x.get("external")
+        source_key = digest([project, external]) if isinstance(external, str) and external else None
+        link = c.get("source", source_key) if source_key else None
         return c.put(
             "signal",
             key,
-            dict(obj, disposition="linked" if link else "pending sync", ticket=(link or {}).get("ticket")),
+            dict(obj, disposition="linked" if link else "pending sync", ticket=(link or {}).get("ticket"),
+                 pending_source=None if link else source_key),
         )
     if r.get("creator") == "evidence":
         return c.put("signal", key, obj)
@@ -689,6 +710,14 @@ def chat(c, r, e):
                 state="draft",
             )
         require(x["op"] == "submit", "denied")
+        project = c.need("project", r["project"])
+        if project.get("tracker"):
+            external = x.get("external")
+            require(isinstance(external, str) and external, "hosted_issue_required",
+                    "Create or select an issue in the hosted tracker and supply its route/ID.")
+            link = c.get("source", digest([project["id"], external]))
+            require(link and link["route"] == project["tracker"], "pending_sync")
+            return dict(ticket=link["ticket"], linked=True, authorized=False)
         t = c.call("ticket.submit", dict(project=r["project"], title=clean(x["title"]), source=r["provider"]))
         return dict(ticket=t["id"], authorized=False)
     finally:

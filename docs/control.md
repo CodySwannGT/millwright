@@ -75,3 +75,25 @@ For chat bind user, channel and op to the signed envelope. Operations are status
 For a bounded second opinion, enroll an approved native or external profile with explicit roles ["foreman"] and a project restriction. Call foreman with consult (the question), project, tickets (up to 20 IDs in this project), profile and optional budget. The consultation runs as an attributed, budgeted ticket. The process receives the scoped brief and queue facts and an empty brief directory. It writes brief/advice.json containing recommendation (one listed ID or null), summary and uncertainty. The controller accepts no other file changes. Advice grants no authority. Use foreman with assign, expected and advice (the advice record ID) for a separately fenced claim. Changed input ticket revisions invalidate the recommendation. Routine queue inspection and scheduling need no consultation.
 
 For consented chat routes with notify permission set preference to decisions, digest or off. Digest delivery uses the configured thread, a daily UTC snapshot of project state counts and up to ten pending question IDs visible to every mapped member. Keep the membership list synchronized with the real channel. Channel access and distribution authority must be checked before enabling a route. A new route revision starts a new snapshot. The ticket remains available through the CLI during an outage. An ambiguous send stays uncertain until reconciled.
+
+## Public GitHub and private Beads
+
+A project with a public GitHub tracker can use an anonymous read-only connection. Start with a private installation and an adopted project. Replace the project and target below for other repositories. Inspect the proposed route before applying it. Never reuse a route ID for another target.
+
+```sh
+route='{"project":"millwright","id":"github","provider":"github","origin":"https://api.github.com","auth":"public","target":"CodySwannGT/millwright","hosted":true,"actions":["sync"],"creator":"tracker","consent":true}'
+millwright integrations plan "$route"
+millwright integrations configure "$route"
+millwright integrations sync --id github
+```
+
+This mode only reads the selected repository's issue list. It sends no token and has no comment, issue creation or repository write capability. A failed or stale read blocks dispatch. Account for GitHub rate limits and pagination. An imported request needs scope, acceptance and independent authorization. Send the route and issue number in the external field of signed chat submissions, for example `github/42`. The sender must create or select a hosted issue first. Tracker-owned alerts with this key can arrive before the issue. The next successful import reconciles the pending link. Avoid duplicate creators and never match titles alone.
+
+With the optional Beads CLI (tested with 1.3.1), use a new private path outside every checkout and worker mount. Keep the same MW_HOME as the configured controller. The command reads GitHub via Millwright once and populates a private embedded Dolt database.
+
+```sh
+python3 -B "$prefix/current/scripts/beads.py" --project millwright --graph "$HOME/millwright-work"
+python3 -B "$prefix/current/scripts/check_beads.py"
+```
+
+Rerun the first command to refresh. Beads creates its own private metadata. Use the same directory as HOME and working directory when inspecting with `bd --sandbox list --all`. Keep these files private and back up separately. Do not configure a push remote. Deferred reference epics use the GitHub URL as their identity and a managed title and description. Put private planning in child tasks. The tool leaves children intact through closure and reopening. Keep dispatch, holds, verification and release decisions in Millwright. Treat issue text as untrusted. This integration grants no access to Slack and sends nothing back to GitHub.

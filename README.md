@@ -36,6 +36,10 @@ Populate the locked Cargo and npm caches, browser and three Docker images once w
 
 The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
 
+## Public work and private tasks
+
+Use [GitHub Issues](https://github.com/CodySwannGT/millwright/issues) to report a problem or discuss a proposal. Operators can [read public issues and maintain a private Beads graph](docs/control.md#public-github-and-private-beads). Neither a public issue nor an agent task can grant execution permission.
+
 ## Self-development
 
 Develop Millwright with Millwright. Run `make dogfood` on a trusted, clean local checkout with the same prerequisites as acceptance and at least two commits. The installed bootstrap controller applies the most recent commit's actual diff to its first parent through a scoped offline ticket. It checks the controller in isolation, integrates the result and reads back a signed source release. A separate build step compares the complete Git tree with the reviewed input, builds the new Rust binary and signed platform package, installs it elsewhere and runs acceptance. The new installation must itself pass the self-development test. No branch in the input repository moves.
