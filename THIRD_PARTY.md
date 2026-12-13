@@ -1,6 +1,6 @@
 # Third-party notices
 
-The owner has not selected a license for Millwright. These notices cover dependencies only.
+Millwright is distributed under the [Apache License 2.0](LICENSE). The following notices cover dependencies under their respective licenses.
 
 Rust dependencies are locked in Cargo.lock. The selected permissive license texts for the resolved packages follow. Unicode data carries an additional notice. Node package versions and integrity hashes are in package-lock.json. Playwright and Playwright Core 1.58.2 are distributed under Apache-2.0, with LICENSE, NOTICE and third-party notices in the bundled modules. Optional fsevents is a macOS development dependency under MIT, excluded from the platform package. Git, age, OpenSSL, Python, Node, Chromium, Docker, OS services, native clients and images are separately provisioned under their own terms. No commercial agent access or redistribution entitlement is included.
 

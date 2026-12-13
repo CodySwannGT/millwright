@@ -32,5 +32,6 @@ jobs:
       - name: Exercise the installed CLI and loopback transports
         working-directory: ${{ runner.temp }}/platform/current
         run: |
+          cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B -m unittest -v test_runtime.Runtime.test_agent_ownership test_control.Control.test_claim_race_hold_and_evidence test_signals.Routes.test_hosted test_signals.Routes.test_hosted_intake test_signals.Routes.test_chat test_signals.Routes.test_mappings

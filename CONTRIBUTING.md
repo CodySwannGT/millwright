@@ -1,5 +1,7 @@
 # Contributing to Millwright
 
+Contributions are accepted under [Apache-2.0](LICENSE). Submit only code and material you have the right to contribute.
+
 Start with the [issue tracker](https://github.com/CodySwannGT/millwright/issues). A concrete example of a failed outcome is useful even without a proposed fix. Please use synthetic data. Follow the [private disclosure process](SECURITY.md) for security concerns.
 
 1. Fork the project and create a branch from main. Read [AGENTS.md](AGENTS.md) for the design principles. Human and agent contributors use the same review process.
