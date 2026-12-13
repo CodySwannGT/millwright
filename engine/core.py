@@ -58,6 +58,7 @@ def registry():
             "publication",
             "access",
             "work",
+            "friction",
             "knowledge",
             "agents",
             "signals",

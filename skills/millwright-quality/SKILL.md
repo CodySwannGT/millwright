@@ -9,6 +9,8 @@ Use intent_inspect to read the current rule, for example {"project":"visits","ru
 
 Use guidance_audit for stale instructions, duplicate skills, workflow overhead and project-level lesson usage. Check the returned pins, gaps, omitted sources and truncation before interpreting findings. Inspect cited sources within your authority. A mismatch with the current mandate can be an intentional local edit. Acknowledge unknowns. Keep safety and authorization controls intact. Compare optional guidance on held-out tasks with equal budgets and independent checks before removing it.
 
+Read friction.coverage before attributing delay. A repeated block warrants investigation, and simultaneous categories can overlap. Inspect maintenance for due lessons without registered comparisons. Inspect quality.rules for missing labels, unique defects, standing permissions and restored controls. When a worker profile changes, use fresh receipts and protected cases. Share only project-authorized evidence.
+
 Use quality_catalog to identify the exact built-in rule. Call evaluate_rule with its rule ID, for example {"rule":"py.mutable-default"}. Explain the evidence, including unique defects, ungraded findings, held-out examples, review time and measured costs. Distinguish time spent in a shared pack from time saved by removing one rule.
 
 When evidence is insufficient, identify the missing comparison or counterexample. When the tool is unavailable, verify the operator-selected project and retry this read. The operator controls project selection. No tool in this skill can change policy, launch a workload or retire a rule. A recommendation grants no permission to change a project.

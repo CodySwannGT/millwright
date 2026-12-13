@@ -8,7 +8,7 @@ from pathlib import Path
 import sys
 import time
 
-from core import canonical, digest, require
+from core import Error, canonical, digest, require
 import quality_git
 import quality_learning as learning
 import quality_packs as packs
@@ -43,11 +43,25 @@ def evaluator(active):
     return digest([sources, sys.version])
 
 
+def _owners(q):
+    """Enumerate only configured rules without starting any analyzer."""
+    prefixes = {"python": "py.", "react": "ui.", "ruby": "rb."}
+    owners = {rule: pack for pack in q.get("packs", []) for rule in packs.RULES
+              if rule.startswith(prefixes[pack])}
+    for name, adapter in q.get("native", {}).items():
+        owners.update({rule: "native:" + name for rule in adapter["cases"]})
+    return owners
+
+
+def _protected(rule, controls):
+    return rule.endswith(".syntax") or rule in controls.get("protected", [])
+
+
 def validate(policy):
     q = policy.get("quality", {})
     require(isinstance(q, dict) and "quality_retired" not in policy, "invalid_quality_policy")
-    require(set(q) <= {"packs", "protected", "advisory", "trials", "native"}, "unknown_quality_option")
-    for k in ("packs", "protected", "advisory"):
+    require(set(q) <= {"packs", "protected", "advisory", "trials", "native", "auto_retire"}, "unknown_quality_option")
+    for k in ("packs", "protected", "advisory", "auto_retire"):
         v = q.get(k, [])
         require(
             isinstance(v, list) and all(isinstance(i, str) for i in v) and len(set(v)) == len(v),
@@ -57,6 +71,9 @@ def validate(policy):
     require(not set(q.get("protected", [])).intersection(q.get("advisory", [])), "protected_rule")
     require(not any(rule.endswith(".syntax") for rule in q.get("advisory", [])), "protected_rule")
     native.validate(q.get("native", {}), packs.RULES)
+    approved = q.get("auto_retire", [])
+    require(all(not _protected(rule, q) for rule in approved), "protected_rule")
+    require(set(approved) <= _owners(q).keys() and "*" not in approved, "unknown_rule")
     trials = q.get("trials", {})
     require(
         isinstance(trials, dict)
@@ -65,7 +82,7 @@ def validate(policy):
     )
 
 
-def plan(p):
+def plan(p, *, read_only=False):
     q = p["policy"].get("quality", {})
     active = q.get("packs", []) + ["native:" + n for n in sorted(q.get("native", {}))]
     controls = dict(packs=active, mode="greenfield" if p["managed"] else "brownfield")
@@ -74,11 +91,16 @@ def plan(p):
     policy = digest(
         [{k: v for k, v in p["policy"].items() if k != "quality_retired"}, p.get("quality_revision", 1)]
     )
-    engine = evaluator(active)
+    try:
+        engine = evaluator(active)
+    except (Error, OSError) as exc:
+        if not read_only or (isinstance(exc, Error) and exc.code != "pack_unavailable"):
+            raise
+        engine = None
     retired = [
         rule
         for rule, item in p["policy"].get("quality_retired", {}).items()
-        if (item["policy"], item["evaluator"]) == (policy, engine)
+        if engine and not _protected(rule, q) and (item["policy"], item["evaluator"]) == (policy, engine)
     ]
     return dict(
         controls,
@@ -160,10 +182,10 @@ def adjudicate(body, findings, controls, prior):
             prior[key] -= 1
         allowances[key] += 1
         f.update(fingerprint=key, inherited=inherited, rerun="quality.scan")
-        if f["rule"] in controls["shadow"]:
-            f["state"] = "shadow"
-        elif f["rule"] in controls["protected"]:
+        if _protected(f["rule"], controls):
             f["state"] = "blocking"
+        elif f["rule"] in controls["shadow"]:
+            f["state"] = "shadow"
         elif inherited:
             f["state"] = "debt"
         elif f["rule"] in controls["advisory"] or f["severity"] == "warning":
@@ -266,41 +288,95 @@ def scan(c, p, files, pins, bases, *, phase="history", candidate=None, edit=Fals
     return result
 
 
-def trial(p, rule):
-    controls = plan(p)
-    native_rules = {r for s in p["policy"].get("quality", {}).get("native", {}).values() for r in s["cases"]}
-    require(controls["packs"] and (rule in packs.RULES or rule in native_rules), "unknown_rule")
+def trial(p, rule, controls=None):
+    if controls is None:
+        controls = plan(p)
+        require(rule in _owners(p["policy"].get("quality", {})), "unknown_rule")
     return dict(
         p["policy"]["quality"].get("trials", {}),
         rule=rule,
         policy=controls["policy"],
         evaluator=controls["evaluator"],
         revision=p.get("quality_revision", 1),
-        protected=rule in controls["protected"] or rule.endswith(".syntax"),
+        protected=_protected(rule, controls),
     )
 
 
-def samples(c, p, spec):
-    rows = []
+def _groups(c, p, binding, rule=None):
+    groups = {}
     for case in c.all("quality_case"):
-        row = case["row"]
-        if case["project"] != p["id"] or case["rule"] != spec["rule"]:
+        if case["project"] != p["id"] or (rule is not None and case["rule"] != rule):
             continue
-        if any(row[k] != spec[k] for k in ("policy", "evaluator")):
+        row = case["row"]
+        if any(row[k] != binding[k] for k in ("policy", "evaluator")):
             continue
         if row.get("covered"):
-            other = c.need("quality_case", digest([row["case"], case["covered_by"]]))
-            row["covered"] = sorted(set(row["covered"]) & set(other["row"]["defects"] or []))
-        rows.append(row)
-    return rows
+            other = c.get("quality_case", digest([row["case"], case["covered_by"]]))
+            verified = other["row"]["defects"] if other else None
+            row = dict(row, covered=sorted(set(row["covered"]) & set(verified or [])))
+        groups.setdefault(case["rule"], []).append(row)
+    return groups
 
 
-def change(c, p, rule, expected, reason, decision=None):
+def samples(c, p, spec):
+    rule = spec["rule"]
+    return _groups(c, p, spec, rule).get(rule, [])
+
+
+def _paused(c, p, policy):
+    # A restore cancels standing permission for that rule in this policy revision.
+    return {x["rule"] for x in c.all("quality_change") if x["project"] == p["id"]
+            and x["state"] == "active" and x.get("policy") == policy}
+
+
+def portfolio(c, p):
+    """Project-level read model. Never scan, grade, or activate rules here."""
+    q = p["policy"].get("quality", {})
+    controls = plan(p, read_only=True)
+    policy = controls.get("policy")
+    groups = _groups(c, p, controls) if controls.get("evaluator") else {}
+    paused = _paused(c, p, policy) if q.get("auto_retire") else set()
+    rules = []
+    for rule, pack in sorted(_owners(q).items()):
+        spec = trial(p, rule, controls)
+        rows = groups.get(rule, [])
+        result = learning.evaluate(spec, rows)
+        if not controls["evaluator"]:
+            result = dict(verdict="inconclusive", reason="evaluator_unavailable", metrics={})
+        metrics = result["metrics"]
+        shadow = rule in controls["shadow"]
+        observation = ("unobserved" if not rows or not metrics else "never_fired" if not metrics["findings"]
+                       else "ungraded" if metrics["ungraded"] else "graded")
+        item = dict(rule=rule, pack=pack, protected=spec["protected"],
+                    auto_retire=rule in q.get("auto_retire", []), paused=rule in paused,
+                    state="shadow" if shadow else "active", observation=observation,
+                    verdict=result["verdict"], reason=result["reason"], proof=result.get("proof"),
+                    holdout_firings=metrics.get("holdout", {}).get("firing_cases"),
+                    holdout_loss_upper=metrics.get("holdout", {}).get("loss_upper_95"))
+        for key in ("cases", "findings", "firing_cases", "ungraded", "defects", "false_positives",
+                    "unique_defects", "review_seconds", "saved_seconds"):
+            item[key] = metrics.get(key)
+        if shadow:
+            decision = p["policy"]["quality_retired"][rule]["decision"]
+            status = learning.monitor(spec, decision, rows, snapshot=True)
+            item.update(decision_proof=decision["proof"], monitor=status["verdict"],
+                        monitor_reason=status["reason"])
+        rules.append(item)
+    summary = dict(rules=len(rules), protected=sum(x["protected"] for x in rules),
+                   shadow=sum(x["state"] == "shadow" for x in rules),
+                   eligible=sum(x["verdict"] == "retire" and x["state"] == "active" for x in rules),
+                   observations=dict(Counter(x["observation"] for x in rules)))
+    return dict(project=p["id"], packs=controls["packs"], policy=policy, evaluator=controls.get("evaluator"),
+                rules=rules, summary=summary)
+
+
+def change(c, p, rule, expected, reason, decision=None, *, automatic=False):
     policy = p["policy"].copy()
     retired = dict(policy.get("quality_retired", {}))
     if decision:
         require(rule not in retired, "already_retired")
-        retired[rule] = dict(policy=plan(p)["policy"], evaluator=plan(p)["evaluator"], decision=decision)
+        require(not _protected(rule, policy["quality"]), "protected_rule")
+        retired[rule] = decision
     else:
         require(rule in retired, "not_retired")
         del retired[rule]
@@ -310,7 +386,10 @@ def change(c, p, rule, expected, reason, decision=None):
         policy.pop("quality_retired", None)
     updated = c.put("project", p["id"], dict(p, policy=policy), expected)
     intake = c.need("quality_intake", p["id"])
-    c.put("quality_intake", p["id"], dict(intake, controls=plan(updated)))
+    controls = plan(updated)
+    if decision:
+        require(rule in controls["shadow"], "stale_scan")
+    c.put("quality_intake", p["id"], dict(intake, controls=controls))
     return c.put(
         "quality_change",
         digest([p["id"], rule, c.request]),
@@ -319,17 +398,35 @@ def change(c, p, rule, expected, reason, decision=None):
             rule=rule,
             reason=reason,
             project_revision=updated["rev"],
+            policy=controls["policy"],
+            automatic=automatic,
             state="shadow" if decision else "active",
-            decision=decision,
+            decision=decision["decision"] if decision else None,
         ),
         0,
     )
+
+
+def _retire(c, p, rule, proof, expected, *, automatic=False):
+    """Check the current binding and complete evidence inside the grading transaction."""
+    require(c.role == "owner", "denied")
+    spec = trial(p, rule)
+    result = learning.evaluate(spec, samples(c, p, spec))
+    require(result["verdict"] == "retire" and result["proof"] == proof, "insufficient_evidence")
+    for key in result["evidence"]:
+        case = c.need("quality_case", digest([key, rule]))
+        scan = c.need("quality_scan", case["scan"])
+        require(scan["case"] == key and scan["project"] == p["id"], "wrong_scan")
+        c.read(scan["report"])
+    bound = dict(policy=spec["policy"], evaluator=spec["evaluator"], decision=result)
+    return change(c, p, rule, expected, result["reason"], bound, automatic=automatic)
 
 
 def review(c, p, spec, a):
     report = c.need("quality_scan", a["scan"])
     rule = spec["rule"]
     require(report["project"] == p["id"] and rule in report["owners"], "wrong_scan")
+    require(all(report[k] == spec[k] for k in ("policy", "evaluator")), "stale_scan")
     case = c.need("quality_case", digest([report["case"], rule]))
     require(isinstance(a.get("reference"), str) and a["reference"].strip(), "missing_reference")
     labels = {k: a[k] for k in ("covered", "escapes", "review_seconds", "without_seconds") if k in a}
@@ -359,6 +456,13 @@ def review(c, p, spec, a):
         if check["verdict"] == "rollback":
             row["restored"] = change(c, p, name, p["rev"], check["reason"])
             p = c.need("project", p["id"])
+    if (observed["defects"] is not None and not spec["protected"]
+            and rule in p["policy"]["quality"].get("auto_retire", [])
+            and rule not in p["policy"].get("quality_retired", {})
+            and rule not in _paused(c, p, spec["policy"])):
+        decision = learning.evaluate(spec, samples(c, p, spec))
+        if decision["verdict"] == "retire":
+            row["retired"] = _retire(c, p, rule, decision["proof"], p["rev"], automatic=True)
     return row
 
 
@@ -393,8 +497,6 @@ def handle(c, op, a):
     spec = trial(p, rule)
     if op == "quality.review":
         return review(c, p, spec, a)
-    result = learning.evaluate(spec, samples(c, p, spec))
     if op == "quality.retire":
-        require(result["verdict"] == "retire" and result["proof"] == a["proof"], "insufficient_evidence")
-        return change(c, p, rule, a["expected"], result["reason"], result)
-    return result
+        return _retire(c, p, rule, a["proof"], a["expected"])
+    return learning.evaluate(spec, samples(c, p, spec))

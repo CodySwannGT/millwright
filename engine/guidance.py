@@ -1,6 +1,7 @@
 """Read-only rule discovery and measured context costs, separate from enforcement."""
 
 from collections import Counter
+import json
 from pathlib import Path
 
 from core import digest, now, require
@@ -49,6 +50,35 @@ def inspect(files):
     return dict(summary=summary, findings=results)
 
 
+def shared(c):
+    # Only these platform-owned supplements can be selected. The mandate
+    # and repository instructions are outside the lesson lifecycle.
+    return json.loads((c.root / "docs/optional-guidance.json").read_bytes())
+
+
+def maintenance(c, project):
+    import economy_trials
+
+    suites = [s for s in c.all("suite") if s["project"] == project and s["kind"] == "guidance"]
+    at = now()
+    lessons = [l for l in c.all("lesson") if l["project"] == project]
+    rows = []
+    for lesson in sorted(lessons, key=lambda l: l["due"])[:128]:
+        linked = [s for s in suites if s["lesson"] == lesson["id"]]
+        covered = any(economy_trials.covers(c, s, at) for s in linked)
+        rows.append(dict(
+            id=lesson["id"], shared=lesson.get("shared"), active=lesson["active"],
+            instruction_sha256=digest(lesson["instruction"].encode()), due=lesson["due"],
+            registered=covered, last_review=lesson.get("last_review"), pending=lesson.get("review"),
+            decision=lesson.get("decision"), deliveries=lesson["deliveries"],
+            acknowledged=lesson["acknowledged"], review_seconds=lesson.get("review_seconds", 0),
+            delivered_bytes=lesson["bytes"], measured_gain=lesson.get("assessment", {}).get("relative_gain"),
+        ))
+    return dict(shared={k:digest(v.encode()) for k,v in shared(c).items()}, lessons=rows,
+                omitted=len(lessons)-len(rows), suites=len(suites),
+                recurring=sum(s.get("recurring", False) and economy_trials.covers(c,s,at) for s in suites))
+
+
 def observations(c, project):
     """Count receipts separately from worker acknowledgement and causal evidence."""
     lessons = [x for x in c.all("lesson") if x["project"] == project]
@@ -78,6 +108,8 @@ def observations(c, project):
 
 def audit(c, args):
     """Re-evaluate fresh mirror heads and current analyzers even after an upgrade."""
+    import friction
+    import quality
     from delivery import heads
     from knowledge import mandate
 
@@ -101,5 +133,7 @@ def audit(c, args):
         gaps=project.get("gaps", {}), repositories=repos,
         analyzer=digest([digest(Path(__file__).read_bytes()), *analyzers]),
         mandate_sha256=digest(charter), observed=observations(c, project["id"]),
+        mandate_bytes=len(charter), maintenance=maintenance(c, project["id"]),
+        quality=quality.portfolio(c, project), friction=friction.report(c, project["id"]),
         limits="Static leads and recorded usage only. No verdict on necessity, authority or benefit.",
     )

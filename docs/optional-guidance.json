@@ -1,0 +1,5 @@
+{
+  "source-links": "Prefer links to authoritative sources over copied facts. If a value must appear in the guidance, cite its source and revision so another agent can verify it.",
+  "product-discovery": "For new products, start with a working journey and extract useful patterns as they emerge. For existing products, discover current APIs, MCP tools, skills and design systems before extending them. Preserve compatibility and close important gaps incrementally.",
+  "interface-review": "Share domain logic, permissions and receipts across agent and human interfaces. Verify the outcome headlessly, including denial and interrupted requests. Where an interface would add no value or create unacceptable exposure, explain that boundary."
+}

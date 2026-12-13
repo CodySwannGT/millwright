@@ -715,7 +715,14 @@ def handle(c, op, a):
             )
         }
         meta.setdefault("enabled", True)
-        return c.put("profile", safe(a["id"]), meta, a.get("expected", 0))
+        profile = c.put("profile", safe(a["id"]), meta, a.get("expected", 0))
+        # A comparison for a previous model cannot suppress advice on its successor.
+        if profile["rev"] > 1:
+            for lesson in c.all("lesson"):
+                if lesson["profile"] == profile["id"]:
+                    c.put("lesson", lesson["id"], dict(lesson, due=now(), active=True,
+                          decision="profile_changed", assessment={}), lesson["rev"])
+        return profile
     if op.startswith("worker."):
         return remote(c, op, a)
     if op == "workspace.list":
