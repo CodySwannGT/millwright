@@ -522,3 +522,75 @@ class Delivery(unittest.TestCase):
         lock("2.0", "MIT", "sha512-correct")
         (root / "domain.py").write_text("import math\ncount: int = 8\n")
         self.assertFalse(f("check.edit", attempt=attempt)["findings"])
+
+    def test_environment_capabilities(self):
+        f = self.f
+        f("project.create", id="orchard")
+        plan = f("environment.plan", project="orchard", requires=["empty"])
+        self.assertEqual(plan["outcome"], "unmet_requirements")
+        self.assertEqual(plan["missing"], ["empty"])
+        self.assertFalse(plan["executed"])
+        self.assertEqual(f("list", kind="environment"), [])
+        cid, root = self.candidate("instructions.txt", "appointment procedure")
+        verdict = f("check.run", candidate=cid)
+        self.assertTrue(verdict["passed"], verdict)
+        ticket = f("record",kind="candidate",id=cid)["ticket"]
+        for operation in ("check","test","verification","reproduction","delivery","unknown"):
+            description=f("operation.plan",ticket=ticket,operation=operation)
+            self.assertFalse(description["executed"])
+            expected={"reproduction":"unmet_requirements","delivery":"unmet_requirements","unknown":"unsupported"}
+            self.assertEqual(description["outcome"], expected.get(operation,"planned"))
+        self.assertEqual(f.fail("environment.prepare", candidate=cid, empty=True), "unmet_requirements")
+        self.assertEqual(f.fail("environment.prepare", candidate=cid, target="production"), "sandbox_only")
+        first = f("environment.prepare", candidate=cid, requires=["queue", "sink"])
+        self.addCleanup(f, "environment.stop", environment=first["id"])
+        env = dict(environment=first["id"], generation=1)
+        self.assertEqual(first["attestation"]["actual"]["interfaces"], ["lo"])
+        self.assertEqual(first["attestation"]["actual"]["databases"]["visit.sqlite"]["counts"]["stock"], 256)
+        (root / "draft.py").write_text("pending = True")
+        mutate = (
+            "import sqlite3,pathlib;"
+            "db=sqlite3.connect('/tmp/visit.sqlite');"
+            "db.execute('update stock set n=0 where sku=1');db.commit();"
+            "pathlib.Path('/tmp/bad-cache').touch();print('clean')"
+        )
+        result = f("environment.native", argv=["python3","-c",mutate], **env)
+        self.assertEqual(result["output"].strip(),"clean")
+        self.assertEqual(f.fail("environment.attest", **env),"dirty_baseline")
+        self.assertEqual(f("record",kind="environment",id=first["id"])["state"],"quarantined")
+        self.assertEqual(f.fail("environment.reset", requires=["empty"], **env),"unmet_requirements")
+        new = f("environment.reset", **env)
+        self.assertNotEqual(new["instance"], first["instance"])
+        self.assertEqual(new["attestation"]["actual"], first["attestation"]["actual"])
+        self.assertEqual(f.fail("environment.attest", **env), "wrong_generation")
+        self.assertEqual((root/"draft.py").read_text(), "pending = True")
+
+    def test_sqlite_adapter(self):
+        f = self.f
+        with tempfile.TemporaryDirectory() as tmp:
+            git(tmp, "init", "-b", "main")
+            git(tmp, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost",
+                "-c", "core.hooksPath=/dev/null", "commit", "-m", "initial", "--allow-empty")
+            policy = dict(
+                static_only=True,
+                environment=dict(
+                    adapter="sqlite", schema="CREATE TABLE schedule(id INTEGER PRIMARY KEY);",
+                    seed="INSERT INTO schedule VALUES (1),(2);", counts={"schedule":2}
+                )
+            )
+            f("project.adopt", id="orchard", repos={"app":tmp}, policy=policy)
+            plan = f("environment.plan", project="orchard", baseline="empty")
+            self.assertEqual(plan["outcome"], "planned")
+            self.assertNotIn("seed", plan["capabilities"])
+            cid,_ = self.candidate("notes.md", "Operating instructions")
+            verdict=f("check.run",candidate=cid)
+            self.assertTrue(verdict["passed"],verdict)
+            e=f("environment.prepare",candidate=cid,baseline="empty")
+            self.addCleanup(f,"environment.stop",environment=e["id"])
+            def count(row):
+                return row["attestation"]["actual"]["databases"]["fixture.sqlite"]["counts"]["schedule"]
+            self.assertEqual(count(e),0)
+            seeded=f("environment.reset",environment=e["id"],generation=1,baseline="ready")
+            self.assertEqual(count(seeded),2)
+            self.assertEqual(f("environment.stop",environment=e["id"])["state"],"stopped")
+            self.assertEqual(f("environment.stop",environment=e["id"])["outcome"],"no_op")

@@ -68,3 +68,24 @@ The two services share the same request MAC as remote deployment. The body of ea
 ### Combined releases
 
 To land a verified component and free its assignment while holding delivery, call `git.land` with `defer_release:true`. The next release candidate compares all repository changes since the prior served manifest or adoption. Each contributing commit must be anchored by a verifiable candidate. The verifier checks associated evidence, access holds and decision revisions again. Net-zero path changes are recorded as superseded. Related tickets sharing a PRD or parent, audience and approved text become one change entry. Retain the original tickets and evidence privately. Use change and audience on release.correct if the release contains multiple entries. This reconciliation operates at file granularity. Semantic reversions inside a file that also has surviving changes need explicit review.
+
+### Plan and validate a disposable environment
+
+Use `operation.plan` with a ticket ID and operation environment, check, test, verification, reproduction or delivery to see the selected controller, current policy and missing prerequisites without dispatching work. A planned operation still rechecks mutable authority before running. Inspect `environment.plan` directly with project or candidate. Both plans leave execution disabled.
+
+```sh
+millwright environment plan '{"project":"orchard","requires":["empty"]}'
+millwright environment plan '{"project":"orchard","requires":["sqlite","queue","sink"]}'
+```
+
+Orchard bootstraps SQLite and inserts stock in one startup path. The first request reports unmet_requirements. Passing that requirement to prepare or reset fails before creating or destroying anything. For adopted repositories the default archive adapter extracts the verified source with clean temporary storage. To separate schema creation from seeding, provision this project policy.
+
+```json
+{"environment":{"adapter":"sqlite","schema":"CREATE TABLE schedule(id INTEGER PRIMARY KEY);","seed":"INSERT INTO schedule VALUES(1),(2);","counts":{"schedule":2}}}
+```
+
+Use `environment.prepare` with candidate and baseline empty to expose a schema with zero rows, then `environment.reset` with environment, generation and baseline ready for the seeded database at /tmp/fixture.sqlite. Each generation starts fresh. The adapter runs operator-approved fixture SQL only inside the isolated image. Custom images require a separately qualified probe and currently return unsupported.
+
+The controller verifies container identity and scope, no external network, the immutable mount, extracted source, scratch contents, process count, SQLite integrity, expected record counts and Orchard stock. An independently supplied probe runs with isolated Python imports. Attestation receipts include database hashes, image and plan references, timing and generation. Use `environment.attest` with environment and generation to recheck. Unexpected runtime state quarantines that environment. `environment.native` runs owner-supplied argv in the disposable container under /tmp/app and marks it experimental. Never supply secrets. Native output cannot certify cleanliness. Reset validates the replacement before removing the old generation and leaves Git drafts alone. Use `environment.stop` after testing. A repeated stop returns no_op. These operations do not target serving releases.
+
+Run `PYTHONPATH=tests python3 -m unittest -v test_delivery.Delivery.test_sqlite_adapter test_delivery.Delivery.test_environment_capabilities test_runtime.Runtime.test_preview` to exercise both SQLite strategies, a false clean report, state pollution, stale generations and preview revocation.

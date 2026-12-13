@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 import delivery_checks as checks
+import delivery_environment
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
 
@@ -40,9 +41,7 @@ OPS = {
     "notes.feed": "project[,release,audience] • current and past customer notes",
     "notes.publish": "project,destination,draft,format,audience • explicit opt-in distribution",
     "notes.draft": "project[,audience,format] • prepare unsent copy",
-    "environment.prepare": "candidate • start a disposable verified app",
-    "environment.reset": "environment • replace isolated runtime",
-    "environment.stop": "environment • destroy disposable runtime",
+    **delivery_environment.OPS,
     "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
 }
 
@@ -988,48 +987,6 @@ def observe(c, a):
     return result
 
 
-def environment(c, op, a):
-    if op == "environment.prepare":
-        run = c.need("proof", a["candidate"])
-        require(run["passed"] and run["plan"]["browser"], "unmet_requirements")
-        e = dict(
-            candidate=run["candidate"],
-            artifact=run["manifest"]["artifact"],
-            project=run["project"],
-            generation=0,
-            id=uid(),
-        )
-    else:
-        e = c.need("environment", a["environment"])
-        require(e["state"] == "ready", "wrong_generation")
-        if "generation" in a:
-            require(e["generation"] == a["generation"], "wrong_generation")
-        checks.remove(e["container"])
-        if op == "environment.stop":
-            return c.put("environment", e["id"], dict(e, state="stopped"))
-    c.read(e["artifact"])
-    name = "mw-" + uid()
-    try:
-        checks.launch(
-            c.home / "artifacts" / e["artifact"],
-            c.need("project", e["project"])["policy"],
-            ["python3", "server.py"],
-            "app",
-            True,
-            name,
-            e["id"],
-        )
-        instance = checks.readback(name, e["id"])
-    except Exception:
-        checks.remove(name)
-        raise
-    return c.put(
-        "environment",
-        e["id"],
-        dict(e, state="ready", container=name, instance=instance, generation=e["generation"] + 1),
-    )
-
-
 def evolve(c, a):
     """Explicit local SQLite target only. Column copy is reversible until retirement."""
     import sqlite3
@@ -1262,8 +1219,8 @@ def handle(c, op, a):
             for note in entry["notes"]
         ]
         return dict(format=fmt, body="\n\n".join(lines), id=digest([fmt, audience, entries]), sent=False)
-    if op.startswith("environment."):
-        return environment(c, op, a)
+    if op in delivery_environment.OPS:
+        return delivery_environment.handle(c, op, a)
     if op == "schema.evolve":
         return evolve(c, a)
     raise Error("unknown_operation")
