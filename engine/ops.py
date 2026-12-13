@@ -328,7 +328,64 @@ def archive(c,a):
     return dict(hash=h,protected_by=refs,hot=src.exists())
 
 
-BACKUP_DIRS = ('artifacts','archive','intelligence','repos','release.pub','migrations','checkpoints')
+BACKUP_DIRS = ('artifacts','archive','intelligence','repos','release.pub','migrations','checkpoints','workspaces')
+
+
+def capture_workspaces(c, staging):
+    """Copy permitted drafts, preserving the Git index under repos and validating each link."""
+    import agents,delivery
+    hashes = {}
+    for w in c.all('workspace'):
+        if w.get('removed'):
+            continue
+        delivery.validate(w)
+        files = agents.tree(w['paths'])
+        for repo,path in w['paths'].items():
+            src = Path(path)
+            require(src.resolve()==c.home/'workspaces'/w['id']/repo,'UNSAFE_WORKSPACE')
+            ignored=delivery.git(src,'ls-files','-z','--others','--ignored','--exclude-standard',binary=True)
+            require(not ignored,'PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY')
+            copy=staging/'workspaces'/w['id']/repo
+            copy.mkdir(parents=True,exist_ok=True)
+            (copy/'.git').write_bytes((src/'.git').read_bytes())
+        for name,(expected,executable) in files.items():
+            repo,rel=name.split('/',1)
+            src=Path(w['paths'][repo])/rel
+            dest=staging/'workspaces'/w['id']/repo/rel
+            data=src.read_bytes()
+            require(digest(data)==expected,'WORKSPACE_DRIFT')
+            dest.parent.mkdir(parents=True,exist_ok=True)
+            dest.write_bytes(data)
+            dest.chmod(0o700 if executable else 0o600)
+        require(agents.tree(w['paths'])==files,'WORKSPACE_DRIFT')
+        hashes[w['id']]=digest(files)
+    return hashes
+
+
+def relocate_workspaces(c,meta):
+    import agents,delivery
+    old=Path(meta['home'])
+    for w in c.all('workspace'):
+        if w.get('removed'):
+            continue
+        checksums={}
+        for repo,path in w['paths'].items():
+            root=Path(path)
+            gitfile=root/'.git'
+            require(root.resolve()==c.home/'workspaces'/w['id']/repo and
+                    digest(gitfile.read_bytes())==w['metadata'][repo],'WORKSPACE_DRIFT')
+            old_dir=Path(gitfile.read_text().strip().removeprefix('gitdir: '))
+            new_dir=c.home/old_dir.relative_to(old)
+            require(new_dir.resolve().is_relative_to(c.home/'repos') and new_dir.parent.name=='worktrees',
+                    'UNSAFE_WORKSPACE')
+            link=new_dir/'gitdir'
+            require(link.read_text().strip()==str(old/gitfile.relative_to(c.home)),'UNSAFE_WORKSPACE')
+            write(gitfile,'gitdir: '+str(new_dir)+'\n')
+            write(link,str(gitfile)+'\n')
+            checksums[repo]=digest(gitfile.read_bytes())
+        w=c.put('workspace',w['id'],dict(w,metadata=checksums))
+        delivery.validate(w)
+        require(digest(agents.tree(w['paths']))==meta['workspaces'][w['id']],'WORKSPACE_DRIFT')
 
 
 def backup(c,a,retire=False):
@@ -345,18 +402,20 @@ def backup(c,a,retire=False):
              contextlib.closing(sqlite3.connect(p/'state.db')) as dst:
             src.backup(dst)
             require(dst.execute('pragma integrity_check').fetchone()[0]=='ok','DB_INTEGRITY')
-        (p/'restore.json').write_text(canonical(dict(schema=1,instance=c.instance,
+        hashes=capture_workspaces(c,p)
+        (p/'restore.json').write_text(canonical(dict(schema=1,instance=c.instance,workspaces=hashes,
             home=str(c.home),authority=auth['path'],fence=digest(auth['token']))))
         with tarfile.open(p/'backup.tgz','w:gz') as tf:
             for n in ('restore.json','state.db'):
                 tf.add(p/n,n)
             for n in BACKUP_DIRS:
-                base = c.home/n
+                origin = p if n=='workspaces' else c.home
+                base = origin/n
                 if not base.exists():
                     continue
                 for f in [base,*base.rglob('*')]:
                     if f.is_file() and not f.is_symlink():
-                        rel = f.relative_to(c.home)
+                        rel = f.relative_to(origin)
                         require(not re.search(r'(^|/)(\.env(?:\..*)?|\.netrc|\.npmrc|id_rsa|.*\.pem)$',str(rel)),
                                 'PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY')
                         tf.add(f,str(rel),recursive=False)
@@ -377,16 +436,25 @@ def backup(c,a,retire=False):
 def invalidate(c):
     old = c.need('system','instance')
     c.put('system','instance',dict(old,paused=True,autonomous=False))
-    for kind in ('binding','invitation'):
+    for kind in ('binding','invitation','access'):
         for r in c.all(kind):
             c.delete(kind,r['id'])
     for g in c.all('grant'):
         c.put('grant',g['id'],dict(g,enabled=False))
+    for profile in c.all('profile'):
+        if profile.get('provider')!='offline':
+            c.put('profile',profile['id'],dict(profile,enabled=False,authorized=False))
     for w in c.all('worker'):
         c.put('worker',w['id'],dict(w,generation=w['generation']+1,qualified=False,enabled=w['id']=='local'))
     for r in c.all('attempt'):
         if r.get('state')=='active':
-            c.put('attempt',r['id'],dict(r,state='suspended'))
+            import work,agents
+            t=c.need('ticket',r['ticket'])
+            cp=t.get('checkpoint')
+            w=c.get('workspace',r['id'])
+            if w and not w.get('removed'):
+                cp=agents.snapshot(c,t,r)
+            work.finish(c,r,'suspended','restore requires reconciliation',hold=True,checkpoint=cp)
     for r in c.all('ticket'):
         if r.get('attempt') and r['state'] not in ('closed','completed','cancelled','done'):
             c.put('ticket',r['id'],dict(r,state='suspended',attempt=None,hold='restore requires reconciliation'))
@@ -430,13 +498,14 @@ def restore(c,a):
             for row in c.db.execute('select * from records').fetchall():
                 if meta['home']+'/' in row['data']:
                     c.put(row['kind'],row['id'],json.loads(row['data'].replace(meta['home']+'/',str(c.home)+'/')))
-            invalidate(c)
             for name in BACKUP_DIRS:
                 if (p/name).exists():
                     dest = c.home/name
                     if dest.exists():
                         dest.rename(c.home/('pre-restore-'+name+'-'+uid()))
                     (p/name).rename(dest)
+            relocate_workspaces(c,meta)
+            invalidate(c)
             new = json.loads(private(c.home/'writer.json'))
             # Keep a single authority file over repeated recoveries. All older
             # writer records will fail the comparison when their lock is granted.
