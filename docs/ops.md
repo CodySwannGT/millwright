@@ -123,7 +123,45 @@ Keep the recovery identity separately from backup data. Authenticate the digest 
 
 The owner cookie in writer.json references a private authority under the parent's .mw-fences directory. For cross-host recovery put that directory on independent trusted storage with reliable POSIX lock semantics mounted at the same absolute path. Never share the SQLite file. Restore needs exclusive access to the authority. If it is offline or the old generation cannot be fenced, stop and recover that authority first. The restored generation remains paused. Reconnect repos, verify the actual target state for every ambiguous effect, re-enroll credentials and workers, recommission, reconcile suspended tickets and resume. Reboot, multi-machine locking, hardware failure and crash timing inside the final restore handoff remain unverified.
 
-For transfer, drain and stop automated services first. Run offboard with --instance UUID and the same recipient/output arguments as backup. This exports encrypted data and fences the local writer. Transfer the authenticated export, recovery authority and agreed separately escrowed material. Revoke upstream grants, end private network sessions and remove owned units using launchctl bootout or systemctl --user disable --now. Verify their labels and paths match before deleting definitions. Confirm the replacement can read its evidence. Keep old media under the agreed retention policy and verify erasure separately. Offboarding intentionally does not wipe a shared host or remove arbitrary third-party registrations.
+### Transfer and verify removal
+
+Drain active leases and stop automated services before transfer. Disable owned service units and end private network sessions. Check labels and paths before removing definitions. Revoke upstream permissions with the provider. Transfer only to an authorized recipient, using the recovery authority and the separately escrowed material described above.
+
+Ordinary `offboard` retains the source indefinitely. To authorize eventual logical removal of a stopped installation, set an explicit `--retain-until` Unix timestamp at offboarding, using the agreed retention deadline. This only sets the earliest eligibility time. A second scoped instruction is mandatory for removal. An explicit zero is suitable for disposable tests only. Use an absolute, canonical private installation path with a parent owned by the operator account and no group or other write permission. Keep the encrypted export, recovery identity and receipts outside that installation.
+
+```sh
+MW_HOME="$SOURCE" millwright offboard --instance "$UUID" --recipient "$RECIPIENT" \
+  --output "$EXPORT" --retain-until "$EARLIEST_REMOVAL"
+```
+
+Preserve the returned archive `sha256` and `retirement.digest` independently. The second value pins the private manifest at `$EXPORT.retirement.json`. The shared authority also pins the manifest. The source retires its writer, removes invitation, inspector and worker bindings, disables routes and profiles, erases broker copies, suspends dispatch and records the handoff. Stale commands must fail with `WRITER_FENCED`. The archive contains the final work graph before local revocation. Every restore invalidates delegated authority again.
+
+On a newly initialized replacement installation with access to the same durable authority, the custodian restores the exact export. Before confirming custody, restore checks archive integrity, decrypted SQLite integrity, the journal chain, instance identity, worktree relocation, and the old writer fence. The replacement remains paused. A backup from before retirement cannot stand in for the final transfer.
+
+```sh
+MW_HOME="$DESTINATION" millwright setup
+MW_HOME="$DESTINATION" millwright restore --file "$EXPORT" --identity "$RECOVERY_KEY" --sha256 "$ARCHIVE_SHA256"
+MW_HOME="$DESTINATION" millwright audit verify
+```
+
+Inspect the restored work independently. After the retention deadline, run the installed offline tool on the old host. Use the exact source UUID and returned manifest digest. If release or migration keys exist, supply the directory containing separately protected copies under their original names with `--escrow "$KEY_CUSTODY"` on both invocations. No key material belongs on the command line.
+
+```sh
+python3 -IB "$prefix/current/engine/ops_retirement.py" --home "$SOURCE" --instance "$UUID" \
+  --export "$EXPORT" --manifest-sha256 "$MANIFEST_SHA256"
+```
+
+A dry run returns `eligible` and a scoped confirmation string only after validating custody, the current writer, the exact stored export, the time limit and the complete directory inventory. Resolve any holds first. `RETAINED` disallows early removal or indefinite-retention exports. `CUSTODY_REQUIRED` means the replacement has not completed handover. `KEY_CUSTODY_REQUIRED`, `UNSAFE_ENTRY` and `TREE_CHANGED` require investigation. There is no force flag. On explicit authorization to remove this verified installation, repeat the command with the exact confirmation from that preview.
+
+```sh
+python3 -IB "$prefix/current/engine/ops_retirement.py" --home "$SOURCE" --instance "$UUID" \
+  --export "$EXPORT" --manifest-sha256 "$MANIFEST_SHA256" --confirm "$SCOPED_CONFIRMATION"
+```
+
+The tool moves the source into a private sibling location and removes only previously measured entries through directory descriptors without following links. Interruption during deletion can be resumed with the same command. Compare the `removed` result with `$EXPORT.removed.json`. Rerunning verifies absence and returns the same proof. Reuse of the path blocks stale removal. This is logical deletion of managed installation files. The evidence does not cover storage-controller remapping, hypervisor snapshots, unrelated directories, external repository copies, access already issued upstream or network credentials. Keep the media out of service until those obligations and any required device sanitization are independently verified.
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_ops_retirement test_ops.Recovery.test_j5` to exercise these paths only in new temporary synthetic installations.
+
 
 ## Signed upgrades
 

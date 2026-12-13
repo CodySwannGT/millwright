@@ -246,7 +246,7 @@ def operation_plan(c, args):
     if operation == "environment":
         return {**request, **plan(c, dict(args, project=project["id"]))}
     if operation in ("check", "test", "verification"):
-        spec = delivery.resolved_plan(c, project, task)
+        spec = delivery.inspection_plan(c, task)
         request["executor"] = spec
         request["command"] = "check.run"
         if spec["conflicts"] or (not (spec["commands"] or spec["remote"]) and

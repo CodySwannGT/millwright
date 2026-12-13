@@ -19,6 +19,7 @@ OPS = {
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
     "project.policy": "Replace owner-controlled policy {project,expected,policy}",
+    "ontology.rebuild": "Restore missing curated pages from verified history and regenerate the source index {project}",
     "ontology.index": "Rebuild revision index {project}",
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
@@ -67,8 +68,8 @@ def git(path, *args, binary=False):
     return p.stdout if binary else p.stdout.decode(errors="replace").strip()
 
 
-def curate(c, kind, obj):
-    root = c.home / "intelligence"
+def curate(c, kind, obj, root=None):
+    root = root or c.home / "intelligence"
     if not (root / ".git").is_dir():
         git(root, "init", "-b", "main")
     path = root / safe(obj["project"]) / safe(kind)
@@ -88,6 +89,55 @@ def curate(c, kind, obj):
     git(root, "add", "--", str(file))
     git(root, "commit", "--allow-empty", "-qm", kind + " " + obj["id"], "--", str(file))
     return obj
+
+
+def rebuild(c, project):
+    """Recreate lost derived pages and history without overwriting locally edited material."""
+    require(c.role == "owner", "denied")
+    p = c.need("project", project)
+    journal = c.call("audit.verify", {})
+    root = c.home / "intelligence"
+    require(not root.is_symlink(), "unsafe_directory")
+    root.mkdir(mode=0o700, exist_ok=True)
+    require(not (root / ".git").is_symlink(), "unsafe_directory")
+    fresh = not (root / ".git").exists()
+    if fresh:
+        require(not any(root.iterdir()), "untracked_knowledge")
+    # A complete loss affects every project sharing this private Git repository.
+    # For a surviving repository restore only missing pages for this project.
+    kinds = {"term", "claim", "decision", "prd", "project"}
+    restored = set()
+    revisions = 0
+    if fresh:
+        with tempfile.TemporaryDirectory(dir=c.home) as tmp:
+            target = Path(tmp) / "wiki"
+            target.mkdir(mode=0o700)
+            for row in c.db.execute("SELECT kind,data FROM events ORDER BY seq"):
+                kind = row["kind"]
+                if kind not in kinds:
+                    continue
+                obj = json.loads(row["data"])["body"]
+                if not obj.get("project") or not obj.get("id") or obj.get("deleted"):
+                    continue
+                curate(c, kind, obj, target)
+                revisions += 1
+                restored.add((obj["project"], kind, obj["id"]))
+            require(revisions > 0, "missing_history")
+            target.replace(root)
+    else:
+        for kind in sorted(kinds):
+            for obj in c.all(kind):
+                if obj.get("project") != project:
+                    continue
+                file = root / safe(project) / kind / (safe(obj["id"]) + ".md")
+                require(not any(x.is_symlink() for x in (file, file.parent, file.parent.parent)), "unsafe_directory")
+                if not file.exists():
+                    curate(c, kind, obj)
+                    restored.add((project, kind, obj["id"]))
+                    revisions += 1
+    result = index(c, p)
+    return dict(project=project, restored=len(restored), revisions=revisions, audit=journal,
+                head=git(root, "rev-parse", "HEAD"), index=result)
 
 
 def inspect(path, branch):
@@ -262,6 +312,11 @@ def search(c, a):
                 or (a.get("scope") and f.get("scope") != a["scope"])
             ):
                 continue
+            if kind == "claim":
+                answer = governing(c, f["rule"], project)
+                state = ("unresolved" if not answer or answer["scope"] != f["scope"]
+                         else "agrees" if answer["answer"] == f.get("value") else "disputed")
+                f = dict(f, standing=state, governing_revision=answer["rev"] if answer else None)
             if terms.intersection(re.findall(r"[\w-]+", canonical(f).lower())):
                 facts.append(dict(type=kind, record=f))
                 if kind == "term":
@@ -506,6 +561,8 @@ def handle(c, op, a):
             releases=releases,
             claims=[x["id"] for x in c.all("claim") if x["project"] == project and x["rule"] in reached],
         )
+    if op == "ontology.rebuild":
+        return rebuild(c, a["project"])
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
     if op == "ontology.search":

@@ -285,7 +285,8 @@ def parse(provider, stdout):
         if provider == "offline":
             usage["cash"] = 0
         return dict(
-            session=result.get("session"), usage=usage, model=result.get("model"), effort=result.get("effort")
+            session=result.get("session"), usage=usage, model=result.get("model"), effort=result.get("effort"),
+            guidance_used=result.get("guidance_used", [])
         )
     except (TypeError, KeyError, ValueError, StopIteration, AttributeError):
         raise Error("invalid_output")
@@ -388,7 +389,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior)
         if provider != "offline":
-            economy.confirm_lessons(c, t, spec["guidance"])
+            economy.confirm_lessons(c, t, spec["guidance"], r.get("guidance_used", []))
         c.put(
             "attempt",
             x["id"],

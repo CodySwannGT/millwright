@@ -5,6 +5,7 @@ scopes and never takes a spending authorization from a forecast.
 """
 
 import math
+import economy_routes
 import os
 import shutil
 from statistics import mean, median
@@ -16,7 +17,9 @@ OPS = {
     "cost.policy": "id (factory/project),[mode,limits,prices,estimator,expected]",
     "cost.list": "[ticket] — attempts with quotas, route and settlement",
     "cost.usage": "attempt,source,usage — append unique measured receipt or correction",
+    "cost.routes": "project,baseline,candidate,[ticket] — matched first-route sequences through acceptance",
     "cost.results": "ticket,[family] — actual coverage, forecast and variance",
+    "capacity.measure": "id,rows,demand,expected — measure floor, throughput and startup on local inventory jobs",
     "capacity.import": "id,job,rows — run local bounded deduplicating product import",
     "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
     "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
@@ -199,8 +202,8 @@ def check_storage(c, attempt_id, paths):
     return peak
 
 
-def confirm_lessons(c, ticket, supplied):
-    economy_learn.lessons(c, ticket, supplied)
+def confirm_lessons(c, ticket, supplied, used=None):
+    economy_learn.lessons(c, ticket, supplied, used)
 
 
 def reserve(c, ticket, attempt_id):
@@ -223,6 +226,9 @@ def reserve(c, ticket, attempt_id):
     rank = []
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
+    learned = economy_routes.monitor(c, learned)
+    if learned.get("stage") == "observing" or t["tries"]:
+        learned = {}
     if learned.get("publisher"):
         trust = c.get("publisher", learned["publisher"], {})
         if not trust.get("enabled") or trust["rev"] != learned["trust"]:
@@ -319,6 +325,11 @@ def reserve(c, ticket, attempt_id):
             forecast=estimate,
             metered=bool(p.get("metered")),
             comparable=_class(t),
+            stratum=digest([_class(t), len(t["acceptance"]), sorted(t.get("tools", [])),
+                            t.get("scenario"), t.get("min_quality"), t.get("mandatory"),
+                            sorted(k for k,v in options.items() if not v["excluded"]),
+                            digest(estimate["pricing"])]),
+            choice_evaluation=(learned.get("evaluation") if learned.get("profile") == name else None),
         ),
     )
 
@@ -440,13 +451,14 @@ def calibrate(c, r):
     # Group retries by ticket and evaluate the estimator on chronologically later outcomes.
     tickets = {}
     for x in c.all("reservation"):
-        if x["comparable"] == r["comparable"]:
+        if x["project"] == r["project"]:
             tickets.setdefault(x["ticket"], []).append(x)
+    tickets = {tid: sorted(group, key=lambda v: v["ticket_revision"]) for tid, group in tickets.items()}
+    tickets = {tid: group for tid, group in tickets.items() if group[0]["comparable"] == r["comparable"]}
     cases = []
     profile_revision = c.get("profile", r["profile"], {}).get("rev")
     incidents = {incident.get("ticket") for incident in c.all("incident")}
     for tid, group in tickets.items():
-        group.sort(key=lambda x: x["at"])
         t = c.get("ticket", tid, {})
         if (
             group[0]["profile"] != r["profile"]
@@ -491,7 +503,9 @@ def calibrate(c, r):
         mae=mae,
         median=predictor,
         coverage=mean(y <= upper for y in actual),
-        factor=max(1, upper / max(1, fit)),
+        width=upper - min(x[1]["input"] + x[1]["output"] for x in train),
+        bias=mean(fit-y for y in actual),
+        factor=max(1, upper / max(1, fit), max(actual)/max(1,fit)),
         adopt=mae < baseline * 0.9 and fit > 0,
     )
     key = digest([r["comparable"], r["profile"]])
@@ -630,8 +644,50 @@ def capacity(c, op, a):
     n = state["current"]
     if op == "capacity.import":
         return run_import(c, state, a)
+    if op == "capacity.measure":
+        require(a["expected"] == state["rev"], "stale_revision")
+        require(numeric(a["demand"]) and a["demand"] > 0, "invalid_demand")
+        require(state.get("action") not in ("freeze_missing_measurement", "admission_control")
+                and state.get("sample", {}).get("healthy") is not False, "import_deferred")
+        # Measure actual slots with the production import and read back both
+        # the resulting inventory and thread termination on each repeat.
+        receipts = []
+        floor = None
+        for count in range(state.get("minimum", state["floor"]), min(state["max"], len(a["rows"]))+1):
+            trials = [
+                run_import(c, dict(state, current=count), dict(job=uid(), rows=a["rows"]))
+                for _ in range(3)
+            ]
+            receipts.extend(trials)
+            require(all(x["workers"] == count and x["cleaned"] and
+                    x["snapshot"] == receipts[0]["snapshot"] for x in trials), "capacity_readback")
+            for x in trials:
+                c.read(x["snapshot"])
+            rate = min(x["throughput"] for x in trials)
+            if rate >= a["demand"]:
+                floor = count
+                break
+        require(receipts, "insufficient_sample")
+        measured = dict(floor=floor, demand=a["demand"], receipts=[x["id"] for x in receipts],
+                        startup=max(x["started_in"] for x in receipts), minimum_throughput=rate,
+                        slot_seconds=sum(x["slot_seconds"] for x in receipts), at=now())
+        state.setdefault("minimum", state["floor"])
+        if floor is None or (floor > n and now()-state["changed"] < state["cooldown"]):
+            state.update(action="admission_control")
+        else:
+            state.update(action="measured", floor=floor, current=max(n, floor),
+                         startup=measured["startup"], rate=rate/floor, prior=max(floor,n))
+            if n < floor:
+                state["changed"] = now()
+        return c.put("capacity", key, dict(state, measured=measured), a["expected"])
+    sampled = a.get("at", now())
+    require(type(sampled) is int and sampled <= now() and sampled >= state.get("sampled", 0),
+            "out_of_order_sample")
+    state["sampled"] = sampled
     target, action = n, "freeze_missing_measurement"
-    if a.get("healthy") is False:
+    if now() - sampled > state["cooldown"]:
+        action = "freeze_missing_measurement"
+    elif a.get("healthy") is False:
         target, action = state.get("prior", n), "restore"
         state["low"] = 0
     elif all(numeric(a.get(k)) for k in ("arrival", "saturation")) and a.get("healthy"):
@@ -695,6 +751,13 @@ def handle(c, op, a):
             ],
             "calibration": c.all("calibration"),
         }
+    if op == "cost.routes":
+        comparable = None
+        if a.get("ticket"):
+            ticket = c.need("ticket", a["ticket"])
+            require(ticket["project"] == a["project"], "wrong_project")
+            comparable = _class(ticket)
+        return economy_routes.report(c, a["project"], a["baseline"], a["candidate"], comparable)
     if op == "cost.results":
         return _summary(c, a)
     if op == "cost.usage":

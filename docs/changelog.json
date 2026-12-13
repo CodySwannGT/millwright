@@ -2,6 +2,18 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.1.4", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"product-review","title":"Verify the combined product","body":"Register a protected journey for a PRD revision. Incomplete groups wait for remaining work. Counterexamples create linked repairs and block promotion."},
+        {"id":"portable-replay","title":"Rerun a checkout comparison on a fresh installation","body":"Export private source and measurements, check the detached digest, rerun independently and follow eligible checkout outcomes separately from the local verdict."},
+        {"id":"handover","title":"Verify custody before retiring an installation","body":"The offline retirement command checks the retention deadline, replacement writer, exact export and local files before a scoped removal. It writes a separate receipt."},
+        {"id":"adaptation","title":"Include retries and delayed corrections in route comparisons","body":"Matched opportunities reveal inherited cost and missing usage. Recurring trials test retiring guidance and restore it on regression."},
+        {"id":"recovery","title":"Preserve evidence across interruptions","body":"Recover lost wiki pages from verified history. Reject inconsistent tracker snapshots, isolate signed poison events and detect conflicting relay retries."}
+      ],
+      "limitations":["Local evaluation. Register protected PRD journeys before integrating their children. Keep private replay files inside the approved trust boundary. Logical removal cannot erase external snapshots, upstream credentials or physical media."]
+    },
+    {
       "version":"1.1.3", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

@@ -76,3 +76,28 @@ class Authority(unittest.TestCase):
                 status = f("status", ticket=t["id"])
                 self.assertEqual(status["signal_hold"], j != 5)
                 self.assertEqual(len(status["blocking_signals"]), [1, 2, 3, 2, 1, 0][j])
+
+    def test_rebuild_without_prior_checkout(self):
+        import shutil
+        import subprocess
+        f = self.f
+        term = dict(id="visit", project="orchard", scope="clinic", source="catalog",
+                    meaning="appointment", aliases=["slot"])
+        v = f("ontology.put", **term)
+        f("ontology.put", **dict(term, expected=v["rev"], meaning="reserved appointment"))
+        f("project.create", id="other")
+        idx = f("record", kind="index", id="orchard")
+        root = f.home / "intelligence"
+        shutil.rmtree(root)
+        (f.home / "artifacts" / idx["blob"]).unlink()
+        restored = f("ontology.rebuild", project="orchard")
+        self.assertEqual(restored["index"]["blob"], idx["blob"])
+        self.assertTrue((root / "other/project/other.md").is_file())
+        termfile = root / "orchard/term/visit.md"
+        self.assertIn("reserved appointment", termfile.read_text())
+        log = subprocess.check_output(["git", "-C", root, "log", "--format=%s", "--", termfile], text=True)
+        self.assertEqual(len(log.splitlines()), 2)
+        termfile.write_text("keep my draft")
+        self.assertEqual(f("ontology.rebuild", project="orchard")["restored"], 0)
+        self.assertEqual(termfile.read_text(), "keep my draft")
+        self.assertEqual(f("ontology.search", project="orchard", query="slot")["facts"][0]["record"]["rev"], 2)

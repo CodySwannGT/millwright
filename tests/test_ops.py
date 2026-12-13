@@ -288,8 +288,24 @@ class Recovery(unittest.TestCase):
         self.assertFalse(new("list", kind="access"))
         self.assertFalse(new.rpc(access)["ok"])
         self.assertEqual(guard, hashes(other.home))
-        new("offboard", recipient=recipient, output=str(p / "exit.age"), instance=new("setup")["uuid"])
+        from test_ops_retirement import inspect
+        instance = new("setup")["uuid"]
+        receipt = new("offboard", recipient=recipient, output=str(p / "exit.age"),
+                      instance=instance, retain_until=0)
         self.assertEqual(new.fail("list", kind="ticket"), "WRITER_FENCED")
+        self.assertEqual(inspect(new.home,receipt,instance)["reason"],"CUSTODY_REQUIRED")
+        successor = Factory(p / "new-owner")
+        successor("restore",file=receipt["output"],sha256=receipt["sha256"],identity=str(identity))
+        self.assertEqual(successor("setup")["uuid"],instance)
+        transferred = Path(successor("record",kind="workspace",id=attempt)["paths"]["app"])
+        self.assertEqual((transferred/"draft.py").read_text(), "VALUE = 18\n")
+        self.assertEqual(run("git","show",":draft.py",cwd=transferred),"VALUE = 17\n")
+        preview = inspect(new.home,receipt,instance)
+        self.assertEqual(preview["status"],"eligible",preview)
+        proof = inspect(new.home,receipt,instance,preview["confirmation"])
+        self.assertEqual(proof["status"],"removed",proof)
+        self.assertFalse(new.home.exists())
+        self.assertEqual(guard,hashes(other.home))
         self.assertEqual(other("list", kind="project")[0]["id"], "portal")
 
     def updates(self):

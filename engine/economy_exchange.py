@@ -132,7 +132,8 @@ def qualify(c, a):
     if state == "accepted":
         c.put("choice", key, dict(profile=a["candidate"], revision=s["profiles"][a["candidate"]],
             until=data["expires"], publisher=pin["id"], trust=pin["rev"], endorsed=data["issued"],
-            evaluation=result["id"], result=result["result"]))
+            evaluation=result["id"], result=result["result"], project=ticket["project"],
+            comparable=economy._class(ticket), baseline=a["baseline"], pins=s["profiles"], stage="pilot"))
     return c.put("qualification",token,dict(state=state,ticket=ticket["id"],suite=s["id"],
                  evaluation=result["id"],signer=pin["id"],choice=key,evidence=result["evidence"]))
 

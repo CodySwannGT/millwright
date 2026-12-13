@@ -158,3 +158,93 @@ class DeliveryRepairs(unittest.TestCase):
         self.assertEqual(proof["reason"], "unsafe_landing_order")
         self.assertEqual(proof["intermediate"][0]["components"], ["api"])
         self.assertEqual(f.fail("git.land", candidate=cid), "proof_required")
+
+    def test_authenticated_observations(self):
+        import hmac
+        import json
+        import os
+
+        f = self.f
+        secret = os.urandom(32).hex()
+        self.prepare(dict(static_only=True, telemetry=dict(source="metrics", credential="observation")),
+                     canary=True)
+        with tempfile.NamedTemporaryFile() as key:
+            key.write(secret.encode())
+            key.flush()
+            f("credential.grant", ref="observation", file=key.name, actors=["owner"],
+              expires=int(time.time())+600, project="demo", action="telemetry:metrics")
+        cid = f("git.commit", **self.args)["id"]
+        f("check.run", candidate=cid)
+        f("git.land", candidate=cid)
+        release = f("release.run", candidate=cid)["id"]
+        instance = f("setup")["uuid"]
+        sample = dict(source="metrics", at=int(time.time()), sequence=1, cohort=5,
+                      event="first", release=release, healthy=True, samples=200, p95=15, errors=0, duplicates=0)
+        def signed(**changes):
+            data = dict(sample, **changes)
+            message = json.dumps(["millwright.telemetry.v1", instance, "demo", data],
+                                 sort_keys=True, separators=(",", ":"))
+            return dict(data, signature=hmac.new(secret.encode(), message.encode(), "sha256").hexdigest())
+        self.assertEqual(f.fail("release.observe", **sample), "unsigned_telemetry")
+        self.assertEqual(f.fail("release.observe", **dict(signed(), errors=1)), "unsigned_telemetry")
+        self.assertEqual(f.fail("release.observe", **signed(at=1)), "stale_telemetry")
+        self.assertEqual(f.fail("release.observe", **signed(cohort=6)), "stale_telemetry")
+        partial = signed(samples=2)
+        self.assertEqual(f("release.observe", **partial)["state"], "paused")
+        self.assertEqual(f.fail("release.observe", **signed(event="second")), "stale_telemetry")
+        success = signed(event="second", sequence=2)
+        self.assertEqual(f("release.observe", **success)["state"], "active")
+        self.assertEqual(f("release.observe", **success)["state"], "active")
+        self.assertEqual(f.fail("release.observe", **signed(event="third", sequence=3)), "stale_telemetry")
+
+    def test_reject_poisoned_cache(self):
+        self.prepare()
+        f = self.f
+        cid = f("git.commit", **self.args)["id"]
+        proof = f("check.run", candidate=cid)
+        self.assertTrue(f("check.run", candidate=cid)["cached"])
+        archive = f.home / "artifacts" / proof["manifest"]["artifact"]
+        archive.write_bytes(b"substituted archive")
+        self.assertEqual(f.fail("check.run", candidate=cid), "artifact_corrupt")
+        self.assertEqual(f.fail("git.land", candidate=cid), "artifact_corrupt")
+
+    def test_two_installations_publish_race(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+
+        source = self.base / "source"
+        repo(source, {"text.md":"original\n"})
+        bare = self.base / "origin.git"
+        git(self.base, "clone", "--bare", "--no-local", str(source), str(bare))
+        trunk = git(bare, "rev-parse", "main")
+        sentinel = "uncommitted personal draft\n"
+        (source / "personal.txt").write_text(sentinel)
+        clients = [self.f, Factory(self.base / "second")]
+        requests = []
+        for index, client in enumerate(clients):
+            client("project.adopt", id="demo", repos={"app":str(source)}, policy={"static_only":True})
+            client("git.connect", id="localgit", repo="app", project="demo",
+                   actions=["publish"], url=str(bare), zero_charge=True)
+            t = client("ticket.submit", id="SHARED-1", project="demo", title="revise", scope=["app/**"],
+                       acceptance=["revision"], authorized=True)
+            a = dict(ticket=t["id"], attempt=client("claim", ticket=t["id"])["id"])
+            ws = client("git.prepare", **a)
+            (Path(ws["paths"]["app"])/"text.md").write_text("revision " + str(index) + "\n")
+            cid = client("git.commit", **a)["id"]
+            self.assertTrue(client("check.run", candidate=cid)["passed"])
+            requests.append(dict(op="git.publish", args=dict(id="localgit", candidate=cid, expected=1)))
+        barrier = Barrier(2)
+        def publish(index):
+            barrier.wait(timeout=5)
+            return clients[index].rpc(requests[index])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(publish, range(2)))
+        self.assertEqual(sum(r["ok"] for r in results), 1)
+        winner = next(i for i in range(2) if results[i]["ok"])
+        retry = clients[winner].rpc(requests[winner])
+        self.assertEqual(retry["result"], results[winner]["result"])
+        self.assertEqual(retry["result"]["receipt"], git(bare, "rev-parse", "agent/SHARED-1"))
+        self.assertEqual(clients[1-winner].rpc(requests[1-winner])["reason"], "stale_remote")
+        self.assertEqual(git(bare, "rev-parse", "main"), trunk)
+        self.assertEqual((source/"personal.txt").read_text(), sentinel)
+        self.assertEqual((source/"text.md").read_text(), "original\n")

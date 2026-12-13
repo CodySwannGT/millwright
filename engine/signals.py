@@ -1,7 +1,7 @@
 """Narrow provider transports, tracker reconciliation and durable signal disposition."""
 
 import hmac
-import http.client
+from http.client import HTTPException
 import json
 import re
 import urllib.error
@@ -121,6 +121,11 @@ def plan(c, a):
         delay=a.get("interval", "manual"),
         cost=a.get("cost", "unknown"),
     )
+    old = c.get("route", id)
+    if old:
+        require(all(old.get(k) == route.get(k) for k in
+                    ("project", "provider", "origin", "target", "source", "channel", "hosted")),
+                "route_identity", "Choose a fresh ID for a different destination or authority.")
     require(route["creator"] in ("local", "tracker", "evidence"), "creator")
     if a.get("source"):
         for other in c.all("route"):
@@ -169,8 +174,18 @@ def http(c, r, path, body=None, key=None, method=None):
                 require(not data.get("errors") and data.get("ok", True) is not False, "provider_error")
             return data
     except urllib.error.HTTPError as e:
-        raise Error("http_" + str(e.code))
-    except (OSError, ValueError, http.client.HTTPException):
+        failure = Error("http_" + str(e.code))
+        retry = e.headers.get("Retry-After", "")
+        if e.code == 429:
+            from email.utils import parsedate_to_datetime
+            try:
+                delay = int(retry) if retry.isdecimal() else int(parsedate_to_datetime(retry).timestamp()) - now()
+            except (ValueError, TypeError, OverflowError, OSError):
+                delay = 60
+            failure.retry = max(1, delay)
+        e.close()
+        raise failure
+    except (OSError, ValueError, HTTPException):
         raise Error("unavailable")
 
 
@@ -266,8 +281,11 @@ def clean(text):
 
 def sync(c, r):
     require("sync" in r["actions"] and r["enabled"], "denied")
+    snapshot = False
     try:
         rows = tracked(c, r)
+        c.db.execute("SAVEPOINT tracker_snapshot")
+        snapshot = True
         require(len(rows) == len({x[0] for x in rows}), "overlap")
         seen = set()
         for key, rev, title, closed, priority, body in rows:
@@ -342,8 +360,12 @@ def sync(c, r):
                 if link and link["route"] == r["id"] and link["external"] in seen:
                     c.put("signal", signal["id"], dict(signal, ticket=link["ticket"],
                           disposition="linked", pending_source=None))
+        c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0))
     except (Error, KeyError, ValueError, TypeError) as e:
+        if snapshot:
+            c.db.execute("ROLLBACK TO tracker_snapshot")
+            c.db.execute("RELEASE tracker_snapshot")
         failures = c.get("sync", r["id"], {}).get("failures", 0) + 1
         return c.put(
             "sync",
@@ -352,7 +374,7 @@ def sync(c, r):
                 complete=False,
                 reason=getattr(e, "code", "invalid_page"),
                 failures=failures,
-                retry=now() + min(3600, 2 ** min(failures, 11)),
+                retry=now() + max(getattr(e, "retry", 0), min(3600, 2 ** min(failures, 11))),
             ),
         )
 
@@ -486,7 +508,7 @@ def send(c, r, action, key, b):
             dict(
                 intent,
                 state="retry" if code in ("http_429", "http_401", "CREDENTIAL_SCOPE") else "uncertain",
-                after=now() + 15,
+                after=now() + max(15, getattr(e, "retry", 0)),
                 reason=code,
             ),
         )
@@ -814,22 +836,54 @@ def poll(c):
 def relay(c, r):
     require("relay" in r["actions"], "denied")
     cursor = c.get("sync", r["id"], {}).get("cursor", 0)
+    quarantined = []
     try:
         data = http(c, r, "/events?after=" + str(cursor))
         for item in data["events"]:
             e = envelope(c, r, item)
-            require(e["sequence"] == cursor + 1, "cursor_gap")
-            if "chat" in r["actions"]:
-                chat(c, r, e)
-            else:
-                ingest(c, r, e["id"], e["payload"], e["at"])
-            cursor += 1
-        return c.put("sync", r["id"], dict(cursor=cursor, complete=True))
-    except (Error, ValueError, KeyError, TypeError) as e:
+            seq = e["sequence"]
+            require(type(seq) is int and seq > 0, "invalid_sequence")
+            key = digest([r["id"], seq])
+            fingerprint = digest(e)
+            if seq <= cursor:
+                require(c.get("relay_receipt", key, {}).get("fingerprint") == fingerprint,
+                        "sequence_conflict")
+                continue
+            require(seq == cursor + 1, "cursor_gap")
+            # Never skip an unauthenticated delivery. A signed but unusable
+            # command is isolated without applying any of its side effects.
+            c.db.execute("SAVEPOINT relay_item")
+            reason = None
+            try:
+                require(isinstance(e["payload"], dict) and isinstance(e["id"], str)
+                        and bool(e["id"]) and type(e["at"]) is int, "invalid_event")
+                if "chat" in r["actions"]:
+                    chat(c, r, e)
+                else:
+                    result = ingest(c, r, e["id"], e["payload"], e["at"])
+                    if result.get("state") == "poison":
+                        reason = "repair_mapping"
+            except (Error, KeyError, ValueError, TypeError, AttributeError) as error:
+                c.db.execute("ROLLBACK TO relay_item")
+                reason = getattr(error, "code", "invalid_event")
+                if reason not in {"wrong_project", "wrong_repository", "audience", "denied", "timestamp",
+                                  "decision_denied", "replay", "stale_revision", "invalid_event", "incomplete",
+                                  "sensitive", "scope", "invalid_id", "delivery_conflict", "missing"}:
+                    raise
+            finally:
+                c.db.execute("RELEASE relay_item")
+            if reason:
+                quarantined.append(key)
+            c.put("relay_receipt", key, dict(route=r["id"], project=r["project"], sequence=seq,
+                  fingerprint=fingerprint, quarantine=reason))
+            cursor = seq
+        return c.put("sync", r["id"], dict(cursor=cursor, complete=True, quarantined=quarantined))
+    except (Error, ValueError, KeyError, TypeError, AttributeError) as e:
         return c.put(
             "sync",
             r["id"],
-            dict(cursor=cursor, complete=False, reason=getattr(e, "code", "relay_error"), retry=now() + 60),
+            dict(cursor=cursor, complete=False, quarantined=quarantined,
+                 reason=getattr(e, "code", "relay_error"), retry=now() + max(60, getattr(e, "retry", 0))),
         )
 
 
@@ -882,6 +936,9 @@ def handle(c, op, a):
         return c.need("effect", e["id"])
     r = c.need("route", a.get("route", a.get("id")))
     if op == "integrations.remove":
+        require(r.get("owned"), "not_owned")
+        if r.get("hosted"):
+            c.put("sync", r["id"], dict(complete=False, reason="disabled"))
         return c.put("route", r["id"], dict(r, enabled=False), a["expected"])
     require(r["enabled"], "disabled")
     if op == "integrations.test":

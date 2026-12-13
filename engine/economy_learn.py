@@ -397,7 +397,7 @@ def experiment(c, op, a, evaluation=None):
                  health=None if increasing else e.get("health")), a["expected"])
 
 
-def lessons(c, ticket, supplied=None):
+def lessons(c, ticket, supplied=None, used=None):
     selected = []
     for l in c.all("lesson"):
         profile = ticket.get("route", {}).get("profile") or ticket.get("profile", "offline")
@@ -410,11 +410,21 @@ def lessons(c, ticket, supplied=None):
             selected.append(l["instruction"])
             if supplied is None or l["instruction"] not in supplied:
                 continue
-            c.put(
-                "lesson",
-                l["id"],
-                dict(l, uses=l["uses"] + 1, bytes=l["bytes"] + len(l["instruction"].encode())),
-            )
+            instruction = l["instruction"].encode()
+            acknowledged = isinstance(used, list) and digest(instruction) in used
+            receipt = digest([ticket["attempt"], l["id"]])
+            if c.get("guidance_receipt", receipt):
+                continue
+            c.put("guidance_receipt", receipt, dict(
+                lesson=l["id"], project=l["project"], ticket=ticket["id"], attempt=ticket["attempt"],
+                instruction=digest(instruction), bytes=len(instruction), acknowledged=acknowledged,
+                profile=profile, revision=ticket["route"]["profile_revision"],
+            ))
+            c.put("lesson", l["id"], dict(
+                l, uses=l.get("acknowledged", 0) + int(acknowledged),
+                acknowledged=l.get("acknowledged", 0) + int(acknowledged),
+                deliveries=l.get("deliveries", 0) + 1, bytes=l["bytes"] + len(instruction),
+            ))
     return selected
 
 
@@ -424,8 +434,11 @@ def maintain(c):
     groups = {(x["profile"], x["comparable"]): x for x in c.all("reservation") if x["status"] == "settled"}
     for x in groups.values():
         economy.calibrate(c, x)
+    import economy_routes
+    for choice in c.all("choice"):
+        economy_routes.monitor(c, choice)
     for l in c.all("lesson"):
-        covered = any(s.get("lesson") == l["id"] and s["state"] in ("ready", "running")
+        covered = any(s.get("lesson") == l["id"] and (s["state"] in ("ready", "running") or s.get("recurring"))
                       and s["until"] > now() for s in c.all("suite"))
         if l["due"] <= now() and l["active"] and not l.get("review") and not covered:
             t = c.call(
@@ -483,6 +496,12 @@ def compare(c, op, a, evaluation=None):
     elif a["kind"] == "route":
         if accepted or failed:
             profile = c.need("profile", a["candidate"])
+            stage = {}
+            if accepted:
+                suite = next(s for s in c.all("suite") if s.get("batch") == evaluation)
+                require(suite["baseline"] != a["candidate"], "same_method")
+                stage = dict(project=t["project"], baseline=suite["baseline"], comparable=_class(t),
+                             pins=suite["profiles"], evaluation=evaluation, stage="pilot")
             c.put(
                 "choice",
                 key,
@@ -490,13 +509,14 @@ def compare(c, op, a, evaluation=None):
                     profile=a["candidate"] if accepted else None,
                     revision=profile["rev"],
                     result=r,
-                    until=now() + 7 * 86400,
+                    until=min(now() + 7 * 86400, suite["until"]) if accepted else now(),
+                    **stage,
                 ),
             )
     elif a["kind"] == "guidance":
         l = c.need("lesson", a["lesson"])
         require(l["project"] == t["project"], "scope")
-        if not l["uses"] and r["verdict"] == "accepted":
+        if not l.get("acknowledged") and r["verdict"] == "accepted":
             r["verdict"] = "unobserved"
         else:
             c.put(
@@ -506,6 +526,10 @@ def compare(c, op, a, evaluation=None):
                     l,
                     active=False if accepted else True if failed else l["active"],
                     assessment=r,
+                    decision=("retire" if accepted else "restore" if failed and not l["active"]
+                              else "retain" if failed else "unchanged"),
+                    decisions=l.get("decisions", 0) + 1,
+                    contrary=r if failed else l.get("contrary"),
                     due=now() + 604800,
                     review=None,
                 ),
@@ -632,7 +656,10 @@ def handle(c, op, a):
             and c.get("profile", a["profile"]),
             "invalid_lesson",
         )
-        return c.put("lesson", safe(a["id"]), dict(a, project=t["project"], active=True, uses=0, bytes=0), 0)
+        record = {k: a[k] for k in ("ticket", "profile", "instruction", "case", "due", "area") if k in a}
+        recurrence = digest([t["project"], a["profile"], a.get("area"), a["case"]])
+        return c.put("lesson", safe(a["id"]), dict(record, project=t["project"], active=True, uses=0,
+                     recurrence=recurrence, created=now(), deliveries=0, acknowledged=0, bytes=0), 0)
     if op in ("learning.compare", "learning.drift"):
         return compare(c, op, a)
     if op == "learning.scan":
