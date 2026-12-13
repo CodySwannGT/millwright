@@ -177,9 +177,9 @@ def _command(pack):
         raise Error("pack_unavailable", f"{pack} needs {tool} on the trusted tool path")
     if pack == "ruby":
         return [binary, "--disable=gems,rubyopt", str(ROOT / "quality_ruby.rb")]
-    bundle = ROOT.parent / "node_modules/playwright/lib/transform/babelBundle.js"
+    bundle = ROOT.parent / "node_modules/@babel/parser/lib/index.js"
     if not bundle.is_file():
-        raise Error("pack_unavailable", "Install the locked Playwright dependency in the controller")
+        raise Error("pack_unavailable", "Install the locked Babel parser dependency in the controller")
     return [binary, "--max-old-space-size=384", str(ROOT / "quality_react.js"), str(bundle)]
 
 

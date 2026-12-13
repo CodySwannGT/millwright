@@ -136,6 +136,14 @@ export function Row() {
             ],
         )
 
+    def test_typescript_declarations_and_parameter_decorators(self):
+        samples = {
+            "api.d.mts": b"export const LIMIT: number;",
+            "app.ts": b"class Page { open(@Query() name: string){} }",
+            "client.ts": b"const field = <string>value",
+        }
+        self.assertEqual(packs.run("react", samples), [])
+
     def test_tools_are_explicit_dependencies(self):
         # Real empty PATH, without replacing a parser with a test implementation.
         old = os.environ["PATH"]

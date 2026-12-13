@@ -23,11 +23,16 @@ def init(path):
         sink.execute('CREATE TABLE IF NOT EXISTS notices(event TEXT PRIMARY KEY, slot INTEGER)')
 
 
-def appointment(path, key, action, slot=0):
+def appointment(path, key, action, slot=0, generation=None):
     with closing(connect(path)) as db, db:
         db.execute('BEGIN IMMEDIATE')
         db.execute('INSERT OR IGNORE INTO booking(id,slot) VALUES(?,?)', (key, 14))
         record = db.execute('SELECT * FROM booking WHERE id=?', (key,)).fetchone()
+        if generation is not None:
+            if type(generation) is not int or generation != record['generation']:
+                raise ValueError('stale generation')
+            if action in ('accept', 'decline') and slot != record['offer']:
+                raise ValueError('stale offer')
         if action != 'status':
             raise ValueError('unsupported action')
         current = dict(db.execute('SELECT * FROM booking WHERE id=?', (key,)).fetchone())

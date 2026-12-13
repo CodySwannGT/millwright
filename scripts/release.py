@@ -71,9 +71,11 @@ def inputs():
     for name in (
         "engine",
         "scripts",
+        "skills",
         "docs",
         "examples",
         "tests",
+        "node_modules/@babel",
         "node_modules/playwright",
         "node_modules/playwright-core",
     ):

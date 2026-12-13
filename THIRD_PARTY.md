@@ -4,6 +4,8 @@ Millwright is distributed under the [Apache License 2.0](LICENSE). The following
 
 Rust dependencies are locked in Cargo.lock. The selected permissive license texts for the resolved packages follow. Unicode data carries an additional notice. Node package versions and integrity hashes are in package-lock.json. Playwright and Playwright Core 1.58.2 are distributed under Apache-2.0, with LICENSE, NOTICE and third-party notices in the bundled modules. Optional fsevents is a macOS development dependency under MIT, excluded from the platform package. Git, age, OpenSSL, Python, Node, Chromium, Docker, OS services, native clients and images are separately provisioned under their own terms. No commercial agent access or redistribution entitlement is included.
 
+Babel parser, types, helper-string-parser and helper-validator-identifier 7.29.7 are bundled under MIT with their LICENSE files in node_modules/@babel.
+
 ## itoa 1.0.17
 
 MIT OR Apache-2.0

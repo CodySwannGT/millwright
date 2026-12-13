@@ -2,6 +2,12 @@
   "private": true,
   "license": "Apache-2.0",
   "dependencies": {
+    "@babel/parser": "7.29.7",
     "playwright": "1.58.2"
+  },
+  "overrides": {
+    "@babel/types": "7.29.7",
+    "@babel/helper-string-parser": "7.29.7",
+    "@babel/helper-validator-identifier": "7.29.7"
   }
 }

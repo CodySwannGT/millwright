@@ -4,8 +4,8 @@
 // traversal plugins, module resolution on candidate imports or code generation.
 const fs = require("node:fs");
 const path = require("node:path");
-const {babelParse} = require(process.argv[2]);
-const {version} = require(path.resolve(path.dirname(process.argv[2]), "../../package.json"));
+const {parse} = require(process.argv[2]);
+const {version} = require(path.resolve(path.dirname(process.argv[2]), "../package.json"));
 const sources = JSON.parse(fs.readFileSync(0, "utf8"));
 const findings = [];
 
@@ -73,9 +73,12 @@ function analyze(index, file, text) {
   const view = runtime && /(?:^|[./-])view\.[jt]sx$|(?:^|\/)views\//i.test(name);
   let tree;
   try {
-    tree = babelParse(text, "input" + path.extname(name).toLowerCase(), true);
+    const plugins = ["decorators-legacy"];
+    if (/\.[cm]?tsx?$/i.test(name)) plugins.push(["typescript", {dts: /\.d\.[cm]?ts$/i.test(name)}]);
+    if (!/\.[cm]?ts$/i.test(name)) plugins.push("jsx");
+    tree = parse(text, {sourceType: "unambiguous", plugins});
   } catch (error) {
-    if (error.code !== "BABEL_PARSE_ERROR") throw error;
+    if (error.code !== "BABEL_PARSER_SYNTAX_ERROR") throw error;
     findings.push([index, "ui.syntax", error.loc?.line || 1]);
     return;
   }
@@ -133,4 +136,4 @@ function analyze(index, file, text) {
 }
 
 sources.forEach(([name, source], index) => analyze(index, name, source));
-process.stdout.write(JSON.stringify({tool:"Node " + process.versions.node + " Playwright " + version + " Babel",findings}));
+process.stdout.write(JSON.stringify({tool:"Node " + process.versions.node + " Babel " + version,findings}));

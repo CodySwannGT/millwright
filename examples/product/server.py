@@ -43,7 +43,7 @@ class Handler(BaseHTTPRequestHandler):
             if not re.fullmatch('[a-z0-9-]{1,40}', key):
                 raise ValueError
             if self.path == '/api/booking':
-                self.response(booking.appointment(db, key, data['action'], data.get('slot', 0)))
+                self.response(booking.appointment(db, key, data['action'], data.get('slot', 0), data.get('generation')))
             elif self.path == '/api/checkout':
                 ids = data['items']
                 if not isinstance(ids, list) or not all(type(i) is int and 0 <= i < 256 for i in ids):
