@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.4.2", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"acceptance","title":"Run full acceptance once on the signed release","body":"Prepare a comparison build with dogfood --through build. In a clean release checkout, pass --prepared to acceptance. A different parent, tree or package stops the run. The default standalone dogfood command still tests its installation."},
+        {"id":"cost","title":"Find expensive tests","body":"On Python 3.12 and later the installed suite reports its ten slowest tests. Linux CI now installs Node dependencies once per job."}
+      ],
+      "limitations":["The comparison requires local trusted evidence and reproducible builds. It never substitutes a previous test result for signed installation checks."]
+    },
+    {
       "version":"1.4.1", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

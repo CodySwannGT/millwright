@@ -39,19 +39,45 @@ MODES = {
 }
 
 
+def compare_build(root, prepared, meta):
+    """Permit a new commit ID after rebase only with the reviewed tree and parent."""
+    def git(*args):
+        return subprocess.check_output(["git", "-C", root, *args], text=True).strip()
+
+    prior = json.loads((prepared / "result.json").read_bytes())
+    if prior["state"] != "built":
+        raise ValueError("Expected a comparison build from dogfood --through build")
+    if meta["dirty"] is not False or git("status", "--porcelain") or git("rev-parse", "HEAD") != meta["revision"]:
+        raise ValueError("Acceptance requires the clean release revision")
+    if git("rev-parse", "HEAD^{tree}") != prior["tree"] or git("show", "-s", "--format=%P", "HEAD") != prior["base"]:
+        raise ValueError("Reviewed source tree or parent changed")
+    digest = meta["sha256"]
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest) or prior["platform"] != digest:
+        raise ValueError("Builds produced different packages")
+    archive = prepared / "source" / "dist" / (digest + ".tar.gz")
+    with archive.open("rb") as f:
+        if hashlib.file_digest(f, "sha256").hexdigest() != digest:
+            raise ValueError("Comparison archive changed")
+    return {k: prior[k] for k in ("ticket", "commit", "tree", "base", "platform")}
+
+
 def main():
     arg = argparse.ArgumentParser()
     arg.add_argument("mode", choices=MODES)
     arg.add_argument("--feed", type=Path, default=ROOT / "dist")
     arg.add_argument("--evidence", type=Path)
     arg.add_argument("--prefix", type=Path)
+    arg.add_argument("--prepared", type=Path, help="require a matching private dogfood build before acceptance")
     a = arg.parse_args()
+    if a.prepared and a.mode != "accept":
+        arg.error("--prepared requires full acceptance")
     os.umask(0o077)
     start = time.monotonic()
     feed = a.feed.resolve()
     evidence = (a.evidence or ROOT / "target" / (a.mode + "-" + str(time.time_ns()))).resolve()
     evidence.mkdir(parents=True, exist_ok=False)
     meta = json.loads((feed / "stable.json").read_text())
+    prepared = compare_build(ROOT, a.prepared, meta) if a.prepared else None
     print("Evidence", evidence, flush=True)
     with tempfile.TemporaryDirectory() as tmp:
         prefix = a.prefix.resolve() if a.prefix else Path(tmp) / "platform"
@@ -71,6 +97,9 @@ def main():
         ]
         with (evidence / "install.json").open("wb") as out:
             subprocess.run(install, cwd=tmp, stdout=out, check=True)
+        installed = json.loads((prefix / "install.json").read_bytes())
+        if installed["versions"][installed["active"]] != meta:
+            raise RuntimeError("Installed manifest differs from the acceptance input")
         package = (prefix / "current").resolve()
         exe = package / "bin/millwright"
         env = {
@@ -98,6 +127,8 @@ def main():
                         env=env,
                     )
         cmd = [sys.executable, "-B", "-m", "unittest", *MODES[a.mode]]
+        if sys.version_info >= (3, 12):
+            cmd.extend(["--durations", "10"])
         with (evidence / "tests.log").open("w") as log:
             proc = subprocess.Popen(
                 cmd, cwd=package, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -110,6 +141,7 @@ def main():
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         data = dict(
             package=meta,
+            compared_build=prepared,
             mode=a.mode,
             command=cmd,
             host=os.uname().sysname,

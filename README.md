@@ -71,6 +71,21 @@ python3 -B scripts/dogfood.py --staged --bin "$prefix/current/bin/millwright" \
 
 The run directory contains the private authority, ticket trace, resulting source clone, signed feed in source/dist, installed replacement and acceptance evidence. Keep it private. Inspect result.json for the verified state and candidate commit before promoting anything. A completed source ticket alone does not qualify a platform release. The offline adapter applies supplied edits. It does not invent them. The same project operations support authorized native profiles. No update or publication is automatic here.
 
+### Preparing a public release
+
+When a separate signed release build will receive full acceptance, append `--through build` to the staged command above. Use the same toolchain, dependencies and reproducible compiler flags in both builds. The `built` result records a comparison archive. A source readback alone (`--through source`) ends at `source_verified`. Neither state qualifies a release.
+
+Build and sign the final package independently from a clean, reviewed checkout on `main`. Verify the signer against the trusted key. From that checkout, with private paths to the earlier run and the new feed, run:
+
+```sh
+cargo test --frozen
+python3 -IB scripts/accept.py accept --prepared "$prepared" --feed "$feed" \
+    --prefix "$results/install" --evidence "$results/accept"
+python3 -IB "$results/install/current/scripts/quality_gate.py" .
+```
+
+The comparison requires the reviewed tree and single parent, matching archive digests and an intact original archive. A rebase may change the commit ID. If any input differs, investigate and prepare the reviewed change again. Keep both directories under operator control. The final package still undergoes signature and integrity checks, fresh installation and full acceptance. Inspect the exit code, compared build, manifest, elapsed time and child CPU seconds in `run.json`. Python 3.12+ also lists the ten slowest tests in `tests.log`. Keep the installation and the evidence outside the checkout.
+
 ## First local delivery
 
 Run in a new shell from a built checkout. These commands create a fresh private installation and a synthetic project. Generated trust.pem is suitable for this local build. For installations received elsewhere authenticate the public key separately.

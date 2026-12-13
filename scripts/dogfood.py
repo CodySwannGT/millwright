@@ -30,6 +30,8 @@ def main():
     parser.add_argument("--out", type=Path, help="new private directory for source, authority and evidence")
     parser.add_argument("--staged", action="store_true", help="use reviewed index instead of last commit")
     parser.add_argument("--title", default="Rebuild Millwright from the reviewed change")
+    parser.add_argument("--through", choices=("source", "build", "accept"), default="accept",
+                        help="stop after source verification or a comparison build, or run full acceptance")
     args = parser.parse_args()
     if args.staged:
         base = git("rev-parse", "HEAD").strip()
@@ -112,13 +114,17 @@ print("controller operations and canonical ordering verified")
         print(state, commit, flush=True)
 
     save("source_verified")
+    if args.through == "source":
+        return
     # Only the locally reviewed tree can reach the native compiler. Never use on unreviewed input.
-    for command in (["make", "build"], ["cargo", "test", "--frozen"]):
-        subprocess.run(command, cwd=checkout, check=True)
+    subprocess.run(["make", "build"], cwd=checkout, check=True)
     release = json.loads((checkout / "dist/stable.json").read_text())
     require(release["revision"] == commit and not release["dirty"], "build provenance mismatch")
     record["platform"] = release["sha256"]
     save("built")
+    if args.through == "build":
+        return
+    subprocess.run(["cargo", "test", "--frozen"], cwd=checkout, check=True)
     subprocess.run([*py, "scripts/accept.py", "accept", "--prefix", out / "installed",
                     "--evidence", out / "accept"], cwd=checkout, check=True)
     run = json.loads((out / "accept/run.json").read_text())
