@@ -80,8 +80,21 @@ def report(c, a):
     affected = [r for r in releases if not a.get("current") or r["id"] == a["current"]]
     initial = [r for r in releases if not a.get("first") or r["id"] == a["first"]]
     require(initial and affected, "missing_history")
-    first = initial[0]
-    current = affected[-1]
+    # Only an explicit commitment may correct a historical success. A caller
+    # can report what they expected but cannot create a past obligation.
+    def commitment(release):
+        ticket = c.need("ticket", release["manifest"]["ticket"])
+        exact = "Rendered " + " ".join([a["theme"], surface, binding["property"], a["expected"]])
+        return exact in ticket["acceptance"] or any(
+            spec.get("selector") == binding["selector"] and spec.get("property") == binding["property"]
+            and spec.get(a["theme"]) == a["expected"] for spec in ticket.get("design", [])
+        )
+
+    current = affected[-1] if a.get("current") else next((r for r in affected if r["state"] == "active"), affected[-1])
+    candidates = [r for r in initial if commitment(r)]
+    if not a.get("first") and len(candidates) > 1 and a.get("intent") != "preference":
+        return c.put("followup", uid(), dict(project=pid, state="ambiguous", surface=surface))
+    first = candidates[0] if candidates else (initial[0] if a.get("first") else current)
     intent = a.get("intent", "defect")
     key = digest([pid, project["rev"], surface, binding, first["id"], current["id"], a["theme"], a["expected"], intent])
     if c.get("followup", key):
@@ -93,6 +106,8 @@ def report(c, a):
     origin = c.need("ticket", original["ticket"])
     if intent == "preference":
         state = "new_intent"
+    elif not commitment(first) and (col(original) != a["expected"] or col(actual) != a["expected"]):
+        state = "unconfirmed_commitment"
     elif col(original) != a["expected"]:
         state = "incomplete" if col(actual) != a["expected"] else "corrected"
     else:
@@ -106,12 +121,15 @@ def report(c, a):
                 report=key,
                 original=original,
                 failure="rendered " + binding["property"] + " differs from requested design",
-                detector="selector presence alone cannot verify computed style",
+                detector=("declared computed value disagrees with reproduced artifact"
+                          if origin.get("design") else "acceptance absent from executable design assertions"),
+                evidence=first["manifest"]["evidence"],
+                declared=origin.get("design", []),
             ),
         )
     themes = a.get("themes", policy.get("themes", []))
     conflict = set(policy.get("protected_themes", [])) & set(themes)
-    clarification = state == "new_intent" and (not themes or bool(conflict))
+    clarification = state == "unconfirmed_commitment" or (state == "new_intent" and (not themes or bool(conflict)))
     target = themes if state == "new_intent" else [a["theme"]]
     follow = None
     if state in ("incomplete", "regression", "new_intent"):

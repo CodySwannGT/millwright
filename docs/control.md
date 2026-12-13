@@ -74,6 +74,16 @@ For chat bind user, channel and op to the signed envelope. Operations are status
 
 For a bounded second opinion, enroll an approved native or external profile with explicit roles ["foreman"] and a project restriction. Call foreman with consult (the question), project, tickets (up to 20 IDs in this project), profile and optional budget. The consultation runs as an attributed, budgeted ticket. The process receives the scoped brief and queue facts and an empty brief directory. It writes brief/advice.json containing recommendation (one listed ID or null), summary and uncertainty. The controller accepts no other file changes. Advice grants no authority. Use foreman with assign, expected and advice (the advice record ID) for a separately fenced claim. Changed input ticket revisions invalidate the recommendation. Routine queue inspection and scheduling need no consultation.
 
+On an autonomous installation, the next scheduler tick follows the latest current recommendation for each project within the compared work and incident class. All unrelated tickets retain their queue positions. The scheduler skips ineligible work and checks the lease, scope, budget, policy and holds independently. Changing a compared ticket or reconfiguring or pausing the controller invalidates the preference. A consultation in manual mode has no automatic effect.
+
+## Revised work and evidence
+
+A changed tracker description clears local authorization. The controller stores its digest and keeps the last reviewed acceptance criteria until reconciliation. After a PRD changes, include the current `prd_revision` and the ticket's `expected` revision in `ticket.revise`, with corrected scope, requirements and the intended authorization in `changes`. Stale children cannot satisfy coverage. Reservations compare the paths that two patterns can match, including files that have yet to be created. If comparison exceeds its work budget, narrow the patterns.
+
+Changes to a pending decision's wording, options, recommendation or supporting evidence invalidate earlier replies. A future decision takes effect at its scheduled time. Until then, the prior effective answer governs. A withdrawal removes the answer from work briefs.
+
+Check failures and infrastructure outages hold a candidate independently. A matching recovery clears only its own cause. Chat routes need both `chat` and `evidence` to request a ticket's verification summary. The reply contains identifiers and verdicts. Raw evidence stays with the controller.
+
 For consented chat routes with notify permission set preference to decisions, digest or off. Digest delivery uses the configured thread, a daily UTC snapshot of project state counts and up to ten pending question IDs visible to every mapped member. Keep the membership list synchronized with the real channel. Channel access and distribution authority must be checked before enabling a route. A new route revision starts a new snapshot. The ticket remains available through the CLI during an outage. An ambiguous send stays uncertain until reconciled.
 
 ## Public GitHub and private Beads

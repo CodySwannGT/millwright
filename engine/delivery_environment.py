@@ -72,6 +72,46 @@ time.sleep(86400)
 """
 
 
+# Explicit Python wall clock. Never adjust the host or interfere with
+# monotonic time, controller deadlines, leases or transport timeouts.
+CLOCK = """
+import datetime as dt, os, sys, time, runpy
+stamp = int(sys.argv.pop(1))
+time.time = lambda: float(stamp)
+time.time_ns = lambda: stamp * 10**9
+class DateTime(dt.datetime):
+    @classmethod
+    def now(cls, tz=None):
+        return cls.fromtimestamp(stamp, tz)
+    @classmethod
+    def utcnow(cls):
+        return cls.fromtimestamp(stamp, dt.timezone.utc).replace(tzinfo=None)
+    @classmethod
+    def today(cls):
+        return cls.now()
+class Date(dt.date):
+    @classmethod
+    def today(cls):
+        return cls.fromtimestamp(stamp)
+dt.datetime, dt.date = DateTime, Date
+sys.argv.pop(0)
+if sys.argv[0] == '-c':
+    code = sys.argv.pop(1)
+    exec(compile(code, '<clock-command>', 'exec'), {'__name__': '__main__'})
+else:
+    runpy.run_path(sys.argv[0], run_name='__main__')
+"""
+
+
+def with_clock(command, stamp):
+    if stamp is None:
+        return command
+    require(len(command) >= 2 and command[0] in ("python", "python3")
+            and (not command[1].startswith("-") or (command[1] == "-c" and len(command) >= 3)),
+            "unsupported_clock_command")
+    return ["python3", "-Bc", CLOCK, str(stamp), *command[1:]]
+
+
 def plan(c, args, previous=None):
     candidate = args.get("candidate") or (previous or {}).get("candidate")
     run = c.need("proof", candidate) if candidate else None
@@ -91,13 +131,17 @@ def plan(c, args, previous=None):
     require(baseline in ("ready", "empty"), "invalid_baseline")
     target = args.get("target", "sandbox")
     require(target == "sandbox" and not args.get("release"), "sandbox_only")
-    capabilities = ["source", "native", "reset", "attest"]
+    capabilities = ["source", "native", "reset", "attest", "clock"]
+    stamp = args.get("clock", (previous or {}).get("plan", {}).get("clock"))
+    if stamp is None and "clock" in requires:
+        stamp = 1704067200
+    require(stamp is None or (type(stamp) is int and 0 <= stamp <= 253402214399), "invalid_clock")
     counts, cwd, steps = {}, ".", ["extract verified archive"]
     supported = checks.image(policy) == checks.PYTHON
     command = ["sleep", "86400"]
     if adapter == "orchard":
         capabilities += ["sqlite", "seed", "http", "queue", "sink"]
-        cwd, command = "app", ["python3", "server.py"]
+        cwd, command = "app", with_clock(["python3", "server.py"], stamp)
         counts = ORCHARD_COUNTS
         steps.append("start HTTP server with inseparable reset and seed")
     elif adapter == "sqlite":
@@ -130,7 +174,8 @@ def plan(c, args, previous=None):
         policy=digest(policy), adapter=adapter, target=target, image=checks.image(policy),
         baseline=baseline, capabilities=capabilities if supported else [], missing=missing,
         steps=[*steps, "verify isolation, archive and fixture"], argv=command, cwd=cwd,
-        expected=counts, outcome=outcome, executed=False,
+        expected=counts, outcome=outcome, executed=False, clock=stamp,
+        clock_scope="Python time.time/time_ns, datetime and date. OS, SQL and monotonic clocks remain real.",
     )
 
 
@@ -162,6 +207,11 @@ def attest(c, env):
     )
     require(not rc, "dirty_baseline", "independent probe rejected source or state")
     actual = json.loads(output)
+    if spec.get("clock") is not None:
+        probe = with_clock(["python3", "-c", "import time; print(time.time_ns())"], spec["clock"])
+        _, value = checks.cmd("docker", "exec", env["container"], *probe, timeout=5)
+        require(value.strip() == str(spec["clock"] * 10**9), "dirty_baseline")
+        actual["clock"] = spec["clock"]
     counts = {name: item["counts"] for name, item in actual["databases"].items()}
     require(
         actual["artifact"] == env["artifact"] and actual["interfaces"] == ["lo"]
@@ -187,7 +237,6 @@ def quarantine(c, e, err):
 
 def operation_plan(c, args):
     import delivery
-    import knowledge
 
     task = c.need("ticket", args["ticket"])
     project = c.need("project", task["project"])
@@ -197,8 +246,7 @@ def operation_plan(c, args):
     if operation == "environment":
         return {**request, **plan(c, dict(args, project=project["id"]))}
     if operation in ("check", "test", "verification"):
-        spec = delivery.plan(project, task)
-        knowledge.bind_checks(c, task, spec)
+        spec = delivery.resolved_plan(c, project, task)
         request["executor"] = spec
         request["command"] = "check.run"
         if spec["conflicts"] or (not (spec["commands"] or spec["remote"]) and
@@ -255,6 +303,7 @@ def handle(c, op, args):
             inspect_runtime(old)
             argv = args["argv"]
             require(isinstance(argv, list) and argv and all(isinstance(x, str) for x in argv), "invalid_argv")
+            argv = with_clock(argv, old["plan"].get("clock"))
             c.put("environment", old["id"], dict(old, state="experimental"))
             c.commit()
             start = time.monotonic()

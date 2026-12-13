@@ -268,7 +268,16 @@ fn run() -> Result<bool> {
             "millwright",
             "rpc",
         ]);
-        command(cmd, &q)?
+        let mut response = command(cmd, &q)?;
+        if q["op"] == "preview" && response["ok"] == true {
+            let mut tunnel = Command::new("python3");
+            tunnel
+                .args(["-I", "-B"])
+                .arg(root()?.join("engine/ops_tunnel.py"))
+                .args([&h, "start"]);
+            response["result"] = command(tunnel, &response["result"])?;
+        }
+        response
     } else {
         if q["op"] == "setup" {
             fs::DirBuilder::new()

@@ -75,7 +75,7 @@ def assess(c, data, recipe):
         (size, d, w, n, r)
         for size in recipe["sizes"]
         for d in recipe["latencies"]
-        for w, n in ((False, 1), (True, 2))
+        for w, n in ((False, 1), (True, 1), (False, 2), (True, 2))
         for r in range(recipe["runs"])
     }
     import random
@@ -94,7 +94,8 @@ def assess(c, data, recipe):
             and row["decline"]["actual"] == "declined"
             and row["repeat"]["actual"] == total
             and row["paid"] == n
-            and row["tries"] == 2 * n + 1
+            and row["fault"] == ("timeout" if row["run"] % 2 == 0 else "ok")
+            and row["tries"] == (2 if row["fault"] == "timeout" else 1) * n + 1
             and row["effects"] == [[str(j), total] for j in range(n)]
             and row["reservations"] == size * n
             and len(row["samples"]) == n
@@ -227,7 +228,7 @@ def handle(c, op, a):
             evidence=[s["raw"] for s in samples if "raw" in s],
             spent_usd=0,
             rerun='millwright reproduce \'{"bundle":"' + bid + "\"}'",
-            limits="SQLite and deterministic round-trip latency. In-process trace counters. Local test payments only.",
+            limits="SQLite and deterministic round-trip latency. Separate process for SQL timing and counts. Local test payments only.",
         ),
     )
 

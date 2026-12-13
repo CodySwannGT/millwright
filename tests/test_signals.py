@@ -385,3 +385,20 @@ class Routes(unittest.TestCase):
         self.assertNotIn("private", message["text"])
         self.assertNotIn("other", message["text"])
         self.assertEqual(f("list", kind="digest")[0]["counts"], {"submitted": 1})
+
+    def test_reconcile_description(self):
+        f = self.f
+        self.route("github", ["sync"], hosted=True)
+        self.issues = [dict(number=8, title="Clock", state="open", body="local", updated_at="1")]
+        f("integrations.sync", id="github")
+        t = f("list", kind="ticket")[0]
+        f("ticket.revise", ticket=t["id"], expected=t["rev"], changes=dict(authorized=True))
+        self.issues[0].update(body=self.secret, updated_at="2")
+        self.assertTrue(f("integrations.sync", id="github")["complete"])
+        self.assertFalse(f("status", ticket=t["id"])["authorized"])
+        self.assertNotIn(self.secret.encode(), (f.home / "state.db").read_bytes())
+        chat = dict(op="evidence", ticket=t["id"], channel="public", user="alice")
+        self.route("teams", ["chat"])
+        self.assertEqual(f.fail("chat.receive", **self.signed("teams", chat)), "denied")
+        self.route("slack", ["chat", "evidence"])
+        self.assertFalse(f("chat.receive", **self.signed("slack", chat))["passed"])

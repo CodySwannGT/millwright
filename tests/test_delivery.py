@@ -49,7 +49,8 @@ class Delivery(unittest.TestCase):
     def test_J1(self):
         f = self.f
         p = f(
-            "project.create", id="orchard", policy=dict(pilot_subjects=["pilot"], audiences={"pilot": "beta"})
+            "project.create", id="orchard", policy=dict(pilot_subjects=["pilot", "guest-two"], audiences={"pilot": "beta"},
+                                                        synthetic_waitlist=True)
         )
         root = p["mirrors"]["app"]
         before = git(root, "show-ref")
@@ -58,14 +59,43 @@ class Delivery(unittest.TestCase):
         self.assertEqual(before, git(root, "show-ref"))
         self.assertEqual(f("list", kind="ticket"), [])
         request = json.loads((Path(__file__).resolve().parents[1] / "examples/waitlist.json").read_text())
-        t = f("ticket.submit", **dict(request, project="orchard"))
+        t = f("ticket.submit", **dict(request, project="orchard", canary=True))
         self.assertTrue(f("explain", ticket=t["id"])["eligible"])
         broken = f("run", ticket=t["id"])
         self.assertEqual(broken["state"], "repair", broken)
         rejected = f("check.show", candidate=broken["candidate"])[0]
         self.assertFalse(rejected["passed"])
         self.assertEqual(f("release.list", project="orchard"), [])
-        done = f("run", ticket=t["id"])
+        serving = f("run", ticket=t["id"])
+        self.assertEqual(serving["state"], "observing", serving)
+        exposure = dict(release=serving["release"], event="waitlist", from_gateway=True)
+        self.assertEqual(f.fail("release.observe", **exposure), "missing_outcomes")
+        for subject, decision in (("pilot", "accept"), ("guest-two", "decline")):
+            key = f.home / "keys" / ("synthetic-" + subject)
+            g = f("release.gateway", project="orchard", subject=subject, output=str(key),
+                  synthetic_booking=True)
+            def appointment(action):
+                req = urllib.request.Request(
+                    g["url"] + "/api/booking", json.dumps(dict(action=action)).encode(),
+                    {"Authorization":"Bearer "+key.read_text(), "Content-Type":"application/json"})
+                with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(req, timeout=15) as resp:
+                    self.assertEqual(resp.headers["X-Millwright-Release"], serving["release"])
+                    return json.load(resp)
+            for _ in range(2):
+                self.assertEqual(appointment("join")["slot"], 14)
+                self.assertEqual(appointment("offer")["slot"], 14)
+            for _ in range(10):
+                if appointment("status")["attempts"] >= 2:
+                    break
+            for _ in range(2):
+                observed = appointment(decision)
+                self.assertEqual(observed["slot"], 10 if decision == "accept" else 14)
+                self.assertEqual(observed["notices"], 1)
+            f("release.revoke", gateway=g["id"])
+        self.assertEqual(len(f("list", kind="pilot_outcome")), 2)
+        self.assertEqual(f("release.observe", **exposure)["state"], "active")
+        self.assertEqual(f("release.observe", **exposure)["state"], "active")
+        done = f("status", ticket=t["id"])
         self.assertEqual(done["state"], "completed", done)
         self.assertIn(done["id"], git(root, "log", "-1", "--format=%s", "main"))
         proof = f("check.show", candidate=done["candidate"])[0]
@@ -156,6 +186,31 @@ class Delivery(unittest.TestCase):
         )
         f("release.correct", release=rid, expected=0, note=dict(title="Sign in", body="Updated colors"))
         self.assertIn("Updated colors", f("notes.draft", project="orchard", audience="beta")["body"])
+        # Exercise the browser on the actual serving gateway, including a
+        # post-build correction and cleanup of restricted dialog contents.
+        live = """
+const {chromium}=require("playwright");
+const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
+(async()=>{
+  const browser=await chromium.launch({chromiumSandbox:true});
+  try{
+    const page=await browser.newPage({serviceWorkers:"block"});
+    await page.route("**/*",route=>new URL(route.request().url()).origin===url ?
+      route.continue({headers:{...route.request().headers(),authorization:"Bearer "+key}}) : route.abort());
+    await page.goto(url);
+    await page.getByRole("button",{name:"Version "+version+", view release notes"}).click();
+    await page.getByText("Updated colors").waitFor({timeout:8000});
+    await page.getByText("Older",{exact:true}).click();
+    await page.getByText("Join the waitlist for an earlier visit").waitFor({timeout:5000});
+    await page.keyboard.press("Escape");
+    await page.getByText("Updated colors").waitFor({state:"detached"});
+  }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});
+"""
+        subprocess.run(["node", "-e", live], check=True, timeout=40,
+                       cwd=Path(__file__).resolve().parents[1],
+                       input=json.dumps(dict(url=g1["url"], key=(f.home/"keys/pilot").read_text(),
+                                             version=active["manifest"]["version"])), text=True)
         f("release.rollback", release=rid)
         self.assertEqual(pilot("/")[0], done["release"])
         f("release.revoke", gateway=g1["id"])

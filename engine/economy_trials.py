@@ -77,6 +77,11 @@ def register(c, a):
     cases = a["cases"]
     count = a.get("repeats", 2)
     runs = a.get("runs", 1)
+    if a["kind"] == "guidance" and "runs" not in a:
+        # Revisit this protected casebook through the granted interval, even after retirement.
+        interval = a.get("interval", 604800)
+        require(type(interval) is int and interval >= 60, "trial_bounds")
+        runs = max(1, min(12, 1 + (a["until"] - max(a.get("due", now()), now()) - 1) // interval))
     require(
         4 <= len(cases) <= 10
         and type(count) is int
@@ -110,6 +115,11 @@ def register(c, a):
         require(len(canonical(case).encode()) < READ_LIMIT, "case_size")
     obj, tid = target(c, a)
     pins = {name: profile(c, name)["rev"] for name in [a["baseline"], a["candidate"]]}
+    allowed = c.need("project", obj["project"])["policy"].get("profiles")
+    for name in pins:
+        projects = profile(c, name).get("projects")
+        require((not projects or obj["project"] in projects) and (not allowed or name in allowed),
+                "profile_denied")
     sid = safe(a["id"])
     prev = c.get("suite", sid)
     require(not prev or prev["state"] != "running" or prev["expires"] <= now(), "busy")
@@ -214,15 +224,16 @@ def check(c, s, target_rev, lease):
 
 
 def award(c, s, rows):
+    import economy_learn
     if s["kind"] == "experiment":
-        e = c.call("experiment.evaluate", dict(id=s["experiment"], pairs=rows))
+        e = economy_learn.experiment(c, "experiment.evaluate", dict(id=s["experiment"], pairs=rows), s["batch"])
         return e["result"]
     args = dict(ticket=s["ticket"], kind=s["kind"], candidate=s["candidate"], pairs=rows)
     if s["kind"] == "guidance":
         args["lesson"] = s["lesson"]
     if s["kind"] == "drift":
-        return c.call("learning.drift", dict(args, profile=s["candidate"], tool=s["evaluator"]))
-    return c.call("learning.compare", args)
+        return economy_learn.compare(c, "learning.drift", dict(args, profile=s["candidate"], tool=s["evaluator"]), s["batch"])
+    return economy_learn.compare(c, "learning.compare", args, s["batch"])
 
 
 def run(c, s, judge_only=False):
@@ -234,6 +245,8 @@ def run(c, s, judge_only=False):
     target_record, tid = target(c, s)
     profiles = [profile(c, s[key]) for key in ("baseline", "candidate")]
     require(all(s["profiles"][p["id"]] == p["rev"] for p in profiles), "profile_changed")
+    allowed = c.need("project", s["project"])["policy"].get("profiles")
+    require(not allowed or set(s["profiles"]) <= set(allowed), "profile_denied")
     cases = json.loads(c.read(s["casebook"]))
     batch = uid()
     calls = 2 * len(cases) * s["repeats"]

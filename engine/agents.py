@@ -1,7 +1,6 @@
 """Bounded child clients. Project code and untrusted agents never get a mount of controller state."""
 
 import base64
-import fnmatch
 import json
 import os
 import platform
@@ -14,6 +13,7 @@ from pathlib import Path
 
 import delivery_checks as checks
 import economy
+import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
@@ -334,6 +334,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
     env = dict(
         PATH=os.environ["PATH"], HOME="/nonexistent", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"
     )
+    economy.check_storage(c, x["id"], w["paths"])
     prior = tree(w["paths"])
     with tempfile.TemporaryDirectory() as tmp:
         paths = {n: str(Path(tmp) / n) for n in w["paths"]}
@@ -383,17 +384,11 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         if returned is not None:
             require(digest(files) == expected_tree, "returned_tree_mismatch")
         changed = set(k for k in set(prior) | set(files) if prior.get(k) != files.get(k))
-        require(
-            all(
-                any(
-                    fnmatch.fnmatchcase(k, s) or fnmatch.fnmatchcase(k.split("/", 1)[1], s)
-                    for s in t["scope"]
-                )
-                for k in changed
-            ),
-            "scope",
-        )
+        require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
+        economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior)
+        if provider != "offline":
+            economy.confirm_lessons(c, t, spec["guidance"])
         c.put(
             "attempt",
             x["id"],
@@ -635,6 +630,14 @@ def handle(c, op, a):
             )
         if a["provider"] == "external":
             require(isinstance(a.get("argv"), list) and a["argv"], "argv")
+        import math
+
+        for key in ("acceptance", "expected_seconds", "expected_cost"):
+            if key in a:
+                value = a[key]
+                require(type(value) in (int, float) and math.isfinite(value) and value >= 0, "invalid_profile")
+                if key == "acceptance":
+                    require(0 < value <= 1, "invalid_profile")
         meta = {
             k: v
             for k, v in a.items()
@@ -654,6 +657,7 @@ def handle(c, op, a):
                 "credential",
                 "projects",
                 "quota_start",
+                "acceptance",
                 "expected_cost",
                 "expected_seconds",
                 "hard_cap_reference",

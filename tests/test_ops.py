@@ -296,8 +296,10 @@ class Recovery(unittest.TestCase):
         p = self.p
         src = p / "source"
         src.mkdir()
-        for d in ("engine", "scripts", "examples", "docs"):
+        for d in ("engine", "scripts", "examples", "docs", "node_modules/@babel", "node_modules/playwright", "node_modules/playwright-core"):
             shutil.copytree(ROOT / d, src / d)
+        for name in ("AGENTS.md", "CLAUDE.md", "package.json", "package-lock.json"):
+            shutil.copy2(ROOT / name, src / name)
         exe = src / "target/release/millwright"
         exe.parent.mkdir(parents=True)
         shutil.copy2(BIN, exe)
@@ -373,7 +375,9 @@ class Recovery(unittest.TestCase):
         self.assertEqual(f.fail("update", prefix=prefix, feed=str(p / "offline")), "UPDATE_HELD")
         second = build(4)
         self.assertEqual(f("update", **args, stage_only=True)["active"], first["sha256"])
-        self.assertEqual(f("update", **args)["active"], second["sha256"])
+        update = f("update", **args)
+        self.assertEqual(update["active"], second["sha256"])
+        self.assertIn("commission", update["validation"][second["sha256"]])
         self.assertEqual(f("platform.rollback", prefix=prefix)["active"], first["sha256"])
         self.assertEqual(f("update", **args)["active"], second["sha256"])
         build(3)
@@ -381,9 +385,17 @@ class Recovery(unittest.TestCase):
         third = build(5)
         (feed / (third["sha256"] + ".tar.gz")).write_bytes(b"bad")
         self.assertEqual(f.fail("update", **args), "UPDATE_HELD")
+        worker = src / "engine/work.py"
+        worker.chmod(0o600)
+        original = worker.read_text()
+        worker.write_text(original.replace('if op == "tick":','if op == "tick":\n        raise Error("late_fault")'))
+        build(6)
+        self.assertEqual(f.fail("update", **args), "UPDATE_HELD")
+        self.assertEqual(f("platform.status", prefix=prefix)["active"], second["sha256"])
+        worker.write_text(original)
         (src / "engine/controller.py").chmod(0o600)
         (src / "engine/controller.py").write_text("raise SystemExit(4)\n")
-        build(6)
+        build(7)
         self.assertEqual(f.fail("update", **args), "UPDATE_HELD")
         self.assertEqual(f("platform.status", prefix=prefix)["active"], second["sha256"])
         self.assertEqual(initial, hashes(f.home / "repos"))

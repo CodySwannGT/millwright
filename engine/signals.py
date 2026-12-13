@@ -36,6 +36,7 @@ ACTIONS = {
     "intake",
     "sync",
     "chat",
+    "evidence",
     "notify",
     "issue",
     "pr",
@@ -292,16 +293,22 @@ def sync(c, r):
                 )
             else:
                 t = c.need("ticket", old["ticket"])
+            body_hash = digest(body)
             if old and old["revision"] == rev:
-                require(t["title"] == title, "conflicting_revision")
+                require(t["title"] == title and old.get("body_hash", body_hash) == body_hash,
+                        "conflicting_revision")
+            # Preserve only the digest. Changes to free-form requirements need
+            # reconciliation; text from the tracker cannot authorize work.
+            body_changed = bool(old and old.get("body_hash") != body_hash and
+                                ("body_hash" in old or body or old["revision"] != rev))
             if (
                 t["title"],
                 t["priority"],
                 t.get("tracker_revision"),
                 t.get("external_closed"),
                 t.get("dispute"),
-            ) != (title, priority, rev, closed, False):
-                changed = t["title"] != title or closed
+            ) != (title, priority, rev, closed, False) or body_changed:
+                changed = t["title"] != title or closed or body_changed
                 t = c.put(
                     "ticket",
                     t["id"],
@@ -312,12 +319,14 @@ def sync(c, r):
                         external_closed=closed,
                         tracker_revision=rev,
                         dispute=False,
+                        tracker_body_hash=body_hash,
                         version=t.get("version", 0) + int(changed),
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            if old.get("revision") != rev:
-                c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"], external=ext))
+            if old.get("revision") != rev or "body_hash" not in old:
+                c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
+                                             external=ext, body_hash=body_hash))
             for marker in re.findall("mw-([a-f0-9]{64})", body):
                 e = c.get("effect", marker)
                 if e and e["route"] == r["id"] and e["action"] == "issue" and e["state"] == "uncertain":
@@ -502,6 +511,23 @@ def mapped(provider, x):
     return x["subject"], x["state"]
 
 
+def reconcile_holds(c, candidate):
+    """Project independent findings together. A green check can clear only its own cause."""
+    cand = c.need("candidate", candidate)
+    t = c.need("ticket", cand["ticket"])
+    workspace = c.need("workspace", cand["attempt"])
+    if workspace.get("candidate") != candidate or t.get("candidate", candidate) != candidate:
+        return
+    if t.get("attempt") and t["attempt"] != cand["attempt"]:
+        return
+    gates = sorted(g["id"] for g in c.all("gate") if g["candidate"] == candidate and g["failed"])
+    episodes = sorted(e["id"] for e in c.all("episode") if not e["recovered"]
+                      and (candidate in e.get("candidates", []) or e["id"] == t.get("blocked_by")))
+    c.put("ticket", t["id"], dict(t, signal_hold=bool(gates or episodes),
+                                 blocked_by=episodes[0] if episodes else None,
+                                 blocking_signals=gates + episodes))
+
+
 def ingest(c, r, id, x, at):
     import work
 
@@ -601,13 +627,14 @@ def ingest(c, r, id, x, at):
         ):
             return c.put("signal", key, dict(obj, disposition="superseded"))
         if fault == "assertion" and x.get("required", True):
-            check_id = digest([cand["id"], (check or {}).get("name", subject)])
+            name = (check or {}).get("name", subject)
+            check_id = digest([cand["id"], name]) if r["id"].startswith("local:") else digest(
+                [cand["id"], r["id"], name])
             old = c.get("gate", check_id, {})
-            if old.get("at", -1) > at:
+            if old.get("at", -1) > at or (old.get("at") == at and old["failed"] and recovery):
                 return c.put("signal", key, dict(obj, disposition="stale"))
             c.put("gate", check_id, dict(at=at, failed=actionable, candidate=cand["id"]))
-            hold = any(g["failed"] and g["candidate"] == cand["id"] for g in c.all("gate"))
-            c.put("ticket", t["id"], dict(t, signal_hold=hold))
+            reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
     incident = digest(
         [
@@ -621,9 +648,9 @@ def ingest(c, r, id, x, at):
     )
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
-    if at >= episode["at"]:
+    if at > episode["at"] or (at == episode["at"] and actionable):
         episode.update(at=at, recovered=recovery)
-    if actionable and not episode.get("ticket"):
+    if actionable and not episode["recovered"] and not episode.get("ticket"):
         kind = (
             "infrastructure"
             if fault in ("runner", "analysis", "resource")
@@ -643,7 +670,7 @@ def ingest(c, r, id, x, at):
         )
         episode.update(ticket=ticket["id"])
     if fault in ("analysis", "runner", "resource") and cand:
-        c.put("ticket", t["id"], dict(t, signal_hold=not episode["recovered"], blocked_by=incident))
+        episode["candidates"] = sorted(set(episode.get("candidates", [])) | {cand["id"]})
     if (
         actionable
         and not episode["recovered"]
@@ -656,6 +683,8 @@ def ingest(c, r, id, x, at):
             c.call("release.rollback", dict(release=obj["release"]))
             episode["contained"] = True
     c.put("episode", incident, episode)
+    for candidate in episode.get("candidates", []):
+        reconcile_holds(c, candidate)
     return c.put(
         "signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket"))
     )
@@ -695,10 +724,20 @@ def chat(c, r, e):
             require(q["project"] == r["project"], "scope")
             d = c.call("decision.answer", {k: x[k] for k in ("question", "answer", "expected")})
             return dict(accepted=True, rule=d["id"], revision=d["rev"])
-        if x["op"] == "status":
+        if x["op"] in ("status", "evidence"):
             t = c.need("ticket", x["ticket"])
-            require(t["project"] == r["project"], "scope")
-            return {k: t[k] for k in ("id", "rev", "state", "updated")}
+            require(t["project"] == r["project"] and r.get("ticket", t["id"]) == t["id"], "scope")
+            public = {k: t[k] for k in ("id", "rev", "state", "updated")}
+            if x["op"] == "status":
+                return public
+            require("evidence" in r["actions"], "denied")
+            proof = c.get("proof", t.get("candidate"), {})
+            require(not proof or proof.get("manifest", {}).get("ticket") == t["id"], "scope")
+            # Never transmit raw tool output, workspace contents or a capability.
+            return dict(public, candidate=t.get("candidate"), revision=proof.get("rev"),
+                        verdict=proof.get("state", "unavailable"), passed=proof.get("passed") is True,
+                        case_count=len(proof.get("tests", [])), references=proof.get("evidence", []),
+                        blocked=bool(t.get("hold") or t.get("signal_hold")))
         if x["op"] == "research":
             matches = c.call("ontology.search", dict(project=r["project"], query=clean(x["query"])))["facts"]
             return [f["record"]["id"] for f in matches]

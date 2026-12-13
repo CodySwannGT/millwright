@@ -165,9 +165,10 @@ class Economy(unittest.TestCase):
         self.assertEqual(
             f("capacity.sample", id="jobs", arrival=0, saturation=0.1, healthy=True)["action"], "cooldown"
         )
-        self.assertEqual(f("capacity.sample", id="jobs", healthy=False)["current"], 1)
+        for _ in range(4):
+            self.assertEqual(f("capacity.sample", id="jobs", healthy=False)["current"], 1)
 
-    def define(self):
+    def define(self, plans=None, window=0):
         return self.f(
             "objective.set",
             id="visits",
@@ -176,7 +177,7 @@ class Economy(unittest.TestCase):
             cohort="new",
             source="ledger",
             baseline=0.1,
-            window=0,
+            window=window,
             min_sample=2,
             denominator="capacity",
             guardrails={"complaint": 0},
@@ -188,6 +189,7 @@ class Economy(unittest.TestCase):
                 change=True,
                 expose=True,
                 adopt=True,
+                plans=plans or [],
                 trials=2,
                 max_percent=50,
                 scope=["app/**"],
@@ -198,7 +200,7 @@ class Economy(unittest.TestCase):
             ),
         )
 
-    def record(self, *items):
+    def record(self, *items, trial=None):
         events = [
             dict(
                 id=kind + str(who),
@@ -206,12 +208,12 @@ class Economy(unittest.TestCase):
                 subject=str(who),
                 source="ledger",
                 cohort="new",
-                at=self.recorded_at + (0 if kind == "exposure" else 1),
-                release="v2",
+                at=trial["started"] if trial else self.recorded_at + (0 if kind == "exposure" else 1),
+                release=trial["release"] if trial else getattr(self, "observed_release", "v2"),
             )
             for kind, who in items
         ]
-        return self.f("objective.record", id="visits", revision=1, events=events + events)
+        return self.f("objective.record", id="visits", revision=1, events=events + events, **({"experiment":trial["id"]} if trial else {}))
 
     def test_calibration(self):
         import subprocess
@@ -273,9 +275,73 @@ class Economy(unittest.TestCase):
             )
             self.assertFalse(f("cost.list")["calibration"][0]["adopt"])
 
+    def test_attribution_window(self):
+        self.define(window=60)
+        now = int(time.time())
+        events = [
+            dict(id=kind + str(who), subject=str(who), kind=kind,
+                 at=now-3600 if kind != "completion" else now-(3570 if who == 1 else 600),
+                 cohort="new", release="other" if kind == "completion" and who == 1 else "prior", source="ledger")
+            for who in [1,2] for kind in ["eligible","exposure","capacity","completion"]
+        ]
+        row = self.f("objective.record", id="visits", revision=1, events=events*2)
+        self.assertEqual(row["events"], 8)
+        self.assertEqual(row["estimate"], 0)
+        self.f("learning.scan")
+        e = self.f("list", kind="experiment")[0]
+        e = self.f("experiment.evaluate", id=e["id"], pairs=pairs())
+        self.assertEqual(self.f.fail("experiment.expose", id=e["id"], expected=e["rev"], percent=5, cohort="new"),
+                         "exposure_denied")
+        sparse = []
+        for i, pair in enumerate(pairs()):
+            pair["old"]["inputs"] = pair["new"]["inputs"] = pair["case"] = str(i)
+            sparse.append(pair)
+        result = self.f("learning.compare", kind="route", ticket=e["ticket"], candidate="offline", pairs=sparse)
+        self.assertEqual(result["verdict"], "inconclusive")
+        self.assertFalse(self.f("list", kind="choice"))
+
+    def test_storage_receipt_and_frozen_scope(self):
+        f = self.f
+        tiny = self.intent("tiny", budget={"storage": 1}, edits=["copy.patch"])
+        self.assertEqual(f.fail("claim",ticket=tiny["id"]), "storage_budget")
+        self.assertFalse(f("workspace.list", ticket=tiny["id"]))
+        f("cost.policy",id="factory",estimator=False,prices={"patch":dict(input=2, output=10, date="2026-01-01",source="synthetic")})
+        parent = self.intent("parent", kind="feature")
+        child = self.intent("child", parent=parent["id"], edits=["copy.patch"])
+        f("ticket.revise",ticket=child["id"],expected=1,changes=dict(acceptance=["a","b","c"]))
+        self.assertAlmostEqual(f("cost.results",ticket=parent["id"],family=True)["remaining_usd"],.075)
+        changed = f("run",ticket=child["id"],until="commit")
+        f("ticket.cancel",ticket=child["id"],expected=changed["rev"],reason="delayed billing")
+        a = changed["attempt"]
+        f("cost.usage",attempt=a,source="x",usage=dict(input=25000,output=1000))
+        f("cost.usage",attempt=a,source="y",usage=dict(input=20000,output=1000,replaces="x"))
+        self.assertEqual(f.fail("cost.usage",attempt=a,source="z",usage=dict(input=19000,output=1000,replaces="x")), "superseded_receipt")
+        res = f("cost.results",ticket=child["id"])
+        self.assertGreater(res["committed"]["storage"],1)
+        self.assertAlmostEqual(res["variance"],-1/3)
+        self.assertAlmostEqual(res["intake_variance"],1/9)
+        inferred = f("cost.usage",attempt=a,source="modelled",usage=dict(inferred=True,read=15000))
+        self.assertEqual(inferred["category_coverage"]["read"],"inferred")
+        self.assertEqual(inferred["coverage"],"partial")
+        self.assertAlmostEqual(inferred["equivalent"],.05)
+
+    def test_route_acceptance(self):
+        f = self.f
+        for name,prob,seconds in [("fragile",.01,1),("reliable",1,2)]:
+            f("profile.put",id=name,provider="external",image="python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+              argv=["python3","-V"], acceptance=prob,expected_seconds=seconds,expires=int(time.time())+300,authorized=True,projects=["lab"])
+        t = self.intent("choose",risk="high",profiles=["fragile","reliable"])
+        self.assertEqual(f("claim",ticket=t["id"])["route"]["profile"],"reliable")
+        f("ticket.cancel",ticket=t["id"],expected=2,reason="reservation only")
+
     def test_j6_trials(self):
         f = self.f
-        self.define()
+        self.addCleanup(f, "release.stop", project="lab")
+        self.test_calibration()
+        prior = self.run_change("Initial schedule", "copy")
+        solver = "def route(work, threshold=24):\n    return sorted(range(len(work)), key=lambda i:work[i][0]) if threshold >= 24 else list(range(len(work)))"
+        patch = "--- /dev/null\n+++ b/routes.py\n@@ -0,0 +1,2 @@\n+" + solver.replace("\n", "\n+") + "\n"
+        self.define([dict(parameter="threshold", value=24, edits=[patch])])
         self.assertEqual(
             f.fail("experiment.start", id="visits", revision=1, parameter="promise", value=10),
             "protected_commitment",
@@ -288,15 +354,35 @@ class Economy(unittest.TestCase):
         trial = f("experiment.evaluate", id=y["id"], pairs=pairs())
         self.assertAlmostEqual(trial["result"]["totals"][1], 18)
         self.assertAlmostEqual(trial["result"]["totals"][0], 22)
-        trial = f("experiment.expose", id=trial["id"], expected=trial["rev"], percent=5, cohort="new")
-        row = self.record(("click", 1), ("eligible", 1), ("eligible", 2), ("completion", 1))
+        self.assertEqual(f.fail("experiment.expose", id=trial["id"], expected=trial["rev"], percent=5, cohort="new"), "exposure_denied")
+        helper = ProtectedTrials()
+        helper.f = f
+        helper.expiry = int(time.time()) + 1200
+        helper.profile("dispatch", solver + "\nprint(json.dumps(route(work, spec['parameters'].get('threshold',0))))")
+        cases = [{"input": [[n,0],[180+n,0],[2*n,0],[181+n,0]]} for n in (1,2,3,4)]
+        f("learning.register", id="routing", kind="experiment", experiment=trial["id"],
+          baseline="dispatch", candidate="dispatch", metric="distance", until=helper.expiry, cases=cases)
+        self.assertEqual(f("learning.scan")["evaluation"]["result"]["verdict"], "accepted")
+        change = f("run", ticket=trial["ticket"])
+        self.assertEqual(change["state"], "observing", change)
+        r = f("release.observe", release=change["release"], event="cohort", samples=200, errors=0, p95=50, duplicates=0, healthy=True)
+        self.assertEqual(r["exposure"], 5)
+        trial = f("record", kind="experiment", id=trial["id"])
+        self.assertEqual(f.fail("experiment.expose", id=trial["id"], expected=trial["rev"], percent=25, cohort="new"), "adoption_denied")
+        row = self.record(("click", 1), ("eligible", 1), ("eligible", 2), ("completion", 1), trial=trial)
         self.assertIsNone(row["estimate"])
         self.assertEqual(row["state"], "insufficient")
-        row = self.record(("exposure", 1), ("exposure", 2), ("capacity", 1), ("capacity", 2))
+        row = self.record(("exposure", 1), ("exposure", 2), ("capacity", 1), ("capacity", 2), trial=trial)
         self.assertEqual(row["estimate"], 0.5)
         trial = f("experiment.expose", id=trial["id"], expected=trial["rev"], percent=25, cohort="new")
         self.assertEqual(trial["state"], "adopted")
-        row = self.record(("refund", 1), ("complaint", 2))
+        self.assertEqual(f("record", kind="release", id=trial["release"])["exposure"], 25)
+        row = self.record(("refund", 1), ("complaint", 2), trial=trial)
+        self.assertEqual(f("record", kind="deployment", id="lab")["active"], prior["release"])
+        f("project.create", id="trial")
+        helper.test_removal()
+        f("learning.compare", ticket=f("record",kind="lesson",id="style")["ticket"], kind="guidance", lesson="style", pairs=pairs(broken=True))
+        self.assertTrue(f("record",kind="lesson",id="style")["active"])
         self.assertEqual(row["estimate"], 0)
         self.assertEqual(f("record", kind="experiment", id=trial["id"])["state"], "withdrawn")
         t = self.intent("retest defaults", edits=["red.patch"])
@@ -318,7 +404,7 @@ class Economy(unittest.TestCase):
         f("ticket.cancel", ticket=t["id"], expected=launched["rev"], reason="check usage")
         for broken in (False, True):
             f("learning.compare", kind="guidance", lesson="retry", ticket=t["id"], pairs=pairs(broken=broken))
-            self.assertEqual(f("record", kind="lesson", id="retry")["active"], broken)
+            self.assertTrue(f("record", kind="lesson", id="retry")["active"])
         f("learning.compare", kind="route", ticket=t["id"], candidate="offline", pairs=pairs())
         drift = pairs()
         drift[0]["instrument"] = False
@@ -330,7 +416,7 @@ class Economy(unittest.TestCase):
         follow = self.intent("frozen route")
         self.assertEqual(f.fail("claim", ticket=follow["id"]), "no_eligible_profile")
         f("learning.drift", ticket=t["id"], profile="offline", tool="2", pairs=pairs())
-        f("claim", ticket=follow["id"])
+        self.assertEqual(f.fail("claim", ticket=follow["id"]), "no_eligible_profile")
         destination = Factory()
         self.addCleanup(destination.close)
         destination("project.create", id="upstream")
@@ -346,8 +432,15 @@ class Economy(unittest.TestCase):
     def test_j2_followup(self):
         f = self.f
         self.addCleanup(f, "release.stop", project="lab")
-        first = self.run_change("Red sign-in button in both themes", "copy")
         red = "rgb(179, 38, 30)"
+        first = self.intent("Red sign-in button in both themes", edits=["copy.patch"])
+        f("ticket.revise", ticket=first["id"], expected=1, changes=dict(
+            acceptance=[f"Rendered {theme} sign-in background-color {red}" for theme in ("light","dark")]))
+        first = f("run", ticket=first["id"])
+        unsupported = f("learning.report", project="lab", first=first["release"], surface="login",
+                        theme="dark", expected="rgb(1, 2, 3)")
+        self.assertEqual(unsupported["state"], "unconfirmed_commitment")
+        self.assertFalse(f("list",kind="correction"))
         report = dict(project="lab", theme="dark", expected=red, first=first["release"])
         issue = f("learning.report", surface="login", **report)
         self.assertEqual(issue["state"], "incomplete")
@@ -459,6 +552,7 @@ class Economy(unittest.TestCase):
             "withdrawn",
         )
         self.assertEqual(f("record", kind="deployment", id="lab")["active"], first["release"])
+        self.observed_release = first["release"]
         self.define()
         self.assertEqual(self.record(("eligible", 1), ("click", 1))["state"], "insufficient")
         healthy = f(

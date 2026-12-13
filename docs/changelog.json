@@ -2,6 +2,18 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.1.3", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"follow-through","title":"Act on authorized findings","body":"Work briefs and new projects direct agents to implement, verify and deliver within their mandate. Autonomous scheduling follows current recommendations among compared assignments."},
+        {"id":"governing-work","title":"Recheck assignment boundaries","body":"Reserve overlapping file patterns, enforce revised PRDs, invalidate changed tracker intent and keep independent signal holds until each cause clears."},
+        {"id":"proof","title":"Strengthen evidence before promotion","body":"Check actual Python cases, reject malformed health samples, read back repeated releases and preserve mixed SQLite writes across rollback."},
+        {"id":"operations","title":"Check upgrades and reconcile controls","body":"Probe staged updates, audit denied operations and preserve unrelated controls during local migration."},
+        {"id":"learning","title":"Verify measurements and costs","body":"Reconcile corrected receipts, measure workspace storage and require linked observations before experiment adoption."}
+      ],
+      "limitations":["Local evaluation only. Review existing PRD children and tracker changes before resuming work. Unstructured test output cannot prove required cases. Upgrade qualification needs a local Docker socket and cached dependencies. Live services and replacement hosts require independent qualification."]
+    },
+    {
       "version":"1.1.2", "date":"2026-12-13",
       "audience":"operators",
       "changes":[
