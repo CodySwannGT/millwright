@@ -4,6 +4,16 @@ A user should be able to delegate a meaningful task to an agent and verify the o
 
 Start with one real outcome. Define the facts needed to choose an action, the authority to take it, the result the user expects and how to recover if the reply is lost. Put business behavior behind a stable, typed API. Expose appropriately scoped tasks as [MCP tools](https://modelcontextprotocol.io/specification/2025-11-25/server/tools). A portable [skill](https://agentskills.io/specification) gives the agent examples, prerequisites, evidence and recovery options. It confers no permissions.
 
+## Delegated ownership
+
+The Bitter Lesson guides how agents solve problems. Give them general tools and feedback, then let them find better methods. Delegated ownership answers a different question. Who gets to decide?
+
+[Handoverism](https://www.astralcodexten.com/p/against-against-handover) considers whether giving aligned AI control could serve human interests. Millwright applies that idea to a specific, revocable assignment. Humans retain control of the mission, values, resources and limits. Agents own product and engineering decisions within those limits, including improving the factory. The same distinction applies to agents using the products it builds.
+
+For example, a patient authorizes an agent to move an appointment to an earlier morning slot at the same clinic. The agent can choose a qualifying time, book it and verify the result. An afternoon slot requires a change in the patient's instructions. If the patient withdraws consent while a booking is in flight, check what happened and report it. A cancellation or another booking needs its own authority.
+
+In Millwright, the [installed mandate](../AGENTS.md) guides judgment. The [controller](control.md#starting-and-governing-work) checks execution authority. A ticket claiming unlimited ownership grants no permissions. An operator can revise pending work or cancel an active assignment. Cancellation cannot undo an effect that has already occurred.
+
 ## What to expose
 
 For an appointment change, an agent should be able to inspect availability, understand constraints, request a permitted change and read back the confirmed time. Keep one authoritative implementation behind the API, the human interface and the tools. Make IDs, units, versions, conflicts and terminal states explicit. Preserve a receipt tied to the actor and exact intent. Check permissions at the point of effect. Separate discovery and preview from actions with consequences. Keep credentials outside prompts, tool output and product repositories.
