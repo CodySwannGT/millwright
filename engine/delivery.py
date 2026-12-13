@@ -175,7 +175,16 @@ def commit(c, a):
     changed, pins = {}, dict(w["bases"])
     for n, path in w["paths"].items():
         git(path, "add", "-A", "--", ".")
-        names = changed_paths(w["bases"][n], path)
+        base = w["bases"][n]
+        names = set(changed_paths(base, path))
+        if git(path, "rev-parse", "HEAD") != base:
+            # Net tree differences alone lose a staged revert of an earlier checkpoint.
+            # Keep its ancestry and check scope across all intermediate changes.
+            history = git(path, "log", "--format=", "--name-only", "--no-renames", "-z",
+                          base + "..HEAD", "--", binary=True)
+            names.update(filter(None, history.decode().split(chr(0))))
+            names.update(changed_paths("HEAD", path))
+        names = sorted(names)
         for filename in names:
             require(
                 any(
