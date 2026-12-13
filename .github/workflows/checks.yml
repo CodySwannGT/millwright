@@ -1,0 +1,36 @@
+name: Checks
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  verify:
+    name: Build and smoke test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check source and locked dependencies
+        run: |
+          cargo fmt --check
+          cargo test --locked
+          cargo clippy --locked --all-targets -- -D warnings
+          python3 -m compileall -q engine scripts tests examples
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build and install a disposable local package
+        run: |
+          make build
+          python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
+      - name: Exercise the installed CLI and loopback transports
+        working-directory: ${{ runner.temp }}/platform/current
+        run: |
+          export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
+          python3 -B -m unittest -v test_runtime.Runtime.test_agent_ownership test_control.Control.test_claim_race_hold_and_evidence test_signals.Routes.test_hosted test_signals.Routes.test_chat test_signals.Routes.test_mappings

@@ -1,4 +1,10 @@
-# Millwright 1.0.1
+# Millwright
+
+[![Checks](https://github.com/CodySwannGT/millwright/actions/workflows/checks.yml/badge.svg)](https://github.com/CodySwannGT/millwright/actions/workflows/checks.yml)
+
+An agent-first software factory that takes work from a ticket to a verified release. Run it locally with Git, isolated workers and a private controller. Start with the offline example to follow a failed check, a repair and a signed release without model credentials.
+
+[First local delivery](#first-local-delivery) · [Issues](https://github.com/CodySwannGT/millwright/issues) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
 **Rule 1. Don't fight the Bitter Lesson.** Agents own the product, the project and the code. Give them the outcome, the tools and trustworthy feedback. Keep authority and independent verification outside the agent. See [AGENTS.md](AGENTS.md).
 

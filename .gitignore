@@ -5,3 +5,7 @@ __pycache__/
 *.pyc
 /.venv/
 /.signing/
+/.beads/
+/.millwright/
+/.env
+/.env.*

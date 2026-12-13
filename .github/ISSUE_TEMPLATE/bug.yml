@@ -1,0 +1,29 @@
+name: Bug report
+description: Report a reproducible failure in a disposable environment
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Public issue. Remove credentials, client names, private code and personal data.
+        For security problems, [report privately](https://github.com/CodySwannGT/millwright/security/advisories/new).
+  - type: input
+    id: build
+    attributes:
+      label: Version or commit and host platform
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Reproduction steps
+      description: Include a minimal synthetic input and the command you ran.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and observed behavior
+      description: Include sanitized reason codes and any unintended side effects.
+    validations:
+      required: true
