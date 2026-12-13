@@ -13,6 +13,7 @@ from pathlib import Path
 
 from core import Error, require, now, digest, uid, canonical
 import delivery_checks as checks
+import delivery_transport as transport
 
 OPS = {
     "git.prepare":"ticket,attempt • create anchored worktrees",
@@ -23,6 +24,7 @@ OPS = {
     "check.plan":"ticket • resolve executor plan and controls",
     "check.edit":"attempt • scan current worktrees",
     "check.run":"candidate[,fresh] • independently package and verify",
+    "check.exception":"candidate,reason,expires • record an exception without granting promotion",
     "check.show":"candidate • protected report and check history",
     "release.run":"candidate • promote verified artifact",
     "release.observe":"release,event,samples,errors,p95,duplicates,healthy • canary verdict",
@@ -33,6 +35,7 @@ OPS = {
     "release.stop":"project • stop local product containers",
     "release.correct":"release,note • append an editorial correction",
     "notes.feed":"project[,release,audience] • current and past customer notes",
+    "notes.publish":"project,destination,draft,format,audience • explicit opt-in distribution",
     "notes.draft":"project[,audience,format] • prepare unsent copy",
     "environment.prepare":"candidate • start a disposable verified app",
     "environment.reset":"environment • replace isolated runtime",
@@ -172,13 +175,18 @@ def plan(p, t):
                 controls.append([repo,hook.name,digest(hook.read_bytes()),"disabled in controller"])
                 if hook.name not in policy.get("known_hooks",[]):
                     conflicts.append("unregistered hook "+hook.name)
-    ids = [s["id"] for s in tests]
+        for hook in p.get("inventory",{}).get(repo,{}).get("hooks",[]):
+            controls.append([repo,hook,"source inventory","not invoked"])
+            if hook not in policy.get("known_hooks",[]):
+                conflicts.append("unregistered source hook "+hook)
+    remote = policy.get("remote_checks", [])
+    ids = [s["id"] for s in [*tests,*remote]]
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
     for rule in policy.get("required",[]):
         if rule not in ids:
             conflicts.append("missing executor "+rule)
-    return dict(commands=tests,controls=controls,conflicts=conflicts,
+    return dict(commands=tests,remote=remote,controls=controls,conflicts=conflicts,
                 browser=policy.get("product",False),image=checks.image(policy),
                 authority="controller",ticket=t["id"],edit="static",push="local only",scope="all pinned components",
                 claims=t["acceptance"],exclusions=t.get("exclusions",[]),
@@ -242,6 +250,14 @@ def feed(c, project, audience="public", release=None):
 
 def recipe(c, candidate, p, t):
     spec = plan(p,t)
+    for repo, pin in candidate["pins"].items():
+        files = git(mirrors(p)[repo],"ls-tree","--name-only","-r",pin,binary=True).decode().splitlines()
+        for name in files:
+            if name.startswith((".github/workflows/",".husky/",".githooks/")) or name in (
+                    ".pre-commit-config.yaml","lefthook.yml","Jenkinsfile",".gitlab-ci.yml"):
+                spec["controls"].append([repo,name,"pinned","not invoked"])
+                if p["policy"].get("strict_controls") and name not in p["policy"].get("known_controls",[]):
+                    spec["conflicts"].append("unregistered control "+name)
     d = c.get("deployment",p["id"],{})
     previous = d.get("active")
     history = feed(c,p["id"])
@@ -314,7 +330,7 @@ def verify(c, a):
         artifact = c.blob(checks.tar(files))
         manifest.update(artifact=artifact,inventory=scan["inventory"])
         run.update(manifest=manifest,evidence=[*run["evidence"],artifact],tests=[])
-        require(spec["commands"] or policy.get("static_only") is True, "missing_check", "register protected checks")
+        require(spec["commands"] or spec["remote"] or policy.get("static_only") is True, "missing_check", "register protected checks")
         c.unlock()
         try:
             path = c.home/"artifacts"/artifact
@@ -325,10 +341,31 @@ def verify(c, a):
         finally:
             c.lock()
         require(preflight(c,cand)[-1]==key,"superseded")
+        for remote in spec["remote"]:
+            if all(x["state"]=="passed" for x in run["tests"]):
+                run["tests"].append(transport.attest(c,p,remote,manifest))
+        review = policy.get("review",{})
+        claims = t["acceptance"]+t.get("requirements",[])+t.get("exclusions",[])
+        required = []
+        for claim in claims:
+            bound = review.get("bindings",{}).get(claim)
+            require(bound or not review.get("require_bindings"), "unbound_claim",claim)
+            required.extend(bound or [])
+        observed = [r["rule"] for r in run["tests"] if r["state"]=="passed"]
+        if run.get("integrated"):
+            observed += ["browser",run["integrated"]["scenario"]]
+        changed = [repo+"/"+path for repo,names in cand["changed"].items() for path in names]
+        excluded = [path for path in changed for pattern in review.get("protected",[]) if fnmatch.fnmatchcase(path,pattern)]
+        run["review"] = dict(accepted=observed,unverified=sorted(set(required)-set(observed)),excluded=excluded,
+                             changes=changed,scope=t["scope"],claims=claims)
+        require(not excluded, "protected_change",str(excluded))
+        require(not run["review"]["unverified"],"incomplete_coverage",str(run["review"]["unverified"]))
         run["state"] = next((r["state"] for r in run["tests"] if r["state"]!="passed"),"passed")
         run["passed"] = run["state"]=="passed"
     except (Error, OSError, ValueError) as e:
-        run.update(state="failed",reason=getattr(e,"code","verification_error"),message=str(e)[:1200])
+        reason = getattr(e,"code","verification_error")
+        state = "unavailable" if reason in ("service_unavailable","executor_unavailable") else "failed"
+        run.update(state=state,reason=reason,message=str(e)[:1200])
     for test in run.get("tests",[]):
         log = test.pop("log")
         test["log_ref"] = c.blob(log.encode())
@@ -653,6 +690,12 @@ def handle(c,op,a):
                 if item.is_file() and not item.is_symlink() and item.name!=".git":
                     files[n+"/"+str(item.relative_to(path))] = (0o644,item.read_bytes())
         return checks.scan(files,c.need("project",w["project"])["policy"])
+    if op=="check.exception":
+        proof=c.need("proof",a["candidate"])
+        require(c.role=="owner" and not proof["passed"] and a["reason"] and now()<a["expires"]<=now()+86400,
+                "invalid_exception")
+        return c.put("exception",proof["id"],dict(ticket=proof["ticket"],run=proof["run"],reason=a["reason"],
+                     owner=c.actor,expires=a["expires"],promotion=False))
     if op=="check.run": return verify(c,a)
     if op=="check.show": return [r for r in c.all("verification") if r["candidate"]==a["candidate"]]
     if op=="release.run": return promote(c,a)
@@ -676,6 +719,8 @@ def handle(c,op,a):
         r=c.need("release",a["release"])
         require(r["state"] in ("active","retired"),"not_serving")
         return c.put("correction",r["id"],dict(note=validate_note(a["note"]),project=r["project"]),a["expected"])
+    if op=="notes.publish":
+        return transport.publish(c,a,handle(c,"notes.draft",a))
     if op in ("notes.feed","notes.draft"):
         audience = a.get("audience","public")
         require(audience=="public" or c.role=="owner", "audience")

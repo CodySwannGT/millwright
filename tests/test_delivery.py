@@ -174,3 +174,64 @@ class Delivery(unittest.TestCase):
         self.assertEqual(r["receipt"],f("release.readback",release=r["id"]))
         self.assertEqual(r["id"],f("release.run",candidate=cid)["id"])
         self.assertEqual(len(effects),1)
+
+    def test_attested_ci_and_publication(self):
+        f=self.f
+        effects={}
+        key=os.urandom(20).hex()
+        def mac(s):
+            return hmac.new(key.encode(),s.encode(),"sha256").hexdigest()
+        def sha(data):
+            return hashlib.sha256(data).hexdigest()
+        class Receiver(BaseHTTPRequestHandler):
+            def log_message(self,*args): pass
+            def exchange(self):
+                data=self.rfile.read(int(self.headers.get("Content-Length",0)))
+                if mac(self.command+"\n"+self.path+"\n"+sha(data))!=self.headers["X-Signature"]:
+                    return self.send_error(403)
+                if self.command=="PUT":
+                    if self.path in effects:return self.send_error(409)
+                    item=json.loads(data)
+                    receipt=dict(input=sha(data),id=self.path.split("/")[-1])
+                    if self.path.startswith("/checks/"):
+                        receipt.update(verifier=item["verifier"],subject=item["subject"],state="passed",
+                                       cases={case:"passed" for case in item["cases"]})
+                    else:
+                        assert "Sign in" in item["text"] and "ticket" not in item
+                        receipt.update(state="sent")
+                    effects[self.path]=json.dumps(receipt).encode()
+                if self.path not in effects:return self.send_error(404)
+                payload=effects[self.path]
+                self.send_response(200)
+                self.send_header("X-Signature",mac("RECEIPT\n"+self.path+"\n"+sha(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            do_GET=do_PUT=exchange
+        service=ThreadingHTTPServer(("127.0.0.1",0),Receiver)
+        self.addCleanup(service.server_close)
+        self.addCleanup(service.shutdown)
+        threading.Thread(target=service.serve_forever,daemon=True).start()
+        origin="http://127.0.0.1:"+str(service.server_port)
+        expires=int(time.time())+600
+        with tempfile.NamedTemporaryFile() as path:
+            path.write(key.encode());path.flush()
+            for ref in ("ci","announce"):
+                f("credential.grant",ref=ref,action=ref,file=path.name,url=origin,project="orchard",
+                  actors=["owner"],expires=expires)
+        remote=dict(origin=origin,credential="ci",id="peer",verifier="verifier-1",cases=["theme"],no_charge=True)
+        sink=dict(origin=origin,credential="announce",audience="public",format="email",consent_until=expires)
+        f("project.create",id="orchard",policy=dict(remote_checks=[remote],destinations={"local":sink},
+            review=dict(require_bindings=True,bindings={"colors":["browser","peer"]})))
+        ticket=f("ticket.submit",project="orchard",title="Match colors",scope=["app/index.html"],
+                 acceptance=["colors"],authorized=True,edits=["red.patch"],note=dict(title="Sign in",body="Adjusted colors"))
+        result=f("run",ticket=ticket["id"])
+        self.assertEqual(result["state"],"completed",result)
+        args=dict(project="orchard",format="email")
+        draft=f("notes.draft",**args)
+        self.assertEqual(f.fail("notes.publish",draft=draft["id"],destination="other",**args),"destination_denied")
+        send=dict(args,draft=draft["id"],destination="local")
+        self.assertTrue(f("notes.publish",**send)["sent"])
+        self.assertTrue(f("notes.publish",**send)["sent"])
+        self.assertEqual(len(effects),2)
+        f("release.correct",release=result["release"],expected=0,note=dict(title="Sign in",body="New text"))
+        self.assertEqual(f.fail("notes.publish",**send),"stale_or_empty_draft")
