@@ -225,7 +225,7 @@ def award(c, s, rows):
     return c.call("learning.compare", args)
 
 
-def run(c, s):
+def run(c, s, judge_only=False):
     import work
 
     require(
@@ -287,7 +287,11 @@ def run(c, s):
                 rows.append(row)
         check(c, s, target_record["rev"], lease)
         require(all(r["old"]["accepted"] for r in rows), "baseline_failed")
-        result = award(c, s, rows)
+        if judge_only:
+            from economy_learn import paired
+            result = paired(c, rows)
+        else:
+            result = award(c, s, rows)
     except Error as exc:
         failure = exc.code
         result = dict(verdict="unavailable", reason=failure)

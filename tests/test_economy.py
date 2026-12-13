@@ -608,3 +608,57 @@ else:
         result = f("learning.scan")["evaluation"]
         self.assertEqual(result["result"]["verdict"], "accepted", result)
         self.assertFalse(f("record", kind="lesson", id="style")["active"])
+
+    def test_distribution(self):
+        from copy import deepcopy
+
+        upstream = self.f
+        origin = Factory()
+        local = Factory()
+        self.addCleanup(origin.close)
+        self.addCleanup(local.close)
+        local("project.create", id="downstream")
+        for factory in [upstream, local]:
+            self.f = factory
+            self.profile("simple", "print(json.dumps(list(range(len(work)))))")
+            self.profile("sorted", "print(json.dumps(sorted(range(len(work)),key=lambda i:work[i][0])))")
+        origin("learning.sharing", enabled=True)
+        proposal = origin("learning.propose", topic="routing")
+        upstream("learning.trust", **origin("learning.identity"))
+        item = upstream("learning.receive", project="trial", proposal=proposal)
+        upstream("learning.sharing", enabled=True)
+        self.assertEqual(upstream.fail("learning.export", proposal=item["id"], expected=1), "approval_required")
+        upstream("learning.register", id="independent", kind="route", ticket=item["ticket"], baseline="simple",
+                 candidate="sorted", until=self.expiry, metric="distance", cases=self.cases)
+        job = upstream("learning.run", id="independent")
+        approved = upstream("learning.approve", proposal=item["id"], evaluation=job["id"], expected=1)
+        envelope = upstream("learning.export", proposal=item["id"], expected=approved["rev"])
+        self.assertNotIn(item["ticket"], str(envelope))
+        self.assertNotIn("sorted", str(envelope))
+        def task(title):
+            return local("ticket.submit", project="downstream", scope=["app/**"], profiles=["simple","sorted"],
+                         title=title, acceptance=["visit all stops"], authorized=True)
+        t = task("Choose a tour")
+        cases = [{"input":[[n,1],[180+n,1],[2*n,1],[181+n,1]]} for n in (5,6,7,8)]
+        args = dict(ticket=t["id"], baseline="simple", candidate="sorted", cases=cases)
+        self.assertEqual(local.fail("learning.qualify", envelope=envelope, **args), "untrusted_publisher")
+        identity = upstream("learning.publisher")
+        local("learning.pin", enabled=True, expected=0, **identity)
+        bad=deepcopy(envelope)
+        bad["data"]["candidate"]="0"*64
+        self.assertEqual(local.fail("learning.qualify", envelope=bad, **args), "bad_signature")
+        self.assertEqual(local("list", kind="choice"), [])
+        other = local("ticket.submit", project="downstream", scope=["maps/**"], profiles=["simple","sorted"],
+                      title="Already ordered", acceptance=["visit all stops"], authorized=True)
+        equivalent = [{"input": [[n,0],[2*n,0],[3*n,0],[4*n,0]]} for n in (5,6,7,8)]
+        rejected = local("learning.qualify", envelope=envelope,
+                         **dict(args,ticket=other["id"],cases=equivalent))
+        self.assertEqual(rejected["state"], "inconclusive")
+        self.assertEqual(local("list", kind="choice"), [])
+        adoption=local("learning.qualify",envelope=envelope,**args)
+        self.assertEqual(adoption["state"], "accepted", adoption)
+        self.assertEqual(local("learning.qualify",envelope=envelope,**args), adoption)
+        self.assertEqual(local("claim",ticket=t["id"])["route"]["profile"], "sorted")
+        local("ticket.cancel",ticket=t["id"],expected=2,reason="rehearse revocation")
+        local("learning.pin",enabled=False,expected=1,**identity)
+        self.assertEqual(local("claim",ticket=task("After revocation")["id"])["route"]["profile"], "simple")

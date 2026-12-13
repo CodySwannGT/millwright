@@ -177,6 +177,10 @@ def reserve(c, ticket, attempt_id):
     rank = []
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
+    if learned.get("publisher"):
+        trust = c.get("publisher", learned["publisher"], {})
+        if not trust.get("enabled") or trust["rev"] != learned["trust"]:
+            learned = {}
     for name in _options(t):
         p = c.get("profile", name, {})
         mismatch = any(t.get(k) and p.get(k) != t[k] for k in ("model", "effort"))

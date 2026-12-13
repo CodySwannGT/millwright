@@ -7,8 +7,10 @@ import statistics
 
 from core import Error, canonical, digest, now, require, safe, uid
 from knowledge import curate
+import economy_exchange
 
 OPS = {
+    **economy_exchange.OPS,
     "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
     "learning.run": "id — execute both arms of an approved local evaluation suite",
     "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant]",
@@ -447,6 +449,7 @@ def upstream(c, op, a):
     if op == "learning.identity":
         return {"public": public}
     if op == "learning.trust":
+        require(not c.get("publisher",digest(a["public"])), "publisher_key")
         require(
             re.fullmatch(
                 "-----BEGIN PUBLIC KEY-----\n[A-Za-z0-9+/=]+\n-----END PUBLIC KEY-----\n", a["public"]
@@ -457,6 +460,7 @@ def upstream(c, op, a):
     if op == "learning.sharing":
         return c.put("preference", "sharing", dict(enabled=a["enabled"] is True), a.get("expected", 0))
     cases = {
+        "routing": "Shorten a synthetic tour while visiting every assigned stop",
         "pagination": "Check that a failed continuation leaves the prior cursor intact",
         "timeout": "Repeat a synthetic request after losing its receipt",
         "contradiction": "Report overlapping incompatible decision ranges",
@@ -520,10 +524,12 @@ def upstream(c, op, a):
             authorized=False,
         ),
     )
-    return c.put("proposal", ident, dict(ticket=t["id"], state="untrusted", payload=data))
+    return c.put("proposal", ident, dict(ticket=t["id"], state="untrusted", payload=data, contributor=digest(p["public"])))
 
 
 def handle(c, op, a):
+    if op in economy_exchange.OPS:
+        return economy_exchange.handle(c,op,a)
     if op in ("learning.register", "learning.run"):
         import economy_trials
 

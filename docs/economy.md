@@ -62,7 +62,7 @@ A standing `grant` can name parameter ranges, protected promises, a scope, trial
 
 ## Private contribution path
 
-Sharing is off initially. An owner can enable `learning.sharing` and use `learning.propose` for a generic topic in the allowlist (timeout, contradiction or pagination). It emits an Ed25519-signed synthetic proposal with no free-form project text. Transfer through an approved private channel. Independently authenticate the sender's `learning.identity` public key, register it with `learning.trust`, then provide the proposal and destination project to `learning.receive`. A valid signature allows deduplication into an untrusted investigation ticket. Only normal verification and separate platform signing can authorize release. Receiving platform updates requires no contribution grant.
+Sharing is off initially. An owner can enable `learning.sharing` and use `learning.propose` for a generic topic in the allowlist (timeout, contradiction, routing or pagination). It emits an Ed25519-signed synthetic proposal with no free-form project text. Transfer through an approved private channel. Independently authenticate the sender's `learning.identity` public key, register it with `learning.trust`, then provide the proposal and destination project to `learning.receive`. A valid signature allows deduplication into an untrusted investigation ticket. Only normal verification and separate platform signing can authorize release. Receiving platform updates requires no contribution grant.
 
 ## Running executable comparisons automatically
 
@@ -100,3 +100,19 @@ PYTHONPATH=tests python3 -m unittest -v test_economy.ProtectedTrials
 ```
 
 The exercise runs an actual local optimizer, rejects a method that skips stops, applies a qualified routing decision to the next worker claim and removes a redundant instruction after the same executable handled a real edit. This establishes the mechanism on disposable local tools. It cannot predict a hosted model's behavior, judge unregistered task types or establish a business effect in a live cohort.
+
+## Distributing a qualified routing improvement
+
+The signed distribution path carries a short-lived preference between two existing tools. It transmits neither executable code nor a right to enroll profiles. Use it when installations have independently authorized the same implementations. The exporter hashes the image, executable arguments, provider, model and effort. Even fingerprints can identify tools. Restrict this path to generic, non-confidential methods and approved recipients. No transport runs automatically. Deliver the JSON envelope over an approved private channel.
+
+1. A contributing installation may sign a generic `routing` proposal as described above. The recipient verifies it using contributor trust. This opens the investigation.
+2. On the upstream evaluation installation, register a one-run `route` suite against that investigation ticket. Use the `distance` metric and independent synthetic holdouts. Run the suite. Supply the proposal ID, its expected revision and the resulting evaluation ID to `learning.approve`. Approval requires a positive independent verdict linked to the same ticket, an intact casebook, current evaluator and matching profile revisions. Imported measurements alone cannot qualify.
+3. The upstream owner enables approved sharing and calls `learning.export` with the proposal and approved revision in `expected`. The returned signed document contains only the method fingerprints, purpose, schema, validity times, signer fingerprint and signature. A dedicated local Ed25519 key signs endorsements. Keep this identity separate from contributor, product and platform distribution keys.
+4. Independently verify the public key returned by `learning.publisher`. At the receiving installation call `learning.pin` with that public key, `enabled:true` and `expected:0` on first enrollment. A contributor key is ineligible for this trust role. Receiving requires no outbound sharing grant.
+5. Supply `learning.qualify` with `envelope`, a local ticket, locally eligible `baseline` and `candidate` aliases, and new held-out `cases`. This runs a fresh comparison before allowing any routing change. Inspect the qualification and its local evaluation. A neutral, harmful or unmeasured result leaves existing routes unchanged. A winner can affect comparable assignments only within the signed validity period and local authority. Providing the same envelope for that work class again retrieves the existing qualification. Revoke a pin by submitting the same public key with `enabled:false` and the current revision. Subsequent admissions ignore that endorsement, even if the key is later reenabled.
+
+```sh
+PYTHONPATH=tests python3 -m unittest -v test_economy.ProtectedTrials.test_distribution
+```
+
+The three-installation exercise checks duplicate delivery, missing approval, an untrusted publisher, tampering, a locally inconclusive comparison, a local win, actual route selection and revocation. This channel currently distributes route preferences for independently provisioned local methods. Ordinary platform packages follow their own update path.
