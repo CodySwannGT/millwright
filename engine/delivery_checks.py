@@ -188,14 +188,14 @@ def readback(name, release):
     return data["Id"]
 
 
-def browser(name, history, design, expected_script):
+def browser(name, history, design, expected_script, scenario):
     def served(path):
         reply = response(name, path)
         require(reply["status"] == 200, "missing_asset", path)
         return base64.b64decode(reply["content"]).decode()
     script = served("/millwright.js")
     require(digest(script.encode()) == expected_script, "asset_digest")
-    payload = dict(html=served("/"), script=script, history=history, design=design)
+    payload = dict(html=served("/"), script=script, history=history, design=design, container=name, scenario=scenario)
     env = {k: os.environ[k] for k in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR") if k in os.environ}
     _, result = cmd("node", ROOT/"delivery_ui.js", env=env, stdin=canonical(payload).encode(), timeout=35)
     return json.loads(result)
@@ -218,6 +218,6 @@ def integrated(artifact, policy, ticket, history, expected_script):
             remove(runner)
         require(rc == 0, "journey_failed", log[-1200:])
         return {"scenario": scenario, "driver": log[-1200:],
-                "ui": browser(name, history, ticket.get("design"), expected_script)}
+                "ui": browser(name, history, ticket.get("design"), expected_script, scenario)}
     finally:
         remove(name)

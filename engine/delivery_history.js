@@ -1,7 +1,7 @@
 // Build-bound offline notes. Public history only. No network or persistence.
 (() => {
   const history = __MW_HISTORY__;
-  const es = (document.documentElement.lang || navigator.language).startsWith('es');
+  const es = (navigator.language || document.documentElement.lang).startsWith('es');
   const select = (en, spanish) => es ? spanish : en;
   const host = document.createElement('aside');
   host.setAttribute('aria-label',select('Release information','Información de versión'));

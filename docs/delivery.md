@@ -1,0 +1,54 @@
+# Git, verification and delivery
+
+## Trust and setup
+
+Use a private Docker engine with an unprivileged user, current Git, OpenSSL 3, Python, Node and Chromium. Docker Desktop on Apple silicon runs workloads inside its Linux VM. On Linux, use a dedicated disposable VM per trust domain for equivalent separation. A worktree alone does not isolate code. Keep release keys, browser profiles, the daemon and the controller account away from workers. Host checks parse source and invoke trusted programs. Docker workloads have no inherited credentials, network, host filesystem writes or daemon access. The browser uses Chromium sandboxing and request interception. Never mount production data in a candidate.
+
+Preload the default Python image and browser before disconnecting.
+
+```sh
+docker pull python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
+npx playwright install chromium --only-shell
+PYTHONPATH=tests python3 -m unittest -v test_delivery test_benchmark
+```
+
+## Ordinary operation
+
+Use `project.create` for the synthetic appointments service. Adoption clones committed state to private bare mirrors. Only these mirrors receive ref updates. Use `run` for unattended work. For interactive inspection, `claim` returns an attempt ID. Supply it with the ticket ID to `git.prepare`, edit only authorized paths in the returned worktrees, then use `check.edit` and `git.commit`. Each candidate binds the complete set of repo heads. Pass its ID as `candidate` to `check.run`, `git.land`, `git.pr` and `release.run` in that order. The ordinary orchestrator owns ticket transitions and lease settlement. Lower-level operations leave the claim under caller control. A failure preserves the worktree. A new candidate supersedes the old one. Repeated safe landing resumes an interrupted multi-repo advancement. A changed base requires replanning. `git.prune` refuses unique, ignored or stashed work.
+
+The project policy sets an ordered `landing_order` for compatible commits. A change breaking clients during partial integration belongs behind a compatible expansion or feature flag. The local proof covers all pinned repos together. It cannot guarantee arbitrary intermediate combinations. `check.plan` and `check.show` expose executor configuration and observations. Each `proof` is candidate-specific. Authenticated storage, clean execution, ticket intent, artifact integrity, source, evaluator, registered commands and policy determine applicability. Exact repeated successful checks reuse proof, while `fresh:true` re-executes the portfolio. Failed evidence remains in verification history.
+
+Register project-specific checks at adoption. An example non-product policy follows.
+
+```json
+{
+  "landing_order":["api","client"],
+  "required":["contract"],
+  "checks":[{"id":"contract","cwd":"api","argv":["python3","-m","unittest","-v"],"cases":["test_wire"],"minimum":1}],
+  "forbidden_imports":{"api/domain/":["requests"]},
+  "banned_licenses":["UNLICENSED"],
+  "banned_packages":["retired-package"]
+}
+```
+
+A green exit without required case output is inconclusive. Candidate-controlled output is supplementary evidence. Keep decisive scenarios outside candidate control. Supply a pinned `image` containing /bin/sh and tar for other stacks. `static_only:true` deliberately selects static checks on non-product inputs. This cannot establish runtime correctness. Checks include Python syntax, some type and import constraints, formatting, private material, size, and configured npm license and package denials. These are limited checks, not comprehensive language analysis or vulnerability feeds. Run additional pinned tools by registered argv. Refuse deployment when a required executor is absent.
+
+## Releases
+
+The synthetic application uses a fresh, ephemeral SQLite instance for each test target. `environment.prepare` takes a proven candidate. `environment.reset` replaces the runtime using the exact same bytes. Supply `environment` and `generation` to guard stale requests. Call `environment.stop` afterward. Each server uses port 8025 in a private network namespace. Worktrees and drafts do not travel through reset. A separate driver joins only the server's network namespace. Chromium receives served HTML and script bytes and proxies permitted booking operations through Docker exec. There is no published port.
+
+Release signing uses an instance-local Ed25519 key. `release.list` lists immutable inputs and receipts. `release.readback` checks signature, artifacts and actual runtime. `release.preview` is an owner-only, base64-encoded GET into a private deployment. `release.stop` stops synthetic instances when disposing of test data. It is destructive to ephemeral application state. Generic non-product targets store application.tar, suitable for distribution, and do not start arbitrary source programs.
+
+For `canary:true` tickets, send `release.observe` with release, unique event, healthy, errors, samples, duplicates and p95 milliseconds from an authorized observer. Fewer than 100 samples or missing telemetry pauses advancement. An unhealthy report, duplicate, error rate above 2% or p95 above one second triggers withdrawal and an incident. A later healthy report cannot override withdrawal. `release.rollback` is application recovery, independent of platform rollback. Canary exposure is a controller record for local cohorts, without a public traffic router.
+
+`schema.evolve` is opt-in with policy.sqlite_migrations for the separate SQLite target at targets/PROJECT/data.sqlite. Give project, table, primary key in key, old and new column, and action. Expand, backfill bounded batches, reconcile, switch reads, then rollback if needed. Use old-column writes throughout coexistence. Retire with irreversible=true only after recovery_window seconds. This handles column copies. It cannot compensate arbitrary side effects or infer database semantics.
+
+To use a separate authorized receiver, bind a deploy grant with an exact URL to policy.remote_target with fields origin and credential. Only HTTPS or loopback HTTP works. PUT /releases/ID receives the manifest, signer fingerprint, base64 signature and tar bytes. Provision the trusted public key independently. Require a verifying receiver that atomically installs at most once per Idempotency-Key and supports GET readback returning release, artifact and healthy. GET before PUT handles lost responses. X-Signature is hex HMAC-SHA256 of method, path and hex body SHA-256 joined with newline. Remote rollback requires independent reconciliation. Never aim test fixtures at live deployments.
+
+## Release history
+
+Include `<script src="/millwright.js" defer></script>` in each product page. The application must serve that generated file unchanged. Browser tests require keyboard access, visible identity, narrow and wide layouts and offline history. Ticket scenario selects basic, waitlist or checkout for the example. Ticket design accepts selector, CSS property, light and dark expected values. A public note has title, body, optional es translation and optional audience. Use authorized public text only. Internal claims and evidence stay in the private manifest. Only public entries are bundled. Query `notes.feed` for authorized views, `release.correct` with expected revision for editorial changes, and `notes.draft` to prepare copy. Corrections affect the feed immediately and subsequent bundled history. Old offline builds retain their own snapshot.
+
+## Measurements and limits
+
+`test_benchmark` measures full CLI wall time per stage, including process startup. An identical candidate is checked twice in each policy. Full runs bypass reuse. A changed shared module breaks the dependent contract before a repair. Timings use the host clock. Maximum tail is reported because samples are small. CLI child peak RSS follows host getrusage units. Docker VM and browser resource totals are outside this measure. The harness cannot infer a provider bill or real traffic improvements. The probe uses no paid jobs, agents or external targets.

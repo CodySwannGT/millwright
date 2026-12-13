@@ -46,7 +46,7 @@ GIT = ["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
 
 
 def safe(s):
-    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", s), "bad_name", s)
+    require(re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}", s) and ".." not in s, "bad_name", s)
     return s
 
 
@@ -251,7 +251,10 @@ def recipe(c, candidate, p, t):
                   notes=[change["note"]] if change["audience"]=="public" else [])
     manifest = dict(schema=1,project=p["id"],ticket=t["id"],candidate=candidate["id"],pins=candidate["pins"],
                     version=record["version"],date=record["date"],changes=[change],previous=previous,
+                    intent=c.need("attempt",candidate["attempt"])["intent"],
                     policy=digest(p["policy"]),deployment=d.get("sequence",0),config=p["policy"].get("configuration",{}))
+    from economy_replay import gate
+    manifest["reproductions"] = gate(c,candidate)
     return spec, manifest, [record,*history]
 
 
@@ -482,10 +485,11 @@ def promote(c, a):
     artifact = authenticate(c,r)
     if "staging" not in r["stages"]:
         if r.get("container"):
+            history = recipe(c,cand,p,t)[2]
             c.unlock()
             try:
                 stage = checks.integrated(artifact,p["policy"],t,
-                            [*recipe(c,cand,p,t)[2]],r["manifest"]["script"])
+                            history,r["manifest"]["script"])
             finally:
                 c.lock()
         else:
@@ -516,6 +520,10 @@ def rollback(c, r, reason):
     c.put("deployment",r["project"],dict(d,active=previous,pending=None))
     c.put("incident",r["id"],dict(project=r["project"],ticket=r["manifest"]["ticket"],cause=reason,restored=previous))
     result = c.put("release",r["id"],dict(r,state="withdrawn",exposure=0,flag=None,reason=reason))
+    ticket = c.need("ticket",r["manifest"]["ticket"])
+    if ticket.get("release")==r["id"] and ticket["state"] in ("completed","observing"):
+        from work import transition
+        transition(c,ticket,"suspended","withdrawn: "+reason)
     c.commit()
     checks.remove(r.get("container"))
     return result
@@ -540,11 +548,15 @@ def observe(c, a):
         return r
     if not complete or a["samples"]<100:
         return c.put("release",r["id"],dict(r,state="paused",reason="insufficient telemetry"))
-    from work import current
-    current(c,r["manifest"]["ticket"])
+    import knowledge, work
+    t=c.need("ticket",r["manifest"]["ticket"])
+    require(r["manifest"]["intent"]==knowledge.pins(c,t) and not work.blockers(c,t,False), "stale_intent")
     require(r["manifest"]["pins"]==heads(c.need("project",r["project"])),"stale_candidate")
     production(c,r)
-    return activate(c,dict(r,reason="healthy cohort"))
+    result = activate(c,dict(r,reason="healthy cohort"))
+    if t.get("state")=="observing" and t.get("release")==r["id"]:
+        work.transition(c,t,"completed","healthy cohort")
+    return result
 
 
 def environment(c, op, a):

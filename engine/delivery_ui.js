@@ -3,7 +3,7 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
 const read=require("node:fs").readFileSync;
-const {html,script,history,design}=JSON.parse(read(0));
+const {html,script,history,design,container,scenario}=JSON.parse(read(0));
 (async()=>{
   const browser=await chromium.launch({
     chromiumSandbox:true,
@@ -21,10 +21,35 @@ const {html,script,history,design}=JSON.parse(read(0));
         const url=r.request().url();
         if(url==='https://example.invalid/')return r.fulfill({headers,contentType:'text/html;charset=utf-8',body:html});
         if(url==='https://example.invalid/millwright.js')return r.fulfill({contentType:'text/javascript',body:script});
+        if(url==='https://example.invalid/api/booking' && scenario==='waitlist' && width===320){
+          const input=r.request().postData();
+          if(!input || input.length>500)return r.abort();
+          const proxy=`import sys,http.client
+c=http.client.HTTPConnection('127.0.0.1',8025,timeout=2)
+c.request('POST','/api/booking',sys.stdin.buffer.read(),{'Content-Type':'application/json'})
+r=c.getresponse()
+assert r.status==200
+sys.stdout.buffer.write(r.read(65536))`;
+          const reply=require("node:child_process").spawnSync("docker",
+              ["exec","-i",container,"/usr/local/bin/python3","-ISc",proxy],
+              {input,timeout:4000,maxBuffer:65536});
+          if(reply.status===0)return r.fulfill({contentType:'application/json',body:reply.stdout});
+        }
         return r.abort();
       });
       const p=await c.newPage();
       await p.goto("https://example.invalid/");
+      const journey=[];
+      if(scenario==='waitlist' && width===320){
+        for(const decision of ['Decline','Accept']){
+          for(const text of ['Join waitlist','Simulate earlier opening',decision]){
+            await p.getByRole('button',{name:text,exact:true}).click();
+            journey.push(text);
+          }
+          await p.locator('#actions').getByText('Decline').waitFor({state:'detached'});
+          assert.equal(await p.locator('#slot').innerText(),decision==='Decline'?'14:00':'10:00');
+        }
+      }
       await c.setOffline(true);
       const version=history[0].version;
       const button=p.getByRole("button",{name:new RegExp('^(Version|Versión) '+version.replaceAll(".","\\.")+",")});
@@ -55,7 +80,7 @@ const {html,script,history,design}=JSON.parse(read(0));
       const picture=await p.screenshot();
       await p.keyboard.press("Escape");
       assert.equal(await d.isVisible(),false);
-      evidence.push({width,locale,colorScheme,es,version,themeChecks,browsed:history.length,offline:true,
+      evidence.push({width,locale,colorScheme,es,version,themeChecks,journey,browsed:history.length,offline:true,
                      screenshot:createHash('sha256').update(picture).digest('hex')});
       await c.close();
     }
