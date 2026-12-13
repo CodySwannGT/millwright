@@ -1,4 +1,5 @@
 SHELL := /bin/sh
+NPM_CACHE_MODE ?= --offline
 .PHONY: build accept demo recovery providers deps test
 deps:
 	cargo fetch --locked
@@ -10,7 +11,7 @@ deps:
 
 build:
 	cargo build --release --frozen
-	npm ci --offline --ignore-scripts --no-audit --no-fund
+	npm ci $(NPM_CACHE_MODE) --ignore-scripts --no-audit --no-fund
 	python3 -B scripts/release.py build --out dist
 
 test:
