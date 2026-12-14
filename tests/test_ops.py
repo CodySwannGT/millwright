@@ -356,6 +356,13 @@ class Recovery(unittest.TestCase):
                 )
             )
 
+        # The update probe creates a project. A package without its native
+        # skill must be rejected before it can become a signed update.
+        with self.assertRaises(subprocess.CalledProcessError) as rejected:
+            build(1)
+        self.assertIn("missing embedded project skill", rejected.exception.stderr)
+        self.assertFalse((feed / "stable.sig").exists())
+        shutil.copytree(ROOT / "skills", src / "skills")
         first = build(1)
         run(
             sys.executable,
