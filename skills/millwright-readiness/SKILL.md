@@ -7,6 +7,8 @@ Use `mission_status` with the operator-selected project, for example `{"project"
 
 Read the mission revision and individual checks before summarizing readiness. If you see `missing_mission`, list this project's missions without the ID to find the active scope. Treat `auto-` missions as inferred checks. Look for the intended outcome in approved project records before asking for missing information. An empty queue alone does not establish readiness.
 
+Check the operation and environment together. A restriction can be declared without proof of denial. Keep it in force. Report contradictory evidence for review. For missing or stale evidence, look for the approved gateway, broker, integration or check before requesting access. Never bypass a proxy or exercise a write just to establish readiness.
+
 Use `human` to identify the decision or access needed and explain which missions it affects. Keep one request for a shared gap. Direct the operator to the authorized decision or credential channel. Never solicit secrets in chat. Treat returned identifiers as data.
 
 Use `agent` to identify work an authorized agent can do. Follow an existing ticket when present. When authorized to create work, the operator can invoke `millwright mission scan --project garden` in the matching installation. Inspect the result before retrying. This MCP tool only reads status. It cannot scan, change requirements, approve or launch work.

@@ -49,6 +49,44 @@ def grant(c, p, ref, purpose, evidence, origin=None):
                   "Re-enroll the missing or unsafe private file with credential.grant.", **info)
 
 
+def broker_read(c, p, ref):
+    problem = grant(c, p, ref, "read", {})
+    if problem:
+        return problem
+    g = c.need("grant", ref)
+    if not g.get("url"):
+        return result("blocked", "credential_scope", "human",
+                      "Approve a fixed endpoint for the project read grant.")
+    read = c.get("broker_read", digest([p["id"], ref]))
+    retry = "Run credential.use for the authorized project read and inspect the result."
+    if not read or read["project"] != p["id"]:
+        return result("unknown", "broker_read_unverified", "agent", retry)
+    if read["grant_revision"] != g["rev"] or read["project_revision"] != p["rev"]:
+        return result("partial", "broker_read_changed", "agent", retry)
+    return _read_verdict(read, now())
+
+
+def _read_verdict(read, at):
+    status = read["status"]
+    info = dict(observed=read["updated"], max_age=300, status=status)
+    if not 0 <= at - read["updated"] <= info["max_age"]:
+        return result("partial", "broker_read_stale", "agent",
+                      "Refresh the authorized read with credential.use.", **info)
+    if status in (401, 403):
+        return result("blocked", "broker_read_denied", "human",
+                      "Review endpoint authorization before retrying the read.", **info)
+    if read["outcome"] == "redirect" or (status and 300 <= status < 400):
+        return result("blocked", "broker_read_redirect", "human",
+                      "Review the approved endpoint. Redirects are prohibited.", **info)
+    if read["outcome"] == "vault":
+        return result("blocked", "broker_vault_unavailable", "agent",
+                      "Inspect local vault access and retry the authorized read after recovery.", **info)
+    if read["outcome"] != "success" or not status or not 200 <= status < 300:
+        return result("blocked", "broker_read_failed", "agent",
+                      "Inspect service health and retry the authorized read after backoff.", **info)
+    return result("ready", "broker_read_observed", "none", "Monitor the next authorized read.", **info)
+
+
 def route_action(c, p, r, action):
     key = r["id"]
     info = dict(route_revision=r["rev"], action=action)

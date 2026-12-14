@@ -12,7 +12,7 @@ OPS = {
 }
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"worker", "integration", "objective", "experiment", "decision", "check"}
+NAMED = {"capability", "worker", "integration", "objective", "experiment", "decision", "check"}
 
 
 def validate(a):
@@ -25,11 +25,17 @@ def validate(a):
     for item in needs:
         require(isinstance(item, dict) and isinstance(item.get("kind"), str), "invalid_need")
         kind = item["kind"]
-        require(kind in OPERATIONS | OUTCOMES | NAMED, "invalid_need")
+        require(kind in OPERATIONS | OUTCOMES | NAMED | {"embedded"}, "invalid_need")
         keys = {"kind"}
         if kind in NAMED:
             safe(item.get("id"))
             keys.add("id")
+        if kind == "capability":
+            safe(item.get("environment"))
+            keys.add("environment")
+            if "expect" in item:
+                require(item["expect"] in ("required", "restricted"), "invalid_need")
+                keys.add("expect")
         if kind == "integration" and "action" in item:
             safe(item["action"])
             keys.add("action")
@@ -68,6 +74,12 @@ def row(state, reason, owner, action, **evidence):
 
 def assess(c, p, n, observations):
     kind = n["kind"]
+    if kind == "embedded":
+        import readiness_inventory
+        return readiness_inventory.embedded(c, p)
+    if kind == "capability":
+        import capabilities
+        return [capabilities.assess(c, p, n)]
     if kind in OPERATIONS:
         import readiness_operations
         return readiness_operations.assess(c, p, n)
@@ -113,6 +125,9 @@ def assess(c, p, n, observations):
 
 def state(rows):
     states = {x["state"] for x in rows}
+    if states == {"restricted"}:
+        return "restricted"
+    states.discard("restricted")
     if "blocked" in states:
         return "blocked"
     if states == {"ready"}:
@@ -124,14 +139,22 @@ def report(c, p, selected=None, observations=None):
     import readiness_outcomes
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
-    for m in definitions(c, p):
+    declared = definitions(c, p)
+    restricted = {(n["id"], n["environment"]) for m in declared for n in m["needs"]
+                  if n["kind"] == "capability" and n.get("expect") == "restricted"}
+    for m in declared:
         if selected and selected != m["id"]:
             continue
         checks = []
         for need in m["needs"]:
             key = canonical(need)
             if key not in cache:
-                cache[key] = assess(c, p, need, observations)
+                if (need["kind"] == "capability" and need.get("expect") != "restricted"
+                        and (need["id"], need["environment"]) in restricted):
+                    cache[key] = [row("blocked", "conflicting_expectations", "human",
+                                      "Resolve conflicting mission requirements. Keep the restriction in force.")]
+                else:
+                    cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:
                 check = dict(need, **observation)
                 checks.append(check)
@@ -144,7 +167,8 @@ def report(c, p, selected=None, observations=None):
                     kind, name = "worker", "local"
                 if kind == "experiment" and "treatment" not in check["evidence"]:
                     kind = "objective"
-                identity = digest([p["id"], kind, name, check.get("action"), check["reason"]])
+                scope = need["environment"] if kind == "capability" else check.get("action")
+                identity = digest([p["id"], kind, name, scope, check["reason"]])
                 if identity not in actions:
                     public = {k: v for k, v in check.items() if k != "evidence"}
                     if check["reason"] == "decision_pending":
@@ -191,6 +215,8 @@ def reconcile(c, p, *, create=True):
         ticket = (prior or {}).get("ticket")
         if not prior and action["owner"] == "agent":
             subject = action["kind"] + (" " + action["id"] if "id" in action else "")
+            if action["kind"] == "capability":
+                subject += " in " + action["environment"]
             # No claim rights, write scope, tracker link or execution profile are delegated by a gap.
             task = work.submit(c, dict(project=project, kind="readiness", source="mission.scan", dedup=uid(),
                                       title="Restore " + subject + " · " + action["reason"],

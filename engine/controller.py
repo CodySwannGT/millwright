@@ -102,6 +102,7 @@ def invoke(q):
                 in (
                     "status",
                     "mission.status",
+                    "capability.inventory",
                     "mission.portfolio",
                     "list",
                     "record",

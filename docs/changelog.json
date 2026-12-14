@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.9.0", "date":"2026-12-14",
+      "audience":"operators",
+      "changes":[
+        {"id":"capability","title":"Check a specific operation in its environment","body":"Declare a capability in a mission. Bind evidence from a signed gateway observation, a brokered read, an integration action or a protected check. Mark intentionally restricted operations to prevent requests for broader access."},
+        {"id":"inventory","title":"Review access dependencies and project guidance","body":"Run capability.inventory to find bindings, coverage and possible access dependencies. Add an embedded need to check committed instructions and skills against the installed platform."}
+      ],
+      "limitations":["Gateway receipts require a trusted signer and explicit import. Discovery is advisory and bounded. Readiness neither probes providers nor enforces access policy."]
+    },
+    {
       "version":"1.8.0", "date":"2026-12-14",
       "audience":"operators",
       "changes":[

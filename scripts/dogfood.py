@@ -87,7 +87,8 @@ print("controller operations and canonical ordering verified")
 """
     policy = dict(checks=[dict(id="controller", cwd="factory", argv=["python3", "-ISc", probe],
                               cases=["controller operations and canonical ordering verified"])])
-    if "quality.scan" in rpc("help")["operations"]:
+    operations = rpc("help")["operations"]
+    if "quality.scan" in operations:
         policy["quality"] = dict(packs=["python", "react"], protected=["py.dynamic-shell", "py.sql-value"])
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
     ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
@@ -106,10 +107,10 @@ print("controller operations and canonical ordering verified")
     require(git("rev-parse", "HEAD^{tree}", cwd=checkout).strip() == tree, "unreviewed source tree")
     require(commit == proof["manifest"]["pins"]["factory"], "candidate moved")
     require(not git("status", "--porcelain", cwd=checkout), "dirty source")
-    if "mission.set" in rpc("help")["operations"]:
+    if "mission.set" in operations:
         rpc("mission.set", project="millwright", id="self-delivery", title="Verify Millwright's own source delivery",
             needs=[dict(kind="worker", id="local"), dict(kind="delivery"), dict(kind="check", id="controller"),
-                   dict(kind="factory")])
+                   dict(kind="factory")] + ([dict(kind="embedded")] if "capability.inventory" in operations else []))
         report = rpc("mission.status", project="millwright")
         (out / "mission.json").write_text(json.dumps(report, indent=2) + "\n")
     record = dict(ticket=ticket["id"], base=base, tree=tree, commit=commit, controller=str(exe),

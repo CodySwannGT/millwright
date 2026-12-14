@@ -60,6 +60,7 @@ def registry():
             "work",
             "friction",
             "readiness",
+            "capabilities",
             "knowledge",
             "agents",
             "signals",

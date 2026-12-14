@@ -87,6 +87,11 @@ class Readiness(unittest.TestCase):
         self.assertEqual(status()["state"], "ready", status())
         f("mission.scan", project="old")
         self.assertEqual(f("record", kind="ticket", id=ticket)["state"], "completed")
+        f("capability.bind", project="old", id="events.count", environment="local",
+          source=dict(kind="check", id="instrument"))
+        f("mission.set", project="old", expected=1, **dict(mission, needs=[
+            dict(kind="capability", id="events.count", environment="local")]))
+        self.assertEqual(status()["state"], "ready")
         p = f("record", kind="project", id="old")
         f("project.policy", project="old", expected=p["rev"], policy=dict(checks=[rule], required=["instrument"]))
         self.assertEqual(status()["state"], "unknown")

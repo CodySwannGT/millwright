@@ -172,18 +172,22 @@ def source_kind(file):
 def index(c, p):
     import quality_git
     import quality_inventory
+    import readiness_inventory
 
+    readiness = readiness_inventory.start(c.root)
     rows, gaps, clients = [], [], []
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
         rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"])
         reports[name] = quality_git.inspect_snapshot(rev, files, skipped)
+        readiness_inventory.inspect(readiness, c.root, name, path, rev, files, skipped)
         sources[name] = rev
         # Store locations and content identities separately from observations.
         inventory[name] = {}
         for file, raw in files.items():
             if quality_inventory._PRIVATE.search(file):
                 continue
+            readiness_inventory.observe(readiness, name, file, raw)
             group = source_kind(file)
             if group:
                 inventory[name].setdefault(group, []).append(dict(path=file, sha256=digest(raw)))
@@ -232,7 +236,7 @@ def index(c, p):
         "index",
         p["id"],
         dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, verify_version_ui=clients,
-             inventory=c.blob(canonical(inventory).encode())),
+             readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
 
 
