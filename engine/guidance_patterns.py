@@ -142,7 +142,11 @@ def scan(files):
                     fingerprint = hashlib.sha256(text.strip().replace("\r\n", "\n").encode("utf8", "replace")).digest()
                     if key in skills:
                         source, earlier = skills[key]
-                        emit("skill.duplicate" if fingerprint == earlier else "skill.conflict", path, i, source)
+                        # One canonical skill is rendered into two host-specific discovery paths.
+                        native = {"skills/millwright/SKILL.md", ".agents/skills/millwright/SKILL.md",
+                                  ".claude/skills/millwright/SKILL.md"}
+                        if fingerprint != earlier or not {path, source} <= native:
+                            emit("skill.duplicate" if fingerprint == earlier else "skill.conflict", path, i, source)
                     else:
                         skills[key] = path, fingerprint
                     break

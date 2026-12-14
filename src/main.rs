@@ -233,6 +233,11 @@ fn run() -> Result<bool> {
         || words.is_empty()
         || words.iter().any(|w| w == "--help");
     words.retain(|s| s != "--pretty");
+    // Checkout writes are local CLI operations only. Never route them through
+    // a controller socket, RPC input, worker credentials or SSH.
+    let checkout = words
+        .first()
+        .is_some_and(|s| s == "embed" || s.starts_with("embed."));
     let mut q = parse(words)?;
     if q["op"] == "setup" {
         if let Some(path) = q["args"]["config"].as_str() {
@@ -250,7 +255,16 @@ fn run() -> Result<bool> {
             eprintln!("Check preflight, then commission. Enable autonomous dispatch separately.");
         }
     }
-    let result = if let Some(h) = host {
+    let result = if checkout && q["op"] != "help" {
+        if host.is_some() {
+            return Err("embedded mode requires a local checkout".into());
+        }
+        let mut cmd = Command::new("python3");
+        cmd.args(["-I", "-B"])
+            .arg(root()?.join("engine/embedded.py"))
+            .env_remove("MW_HOME");
+        command(cmd, &q)?
+    } else if let Some(h) = host {
         if h.starts_with('-')
             || !h
                 .chars()

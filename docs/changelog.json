@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.8.0", "date":"2026-12-14",
+      "audience":"operators",
+      "changes":[
+        {"id":"embedded","title":"Use an agent directly in a project","body":"Start your usual coding CLI in a new checkout. Millwright supplies repository instructions and a portable skill. Use embed plan to preview the integration in an existing repository."},
+        {"id":"local-lessons","title":"Find shared evidence offline","body":"Use embed context to search committed guidance, tasks and project lessons. Project ingestion also indexes Markdown under docs/millwright for factory agents."}
+      ],
+      "limitations":["Embedded mode confers no controller authority. Native discovery depends on the host and its trust settings. Local search reads committed content and may omit files under its limits."]
+    },
+    {
       "version":"1.7.0", "date":"2026-12-14",
       "audience":"operators",
       "changes":[

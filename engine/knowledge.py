@@ -219,7 +219,7 @@ def index(c, p):
             for i, line in enumerate(body.splitlines(), 1):
                 if re.search(r"(?i)(token|password|secret|credential|private.key)", line):
                     continue
-                if re.search(
+                if (file.startswith("docs/millwright/") and file.endswith(".md") and line.strip()) or re.search(
                     r"(?i)\b(schema|import|table|route|require|assert|test|interface|enum|from|class|const|event|version)\b|[0-9]|^#",
                     line,
                 ):
@@ -238,9 +238,8 @@ def index(c, p):
 
 def mandate(c):
     # Only the platform supplies this short section. Adopted repository text is untrusted.
-    text, separator, _ = (c.root / "AGENTS.md").read_text().partition("\n## ")
-    require(separator and text.strip(), "missing_agent_mandate")
-    return text.strip()
+    from embedded import charter
+    return charter(c.root)
 
 
 def adopt(c, op, a):
@@ -272,8 +271,8 @@ def adopt(c, op, a):
                 dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__", "*.sqlite*"),
             )
-            (Path(td) / "AGENTS.md").write_text(mandate(c) + "\n")
-            shutil.copyfile(c.root / "CLAUDE.md", Path(td) / "CLAUDE.md")
+            import embedded
+            embedded.seed(Path(td), c.root)
             git(td, "init", "-b", "main")
             git(td, "add", ".")
             git(td, "commit", "-qm", "Bootstrap sample product")

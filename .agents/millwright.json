@@ -1,0 +1,13 @@
+{
+  "managed": {
+    ".agents/skills/millwright/SKILL.md": {
+      "mode": "file",
+      "sha256": "61a3ad0f05352019abf8c0f39ce228bb0754202232aca65567288190bbf6fed0"
+    },
+    ".claude/skills/millwright/SKILL.md": {
+      "mode": "file",
+      "sha256": "61a3ad0f05352019abf8c0f39ce228bb0754202232aca65567288190bbf6fed0"
+    }
+  },
+  "schema": 1
+}
