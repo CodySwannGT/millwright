@@ -321,6 +321,8 @@ def explain(c, t, preview=False):
             wake.append("governing answer")
         elif reason.startswith("unbound_intent:"):
             wake.append("link governing rule or narrow scope")
+        elif reason == "missing_check":
+            wake.append("register an independent check covering this scope")
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
             wake.append("complete tracker or signal reconciliation")
         elif reason.startswith("conflict:") or reason in ("worker_busy", "capacity", "ci_backpressure"):

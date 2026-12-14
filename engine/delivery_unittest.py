@@ -2,6 +2,7 @@
 
 import ast
 import builtins
+import dis
 import importlib.machinery
 import json
 import os
@@ -106,6 +107,21 @@ def challenge(root, bindings):
     scope = install_faults(root, bindings)
     reports = []
 
+    def rejection(case, err, tb):
+        if not case["hits"]:
+            return
+        # Inspect the operation that actually failed. A helper's explicit
+        # "raise TypeError(...)" differs from arithmetic on an invalid result.
+        while tb.tb_next:
+            tb = tb.tb_next
+        code = tb.tb_frame.f_code
+        explicit = Path(code.co_filename).is_relative_to(root) and any(
+            op.offset == tb.tb_lasti and op.opname == "RAISE_VARARGS" and op.arg
+            for op in dis.get_instructions(code)
+        )
+        key = "detected" if isinstance(err, AssertionError) or explicit else "error"
+        case[key] = type(err).__name__
+
     class Probes(unittest.TestResult):
         def startTest(self, test):
             super().startTest(test)
@@ -121,8 +137,7 @@ def challenge(root, bindings):
                 except unittest.SkipTest:
                     raise
                 except Exception as err:
-                    if case["hits"]:
-                        case["detected"] = type(err).__name__
+                    rejection(case, err, err.__traceback__)
                     raise
                 finally:
                     scope.clear()
@@ -131,8 +146,8 @@ def challenge(root, bindings):
 
         def addSubTest(self, test, subtest, err):
             case = scope.get("case")
-            if err and case and case["hits"]:
-                case["detected"] = err[0].__name__
+            if err and case:
+                rejection(case, err[1], err[2])
             super().addSubTest(test, subtest, err)
 
     result = Probes()
@@ -140,7 +155,9 @@ def challenge(root, bindings):
     rejected = {test.id() for test, _ in result.errors + result.failures}
     for report in reports:
         name = report["case"]
-        if report.get("detected") and any(key == name or key.startswith(name + " ") for key in rejected):
+        if report.get("error"):
+            report["outcome"] = "runtime_error"
+        elif report.get("detected") and any(key == name or key.startswith(name + " ") for key in rejected):
             report["outcome"] = "detected"
         else:
             report["outcome"] = "survived" if report["hits"] else "not_exercised"

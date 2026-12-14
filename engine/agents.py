@@ -395,13 +395,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             require(p["authorized"] and p["expires"] > now(), "reauthenticate")
             limit = route["limits"]["storage"]
             cmd, name = native(c, p, spec, tmp, limit)
-            endpoint = subprocess.check_output(
-                ["docker", "context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"],
-                text=True,
-                timeout=10,
-            ).strip()
-            require(endpoint.startswith("unix:///"), "private_docker_required")
-            env["DOCKER_HOST"] = endpoint
+            env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
                 import ops
 
