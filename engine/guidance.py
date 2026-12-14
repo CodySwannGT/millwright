@@ -118,6 +118,7 @@ def observations(c, project):
 
 def audit(c, args):
     """Re-evaluate fresh mirror heads and current analyzers even after an upgrade."""
+    import embedded
     import friction
     import quality
     from delivery import heads
@@ -131,7 +132,7 @@ def audit(c, args):
     charter = mandate(c).encode()
     for name, revision in pins.items():
         _, files, skipped = quality_git.snapshot(project["mirrors"][name], revision)
-        report = dict(inspect(files), skipped=len(skipped))
+        report = dict(inspect(files), skipped=len(skipped), embedded=embedded.inspect(files, c.root))
         if project["managed"]:
             # Compare the bootstrap file only for projects created by this factory.
             # A deliberate local customization can be correct.

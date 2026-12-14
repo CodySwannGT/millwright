@@ -31,6 +31,10 @@ def invoke(q):
                 usage="millwright [--host SSH_ALIAS] <operation> [JSON object or - for stdin] [--request ID] [--pretty]",
                 operations={
                     "setup": "Initialize private MW_HOME [--guided | --config FILE]",
+                    "embed plan": "Preview native checkout guidance locally {root?,remove?}",
+                    "embed apply": "Reconcile reviewed checkout changes locally {root?,expected,remove?}",
+                    "embed status": "Inspect native checkout guidance locally {root?}",
+                    "embed context": "Find committed project knowledge locally {root?,query}",
                     "platform.notes": "View installed release history",
                     "project migrate --from lisa": "Plan a Lisa transfer for explicit root paths",
                     "serve": "Run local controller until stopped",
