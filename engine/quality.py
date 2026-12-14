@@ -15,6 +15,7 @@ import quality_packs as packs
 import quality_native as native
 
 OPS = {
+    "guidance.selection": "Inspect optional lesson selection {project,attempt,offset?}",
     "guidance.audit": "Review project instructions, harness patterns and observed usage {project}",
     "quality.inventory": "Read committed Git controls without execution {path,ref?} or {project}",
     "quality.packs": "List opt-in static checks",
@@ -58,6 +59,9 @@ def _protected(rule, controls):
 
 
 def validate(policy):
+    import guidance_delivery
+
+    guidance_delivery.settings(policy)
     q = policy.get("quality", {})
     require(isinstance(q, dict) and "quality_retired" not in policy, "invalid_quality_policy")
     require(set(q) <= {"packs", "protected", "advisory", "trials", "native", "auto_retire"}, "unknown_quality_option")
@@ -468,6 +472,9 @@ def review(c, p, spec, a):
 
 def handle(c, op, a):
     require(c.role == "owner", "denied")
+    if op == "guidance.selection":
+        import guidance_delivery
+        return guidance_delivery.inspect(c, a)
     if op == "guidance.audit":
         import guidance
         return guidance.audit(c, a)

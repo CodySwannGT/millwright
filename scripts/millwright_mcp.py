@@ -32,6 +32,10 @@ class Quality:
             {"project": ID_SCHEMA, "rule": ID_SCHEMA},
             True,
         ),
+        "guidance_selection": tool(
+            "guidance_selection", "Inspect proposed and included lesson IDs for one attempt. Start at offset 0.",
+            {"attempt": ID_SCHEMA, "offset": {"type": "integer", "minimum": 0}}, True
+        ),
         "guidance_audit": tool(
             "guidance_audit", "Review instruction drift, harness patterns and aggregate usage for this project.", {}, True
         ),
@@ -95,6 +99,11 @@ class Quality:
                         raise ToolError("invalid_intent_response")
                 fields += ("scope", "scheduled", "options", "conflicting", "known", "base", "discovery")
             return result({key: view[key] for key in fields if key in view})
+        if name == "guidance_selection":
+            if (set(arguments) != {"attempt", "offset"} or not valid_id(arguments["attempt"])
+                    or type(arguments["offset"]) is not int or arguments["offset"] < 0):
+                raise ToolError("invalid_selection")
+            return result(self.rpc("guidance.selection", project=self.project, **arguments))
         if name == "evaluate_rule":
             rule = arguments.get("rule")
             if set(arguments) != {"rule"} or not isinstance(rule, str) or not 1 <= len(rule) <= 160:

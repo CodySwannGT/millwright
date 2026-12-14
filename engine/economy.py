@@ -202,10 +202,6 @@ def check_storage(c, attempt_id, paths):
     return peak
 
 
-def confirm_lessons(c, ticket, supplied, used=None):
-    economy_learn.lessons(c, ticket, supplied, used)
-
-
 def reserve(c, ticket, attempt_id):
     t = ticket
     require(not c.get("reservation", attempt_id), "duplicate_reservation")
@@ -771,10 +767,6 @@ def handle(c, op, a):
 
 def maintain(c):
     return economy_learn.maintain(c)
-
-
-def lessons(c, ticket):
-    return economy_learn.lessons(c, ticket)
 
 
 import economy_learn

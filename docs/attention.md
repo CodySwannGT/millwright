@@ -1,0 +1,38 @@
+# Choosing what goes into an assignment
+
+A worker should see the applicable decision even if the search term never appears in it. Millwright attaches the mandate, effective decisions, revision pins, work, scope and limits separately. Verification still runs independently. Keep required outcomes in acceptance cases, governing decisions in scoped intent and rare regressions in executable tests. A lesson is optional advice.
+
+## Find evidence
+
+`ontology search` ranks eligible facts and indexed excerpts before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
+
+## Compare before limiting
+
+The default is `{"mode":"shadow","bytes":8192}` under the project's `policy.guidance`. All active lessons for the routed profile and applicable project and area still go to the local launch in their existing order. Millwright computes a bounded alternative on the same inputs. Inspect it on real tasks before opting in.
+
+For example, create a disposable project with a limit on optional advice.
+
+```sh
+millwright project.create '{"id":"calendar","policy":{"guidance":{"mode":"bounded","bytes":8192}}}'
+```
+
+For an existing project, read the project record and merge the setting into its policy. Submit the **complete** policy and current revision as `expected` to the owner operation `project.policy`. Restore shadow mode the same way. Changing the policy can invalidate active work. Use an idle project.
+
+In bounded mode, Millwright ranks lessons by the ticket title as a phrase, shared words with the title and acceptance criteria, area specificity and stable lesson ID. It searches both the case and instruction. It skips a lesson if the whole instruction would exceed the remaining space, then tries the next one. A skipped lesson stays active. No acknowledgment, popularity or age affects selection.
+
+The limit is 2 to 65,536 bytes of the canonical JSON guidance array, including quotes, escapes, brackets and commas. Two bytes allow only `[]`. It does not cap the entire prompt or estimate provider tokens. Launch still scores the eligible set. An index separates unrelated projects, profiles and areas. The first selection builds it on older installations.
+
+## Inspect a specific launch
+
+```sh
+millwright guidance audit --project calendar
+millwright guidance.selection '{"project":"calendar","attempt":"ATTEMPT_ID","offset":0}'
+```
+
+The same read-only MCP tools are `guidance_audit` and `guidance_selection`. The adapter supplies the project. Pass an attempt ID and integer offset to the latter. Follow `next` until it is null. Pages contain up to 100 ranked IDs and lesson revisions. Inspect `proposed` for the bounded choice and `included` for the actual assignment. Check `launched` separately. An interrupted launch can have a plan without a confirmed return.
+
+The attempt stores aggregate counts and sizes, selector version, digest of the proposed ID and revision pairs, and the event sequence through which lessons were considered. Inspection reconstructs that historical set on demand and checks it against the recorded plan. Later edits cannot alter the original comparison. This requires the original history and context. Older attempts without this evidence report `selection_unavailable`.
+
+`observed.selection` in the audit separates hypothetical savings in shadow mode from actual omissions in bounded mode. Counters cover completed launches with selection records. Non-offline workers returning successfully generate receipts for included IDs. Matching a reported instruction hash only indicates acknowledgment. Identical instructions have identical hashes. The offline patch runner does not report usage. Enrolled source transfers retain their separate brief. Independent trials still control their own inputs.
+
+Compare verified outcomes, missed edge cases, repairs, latency and total cost with equivalent authority, models, effort and budgets. Include tasks where useful advice goes unacknowledged. [Protected comparisons](maintenance.md) can reveal regressions that a smaller prompt alone cannot.

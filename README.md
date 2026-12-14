@@ -44,7 +44,7 @@ The tests print an evidence directory under target with CLI observations, logs, 
 
 ## Agent guidance
 
-Measure [queue delays](docs/friction.md), [review optional instructions under load](docs/maintenance.md) and inspect [which quality rules can leave enforcement](docs/quality-learning.md). The project-scoped `guidance_audit` MCP tool returns the same evidence as the CLI.
+See [how workers find evidence and compare optional advice](docs/attention.md). Measure [queue delays](docs/friction.md), [review optional instructions under load](docs/maintenance.md) and inspect [which quality rules can leave enforcement](docs/quality-learning.md). The project-scoped `guidance_audit` MCP tool returns the same evidence as the CLI.
 
 [Resolve missing intent](docs/intent.md) across related tickets. Millwright checks the governing decision and selected Git evidence, combines unanswered questions and keeps unrelated work eligible. Inspect one rule with `millwright intent inspect --project PROJECT --rule RULE`.
 

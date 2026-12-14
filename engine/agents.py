@@ -14,6 +14,7 @@ from pathlib import Path
 
 import delivery_checks as checks
 import economy
+import guidance_delivery
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
@@ -360,8 +361,9 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
     require(p["rev"] == route["profile_revision"], "profile_changed")
     provider = p["provider"]
     spec = json.loads(c.read(x["context"]))
+    sent, proposed, selection = guidance_delivery.select(c, t, spec["work"])
     spec.update(
-        guidance=economy.lessons(c, t),
+        guidance=[lesson["instruction"] for lesson in sent],
         bases=w["bases"],
         instructions=t.get("instructions", ""),
         request=x["id"],
@@ -403,7 +405,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 )
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
-        x = c.put("attempt", x["id"], dict(x, launching=True, container=name,
+        x = c.put("attempt", x["id"], dict(x, launching=True, container=name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(spec)))
         c.unlock()
         try:
@@ -425,7 +427,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior)
         if provider != "offline":
-            economy.confirm_lessons(c, t, spec["guidance"], r.get("guidance_used", []))
+            guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
         c.put(
             "attempt",
             x["id"],
