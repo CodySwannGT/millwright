@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.5.0", "date":"2026-12-13",
+      "audience":"operators",
+      "changes":[
+        {"id":"search","title":"Rank evidence before limiting results","body":"Exact matches can surface even after hundreds of weaker terms. Rewriting an unchanged glossary entry no longer changes its rank. Decisions remain independently pinned."},
+        {"id":"guidance","title":"Compare optional guidance with a byte limit","body":"Use guidance.selection to review what an assignment would omit. Project owners can opt into bounded delivery. Only included lessons can receive delivery receipts."}
+      ],
+      "limitations":["Shadow mode keeps the original delivery by default. A smaller assignment does not establish better outcomes. Selection still examines matching lessons."]
+    },
+    {
       "version":"1.4.2", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

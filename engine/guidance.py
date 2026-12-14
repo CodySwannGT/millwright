@@ -85,14 +85,23 @@ def observations(c, project):
     lessons = [x for x in c.all("lesson") if x["project"] == project]
     reservations = [r for r in c.all("reservation") if r["project"] == project]
     budgets = []
+    selection = Counter()
     for r in reservations:
         attempt = c.get("attempt", r["id"], {})
         budget = attempt.get("launch_budget") or attempt.get("transfer_budget")
+        plan = attempt.get("guidance_selection")
+        if plan and attempt.get("launched"):
+            mode = plan["mode"]
+            selection[mode + "_launches"] += 1
+            omitted = plan["matched"] - plan["proposed"]
+            saved = plan["eligible_bytes"] - plan["proposed_bytes"]
+            selection["shadow_would_omit" if mode == "shadow" else "bounded_omitted"] += omitted
+            selection["shadow_would_save_bytes" if mode == "shadow" else "bounded_saved_bytes"] += saved
         if budget:
             budgets.append(budget)
     at = now()
     return dict(
-        attempts=len(reservations),
+        selection=dict(selection), attempts=len(reservations),
         attempts_with_budget_signal=len(budgets),
         shortened_leases=sum(
             b["expires"] - b["started_at"] < b["requested"]["seconds"]

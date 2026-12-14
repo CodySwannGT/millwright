@@ -397,39 +397,6 @@ def experiment(c, op, a, evaluation=None):
                  health=None if increasing else e.get("health")), a["expected"])
 
 
-def lessons(c, ticket, supplied=None, used=None):
-    selected = []
-    for l in c.all("lesson"):
-        profile = ticket.get("route", {}).get("profile") or ticket.get("profile", "offline")
-        if (
-            l["project"] == ticket["project"]
-            and l["profile"] == profile
-            and l["active"]
-            and (not l.get("area") or ticket.get("area") == l["area"])
-        ):
-            selected.append(l["instruction"])
-            if supplied is None or l["instruction"] not in supplied:
-                continue
-            instruction = l["instruction"].encode()
-            acknowledged = isinstance(used, list) and digest(instruction) in used
-            receipt = digest([ticket["attempt"], l["id"]])
-            if c.get("guidance_receipt", receipt):
-                continue
-            c.put("guidance_receipt", receipt, dict(
-                lesson=l["id"], project=l["project"], ticket=ticket["id"], attempt=ticket["attempt"],
-                instruction=digest(instruction), bytes=len(instruction), acknowledged=acknowledged,
-                profile=profile, revision=ticket["route"]["profile_revision"],
-            ))
-            c.put("lesson", l["id"], dict(
-                l, uses=l.get("acknowledged", 0) + int(acknowledged),
-                acknowledged=l.get("acknowledged", 0) + int(acknowledged),
-                acknowledged_revision=ticket["route"]["profile_revision"] if acknowledged
-                                      else l.get("acknowledged_revision"),
-                deliveries=l.get("deliveries", 0) + 1, bytes=l["bytes"] + len(instruction),
-            ))
-    return selected
-
-
 def discover_reviews(c):
     import economy_trials
 
