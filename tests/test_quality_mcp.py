@@ -51,7 +51,10 @@ class QualityTools(unittest.TestCase):
             ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
         ]
         replies = self.exchange(f, messages)
-        self.assertEqual(len(replies[2]["result"]["tools"]), 6)
+        self.assertCountEqual([item["name"] for item in replies[2]["result"]["tools"]], [
+            "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
+            "quality_catalog", "evaluate_rule", "mission_status",
+        ])
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
         self.assertTrue(replies[5]["result"]["isError"])

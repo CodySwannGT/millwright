@@ -106,6 +106,12 @@ print("controller operations and canonical ordering verified")
     require(git("rev-parse", "HEAD^{tree}", cwd=checkout).strip() == tree, "unreviewed source tree")
     require(commit == proof["manifest"]["pins"]["factory"], "candidate moved")
     require(not git("status", "--porcelain", cwd=checkout), "dirty source")
+    if "mission.set" in rpc("help")["operations"]:
+        rpc("mission.set", project="millwright", id="self-delivery", title="Verify Millwright's own source delivery",
+            needs=[dict(kind="worker", id="local"), dict(kind="delivery"), dict(kind="check", id="controller"),
+                   dict(kind="factory")])
+        report = rpc("mission.status", project="millwright")
+        (out / "mission.json").write_text(json.dumps(report, indent=2) + "\n")
     record = dict(ticket=ticket["id"], base=base, tree=tree, commit=commit, controller=str(exe),
                   source_release=done["release"], artifact=receipt["artifact"], audit=rpc("audit.verify"))
 

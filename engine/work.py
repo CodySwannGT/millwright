@@ -829,6 +829,9 @@ def handle(c, op, a):
             import signals
 
             signals.poll(c)
+        if not c.need("system", "instance")["paused"]:
+            import readiness
+            readiness.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             agents.qualified(c, "local")
