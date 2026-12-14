@@ -100,6 +100,9 @@ def inputs():
 
 
 def build(a):
+    # Project creation and local checkout integration share this runtime input.
+    skill = ROOT / "skills/millwright/SKILL.md"
+    require(skill.is_file() and skill.stat().st_size, "missing embedded project skill")
     key = Path(a.key).resolve()
     d = Path(a.out).resolve()
     d.mkdir(parents=True, exist_ok=True)
