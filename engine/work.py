@@ -9,19 +9,22 @@ import economy
 import intent
 import knowledge
 import scopes
+import worker_policy
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 
 OPS = {
     "ticket.submit": "Capture {project,title,scope,acceptance,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
+    "ticket.reject": "Decline a proposal {ticket,expected,reason}",
+    "ticket.timeline": "Inspect changes and evidence {ticket,after?,limit?}",
     "ticket.cancel": "Cancel {ticket,expected,reason}",
     "status": "Read queue or {ticket}",
     "explain": "Eligibility snapshot {ticket}",
     "history": "Events {ticket?,after?,limit?}",
     "pause": "Pause admissions",
     "resume": "Resume admissions",
-    "configure": "Set {expected,autonomous?,slots?,incident_reserve?}",
+    "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
     "claim": "Reserve {ticket,expected?,worker?}",
     "run": "Run next eligible or {ticket,expected?,until?}",
     "suspend": "Save portable draft {attempt,fence,wait:{project,repo,commit,run,check,number}}",
@@ -41,6 +44,7 @@ def transition(c, t, state, why, **fields):
 
 def submit(c, a):
     project = c.need("project", a["project"])
+    worker_policy.validate(a)
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
     # Source connectors have their own stable delivery IDs. Free-form requests
     # must agree on the whole instruction, authority and dependencies.
@@ -80,11 +84,14 @@ def submit(c, a):
         role="implementation",
     )
     for key in (
-        "priority dependencies rules acceptance scope risk value source profile profiles recovery budget max_attempts role parent kind objective prd requirements exclusions "
+        "priority dependencies rules acceptance scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions "
         "edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions"
     ).split():
         if key in a:
             t[key] = a[key]
+    if parent and p.get("prd"):
+        require(t.get("prd", p["prd"]) == p["prd"], "parent_prd")
+        t["prd"] = p["prd"]
     if t["role"] == "foreman":
         require(getattr(c, "consultation", None), "use_foreman")
         t["consultation"] = c.consultation
@@ -245,7 +252,12 @@ def current(c, ticket):
 
 
 def advice_current(c, item):
-    return all(c.get("ticket", key, {}).get("rev") == rev for key, rev in item["revisions"].items())
+    for key, revision in item["revisions"].items():
+        t = c.get("ticket", key)
+        if (not t or t["rev"] != revision or item.get("intent", {}).get(key) != knowledge.pins(c, t)
+                or item.get("dependencies", {}).get(key) != {k: dependency(c, t, k) for k in t["dependencies"]}):
+            return False
+    return True
 
 
 def order(c):
@@ -279,8 +291,36 @@ def order(c):
     return queue
 
 
-def explain(c, t):
+def explain(c, t, preview=False):
     reasons = blockers(c, t)
+    route = None
+    if not reasons and preview:
+        # Evaluate the same admission transaction without retaining a reservation or learning updates.
+        c.db.execute("SAVEPOINT explain_route")
+        try:
+            booked = economy.reserve(c, t, uid())
+            route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
+        except Error as e:
+            reasons.append(e.code)
+        finally:
+            c.db.execute("ROLLBACK TO explain_route")
+            c.db.execute("RELEASE explain_route")
+    wake = []
+    for reason in reasons:
+        if reason.startswith(("decision:", "question:")):
+            wake.append("governing answer")
+        elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
+            wake.append("complete tracker or signal reconciliation")
+        elif reason.startswith("conflict:") or reason in ("worker_busy", "capacity", "ci_backpressure"):
+            wake.append("lease or check completion")
+        elif ":" in reason:
+            wake.append("dependency or target branch change")
+        elif reason in ("budget_exhausted", "storage_pressure", "storage_budget", "no_eligible_profile"):
+            wake.append("budget, capacity or profile change")
+        elif reason == "waiting":
+            wake.append("matching check callback")
+        else:
+            wake.append("ticket or policy change")
     return dict(
         ticket=t["id"],
         revision=t["rev"],
@@ -288,7 +328,7 @@ def explain(c, t):
         eligible=not reasons,
         reasons=reasons,
         at=now(),
-        next="claim" if not reasons else "recheck on relevant revision, callback or scheduler tick",
+        route=route, next="claim" if not reasons else ", ".join(dict.fromkeys(wake)),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
     )
@@ -345,7 +385,7 @@ def claim(c, a):
         attempt=id,
         tries=t["tries"] + 1,
         route=route,
-        frozen=t.get("frozen", economy.forecast(c, t)),
+        frozen=t.get("frozen", route["forecast"]),
     )
     return slot
 
@@ -354,10 +394,13 @@ def finish(c, slot, state, why, **fields):
     t = c.need("ticket", slot["ticket"])
     x = c.need("attempt", slot["id"])
     require(t["attempt"] == slot["id"] and x["state"] == "active", "stale_attempt")
+    if x.get("launching") and x.get("container"):
+        import delivery_checks
+        delivery_checks.remove(x["container"])
     usage = x.get("usage", {})
-    economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"], outcome=state))
+    route = economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"], outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
-    return transition(c, t, state, why, attempt=None, last_attempt=x["id"], **fields)
+    return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
 
 
 def advise(c, t, slot):
@@ -381,6 +424,8 @@ def advise(c, t, slot):
     require(key is None or isinstance(key, str) and key in revisions, "invalid_advice")
     proof = c.blob(canonical(advice).encode())
     c.put("advice", slot["id"], dict(project=t["project"], ticket=t["id"], revisions=revisions,
+                                    intent={x["id"]: x["pins"] for x in t["consultation"]},
+                                    dependencies={x["id"]: x["dependencies"] for x in t["consultation"]},
                                     output=advice, evidence=[proof], authority="advisory"))
     system = c.need("system", "instance")
     if system["autonomous"] and not system["paused"]:
@@ -399,7 +444,9 @@ def consult(c, a):
         t = c.need("ticket", key)
         require(t["project"] == a["project"], "scope")
         context.append(dict(id=t["id"], rev=t["rev"], title=t["title"], risk=t["risk"],
-                            acceptance=t["acceptance"], blockers=blockers(c, t), priority=t["priority"]))
+                            acceptance=t["acceptance"], blockers=blockers(c, t), priority=t["priority"],
+                            pins=knowledge.pins(c, t),
+                            dependencies={dep: dependency(c, t, dep) for dep in t["dependencies"]}))
     c.consultation = context
     task = submit(c, dict(project=a["project"], title=a["consult"], source="consultation",
                           scope=["brief/advice.json"], acceptance=["Scoped advisory response"],
@@ -500,7 +547,21 @@ def run(c, a):
                 cp = None
             interrupted(c, latest, slot, e.code, cp)
         else:
-            finish(c, slot, "suspended", e.code)
+            if e.code == "quota":
+                # Only the explicit candidate list can authorize another provider.
+                route = slot["route"]
+                exhausted = dict(latest.get("exhausted", {}))
+                exhausted[route["profile"]] = route["profile_revision"]
+                alternatives = set(latest.get("profiles") or [latest["profile"]]) - set(exhausted)
+                try:
+                    cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
+                except (Error, OSError):
+                    cp = None
+                    alternatives = set()
+                finish(c, slot, "ready" if alternatives else "suspended", e.code,
+                       checkpoint=cp, exhausted=exhausted)
+            else:
+                finish(c, slot, "suspended", e.code)
         c.commit()
         raise
 
@@ -533,6 +594,8 @@ def recover(c):
         t = c.need("ticket", x["ticket"])
         try:
             current(c, t["id"])
+            if x.get("launching") and x.get("driver") and not alive(x["driver"]):
+                raise Error("launch_reconcile")
             if x.get("automatic") and not alive(x["driver"]):
                 if x.get("launching") or t["state"] == "implementing":
                     raise Error("launch_reconcile")
@@ -564,13 +627,33 @@ def recover(c):
 def handle(c, op, a):
     if op == "ticket.submit":
         return submit(c, a)
-    if op in ("ticket.hold", "ticket.cancel", "ticket.revise"):
+    if op == "ticket.timeline":
+        t = c.need("ticket", a["ticket"])
+        after, limit = a.get("after", 0), a.get("limit", 50)
+        require(type(after) is int and after >= 0 and type(limit) is int and 1 <= limit <= 200, "invalid_range")
+        entries = []
+        for row in c.db.execute("""
+            select seq,at,actor,data from events where kind='ticket' and id=? and seq>? order by seq limit ?
+        """, (t["id"], after, limit + 1)):
+            event = json.loads(row["data"])
+            body = event["body"]
+            item = {k:body[k] for k in ("rev","state","cause","hold","attempt","last_attempt","candidate",
+                                        "release","evidence","checkpoint","rules","advice","version") if body.get(k) is not None}
+            entries.append(dict(item, seq=row["seq"], actor=row["actor"], at=row["at"], request=event["request"]))
+        return dict(ticket=t["id"], entries=entries[:limit], next=entries[limit-1]["seq"] if len(entries)>limit else None)
+    if op in ("ticket.hold", "ticket.cancel", "ticket.reject", "ticket.revise"):
         t = c.need("ticket", a["ticket"])
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
             return c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
         project = c.need("project", t["project"])
         rules = set(t["rules"])
+        if op == "ticket.reject":
+            require(t["state"] in ("submitted", "refined", "ready") and not t["attempt"] and a.get("reason"),
+                    "not_proposal")
+            result = transition(c, t, "rejected", a["reason"], authorized=False)
+            intent.reconcile(c, project, rules.intersection(project["policy"].get("intent", {})))
+            return result
         if op == "ticket.cancel":
             if t["attempt"]:
                 result = finish(c, c.need("attempt", t["attempt"]), "cancelled", a["reason"])
@@ -578,9 +661,10 @@ def handle(c, op, a):
                 result = transition(c, t, "cancelled", a["reason"])
             intent.reconcile(c, project, rules.intersection(project["policy"].get("intent", {})))
             return result
-        require(not t["attempt"] and t["state"] not in ("completed", "cancelled"), "active_or_complete")
+        require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected"), "active_or_complete")
         changes = a["changes"]
-        allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles instructions checkpoint".split()
+        worker_policy.validate(changes)
+        allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
         if t.get("external"):
             allowed.remove("priority")
         if t.get("prd"):
@@ -639,7 +723,7 @@ def handle(c, op, a):
         return c.need("ticket", a["ticket"])
     if op in ("status", "foreman", "explain"):
         if a.get("ticket"):
-            return explain(c, c.need("ticket", a["ticket"]))
+            return explain(c, c.need("ticket", a["ticket"]), preview=op == "explain" and c.role == "owner")
         return dict(
             instance=c.need("system", "instance"),
             queue=[explain(c, t) for t in order(c)],
@@ -649,7 +733,10 @@ def handle(c, op, a):
     if op in ("pause", "resume", "configure"):
         s = c.need("system", "instance")
         if op == "configure":
-            require(set(a) <= set("expected autonomous slots incident_reserve".split()), "protected")
+            require(set(a) <= set("expected autonomous slots incident_reserve routing".split()), "protected")
+            worker_policy.validate(a)
+            if "routing" in a and a["routing"] != s.get("routing"):
+                require(not any(x["state"] == "active" for x in c.all("attempt")), "active_assignments")
             s.update({k: v for k, v in a.items() if k != "expected"})
             require(1 <= s["slots"] <= 128 and 0 <= s.get("incident_reserve", 0) < s["slots"], "capacity")
             if s["autonomous"]:
@@ -732,6 +819,9 @@ def handle(c, op, a):
         if s["autonomous"] and not s["paused"]:
             agents.qualified(c, "local")
             import friction
+            import delivery
+
+            delivery.expire_flags(c)
 
             eligible = []
             for t in order(c):

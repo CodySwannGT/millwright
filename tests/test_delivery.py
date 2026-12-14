@@ -473,7 +473,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
         f = self.f
         with tempfile.TemporaryDirectory() as tmp:
             repos = {}
-            for name in ["api", "client", "unchanged"]:
+            for name in ["api", "client", "docs"]:
                 root = Path(tmp) / name
                 root.mkdir()
                 git(root, "init", "-b", "main")
@@ -495,7 +495,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
             parent = f("ticket.submit", title="Help documentation", project="orchard")["id"]
             submitted = []
             for i in range(7):
-                name = ["api", "client"][i % 2] if i >= 2 else "client"
+                name = ["api", "client", "docs"][i % 3] if i >= 2 else "client"
                 title = "Retracted" if i < 2 else "Help"
                 t = f(
                     "ticket.submit",
@@ -513,6 +513,8 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
                 folder = Path(w["paths"][name])
                 if i == 1:
                     (folder / "0.md").unlink()
+                elif i == 4:
+                    (folder / "0.md").write_text("new unrelated work on a reverted path")
                 else:
                     (folder / (str(i) + ".md")).write_text("item " + str(i))
                 cid = f("git.commit", **params)["id"]
@@ -524,6 +526,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
             self.assertEqual(set(manifest["pins"]), set(repos))
             self.assertEqual(len(manifest["changes"]), 1)
             self.assertEqual(manifest["changes"][0]["tickets"], submitted[2:])
+            self.assertEqual({name.split("/")[0] for name in manifest["changes"][0]["paths"]}, set(repos))
             self.assertEqual(manifest["reconciliation"]["cancelled"], submitted[:2])
             self.assertNotIn("Retracted", f("notes.draft", project="orchard")["body"])
             self.assertEqual(f("status", ticket=submitted[2])["state"], "completed")

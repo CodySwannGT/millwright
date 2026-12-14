@@ -2,6 +2,7 @@
 
 import contextlib
 import fcntl
+import http.client
 import json
 import os
 import platform
@@ -67,6 +68,7 @@ def private(path):
     require(
         stat.S_ISREG(st.st_mode)
         and st.st_uid == os.getuid()
+        and st.st_nlink == 1
         and not st.st_mode & 0o077
         and st.st_size <= 65536,
         "UNSAFE_CREDENTIAL",
@@ -244,14 +246,24 @@ def credential(c, op, a):
             c.commit()
             raise
         request = urllib.request.Request(old["url"], headers={"Authorization": "Bearer " + token})
-        with urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({})).open(
-            request, timeout=10
-        ) as r:
-            return {"status": r.status, "digest": digest(r.read(1048576))}
+        try:
+            with urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({})).open(
+                request, timeout=10
+            ) as r:
+                return {"status": r.status, "digest": digest(r.read(1048576))}
+        except (OSError, http.client.HTTPException, Error) as exc:
+            code = exc.code if isinstance(exc, Error) else "BROKER_UNAVAILABLE"
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            c.event("credential.failure", ref, dict(reason=code, ticket=a.get("ticket")))
+            c.commit()
+            raise Error(code) from None
     require(c.role == "owner", "DENIED")
     if op == "credential.grant":
         value = private(Path(a["file"]))
-        require(value and a["expires"] > now() and isinstance(a["actors"], list), "INVALID_GRANT")
+        require(value and "\n" not in value and "\r" not in value and type(a["expires"]) is int
+                and a["expires"] > now() and isinstance(a["actors"], list) and a["actors"]
+                and all(isinstance(actor, str) and actor for actor in a["actors"]), "INVALID_GRANT")
         url = a.get("url")
         if url:
             p = urllib.parse.urlparse(url)
@@ -317,9 +329,11 @@ def preflight(c, a):
     arch = platform.machine()
     host = platform.node()
     if system == "Darwin":
+        boot = probe(["sysctl", "-n", "kern.bootsessionuuid"])
         encrypted = probe(["fdesetup", "status"]) == "FileVault is On."
         ram = int(probe(["sysctl", "-n", "hw.memsize"]) or 0)
     else:
+        boot = probe(["cat", "/proc/sys/kernel/random/boot_id"])
         src = probe(["findmnt", "-no", "SOURCE", "-T", str(c.home)])
         encrypted = bool(src and "crypt" in (probe(["lsblk", "-sno", "TYPE", src]) or "").split())
         ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
@@ -354,6 +368,7 @@ def preflight(c, a):
         memory=ram,
         checks=checks,
         native_logins=login,
+        boot_session=digest([c.instance, boot]) if boot else None,
         ready=all(checks.values()) and all(checks["tools"].values()),
         required="commission worker, verify restart and qualify each native login separately",
     )
@@ -662,6 +677,14 @@ def restore(c, a):
                     (p / name).rename(dest)
             relocate_workspaces(c, meta)
             invalidate(c)
+            # A container name on the previous machine is not a grant to
+            # inspect or manipulate a same-named resource on the new host.
+            detached = []
+            for env in c.all("environment"):
+                if env.get("state") != "stopped":
+                    detached.append(env["id"])
+                    c.put("detached_environment", env["id"], env)
+                    c.delete("environment", env["id"])
             new = json.loads(private(c.home / "writer.json"))
             # Keep a single authority file over repeated recoveries. All older
             # writer records will fail the comparison when their lock is granted.
@@ -673,6 +696,8 @@ def restore(c, a):
                 dict(
                     source=a["sha256"],
                     instance=c.instance,
+                    detached=detached,
+                    uncertain=[e["id"] for e in c.all("effect") if e.get("state") == "uncertain"],
                     next="reconnect repositories, investigate pending effects, re-enroll and recommission",
                 ),
             )

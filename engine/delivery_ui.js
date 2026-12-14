@@ -68,16 +68,28 @@ sys.stdout.buffer.write(r.read(65536))`;
       const d=p.getByRole("dialog");
       await d.waitFor();
       const es=(await d.getAttribute('aria-label')).startsWith('Historial');
+      assert.equal(es,locale.startsWith('es'));
+      assert.ok(await d.getByRole('button',{name:es?'Copiar versión':'Copy version',exact:true}).isVisible());
       for(const [i,release] of history.entries()){
         if(i)await d.getByText(es?'Anterior':'Older',{exact:true}).click();
         const text=await d.innerText();
         assert.ok(text.includes(release.version));
+        if(release.client_version)assert.ok(text.includes(release.client_version));
         for(const note of release.notes){
           const content=es&&note.es||note;
-          assert.ok(text.includes(content.title)&&text.includes(content.body));
+          for(const field of ['title','body','action','restriction','migration','deadline']){
+            if(content[field])assert.ok(text.includes(content[field]));
+          }
         }
       }
       const picture=await p.screenshot();
+      // Reopen in the same frame, before the browser delivers the old close.
+      await d.evaluate(dialog=>new Promise(resolve=>{
+        dialog.addEventListener("close",()=>resolve(),{once:true});
+        dialog.close();
+        dialog.getRootNode().querySelector("button.version").click();
+      }));
+      assert.ok((await d.innerText()).includes(version));
       await p.keyboard.press("Escape");
       assert.equal(await d.isVisible(),false);
       evidence.push({width,locale,colorScheme,es,version,themeChecks,journey,browsed:history.length,offline:true,

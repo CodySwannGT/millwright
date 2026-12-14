@@ -15,7 +15,7 @@ from core import Error, canonical, digest, now, require
 from ops import NoRedirect, secret
 
 
-def deliver(c, project, target, action, body):
+def deliver(c, project, target, action, body, *, readback=False):
     origin = target["origin"].rstrip("/")
     ref = target["credential"]
     grant = c.need("grant", ref)
@@ -24,12 +24,14 @@ def deliver(c, project, target, action, body):
     payload = canonical(body).encode()
     effect = digest([c.instance, project, action, origin, ref, digest(payload)])
     previous = c.get("delivery_effect", effect)
-    if previous and previous["state"] == "confirmed":
+    if previous and previous["state"] == "confirmed" and not readback:
         return previous["receipt"]
     block = c.get("delivery_outage", ref, {})
     require(block.get("retry", 0) <= now(), "service_unavailable")
     name = "checks" if action == "ci" else "announcements"
     path = "/" + name + "/" + effect
+    if readback:
+        require(previous is not None, "missing_receipt")
 
     def mac(message):
         return hmac.new(token, message.encode(), hashlib.sha256).hexdigest()
@@ -71,11 +73,12 @@ def deliver(c, project, target, action, body):
         started=now(),
         attempt=(previous or {}).get("attempt", 0) + 1,
     )
-    c.put("delivery_effect", effect, record)
-    c.commit()
+    if not readback:
+        c.put("delivery_effect", effect, record)
+        c.commit()
     try:
         receipt = request("GET")
-        if receipt is None:
+        if receipt is None and not readback:
             request("PUT", payload)
             receipt = request("GET")
         require(receipt, "unconfirmed")
@@ -85,7 +88,20 @@ def deliver(c, project, target, action, body):
         raise Error("service_unavailable", ref) from e
     # Store only protocol fields. No arbitrary receiver logs or identifiers.
     result = {k: receipt[k] for k in ("id", "input", "state", "cases", "verifier", "subject") if k in receipt}
-    terminal = result.get("state") in ("passed", "failed", "sent")
+    if readback:
+        c.event("verdict.readback", effect, dict(project=project, receipt=digest(result)))
+        return result
+    terminal = result.get("state") == "sent" and action == "announce"
+    if action == "ci":
+        # Do not cache an incomplete green wrapper. An exception can land
+        # trunk, but a later GET must independently attest every missing case.
+        terminal = (result.get("state") in ("passed", "failed")
+                    and result.get("subject") == body["subject"]
+                    and result.get("verifier") == body["verifier"]
+                    and isinstance(result.get("cases"), dict)
+                    and all(case in result["cases"] for case in body["cases"])
+                    and (result["state"] == "failed"
+                         or all(result["cases"][case] == "passed" for case in body["cases"])))
     c.put(
         "delivery_effect", effect, dict(record, state="confirmed" if terminal else "waiting", receipt=result)
     )
@@ -93,7 +109,7 @@ def deliver(c, project, target, action, body):
     return result
 
 
-def attest(c, p, spec, manifest):
+def attest(c, p, spec, manifest, *, readback=False):
     require(spec.get("no_charge") is True and spec.get("cases"), "unbounded_ci")
     subject = digest(manifest)
     body = dict(
@@ -106,11 +122,12 @@ def attest(c, p, spec, manifest):
         verifier=spec["verifier"],
         cases=spec["cases"],
     )
-    receipt = deliver(c, p["id"], spec, "ci", body)
+    receipt = deliver(c, p["id"], spec, "ci", body, readback=readback)
     require(
         receipt.get("subject") == subject and receipt.get("verifier") == spec["verifier"], "wrong_verifier"
     )
     cases = receipt.get("cases", {})
+    require(isinstance(cases, dict) and "state" in receipt, "invalid_verdict")
     require(
         receipt["state"] in ("passed", "failed", "skipped", "inconclusive", "unavailable", "waiting"),
         "invalid_verdict",
@@ -141,6 +158,7 @@ def publish(c, a, draft):
         target
         and target["audience"] == audience
         and target["format"] == draft["format"]
+        and target.get("language", "en") == draft["language"]
         and target["consent_until"] > now(),
         "destination_denied",
     )
@@ -149,7 +167,31 @@ def publish(c, a, draft):
     body = dict(schema=1, format=draft["format"], audience=audience, text=draft["body"], draft=draft["id"])
     receipt = deliver(c, project, target, "announce", body)
     require(receipt["state"] == "sent", "announcement_pending")
+    if not c.get("announcement", receipt["id"]):
+        c.put("announcement", receipt["id"], dict(project=project, release=d["active"],
+              destination=a["destination"], target=digest(target), draft=draft["id"], state="sent"))
     return dict(sent=True, draft=draft["id"], receipt=receipt["id"])
+
+
+def compensate(c, a):
+    """A rollback cannot unsend an announcement. Authorize a distinct correction."""
+    record = c.need("announcement", a["receipt"])
+    r = c.need("release", record["release"])
+    project = record["project"]
+    target = c.need("project", project)["policy"].get("destinations", {}).get(record["destination"])
+    require(c.role == "owner" and r["state"] == "withdrawn" and a.get("release") == r["id"]
+            and target and record["target"] == digest(target) and target.get("corrections") is True
+            and target["consent_until"] > now(), "correction_denied")
+    if record.get("correction"):
+        return record
+    text = "Version " + r["manifest"]["version"] + " has been withdrawn. Check the running version for current details."
+    if target.get("language") == "es":
+        text = "Se retiró la versión " + r["manifest"]["version"] + ". Consulta la versión actual para más detalles."
+    body = dict(schema=1, format=target["format"], audience=target["audience"], text=text,
+                draft=digest([record["id"], text]), corrects=record["id"])
+    receipt = deliver(c, project, target, "announce", body)
+    require(receipt["state"] == "sent", "announcement_pending")
+    return c.put("announcement", record["id"], dict(record, state="corrected", correction=receipt["id"]))
 
 
 def authenticate_sample(c, project, release, request):

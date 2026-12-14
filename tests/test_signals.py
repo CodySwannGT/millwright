@@ -436,3 +436,118 @@ class Routes(unittest.TestCase):
         self.assertTrue(f("integrations.sync", id="github")["complete"])
         f("integrations.remove", id="github", expected=1)
         self.assertIn("tracker_incomplete", f("explain", ticket=before[0]["id"])["reasons"])
+
+    def test_thread_outage_and_fallback(self):
+        f = self.f
+        def ask(rule):
+            t = f("ticket.submit", project="east", title="Decide " + rule)
+            q = f("decision.ask", project="east", rule=rule, tickets=[t["id"]], scope="office",
+                  fields=["hours"], question="Which cutoff?", options=[12, 24], recommendation="12",
+                  audience=["director", "owner"], evidence=["terms"])
+            return t["id"], q
+
+        ticket, q = ask("notice")
+        other, hidden = ask("private")
+        self.route("slack", ["chat", "notify", "evidence"], ticket=ticket, thread="81")
+        self.route("teams", ["chat", "notify"], ticket=ticket, thread="15")
+        f("credential.revoke", ref="authteams")
+        f("tick")
+        self.assertEqual([r["health"] for r in f("integrations.status") if r["route"]["id"] == "teams"],
+                         ["credential_unavailable"])
+        self.assertEqual(len(self.requests), 1)
+        self.assertEqual(self.requests[0][2]["thread_ts"], "81")
+        self.assertIn(q["id"], self.requests[0][2]["text"])
+        self.assertNotIn(hidden["id"], self.requests[0][2]["text"])
+        def command(op, **data):
+            return self.signed("slack", dict(channel="public", user="alice", thread="81", op=op, **data))
+        with self.subTest("ticket fallback"):
+            visible, = f("chat.receive", **command("questions", ticket=ticket))
+            self.assertEqual(visible["question"], q["id"])
+            self.assertFalse(f("chat.receive", **command("questions", ticket=other)))
+            self.assertEqual(f.fail("chat.receive", **command("answer", question=hidden["id"], expected=1,
+                                                             answer={"hours":12})), "scope")
+            self.assertEqual(f.fail("chat.receive", **command("status", ticket=other)), "scope")
+            self.assertEqual(f.fail("chat.receive", **command("research", query="which")), "scope")
+            self.assertEqual(f.fail("chat.receive", **self.signed("slack", dict(op="status", user="alice",
+                                    channel="public", thread="82", ticket=ticket))), "audience")
+            f("decision.answer", question=q["id"], expected=visible["revision"], answer={"hours":24})
+            self.assertEqual(f("context", ticket=ticket)["intent"][0]["answer"], {"hours":24})
+            f("tick")
+            self.assertEqual(len(self.requests), 1)
+            self.assertEqual(f("chat.receive", **command("evidence", ticket=ticket))["verdict"], "unavailable")
+            self.assertEqual(f.fail("chat.receive", **command("answer", question=q["id"], expected=1,
+                                                             answer={"hours":12})), "decision_denied")
+        self.assertFalse(f("list", kind="release"))
+
+    def test_unowned_and_uncertain(self):
+        f = self.f
+        self.route("github", ["intake"], source="checks")
+        self.assertEqual(f.fail("integrations.plan", project="east", id="copy", provider="generic",
+                                actions=["intake"], source="checks"), "duplicate_creator")
+        payload = dict(repository=dict(full_name="team/project"),
+                       check_run=dict(id=1, name="schema", head_sha="e"*40,
+                                      pull_requests=[dict(number=15)], conclusion="failure"))
+        result = f("signals.accept", **self.signed("github", payload))
+        self.assertEqual((result["ownership"], result["pulls"]), ("unassigned", [15]))
+        t = f("status", ticket=result["ticket"])
+        self.assertFalse(t["authorized"])
+        self.assertEqual(t["kind"], "triage")
+        self.assertFalse(f("list", kind="gate"))
+        event = dict(repository=payload["repository"], deployment=dict(id=102),
+                     deployment_status=dict(id=681, state="uncertain"), release="unknown")
+        uncertain = self.signed("github", event)
+        incident = f("signals.accept", **uncertain)
+        self.assertEqual(incident["deployment"], "102")
+        self.assertEqual(incident, f("signals.accept", **uncertain))
+        self.assertEqual(f("status", ticket=incident["ticket"])["kind"], "incident")
+        self.assertFalse(f("list", kind="rollback"))
+        f("integrations.remove", id="github", expected=1)
+        self.assertEqual(f.fail("signals.accept", **self.signed("github", payload)), "disabled")
+
+    def test_lost_snapshot_and_reopening(self):
+        f = self.f
+        self.route("github", ["sync"], hosted=True)
+        self.issues = [dict(number=7, title="Probe", state="open", updated_at="1")]
+        def sync():
+            return f("integrations.sync", id="github")
+        self.assertTrue(sync()["complete"])
+        t, = f("list", kind="ticket")
+        change = dict(ticket=t["id"], expected=t["rev"])
+        self.assertEqual(f.fail("ticket.revise", **change, changes=dict(priority=8)), "protected")
+        f("ticket.revise", **change, changes=dict(authorized=True, scope=["app/**"], acceptance=["ok"]))
+        self.issues[0].update(state="closed")
+        self.assertEqual(sync()["reason"], "conflicting_revision")
+        self.assertIn("tracker_incomplete", f("explain", ticket=t["id"])["reasons"])
+        self.issues[0].update(updated_at="2")
+        self.assertTrue(sync()["complete"])
+        item = self.issues.pop()
+        self.assertTrue(sync()["complete"])
+        self.assertTrue(f("status", ticket=t["id"])["dispute"])
+        self.issues.append(dict(item, updated_at="4", state="open"))
+        self.assertTrue(sync()["complete"])
+        restored, = f("list", kind="ticket")
+        self.assertEqual(restored["id"], t["id"])
+        self.assertFalse(restored["dispute"] or restored["authorized"] or restored["external_closed"])
+
+    def test_deployment_containment(self):
+        f = self.f
+        self.route("generic", ["intake","contain"])
+        self.addCleanup(f, "release.stop", project="east")
+        t = f("ticket.submit", project="east", title="Shorter help", scope=["app/**"], edits=["copy.patch"],
+              acceptance=["text"], authorized=True, canary=True)
+        result = f("run", ticket=t["id"])
+        self.assertEqual(result["state"], "observing", (result, f("check.show", candidate=result["candidate"])))
+        payload = dict(subject="delivery", state="uncertain", release=result["release"], fault="deployment")
+        event = self.signed("generic", payload)
+        signal = f("signals.accept", **event)
+        self.assertEqual(signal["delivery_ticket"], t["id"])
+        episode = f("record", kind="episode", id=signal["episode"])
+        self.assertTrue(episode["contained"])
+        self.assertEqual(episode["manifest"], signal["manifest"])
+        self.assertEqual(f("record", kind="release", id=result["release"])["state"], "withdrawn")
+        self.assertEqual(f("signals.accept", **event), signal)
+        f("signals.accept", **self.signed("generic", payload))
+        incident, = f("list", kind="incident")
+        self.assertEqual(incident["ticket"], t["id"])
+        self.assertEqual(incident["cause"], "signal " + signal["id"])
+        self.assertFalse(f("status", ticket=signal["ticket"])["authorized"])

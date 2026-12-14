@@ -42,7 +42,7 @@ def approve(c, a):
         e["target"] == p["ticket"] == s["ticket"]
         and s["kind"] == "route" and s["batch"] == e["id"] and s["state"] == "finished"
         and s["metric"] == "distance" and e["pairs"] >= 8 and e["result"]["verdict"] == "accepted"
-        and e["evaluator"] == digest(Path(economy_trials.__file__).read_bytes()) and s["until"] > now(),
+        and e["evaluator"] == economy_trials.fingerprint() and s["until"] > now(),
         "independent_evaluation_required",
     )
     for name, revision in e["profiles"].items():
@@ -66,7 +66,8 @@ def export(c, a):
     require(p["state"] == "approved" and p["expires"] > now(), "approval_required")
     e = c.need("evaluation", p["evaluation"])
     s = c.need("suite", e["suite"])
-    require(s["batch"] == e["id"] and all(fingerprint(c, s[k]) == v for k, v in p["binding"].items()),
+    require(s["batch"] == e["id"] and e["evaluator"] == economy_trials.fingerprint()
+            and all(fingerprint(c, s[k]) == v for k, v in p["binding"].items()),
             "stale_evaluation")
     for h in e["evidence"]:
         c.read(h)

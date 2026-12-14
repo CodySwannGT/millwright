@@ -48,6 +48,7 @@ def outcome(c, o, experiment=None):
 
     eligible = {identity(r) for r in rows if r["kind"] == "eligible"}
     exposure = {}
+    orphan = {identity(r) for r in rows if r["kind"] == "exposure"} - eligible
     for row in rows:
         key = identity(row)
         if row["kind"] == "exposure" and key in eligible:
@@ -66,28 +67,55 @@ def outcome(c, o, experiment=None):
     material = [x["at"] for x in observed if x["kind"] != "click"]
     healthy = bool(material) and now() - max(material) <= o.get("freshness", 86400)
     adequate = (
-        len(exposure) >= o["min_sample"] and denom > 0 and healthy
+        not orphan and len(exposure) >= o["min_sample"] and denom > 0 and healthy
         and set(exposure) == eligible == covered
         and all(at + o["window"] <= now() for at in exposure.values())
     )
     return dict(
         revision=o["rev"], source=o["source"], cohort=o["cohort"], events=len(rows),
+        direction=o.get("direction", "maximize"), eligible=len(eligible), orphan_exposures=len(orphan),
+        missing_exposure=len(eligible - exposure.keys()), missing_denominator=len(exposure.keys() - covered),
+        period=[min(material), max(material)] if material else None,
+        complete_after=max(exposure.values()) + o["window"] if exposure else None,
+        population_digest=digest(sorted(r["hash"] for r in rows)),
         guards=guard, exposure=len(exposure), denominator=denom, numerator=len(numerator),
         estimate=len(numerator) / denom if denom else None, fresh=healthy,
         state="guardrail" if danger else ("measured" if adequate else "insufficient"),
     )
 
 
+def gain(o, value, baseline):
+    return value - baseline if o.get("direction", "maximize") == "maximize" else baseline - value
+
+
 def o_valid(o):
+    from economy import numeric
+    if not (
+        o.get("direction", "maximize") in ("maximize", "minimize")
+        and all(numeric(o[k]) for k in ("baseline", "window", "min_sample"))
+        and type(o["min_sample"]) is int and type(o["window"]) is int
+        and numeric(o.get("freshness", 86400)) and numeric(o.get("target", 0))
+        and isinstance(o["guardrails"], dict) and all(numeric(n) for n in o["guardrails"].values())
+        and all(isinstance(o[k], str) and o[k].strip() for k in ("cohort", "metric", "source", "denominator"))
+    ):
+        return False
     if o["metric"] in ("eligible", "exposure", "refund", "click") or o["metric"] == o["denominator"]:
         return False
     g = o.get("grant")
     return not g or (
-        0 < g.get("trials", 1) <= 256
+        type(g.get("trials")) is int and 0 < g["trials"] <= 256
+        and type(g.get("plateau", 1)) is int and g.get("plateau", 1) > 0
+        and type(g.get("until")) is int
+        and all(type(g.get(k, False)) is bool for k in ("investigate", "change", "expose", "adopt", "proactive"))
+        and (not g.get("expose") or "max_percent" in g and g.get("change"))
+        and type(g.get("max_percent", 1)) is int
         and 0 < g.get("max_percent", 1) <= 100
         and g.get("minimum", 0.05) > 0
         and g.get("scope")
         and isinstance(g.get("parameters"), dict)
+        and all(isinstance(bounds, list) and len(bounds) == 2
+                and all(type(n) in (float, int) and math.isfinite(n) for n in bounds)
+                and bounds[0] <= bounds[1] for bounds in g["parameters"].values())
     )
 
 
@@ -138,8 +166,8 @@ def objective(c, op, a):
             and row["kind"]
             in {"eligible", "exposure", "refund", "click", o["denominator"], o["metric"], *o["guardrails"]}
             and row["source"] == o["source"]
-            and row["at"] <= now()
-            and row.get("amount", 1) >= 0,
+            and type(row["at"]) is int and 0 <= row["at"] <= now()
+            and type(row.get("amount", 1)) in (int, float) and 0 <= row.get("amount", 1) <= 2**53,
             "measurement_schema",
         )
         safe(row["subject"])
@@ -147,7 +175,8 @@ def objective(c, op, a):
         safe(row["id"])
         safe(row["cohort"])
         if trial:
-            require(row["release"] == trial["release"] and row["at"] >= trial["started"],
+            require(row["release"] == trial["release"] and row["at"] >= trial["started"]
+                    and row["cohort"] == trial["cohort"],
                     "unattributed_measurement")
         key = digest([oid, o["rev"], row["source"], row["id"]])
         prior = c.get("measurement", key)
@@ -172,7 +201,7 @@ def objective(c, op, a):
         if result["state"] == "guardrail":
             reverse(c, trial, "guardrail")
         elif (trial["state"] == "adopted" and result["state"] == "measured"
-              and result["estimate"] < o["baseline"] + o["grant"].get("minimum", .05)):
+              and gain(o, result["estimate"], o["baseline"]) < o["grant"].get("minimum", .05)):
             reverse(c, trial, "benefit reversed")
     return result
 
@@ -250,14 +279,21 @@ def paired(c, rows, minimum=0.05):
 
 def propose(c, o, parameter, value):
     g = o.get("grant", {})
-    require(g.get("investigate") and g.get("change") and g.get("until", 0) > now(), "delegation_required")
+    require(g.get("investigate") and g.get("until", 0) > now(), "delegation_required")
     low, high = g["parameters"].get(parameter, (1, 0))
     require(low <= value <= high and parameter not in g.get("protected", []), "protected_commitment")
     key = digest([o["id"], o["rev"], parameter, value])
     if c.get("experiment", key):
         return c.need("experiment", key)
-    count = sum(1 for e in c.all("experiment") if e["objective"] == o["id"] and e["revision"] == o["rev"])
-    require(count < g["trials"], "trial_limit")
+    prior = [e for e in c.all("experiment") if e["objective"] == o["id"] and e["revision"] == o["rev"]]
+    require(len(prior) < g["trials"], "trial_limit")
+    if "plateau" in g:
+        failures = sum(e["state"] in ("regression", "inconclusive", "withdrawn") for e in prior)
+        require(failures < g["plateau"], "plateau")
+    current = outcome(c, o)
+    require(current["state"] != "guardrail", "guardrail")
+    if "target" in o and current["state"] == "measured":
+        require(gain(o, current["estimate"], o["target"]) < 0, "objective_met")
     plans = [x for x in g.get("plans", []) if x["parameter"] == parameter and x["value"] == value]
     require(len(plans) <= 1, "ambiguous_plan")
     t = c.call(
@@ -270,7 +306,7 @@ def propose(c, o, parameter, value):
             risk="low",
             experiment=key,
             canary=True,
-            edits=plans[0]["edits"] if plans else [],
+            edits=plans[0]["edits"] if plans and g.get("change") else [],
             authorized=False,
             budget={"cash": 0, "experiments": 1},
         ),
@@ -284,6 +320,7 @@ def propose(c, o, parameter, value):
             revision=o["rev"],
             parameter=parameter,
             value=value,
+            plan=digest(t["edits"]) if t["edits"] else None,
             state="proposed",
             ticket=t["id"],
             cohort=o["cohort"],
@@ -311,11 +348,12 @@ def grant(c, e):
 
 def proof(c, e, t):
     import economy_trials
-    from pathlib import Path
     require(e.get("evaluation") and e["ticket"] == t["id"], "protected_evaluation")
+    require(e.get("plan") and e["plan"] == digest(t.get("edits")) and not t.get("checkpoint")
+            and t.get("profile") == "offline" and not t.get("profiles"), "unqualified_plan")
     ev = c.need("evaluation", e["evaluation"])
     require(ev["target"] == e["ticket"] and ev["result"]["verdict"] == "accepted"
-            and ev["evaluator"] == digest(Path(economy_trials.__file__).read_bytes()), "stale_evaluation")
+            and ev["evaluator"] == economy_trials.fingerprint(), "stale_evaluation")
     suite = c.need("suite", ev["suite"])
     require(suite["batch"] == ev["id"] and suite["until"] > now(), "stale_evaluation")
     for profile, rev in ev["profiles"].items():
@@ -328,7 +366,7 @@ def bind_canary(c, r, t):
     e = c.need("experiment", t["experiment"])
     _, g = grant(c, e)
     proof(c, e, t)
-    require(e["state"] == "accepted" and g.get("expose") and t["scope"] == g["scope"]
+    require(e["state"] == "accepted" and g.get("change") and g.get("expose") and t["scope"] == g["scope"]
             and r["manifest"]["ticket"] == e["ticket"] and e["project"] == t["project"]
             and r["manifest"].get("previous"), "exposure_denied")
     percent = min(r["exposure"], g["max_percent"])
@@ -365,7 +403,7 @@ def experiment(c, op, a, evaluation=None):
                 state = "inconclusive"
             else:
                 t = c.need("ticket", e["ticket"])
-                if t["rev"] == 1 and t.get("edits") and g.get("expose"):
+                if t["rev"] == 1 and t.get("edits") and g.get("change") and g.get("expose"):
                     c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes={"authorized": True}))
         return c.put("experiment", e["id"], dict(e, result=result, state=state, evaluation=evaluation))
     require(e["rev"] == a["expected"], "stale_revision")
@@ -384,7 +422,7 @@ def experiment(c, op, a, evaluation=None):
     if increasing:
         require(g.get("adopt") and e.get("health") and now() - e["health"]["at"] <= o.get("freshness", 86400)
                 and result["state"] == "measured"
-                and result["estimate"] >= o["baseline"] + g.get("minimum", .05), "adoption_denied")
+                and gain(o, result["estimate"], o["baseline"]) >= g.get("minimum", .05), "adoption_denied")
         import delivery
         import knowledge
         import work
@@ -457,7 +495,8 @@ def maintain(c):
                     try:
                         propose(c, o, name, value)
                     except Error as e:
-                        if e.code not in ("protected_commitment", "trial_limit", "delegation_required"):
+                        if e.code not in ("protected_commitment", "trial_limit", "delegation_required",
+                                           "plateau", "guardrail", "objective_met"):
                             raise
     import economy_trials
 
@@ -483,7 +522,8 @@ def compare(c, op, a, evaluation=None):
                                             tool=a["tool"], model=p.get("model"), effort=p.get("effort"),
                                             active=failed, result=r))
     elif a["kind"] == "route":
-        if accepted or failed:
+        incumbent = c.get("choice", key, {}).get("profile")
+        if accepted or (failed and incumbent in (None, a["candidate"])):
             profile = c.need("profile", a["candidate"])
             stage = {}
             if accepted:
@@ -506,6 +546,12 @@ def compare(c, op, a, evaluation=None):
         l = c.need("lesson", a["lesson"])
         require(l["project"] == t["project"], "scope")
         revision = c.need("profile", l["profile"])["rev"]
+        if evaluation:
+            r["measured"] = dict(
+                paired_outputs_changed=sum(row["old"]["output"] != row["new"]["output"] for row in a["pairs"]),
+                bytes_saved=sum(row["old"]["context_bytes"] - row["new"]["context_bytes"] for row in a["pairs"]),
+                failures_without=sum(not row["new"]["accepted"] for row in a["pairs"]),
+            )
         if l.get("acknowledged_revision") != revision and r["verdict"] == "accepted":
             r["verdict"] = "unobserved"
         elif evaluation is not None:
@@ -641,6 +687,8 @@ def handle(c, op, a):
 
         t = c.need("ticket", a["ticket"])
         require(c.role == "owner", "denied")
+        require(set(a) <= {"id", "ticket", "profile", "instruction", "case", "due", "area", "shared"},
+                "invalid_lesson")
         if "shared" in a:
             catalog = guidance.shared(c)
             require("instruction" not in a and safe(a["shared"]) in catalog, "invalid_lesson")
@@ -674,7 +722,30 @@ def handle(c, op, a):
         escapes.update(t["id"] for t in tickets if c.get("correction", t["id"]))
         schedule = [x for x in c.all("schedule") if x.get("time", 0) >= start-86400]
         environments = [x for x in c.all("environment") if x.get("project") == a["project"]]
+        evaluations = [x for x in c.all("evaluation") if x.get("project") == a["project"]]
+        current_policy = digest(c.need("project", a["project"])["policy"])
+        baseline = [env for env in environments if env["state"] == "ready"]
+        queue = [t for t in tickets if t["state"] in ("submitted", "ready", "refined", "repair", "waiting")]
+        submitted = {t["id"]: t["created"] for t in tickets if t.get("created")}
+        first = {}
+        for r in attempts:
+            first[r["ticket"]] = min(first.get(r["ticket"], r["at"]), r["at"])
+        waits = [first[k] - submitted[k] for k in first.keys() & submitted.keys()]
         return dict(
+            queue=dict(count=len(queue), oldest_seconds=max([start - t["updated"] for t in queue] or [0]),
+                       admitted=len(waits), median_initial_wait=statistics.median(waits) if waits else None),
+            environment_fidelity=dict(
+                ready=len(baseline),
+                attested=sum(bool(x.get("attestation")) for x in baseline),
+                policy_drift=[x["id"] for x in baseline if x.get("plan", {}).get("policy") != current_policy],
+                baselines=dict(collections.Counter(x.get("baseline", "unknown") for x in baseline)),
+            ),
+            api_equivalent_subtotal=sum(x.get("equivalent", 0) for x in attempts),
+            unpriced_attempts=sum(bool(x.get("unpriced")) for x in attempts),
+            unconfirmed_cash=sum(x["metered"] and "cash" not in x.get("actual", {}) for x in attempts),
+            evaluation_seconds=sum(x["seconds"] for x in evaluations),
+            evaluation_verdicts=dict(collections.Counter(x["result"]["verdict"] for x in evaluations)),
+            evaluation_failures=[x["id"] for x in evaluations if x["result"]["verdict"] == "unavailable"],
             throughput=[dict(start=start-(day+1)*86400, end=start-day*86400,
                              completed=sum(t["state"] == "completed" and
                                            start-(day+1)*86400 < t["updated"] <= start-day*86400 for t in tickets))
@@ -690,7 +761,7 @@ def handle(c, op, a):
                 [now() - t["created"] for t in tickets if t["state"] == "submitted" and t.get("created")]
                 or [0]
             ),
-            missing_instruments=sum(
+            missing_instruments=sum(x["result"]["verdict"] == "unavailable" for x in evaluations) + sum(
                 x["verdict"] == "unavailable" and any(t["id"] == x["ticket"] for t in tickets)
                 for x in c.all("trial")
             ),

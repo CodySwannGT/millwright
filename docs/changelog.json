@@ -2,6 +2,17 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.6.0", "date":"2026-12-14",
+      "audience":"operators",
+      "changes":[
+        {"id":"admission","title":"Inspect why a worker can start","body":"Review the eligible funding route with explain. Intersect project and factory limits with ticket authority. A quota interruption can retain a draft for an approved alternative."},
+        {"id":"delivery","title":"Check release scope and customer behavior","body":"Validate affected inputs, reviewer evidence, audience restrictions and rollback boundaries. Expired canaries withdraw during routine supervision."},
+        {"id":"recovery","title":"Fence stale writers and recover interrupted operations","body":"Check receiver receipts across writer changes, verify migration inputs again and test restoration before retiring an installation."},
+        {"id":"learning","title":"Check alternatives independently","body":"Review matched work and late usage. Reproduce an experiment with a separate reviewer before trusting its outcome."}
+      ],
+      "limitations":["Native and external worker images now need /bin/sh, cp, mkdir and tar. Workers start in /tmp/work. Review login volume permissions and egress controls before enabling a profile."]
+    },
+    {
       "version":"1.5.0", "date":"2026-12-13",
       "audience":"operators",
       "changes":[

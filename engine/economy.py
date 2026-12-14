@@ -6,6 +6,7 @@ scopes and never takes a spending authorization from a forecast.
 
 import math
 import economy_routes
+import worker_policy
 import os
 import shutil
 from statistics import mean, median
@@ -88,11 +89,12 @@ def _options(t):
     return t.get("profiles") or [t.get("profile") or "offline"]
 
 
-def forecast(c, ticket):
+def forecast(c, ticket, selected=None):
     policy = _policy(c, ticket["project"])
     rates = _rates(c, ticket, policy)
-    profile = _options(ticket)[0]
-    model = ticket.get("model") or c.get("profile", profile, {}).get("model") or "default"
+    profile = selected or _options(ticket)[0]
+    deployed = c.get("profile", profile, {}).get("model")
+    model = ((deployed if selected else ticket.get("model")) or deployed or ticket.get("model") or "default")
     # One setup, then incremental effort per acceptance boundary. No recursive inference.
     units = max(1, len(ticket.get("acceptance", []))) + len(ticket.get("dependencies", []))
     size = 10_000 + 5_000 * units
@@ -103,6 +105,8 @@ def forecast(c, ticket):
                and previous.get("profile_revision") == c.get("profile", profile, {}).get("rev"))
     expected = previous["median"] if enabled else default
     exposure = equivalent(expected, model, rates)
+    broad = not enabled and ticket.get("kind") not in policy.get("templates", {})
+    setup = equivalent({"input": 10000, "output": 1000}, model, rates) if broad else None
     return dict(
         estimator="historical/1" if enabled else "broad/1",
         comparable=case,
@@ -114,6 +118,9 @@ def forecast(c, ticket):
         tokens=expected,
         baseline=default,
         api_equivalent=exposure,
+        shared_setup_usd=setup,
+        setup_group=digest([profile, model, sorted({v.split("/")[0] for v in ticket.get("scope", [])}), rates]),
+
         upper_usd=None if exposure is None else exposure * (previous["factor"] if enabled else 1.6),
         range_factor=[0.45, previous["factor"] if enabled else 1.6],
         confidence="limited" if enabled else "low",
@@ -237,6 +244,7 @@ def reserve(c, ticket, attempt_id):
         )
         cap = p.get("enforced_cash") if p.get("metered") else 0
         reasons = []
+        preference = worker_policy.rank(c, t, p, reasons)
         if not p.get("enabled") or role not in p.get("roles", [role]):
             reasons.append("authority")
         if p.get("projects") and t["project"] not in p["projects"]:
@@ -247,7 +255,7 @@ def reserve(c, ticket, attempt_id):
             reasons.append("mandatory")
         if not numeric(cap) or cap > left["cash"] or p.get("metered") and not p.get("hard_cap_reference"):
             reasons.append("cash")
-        if p.get("quota", 1e12) <= used:
+        if used + 1 > p.get("quota", 1e12):
             reasons.append("quota")
         if p.get("quality", 1) < t.get("min_quality", 0) or not set(t.get("tools", [])) <= set(
             p.get("tools", [])
@@ -268,6 +276,7 @@ def reserve(c, ticket, attempt_id):
                 score /= p.get("acceptance", 1)
             rank.append(
                 (
+                    preference,
                     0
                     if learned.get("profile") == name
                     and learned.get("revision") == p["rev"]
@@ -279,7 +288,9 @@ def reserve(c, ticket, attempt_id):
                 )
             )
         options[name] = dict(excluded=reasons, score=score, acceptance=p.get("acceptance"),
-                             risk=t.get("risk"), confidence="configured" if "acceptance" in p else "unknown")
+                             quota_used=used, quota=p.get("quota"), window_start=p.get("quota_start"),
+                             preference=preference, risk=t.get("risk"),
+                             confidence="configured" if "acceptance" in p else "unknown")
     require(rank, "no_eligible_profile", str(options))
     name = min(rank)[-1]
     p = c.need("profile", name)
@@ -293,7 +304,17 @@ def reserve(c, ticket, attempt_id):
         experiments=exp,
         storage=min(left["storage"], free),
     )
-    estimate = t.get("frozen") or forecast(c, t)
+    # A child can start before its feature has ever been assigned. Preserve
+    # the agreed parent scope without mutating that ticket's edit revision.
+    for scope in scopes[3:]:
+        parent = c.need("ticket", scope.removeprefix("ticket:"))
+        if not c.get("feature_baseline", parent["id"]):
+            agreed = parent.get("frozen") or parent.get("reforecast") or parent["forecast"]
+            c.put("feature_baseline", parent["id"], dict(project=t["project"], forecast=agreed,
+                  revision=parent["rev"], child=t["id"], attempt=attempt_id), 0)
+    baseline = c.get("feature_baseline", t["id"], {})
+    estimate = t.get("frozen") or baseline.get("forecast") or forecast(c, t, name)
+    routing = worker_policy.resolve(c, t)
     return c.put(
         "reservation",
         attempt_id,
@@ -311,7 +332,9 @@ def reserve(c, ticket, attempt_id):
             policy=mode,
             policy_digest=digest(policy),
             ticket_revision=t.get("rev"),
-            reason="eligible paired winner or minimum expected cost through acceptance",
+            routing=routing,
+            reason=("funding constraints and routing preference, then " if routing else "")
+                   + "eligible paired winner or minimum expected cost through acceptance",
             alternatives=options,
             scopes=scopes,
             debit=debit,
@@ -347,41 +370,59 @@ def _receipt(c, r, source, usage, terminal=False):
         require(prior["usage"] == usage, "receipt_conflict")
         return r
     require(isinstance(source, str) and source and isinstance(usage, dict), "invalid_source")
+    for k in ("included_in", "replaces", "stream", "model"):
+        if usage.get(k) is not None:
+            require(isinstance(usage[k], str) and usage[k], "invalid_usage", k)
+    if "sequence" in usage:
+        require(type(usage["sequence"]) is int, "invalid_usage", "sequence")
+    for k in ("includes_read", "includes_write", "inferred"):
+        if k in usage:
+            require(type(usage[k]) is bool, "invalid_usage", k)
     if usage.get("replaces"):
         prior = c.need("receipt", digest([r["id"], usage["replaces"]]))
         require(prior["attempt"] == r["id"], "correction_scope")
         require(not any(x["attempt"] == r["id"] and x["usage"].get("replaces") == usage["replaces"]
                         for x in c.all("receipt")), "superseded_receipt")
-    for k in (*KINDS, "seconds", "compute", "cash", "fee", "storage", "quota", "sequence", "ci", "services"):
+    for k in (*KINDS, "seconds", "compute", "cash", "credit", "fee", "storage", "quota", "sequence", "ci", "services"):
         if k in usage and usage[k] is not None:
             require(numeric(usage[k]), "invalid_usage", k)
     c.put("receipt", key, dict(attempt=r["id"], source=source, usage=usage, actor=c.actor))
-    if not terminal and r["status"] == "reserved":
-        return r
+    running = not terminal and r["status"] == "reserved"
     receipts = [x for x in c.all("receipt") if x["attempt"] == r["id"]]
     removed = {x["usage"].get("replaces") for x in receipts}
     lines = {}
     known = {x["source"] for x in receipts}
     unresolved = set()
+    links = {x["source"]: x["usage"]["included_in"] for x in receipts if x["usage"].get("included_in")}
+    links.update({x["usage"]["replaces"]: x["source"] for x in receipts if x["usage"].get("replaces")})
+    for start in list(links):
+        node, visited = start, set()
+        while node in links:
+            require(node not in visited, "receipt_cycle")
+            visited.add(node)
+            node = links[node]
+        if node not in known:
+            unresolved.add(node)
+        for entry in visited:
+            links[entry] = node
+    sequence_values = {}
     for row in receipts:
         u = row["usage"]
-        if u.get("included_in") and u["included_in"] not in known:
-            unresolved.add(u["included_in"])
         if u.get("included_in") or row["source"] in removed:
             continue
         model = u.get("model") or r["model"]
         if "sequence" in u:
-            stream = (u.get("stream", "session"), model)
-            if stream in lines and lines[stream]["sequence"] == u["sequence"]:
-                require(lines[stream] == u, "cumulative_conflict")
+            stream = (u.get("stream", "session"), model, bool(u.get("inferred")))
+            event = (stream, u["sequence"])
+            require(sequence_values.setdefault(event, u) == u, "cumulative_conflict")
             if stream in lines and lines[stream]["sequence"] >= u["sequence"]:
                 continue
         else:
             stream = row["source"]
         lines[stream] = u
-    sums, inferred = {}, {}
+    sums, inferred, by_model = {}, {}, {}
     subtotal, unpriced = 0, []
-    total = {}
+    total, inferred_costs = {}, {}
     complete = False
     gaps = 0
     for u in lines.values():
@@ -391,13 +432,25 @@ def _receipt(c, r, source, usage, terminal=False):
                     inferred[k] = inferred.get(k, 0) + u[k]
             gaps += 1
         counts = {k: u[k] for k in KINDS if numeric(u.get(k)) and not u.get("inferred")}
-        if u.get("includes_read") and "input" in counts:
-            counts["input"] -= counts.get("read", 0)
-            require(counts["input"] >= 0, "cache_overlap")
+        for category in ("read", "write"):
+            if u.get("includes_" + category) and "input" in counts:
+                if category not in counts:
+                    # The gross count cannot be priced as uncached input.
+                    counts.pop("input")
+                    gaps += 1
+                else:
+                    counts["input"] -= counts[category]
+                    require(counts["input"] >= 0, "cache_overlap")
         if counts:
-            charge = equivalent(counts, u.get("model") or r["model"], r["forecast"]["pricing"])
+            model = u.get("model") or r["model"] or "unreported"
+            if u.get("model") is None and r["provider"] in ("claude", "codex"):
+                model = "unreported"
+            allocation = by_model.setdefault(model, {})
+            for k, n in counts.items():
+                allocation[k] = allocation.get(k, 0) + n
+            charge = equivalent(counts, model, r["forecast"]["pricing"])
             if charge is None:
-                unpriced.append(u.get("model") or r["model"])
+                unpriced.append(model)
             else:
                 subtotal += charge
             full = {"input", "output"} <= counts.keys()
@@ -405,19 +458,29 @@ def _receipt(c, r, source, usage, terminal=False):
             gaps += int(not full)
             for k, n in counts.items():
                 sums[k] = sums.get(k, 0) + n
-        for k in ("cash", "fee", "seconds", "compute", "storage", "quota", "ci", "services"):
+        account = inferred_costs if u.get("inferred") else total
+        for k in ("cash", "credit", "fee", "seconds", "compute", "storage", "quota", "ci", "services"):
             if numeric(u.get(k)):
-                total[k] = total.get(k, 0) + u[k]
+                account[k] = account.get(k, 0) + u[k]
     if terminal:
         r["elapsed"] = max(0, now() - r["at"])
         r["observed"] = {k: usage.get(k) for k in ("model", "effort", "version", "outcome")}
+        r["settings"] = {}
+        for k in ("model", "effort"):
+            requested = r["requested"].get(k) or r.get(k)
+            observed = usage.get(k)
+            r["settings"][k] = dict(requested=requested, observed=observed, status=(
+                "default" if not requested else "unknown" if not observed else
+                "confirmed" if requested == observed else "substituted"))
         r["mismatch"] = bool(
             r["requested"]["mandatory"]
             and any(r["requested"].get(k) and usage.get(k) != r["requested"][k] for k in ("model", "effort"))
         )
-    elapsed = max(total.get("seconds", 0), r["elapsed"])
+    elapsed = max(total.get("seconds", 0), r.get("elapsed", now() - r["at"]))
+    # Credits only release funds against a confirmed gross charge on this attempt.
+    net = max(0, total["cash"] - total.get("credit", 0)) if "cash" in total else None
     debit = dict(
-        cash=total.get("cash", r["limits"]["cash"]),
+        cash=net if net is not None else r["limits"]["cash"],
         seconds=elapsed,
         compute=total.get("compute", elapsed),
         storage=max(total.get("storage", 0), r.get("peak_storage", 0)),
@@ -425,9 +488,12 @@ def _receipt(c, r, source, usage, terminal=False):
         experiments=r["limits"]["experiments"],
     )
     r.update(
-        status="settled",
-        debit=debit,
+        status="reserved" if running else "settled",
+        debit={k: max(v, r["limits"][k]) for k, v in debit.items()} if running else debit,
         usage=sums,
+        by_model=by_model,
+        net_cash=net,
+        inferred_costs=inferred_costs,
         inferred=inferred,
         category_coverage={k: ("mixed" if k in inferred and k in sums else "inferred" if k in inferred
                                else "reported" if k in sums else "unknown") for k in KINDS},
@@ -435,11 +501,12 @@ def _receipt(c, r, source, usage, terminal=False):
         equivalent=subtotal,
         unpriced=unpriced,
         missing_sources=sorted(unresolved),
-        coverage="reported" if complete and not gaps and not unresolved else "partial" if sums else "unknown",
+        coverage="reported" if not running and complete and not gaps and not unresolved else "partial" if sums else "unknown",
         overrun=[k for k in debit if debit[k] > r["limits"][k]],
     )
     result = c.put("reservation", r["id"], r)
-    calibrate(c, r)
+    if not running:
+        calibrate(c, r)
     return result
 
 
@@ -520,37 +587,62 @@ def _summary(c, a):
     unknown = [x["id"] for x in group if x.get("coverage") != "reported" or x.get("unpriced")]
     usd = sum(x.get("equivalent", 0) for x in group)
     original = t.get("forecast", {})
-    plan = t.get("frozen") or t.get("reforecast") or original
-    intake = original.get("api_equivalent")
+    baseline = c.get("feature_baseline", t["id"])
+    plan = t.get("frozen") or (baseline and baseline["forecast"]) or t.get("reforecast") or original
     family = [t]
     if a.get("family"):
         tickets = c.all("ticket")
         for member in family:
             family.extend(x for x in tickets if x.get("parent") == member["id"])
-    remaining = []
+    def variance_against(snapshot):
+        target = snapshot.get("api_equivalent")
+        if not target or not group or any(x.get("coverage") != "reported" for x in group):
+            return None
+        charges = []
+        for attempt in group:
+            if "by_model" not in attempt:  # Reservations from earlier installations.
+                if attempt["forecast"]["pricing"] != snapshot["pricing"] or attempt.get("unpriced"):
+                    return None
+                charges.append(attempt["equivalent"])
+            else:
+                charges.extend(equivalent(counts, model, snapshot["pricing"])
+                               for model, counts in attempt["by_model"].items())
+        return None if None in charges else round(sum(charges) / target - 1, 8)
+
+    remaining, setups, allocations = [], set(), []
     for member in family:
         if member["state"] in ("completed", "closed", "cancelled", "rejected"):
             continue
         estimate = member.get("reforecast") or member.get("frozen") or member.get("forecast", {})
         if a.get("family") and any(x.get("parent") == member["id"] for x in family):
             continue  # Scope of a split feature is represented by the leaf plans.
-        remaining.append(estimate.get("api_equivalent"))
+        amount = estimate.get("api_equivalent")
+        key = estimate.get("setup_group")
+        shared = estimate.get("shared_setup_usd") or 0
+        saved = shared if key in setups else 0
+        setups.add(key)
+        remaining.append(amount - saved if amount is not None else None)
+        allocations.append(dict(ticket=member["id"], planned=amount, setup_already_allocated=saved,
+                                remaining=remaining[-1], factor=estimate.get("range_factor", [0, 1])[1]))
     to_go = None if None in remaining else sum(remaining)
-    estimate = plan.get("api_equivalent")
+    upper = None if to_go is None else sum(x["remaining"] * x["factor"] for x in allocations)
     return dict(
         ticket=t["id"],
         attempts=len(group),
         forecast=plan,
         intake=original,
-        intake_variance=None if unknown or not intake or not group else round(usd / intake - 1, 8),
+        feature_baseline=baseline,
+        intake_variance=variance_against(original),
+        allocations=allocations,
+        high_scenario_usd=None if unknown or upper is None else usd + upper,
         remaining_usd=to_go,
         projected_usd=None if unknown or to_go is None else usd + to_go,
-        projection_basis="measured plus full remaining scope of each unfinished leaf",
+        projection_basis="measured plus unfinished leaf plans sharing broad setup within the same repo and route",
         measured_subtotal=usd,
         unknown=unknown,
-        variance=None if unknown or not estimate or not group else round(usd / estimate - 1, 8),
+        variance=variance_against(plan),
         tallies={
-            k: sum(x.get("actual", {}).get(k, 0) for x in group) for k in ("fee", "cash", "ci", "services")
+            k: sum(x.get("actual", {}).get(k, 0) for x in group) for k in ("fee", "cash", "credit", "ci", "services")
         },
         unconfirmed_cash=[x["id"] for x in group if x["metered"] and "cash" not in x.get("actual", {})],
         committed={k: sum(x["debit"][k] for x in group) for k in LIMITS},
@@ -581,7 +673,9 @@ def run_import(c, state, a):
     if previous:
         require(previous["source"] == digest(rows), "import_conflict")
         return previous
-    require(state.get("action") not in ("freeze_missing_measurement", "admission_control"), "import_deferred")
+    require(state.get("action") not in ("freeze_missing_measurement", "admission_control", "restore")
+            and (not state.get("sampled") or now() - state["sampled"] <= state.get("freshness", state["cooldown"])),
+            "import_deferred")
     size = min(state["current"], len(rows))
     start = perf_counter()
     wait = Barrier(size, timeout=5)
@@ -630,12 +724,17 @@ def capacity(c, op, a):
     if op == "capacity.set":
         c.need("project", a["project"])
         require(
-            1 <= a["floor"] <= a["max"] <= 32 and a["rate"] > 0 and a["startup"] >= 0 and a["cooldown"] > 0,
-            "invalid_floor",
+            type(a["floor"]) is type(a["max"]) is int and 1 <= a["floor"] <= a["max"] <= 32
+            and numeric(a["rate"]) and a["rate"] > 0 and numeric(a["startup"])
+            and type(a["cooldown"]) is int and a["cooldown"] > 0
+            and type(a.get("freshness", 1)) is int and a.get("freshness", 1) > 0
+            and type(a.get("splittable", True)) is bool, "invalid_floor",
         )
-        return c.put(
-            "capacity", key, dict(a, current=a["floor"], changed=0, low=0, cost=0), a.get("expected", 0)
-        )
+        prior = c.get("capacity", key)
+        require(not prior or prior["project"] == a["project"], "wrong_project")
+        saved = {k: a[k] for k in ("project", "floor", "max", "rate", "startup", "cooldown", "splittable") if k in a}
+        return c.put("capacity", key, dict(saved, current=a["floor"], changed=0, low=0, cost=0,
+                     freshness=a.get("freshness", a["cooldown"])), a.get("expected", 0))
     state = c.need("capacity", key)
     n = state["current"]
     if op == "capacity.import":
@@ -679,20 +778,34 @@ def capacity(c, op, a):
     sampled = a.get("at", now())
     require(type(sampled) is int and sampled <= now() and sampled >= state.get("sampled", 0),
             "out_of_order_sample")
+    if "at" in a and sampled == state.get("sampled") and a == state.get("sample"):
+        return state
     state["sampled"] = sampled
+    state.pop("comparison", None)
     target, action = n, "freeze_missing_measurement"
-    if now() - sampled > state["cooldown"]:
-        action = "freeze_missing_measurement"
+    if now() - sampled > state.get("freshness", state["cooldown"]):
+        state["low"] = 0
     elif a.get("healthy") is False:
         target, action = state.get("prior", n), "restore"
         state["low"] = 0
-    elif all(numeric(a.get(k)) for k in ("arrival", "saturation")) and a.get("healthy"):
+    elif all(numeric(a.get(k)) for k in ("arrival", "saturation")) and a.get("healthy") is True:
         demand = a["arrival"]
+        require(numeric(a.get("remaining", 0)), "invalid_remaining")
+        window = None
         if a.get("remaining"):
-            demand += a["remaining"] / max(1, a["deadline"] - now() - state["startup"])
+            require(type(a.get("deadline")) is int, "invalid_deadline")
+            window = a["deadline"] - now() - state["startup"]
+            demand += a["remaining"] / max(1, window)
         load = demand / (state["rate"] * n)
-        state["low"] = state["low"] + 1 if load < 0.3 else 0
-        if a["saturation"] > 0.8:
+        available = min(state["max"], n + 1) if state.get("splittable", True) else n
+        state["comparison"] = dict(
+            required_per_second=demand, service_seconds=window,
+            current_per_second=state["rate"] * n, expanded_per_second=state["rate"] * available,
+            extra_slots=available - n, database_limited=a["saturation"] > 0.8,
+            admission_shortfall=max(0, demand - state["rate"] * n),
+            expansion_shortfall=max(0, demand - state["rate"] * available),
+        )
+        if a["saturation"] > 0.8 or (window is not None and window <= 0):
             action = "admission_control"
         elif now() - state["changed"] < state["cooldown"]:
             action = "cooldown"
@@ -701,10 +814,14 @@ def capacity(c, op, a):
                 target, action = n + 1, "expand"
             else:
                 action = "admission_control"
-        elif state["low"] >= 3 and n > state["floor"]:
-            target, action = n - 1, "reduce"
         else:
-            action = "hold"
+            state["low"] = state["low"] + 1 if load < 0.3 else 0
+            if state["low"] >= 3 and n > state["floor"]:
+                target, action = n - 1, "reduce"
+            else:
+                action = "hold"
+    if action != "hold":
+        state["low"] = 0
     if target != n:
         state.update(prior=target if action == "restore" else n, current=target, changed=now(), low=0)
     state.update(action=action, sample=a)
@@ -721,7 +838,7 @@ def handle(c, op, a):
             c.need("project", key)
             key = "project-" + key
         require(
-            a.get("mode", "economical") in MODES
+            a.get("mode", "economical") in MODES and numeric(a.get("reserve_disk", 0))
             and all(k in LIMITS and numeric(n) for k, n in a.get("limits", {}).items()),
             "invalid_policy",
         )

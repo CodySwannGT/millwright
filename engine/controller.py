@@ -45,7 +45,16 @@ def invoke(q):
         )
     restricted = q.get("restricted") or q.get("token") is not None
     require(not restricted or op != "setup", "denied")
-    c = Context(Path(os.environ["MW_HOME"]).resolve(), req, op == "setup")
+    home = Path(os.environ["MW_HOME"]).resolve()
+    # An exhausted volume can prevent even the first SQLite WAL read.
+    # Report only local disk state, never ledger or authorization data.
+    if not restricted and "target" not in q and "request" not in q and op in ("health", "tick"):
+        from ops_health import emergency
+
+        pressure = emergency(home, op)
+        if pressure:
+            return dict(r, result=pressure, next="Free unprotected storage and run health again.")
+    c = Context(home, req, op == "setup")
     r.update(instance=c.instance)
     try:
         require(q.get("target", c.instance) == c.instance, "wrong_instance")
@@ -70,6 +79,8 @@ def invoke(q):
                 "Operation crossed a durable boundary. Inspect history before retrying.",
             )
             return json.loads(prev["response"])
+        if op == "health" and "request" not in q and not a.get("heartbeat"):
+            return dict(r, result=c.call(op, a))
         c.db.execute("insert into requests values(?,?,NULL)", (key, fp))
         result = c.call(op, a)
         if c.role == "inspector":

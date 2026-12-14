@@ -113,6 +113,16 @@ def handle(c, op, a):
     t, p2, _, _, _, key = delivery.preflight(c, cand)
     require(p2["id"] == p["id"] and repo in cand["changed"], "repository")
     proof = delivery.report(c, cand["id"], key)
+    # Check the disclosure and destination before exposing even a mature branch.
+    if a.get("route"):
+        from signals import clean
+        route = c.need("route", a["route"])
+        require(route["project"] == p["id"] and route["provider"] == "github"
+                and route["enabled"] and "pr" in route["actions"]
+                and r["url"].removesuffix(".git").endswith("/" + route["target"]), "route")
+        detail = canonical(delivery.disclosure(t, p, cand, proof))
+        clean(detail, limit=5000)
+        clean(t["id"] + " " + t["title"])
     target = "refs/heads/agent/" + safe(t["id"])
     prior = a.get("previous", "")
     require(not prior or re.fullmatch(r"[a-f0-9]{40,64}", prior), "expected_ref")
@@ -156,11 +166,6 @@ def handle(c, op, a):
     if effect["state"] != "confirmed":
         effect = c.put("git_effect", eid, dict(effect, state="confirmed", receipt=expected))
     if a.get("route"):
-        route = c.need("route", a["route"])
-        require(
-            route["project"] == p["id"] and r["url"].removesuffix(".git").endswith("/" + route["target"]),
-            "route",
-        )
         args = dict(
             route=a["route"],
             action="pr",
@@ -169,15 +174,7 @@ def handle(c, op, a):
                 title=t["id"] + " " + t["title"],
                 head=target[11:],
                 base=p["branch"],
-                body=canonical(
-                    dict(
-                        claims=t["acceptance"],
-                        risk=t["risk"],
-                        dependencies=t["dependencies"],
-                        evidence=proof["run"],
-                        rollback=t["recovery"],
-                    )
-                ),
+                body=detail,
             ),
         )
         return dict(push=effect, pull_request=c.call("integrations.send", args))

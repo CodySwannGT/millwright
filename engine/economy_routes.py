@@ -137,8 +137,12 @@ def monitor(c, choice):
     selected = [r for r in rows if r["choice"] == choice["evaluation"]]
     revisions = {name: c.need("profile", name)["rev"] for name in (baseline, profile)}
     matched = compare([r for r in rows if revisions.get(r["profile"]) == r["revision"]], baseline, profile)
+    import economy_trials
+    evaluation = c.get("evaluation", choice["evaluation"], {})
     reason = None
-    if revisions != choice["pins"]:
+    if evaluation.get("evaluator") != economy_trials.fingerprint():
+        reason = "changed_evaluator"
+    elif revisions != choice["pins"]:
         reason = "changed_profile"
     elif any(r["corrected"] for r in selected):
         reason = "delayed_defect"

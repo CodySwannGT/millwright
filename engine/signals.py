@@ -269,14 +269,14 @@ def tracked(c, r):
     raise Error("page_budget")
 
 
-def clean(text):
+def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
         and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|sk-|@everyone|<!)", text),
         "sensitive",
     )
-    return " ".join(text.split())[:500]
+    return " ".join(text.split())[:limit]
 
 
 def sync(c, r):
@@ -313,7 +313,8 @@ def sync(c, r):
                 t = c.need("ticket", old["ticket"])
             body_hash = digest(body)
             if old and old["revision"] == rev:
-                require(t["title"] == title and old.get("body_hash", body_hash) == body_hash,
+                require(t["title"] == title and old.get("body_hash", body_hash) == body_hash
+                        and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
             # reconciliation; text from the tracker cannot authorize work.
@@ -428,7 +429,7 @@ def outbound(r, action, b, key):
     base = "/repos/" + target
     if action == "pr":
         return base + "/pulls", dict(
-            title=clean(b["title"]), head=b["head"], base=b["base"], body=clean(b["body"]) + " " + marker
+            title=clean(b["title"]), head=b["head"], base=b["base"], body=clean(b["body"], limit=5000) + " " + marker
         )
     if action == "check":
         return base + "/check-runs", dict(
@@ -612,7 +613,15 @@ def ingest(c, r, id, x, at):
     )
     if not (recovery or actionable):
         return c.put("signal", key, obj)
-    fault = x.get("fault", "assertion")
+    deployment = x.get("deployment_status")
+    fault = x.get("fault", "deployment" if deployment else "assertion")
+    if deployment:
+        obj["deployment"] = safe(str((x.get("deployment") or {}).get("id", deployment["id"])))
+    if fault == "deployment" and obj.get("release"):
+        release = c.get("release", obj["release"])
+        if release:
+            require(release["project"] == project, "wrong_project")
+            obj.update(manifest=digest(release["manifest"]), delivery_ticket=release["manifest"]["ticket"])
     if r.get("creator") == "tracker":
         external = x.get("external")
         source_key = digest([project, external]) if isinstance(external, str) and external else None
@@ -628,15 +637,16 @@ def ingest(c, r, id, x, at):
     check = x.get("check_run") or x.get("workflow_run")
     sha = check["head_sha"] if check else x.get("commit")
     cand = c.get("candidate", x.get("candidate"))
-    if sha and not cand:
-        cand = next(
-            (
-                k
-                for k in reversed(c.all("candidate"))
-                if k["project"] == project and sha in k["pins"].values()
-            ),
-            None,
-        )
+    if sha:
+        obj["commit"] = safe(sha)
+        if not cand and not x.get("candidate") and fault != "deployment":
+            # An unchanged repo tip can occur on many candidates. Never guess which ticket owns it.
+            matches = [k for k in c.all("candidate") if k["project"] == project and sha in k["pins"].values()]
+            cand = matches[0] if len(matches) == 1 else None
+        if check:
+            obj["pulls"] = [pr["number"] for pr in check.get("pull_requests", [])[:10]
+                            if isinstance(pr, dict) and type(pr.get("number")) is int]
+            obj["ownership"] = "matched" if cand else "unassigned"
     if cand:
         require(cand["project"] == project, "wrong_project")
         t = c.need("ticket", cand["ticket"])
@@ -677,7 +687,7 @@ def ingest(c, r, id, x, at):
             "infrastructure"
             if fault in ("runner", "analysis", "resource")
             else "triage"
-            if sha
+            if sha and fault != "deployment"
             else "incident"
         )
         ticket = work.submit(
@@ -691,6 +701,8 @@ def ingest(c, r, id, x, at):
             ),
         )
         episode.update(ticket=ticket["id"])
+    if obj.get("manifest"):
+        episode.update(release=obj["release"], manifest=obj["manifest"], delivery_ticket=obj["delivery_ticket"])
     if fault in ("analysis", "runner", "resource") and cand:
         episode["candidates"] = sorted(set(episode.get("candidates", [])) | {cand["id"]})
     if (
@@ -702,7 +714,8 @@ def ingest(c, r, id, x, at):
     ):
         deployment = c.get("deployment", project, {})
         if (deployment.get("pending") or deployment.get("active")) == obj["release"]:
-            c.call("release.rollback", dict(release=obj["release"]))
+            c.put("episode", incident, dict(episode, containment_signal=key))
+            c.call("release.rollback", dict(release=obj["release"], reason="signal " + key))
             episode["contained"] = True
     c.put("episode", incident, episode)
     for candidate in episode.get("candidates", []):
@@ -733,7 +746,8 @@ def chat(c, r, e):
     x = e["payload"]
     key = digest([r["id"], e["id"]])
     require(
-        x["channel"] == r["channel"] and x["user"] in r["members"] and abs(now() - e["at"]) < 300, "audience"
+        x["channel"] == r["channel"] and x["user"] in r["members"] and abs(now() - e["at"]) < 300
+        and (not r.get("thread") or x.get("thread") == r["thread"]), "audience"
     )
     actor = r["members"][x["user"]]
     require(not c.get("reply", key), "replay")
@@ -743,11 +757,15 @@ def chat(c, r, e):
     try:
         if x["op"] == "answer":
             q = c.need("question", x["question"])
-            require(q["project"] == r["project"], "scope")
+            require(in_scope(r, q), "scope")
             d = c.call("decision.answer", {k: x[k] for k in ("question", "answer", "expected")})
             if d.get("state") == "pending":
                 return dict(accepted=True, rule=q["rule"], question=d["id"], revision=d["rev"], pending=d["fields"])
             return dict(accepted=True, rule=d["id"], revision=d["rev"])
+        if x["op"] == "questions":
+            return [dict(question=q["id"], revision=q["rev"], fields=q["fields"])
+                    for q in c.all("question") if q["state"] == "pending" and in_scope(r, q)
+                    and actor in q["audience"] and x.get("ticket") in q["tickets"]]
         if x["op"] in ("status", "evidence"):
             t = c.need("ticket", x["ticket"])
             require(t["project"] == r["project"] and r.get("ticket", t["id"]) == t["id"], "scope")
@@ -762,6 +780,7 @@ def chat(c, r, e):
                         verdict=proof.get("state", "unavailable"), passed=proof.get("passed") is True,
                         case_count=len(proof.get("tests", [])), references=proof.get("evidence", []),
                         blocked=bool(t.get("hold") or t.get("signal_hold")))
+        require(not r.get("ticket"), "scope")
         if x["op"] == "research":
             matches = c.call("ontology.search", dict(project=r["project"], query=clean(x["query"])))["facts"]
             return [f["record"]["id"] for f in matches]
@@ -787,6 +806,12 @@ def chat(c, r, e):
         c.actor, c.role = before
 
 
+def in_scope(route, question):
+    return question["project"] == route["project"] and (
+        not route.get("ticket") or route["ticket"] in question["tickets"]
+    )
+
+
 def poll(c):
     for r in c.all("route"):
         if not r["enabled"]:
@@ -805,9 +830,9 @@ def poll(c):
             if not report:
                 counts = {}
                 for t in c.all("ticket"):
-                    if t["project"] == r["project"]:
+                    if t["project"] == r["project"] and r.get("ticket", t["id"]) == t["id"]:
                         counts[t["state"]] = counts.get(t["state"], 0) + 1
-                refs = [q["id"] for q in c.all("question") if q["project"] == r["project"]
+                refs = [q["id"] for q in c.all("question") if in_scope(r, q)
                         and q["state"] == "pending" and set(r["members"].values()) <= set(q["audience"])]
                 if counts or refs:
                     report = c.put("digest", key, dict(counts=counts, questions=refs[:10], day=day))
@@ -825,7 +850,7 @@ def poll(c):
         ):
             for q in c.all("question"):
                 if (
-                    q["project"] == r["project"]
+                    in_scope(r, q)
                     and q["state"] == "pending"
                     and set(r["members"].values()) <= set(q["audience"])
                 ):
@@ -893,7 +918,9 @@ def notify(c, r, a):
     q = c.need("question", a["question"])
     require(
         q["state"] == "pending"
-        and q["project"] == r["project"]
+        and in_scope(r, q)
+        and r.get("preference") != "off"
+        and (not r.get("thread") or a.get("thread", r["thread"]) == r["thread"])
         and set(r["members"].values()) <= set(q["audience"]),
         "audience",
     )
@@ -902,8 +929,25 @@ def notify(c, r, a):
         r,
         "notify",
         q["id"] + str(q["rev"]),
-        dict(text=q["question"] + " [" + q["id"] + " rev " + str(q["rev"]) + "]", thread=a.get("thread")),
+        dict(text=q["question"] + " [" + q["id"] + " rev " + str(q["rev"]) + "]", thread=a.get("thread", r.get("thread"))),
     )
+
+
+def health(c, route):
+    if not route["enabled"]:
+        return "disabled"
+    for key, purpose in (("credential", "integration:"), ("signing", "intake:")):
+        if route.get(key):
+            grant = c.get("grant", route[key], {})
+            if (not grant.get("enabled") or grant.get("expires", 0) <= now()
+                    or grant["project"] != route["project"] or grant["action"] != purpose + route["id"]):
+                return "credential_unavailable"
+    sync = c.get("sync", route["id"])
+    if sync and not sync.get("complete"):
+        return "incomplete"
+    if route.get("hosted") and (not sync or sync["updated"] < now() - 300):
+        return "stale"
+    return "configured"
 
 
 def handle(c, op, a):
@@ -916,7 +960,7 @@ def handle(c, op, a):
             c.put("project", p["id"], dict(p, tracker=r["id"]))
         return c.put("route", r["id"], r, a.get("expected", 0))
     if op == "integrations.status":
-        return [dict(route=r, sync=c.get("sync", r["id"])) for r in c.all("route")]
+        return [dict(route=r, sync=c.get("sync", r["id"]), health=health(c, r)) for r in c.all("route")]
     if op == "integrations.discover":
         p = c.need("project", a["project"])
         return dict(

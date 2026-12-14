@@ -1,109 +1,109 @@
-"""Disposable workload. Runs offline, twice on clean stores per independent evaluation."""
+"""Protected side of replay. Owns the fixtures, databases, trace and timing."""
 
 import concurrent.futures
 import json
 import platform
+import queue
 import random
+import socket
 import sqlite3
 import sys
 import tempfile
 import time
 from contextlib import closing
+from pathlib import Path
 
-import queue
-import subprocess
 
-# Run untrusted application code separately. Only JSON crosses the boundary.
-# The measuring interpreter owns the real database connections and clock.
-ADAPTER = """
-import checkout, json, sys
+def init(path, quantity):
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript("""
+            CREATE TABLE stock(sku INTEGER PRIMARY KEY, n INTEGER, cents INTEGER);
+            CREATE TABLE orders(id TEXT PRIMARY KEY, total INTEGER, cart TEXT);
+        """)
+        db.executemany("INSERT INTO stock VALUES(?,?,?)", ((i, quantity, 100 + i) for i in range(256)))
+    with closing(sqlite3.connect(path + ".pay")) as pay:
+        pay.executescript("""
+            CREATE TABLE charges(id TEXT PRIMARY KEY, amount INTEGER);
+            CREATE TABLE callbacks(id TEXT PRIMARY KEY, sequence INTEGER, state TEXT);
+            CREATE TABLE log(id TEXT, code TEXT);
+        """)
 
-def request(*parts):
-    print(json.dumps(parts), flush=True)
-    return json.loads(input())
-
-class Connection:
-    def __enter__(self):
-        return self
-    def __exit__(self, kind, *_):
-        request("rollback" if kind else "commit")
-    def close(self):
-        pass
-    def execute(self, sql, params=()):
-        self.rows=request("execute", sql, params)
-        return self
-    def executemany(self, sql, params):
-        request("many", sql, list(params))
-        return self
-    def fetchone(self):
-        return self.rows.pop(0) if self.rows else None
-    def fetchall(self):
-        return self.rows
-
-for line in sys.stdin:
-    op, *args = json.loads(line)
-    if op == "init":
-        checkout.init(args[0], quantity=args[1])
-        result = None
-    else:
-        result = checkout.checkout(*args, Connection())
-    print(json.dumps(["done", result]), flush=True)
-"""
 
 workers = queue.Queue()
 for _ in range(2):
-    workers.put(subprocess.Popen([sys.executable, "-Bc", ADAPTER], stdin=subprocess.PIPE,
-                                 stdout=subprocess.PIPE, text=True))
-
-
-def call(conn, *args):
-    worker = workers.get()
-    try:
-        payload = args
-        while True:
-            worker.stdin.write(json.dumps(payload) + "\n")
-            worker.stdin.flush()
-            op, *parts = json.loads(worker.stdout.readline(65536))
-            if op == "done":
-                return parts[0]
-            if op == "execute":
-                payload = conn.execute(*parts).fetchall()
-            elif op == "many":
-                conn.executemany(*parts)
-                payload = None
-            elif op in ("commit", "rollback"):
-                getattr(conn, op)()
-                payload = None
-            else:
-                raise ValueError("unexpected SQL adapter message")
-    finally:
-        workers.put(worker)
+    until = time.monotonic() + 5
+    while True:
+        try:
+            sock = socket.create_connection(("127.0.0.1", 8025), timeout=10)
+            break
+        except ConnectionRefusedError:
+            if time.monotonic() >= until:
+                raise
+            time.sleep(0.05)
+    sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+    workers.put(sock.makefile("rwb", buffering=0))
+    sock.close()
 
 
 settings = json.loads(sys.argv[1])
 
 
 def order(db, key, items, fault, warm, delay):
-    conn = sqlite3.connect(db)
-    queries = []
-    if warm:
-        conn.execute("SELECT * FROM stock").fetchall()
+    # Only DML against the two disposable databases is supported. Count stock
+    # reads at statement preparation even if the SQL uses aliases or comments.
+    actions = set()
 
-    def trace(sql):
-        if "select" in sql.lower() and "from stock" in sql.lower():
-            queries.append(True)
-            time.sleep(delay / 1000)
+    def authorize(action, table, column, database, trigger):
+        actions.add((action, table))
+        if action in (sqlite3.SQLITE_SELECT, sqlite3.SQLITE_READ, sqlite3.SQLITE_TRANSACTION,
+                      sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE):
+            return sqlite3.SQLITE_OK
+        return sqlite3.SQLITE_DENY
 
-    conn.set_trace_callback(trace)
-    start = time.perf_counter_ns()
-    with closing(conn):
-        actual = call(conn, "order", db, key, items, fault)
-    elapsed = (time.perf_counter_ns() - start) / 1e6
-    return dict(queries=len(queries), elapsed_ms=elapsed, actual=actual, key=key)
+    queries = stock_rows = sql_ns = 0
+    with closing(sqlite3.connect(db, cached_statements=0)) as inventory, \
+            closing(sqlite3.connect(db + ".pay", cached_statements=0)) as payment:
+        if warm:
+            inventory.execute("SELECT * FROM stock").fetchall()
+        inventory.set_authorizer(authorize)
+        payment.set_authorizer(authorize)
+        connections = {"inventory": inventory, "payment": payment}
+        channel = workers.get()
+        try:
+            payload = [key, items, fault]
+            start = time.perf_counter_ns()
+            for _ in range(1024):
+                channel.write(json.dumps(payload).encode() + b"\n")
+                name, op, *parts = json.loads(channel.readline(65536))
+                if name == "done":
+                    elapsed = (time.perf_counter_ns() - start) / 1e6
+                    return dict(queries=queries, elapsed_ms=elapsed, actual=op, key=key,
+                                stock_rows=stock_rows, sql_ms=sql_ns / 1e6)
+                conn = connections[name]
+                actions.clear()
+                sql_start = time.perf_counter_ns()
+                if op in ("execute", "many"):
+                    sql, params = parts
+                    cursor = conn.execute(sql, params) if op == "execute" else conn.executemany(sql, params)
+                    payload = [cursor.rowcount, cursor.fetchmany(257)]
+                    if ((sqlite3.SQLITE_READ, "stock") in actions
+                            and (sqlite3.SQLITE_SELECT, None) in actions):
+                        queries += 1
+                        stock_rows += len(payload[1])
+                        time.sleep(delay / 1000)
+                elif op in ("commit", "rollback"):
+                    getattr(conn, op)()
+                    payload = None
+                else:
+                    raise ValueError("unknown operation")
+                sql_ns += time.perf_counter_ns() - sql_start
+            raise ValueError("too many operations")
+        finally:
+            workers.put(channel)
 
 
 def benchmark(path, size, delay, warm, threads, run):
-    call(None, "init", path, 100)
+    init(path, 100)
     fault = "timeout" if run % 2 == 0 else "ok"
     items = random.Random(settings["seed"] + run).sample(range(256), size)
     with concurrent.futures.ThreadPoolExecutor(threads) as pool:
@@ -126,6 +126,9 @@ def benchmark(path, size, delay, warm, threads, run):
             effects=pay.execute("SELECT id,amount FROM charges ORDER BY id").fetchall(),
             tries=pay.execute("SELECT count(*) FROM log").fetchone()[0],
             reservations=db.execute("SELECT sum(100-n) FROM stock").fetchone()[0],
+            inventory_ok=db.execute("SELECT sku,n,cents FROM stock ORDER BY sku").fetchall()
+                         == [(i, 100 - threads * (i in items), 100+i) for i in range(256)],
+            orders=db.execute("SELECT id,total,cart FROM orders ORDER BY id").fetchall(),
             paid=pay.execute("SELECT count(*) FROM callbacks WHERE state='paid'").fetchone()[0],
         )
 
@@ -138,15 +141,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 for warm, threads in [(False, 1), (True, 1), (False, 2), (True, 2)]:
                     cases.append(benchmark(tmp + "/" + str(len(cases)), size, delay, warm, threads, i))
     db = tmp + "/overlap"
-    call(None, "init", db, 1)
+    init(db, 1)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         pending = [pool.submit(order, db, str(n), [1], "timeout", False, 0) for n in (1, 2)]
         outcomes = [str(f.result()["actual"]) for f in pending]
     while not workers.empty():
-        worker = workers.get()
-        worker.stdin.close()
-        if worker.wait(timeout=2):
-            raise ValueError("invalid checkout process")
+        workers.get().close()
     with closing(sqlite3.connect(db + ".pay")) as sink:
         charged = sink.execute("SELECT count(*) FROM charges").fetchone()[0]
     print(
@@ -158,6 +158,8 @@ with tempfile.TemporaryDirectory() as tmp:
                 python=platform.python_version(),
                 sqlite=sqlite3.sqlite_version,
                 arch=platform.machine(),
+                interfaces=sorted(name for _, name in socket.if_nameindex()
+                                  if int((Path("/sys/class/net") / name / "flags").read_text(), 16) & 1),
             )
         )
     )

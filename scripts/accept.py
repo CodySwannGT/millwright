@@ -19,6 +19,11 @@ MODES = {
     "recovery": [
         "-v",
         "test_ops",
+        "test_ops_controls",
+        "test_ops_retirement",
+        "test_ops_boundary",
+        "test_transfer",
+        "test_worker_constraints.WorkerConstraints.test_lost_launch",
         "test_worker",
         "test_control.Control.test_J3",
         "test_signals.Routes.test_crash_after_receipt",

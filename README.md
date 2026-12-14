@@ -28,7 +28,7 @@ Use a private, non-root account with an encrypted volume and Docker access. Keep
 | Linux x86-64 | Native build and systemd user unit path. Docker Engine, preferably in a private VM. Needs independent host qualification. |
 | Private SSH | Existing verified host key and named SSH alias. No public administration endpoint. Test account, login, reboot and isolation must be qualified on each host. |
 | Offline | One heavy slot, no paid inference, hosted jobs or external notifications. The deterministic executable applies supplied transformations. |
-| Native and external clients | Pinned approved image, separate account per identity, authorized volume and constrained network as applicable. Installed CLI discovery is separate from model qualification. |
+| Native and external clients | Pinned approved image with /bin/sh, cp, mkdir and tar, [worker directory and funding policy](docs/control.md#coding-profiles), separate account per identity, authorized volume and constrained network as applicable. Installed CLI discovery is separate from model qualification. |
 
 Populate the locked Cargo and npm caches, browser and three Docker images once with `make deps` where network access is permitted. Preload equivalent caches directly on an air-gapped machine. Test paths never pull missing images. Run the following from the repository root.
 

@@ -230,7 +230,21 @@ def attest(c, env):
 
 
 def quarantine(c, e, err):
-    c.put("environment", e["id"], dict(e, state="quarantined", reason=err.code))
+    # A logical flag alone leaves a polluting background job running. Address
+    # this disposable worker by immutable instance ID, never by a reusable name.
+    isolated = False
+    instance = e["instance"]
+    if re.fullmatch("[a-f0-9]{64}", instance):
+        try:
+            checks.cmd("docker", "rm", "-f", instance, check=False)
+            rows = checks.cmd("docker", "ps", "-aq", "--no-trunc")[1].splitlines()
+            isolated = instance not in rows
+        except Error:
+            pass
+    if not isolated:
+        c.put("isolation_fault", instance, dict(environment=e["id"], project=e["project"],
+              generation=e["generation"], reason=err.code, operator_action="isolate runtime"))
+    c.put("environment", e["id"], dict(e, state="quarantined", reason=err.code, destroyed=isolated))
     c.commit()
     raise err
 
@@ -293,6 +307,7 @@ def handle(c, op, args):
             return c.put("environment", old["id"], dict(old, state="stopped"))
         require(old["state"] in ("ready", "experimental", "quarantined"), "wrong_generation")
         if op == "environment.attest":
+            require(old["state"] != "quarantined", "quarantined")
             try:
                 receipt = attest(c, old)
             except Error as err:
@@ -300,7 +315,10 @@ def handle(c, op, args):
             return receipt
         if op == "environment.native":
             require(old["state"] != "quarantined" and c.role == "owner", "denied")
-            inspect_runtime(old)
+            try:
+                inspect_runtime(old)
+            except Error as err:
+                quarantine(c, old, err)
             argv = args["argv"]
             require(isinstance(argv, list) and argv and all(isinstance(x, str) for x in argv), "invalid_argv")
             argv = with_clock(argv, old["plan"].get("clock"))

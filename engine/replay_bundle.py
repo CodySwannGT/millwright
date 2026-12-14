@@ -34,6 +34,9 @@ def validate(recipe, diag):
 def environment(c):
     return dict(image=PYTHON, isolation=RUNTIME,
                 verifier=digest((c.root / "engine/economy_replay.py").read_bytes()),
+                adapter=digest((c.root / "engine/economy_peer.py").read_bytes()),
+                peer_command=["python3", "/tmp/peer.py"],
+                boundary="separate filesystems and PID namespaces, shared loopback only",
                 generator=digest((c.root / "engine/economy_probe.py").read_bytes()),
                 policy=digest(Path(__file__).read_bytes()),
                 command=["python3", "probe.py", "<canonical recipe>"],
@@ -42,7 +45,7 @@ def environment(c):
 
 def references(comparison):
     spec = comparison["spec"]
-    return {spec["probe"], *spec["source"].values(), *comparison["evidence"]}
+    return {spec["probe"], spec["peer"], *spec["source"].values(), *comparison["evidence"]}
 
 
 def export(c, a):
@@ -88,7 +91,8 @@ def load(c, a):
     spec = comp["spec"]
     env = environment(c)
     require(comp["environment"] == env and spec["image"] == PYTHON
-            and spec["threshold"] == THRESHOLD and spec["probe"] == env["generator"], "environment_changed")
+            and spec["threshold"] == THRESHOLD and spec["probe"] == env["generator"]
+            and spec["peer"] == env["adapter"], "environment_changed")
     require(set(spec["source"]) == set(spec["refs"]) == set(ARMS)
             and set(objects) == references(comp)
             and comp["evidence"] == [s["raw"] for s in comp["samples"] if "raw" in s],
