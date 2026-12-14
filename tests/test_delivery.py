@@ -50,7 +50,10 @@ class Delivery(unittest.TestCase):
         f = self.f
         p = f(
             "project.create", id="orchard", policy=dict(pilot_subjects=["pilot", "guest-two"], audiences={"pilot": "beta"},
-                                                        synthetic_waitlist=True)
+                    synthetic_waitlist=True, note_contracts={"THEME-67": dict(
+                        audience="beta", checks=["browser"],
+                        note=dict(title="Sign in update", body="The button now uses the same color in both themes."),
+                        corrections=[dict(title="Sign in", body="Updated colors")])})
         )
         root = p["mirrors"]["app"]
         before = git(root, "show-ref")
@@ -114,7 +117,7 @@ class Delivery(unittest.TestCase):
         other = f(
             "ticket.submit",
             project="orchard",
-            title="Match sign in colors",
+            id="THEME-67", title="Match sign in colors",
             scope=["app/index.html"],
             authorized=True,
             edits=["red.patch"],
@@ -436,6 +439,9 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
             id="orchard",
             policy=dict(
                 remote_checks=[remote],
+                note_contracts={"THEME-73": dict(checks=["peer", "browser"],
+                    note=dict(title="Sign in", body="Adjusted colors"),
+                    corrections=[dict(title="Sign in", body="Updated sign-in colors")])},
                 destinations={"local": sink},
                 review=dict(require_bindings=True, bindings={"colors": ["browser", "peer"]}),
             ),
@@ -443,7 +449,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
         ticket = f(
             "ticket.submit",
             project="orchard",
-            title="Match colors",
+            id="THEME-73", title="Match colors",
             scope=["app/index.html"],
             acceptance=["colors"],
             authorized=True,
@@ -465,7 +471,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
             "release.correct",
             release=result["release"],
             expected=0,
-            note=dict(title="Sign in", body="New text"),
+            note=dict(title="Sign in", body="Updated sign-in colors"),
         )
         self.assertEqual(f.fail("notes.publish", **send), "stale_or_empty_draft")
 
@@ -491,8 +497,18 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
                     "--allow-empty",
                 )
                 repos[name] = str(root)
-            f("project.adopt", id="orchard", repos=repos, policy={"static_only": True})
-            parent = f("ticket.submit", title="Help documentation", project="orchard")["id"]
+            policy = dict(
+                checks=[dict(id="guide", cases=["content"], argv=["python3", "-c",
+                    "from pathlib import Path; pages=list(Path('.').glob('*/*.md')); "
+                    "assert all(p.read_text().strip() for p in pages); "
+                    "assert pages or not __import__('json').loads(Path('MILLWRIGHT-RELEASE.json').read_text())[0]['notes']; "
+                    "print('content')"])],
+                note_contracts={key:dict(checks=["guide"], note=dict(title=label,body="Help text revised"))
+                                for key,label in (("HELP-1","Help"), ("HELP-2","Retracted"))},
+            )
+            f("project.adopt", id="orchard", repos=repos, policy=policy)
+            parent = f("ticket.submit", id="HELP-1", title="Help documentation", project="orchard")["id"]
+            old = f("ticket.submit", id="HELP-2", title="Old guide", project="orchard")["id"]
             submitted = []
             for i in range(7):
                 name = ["api", "client", "docs"][i % 3] if i >= 2 else "client"
@@ -501,7 +517,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
                     "ticket.submit",
                     title="Doc " + str(i),
                     project="orchard",
-                    parent=parent,
+                    parent=old if i < 2 else parent,
                     scope=[name + "/**"],
                     authorized=True,
                     acceptance=["Content " + str(i)],

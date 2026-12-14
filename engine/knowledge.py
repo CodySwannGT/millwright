@@ -727,15 +727,22 @@ def handle(c, op, a):
     return curate(c, kind, c.put(kind, id, dict(a, actor=c.actor), a.get("expected", 0)))
 
 
-def bind_checks(c, t, spec):
+def bind_checks(c, t, spec, policy):
     """Resolve structured arguments only. Never interpolate a decision into command text."""
     import copy
 
-    spec["commands"] = copy.deepcopy(spec["commands"])
-    for command in spec["commands"]:
+    selected = []
+    spec["outside_scope"] = []
+    for command in copy.deepcopy(spec["commands"]):
+        if not intent.applicable(policy, t, command):
+            spec["outside_scope"].append(dict(check=command["id"], decisions=sorted(intent.check_rules(command)),
+                                              scope=t["scope"], applies_to=command.get("applies_to")))
+            continue
+        selected.append(command)
         for i, item in enumerate(command["argv"]):
             if isinstance(item, dict):
                 require(i > 0 and item["decision"] in pins(c, t), "unbound_intent")
                 decision = governing(c, item["decision"], t["project"])
                 require(decision and item["field"] in decision["answer"], "unbound_intent")
                 command["argv"][i] = canonical(decision["answer"][item["field"]])
+    spec["commands"] = selected

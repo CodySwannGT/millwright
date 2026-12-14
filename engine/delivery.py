@@ -42,7 +42,7 @@ OPS = {
     "release.revoke": "gateway • revoke a local serving session",
     "release.entitle": "release,subject,audience,expected • revise a serving audience without rebuilding",
     "release.stop": "project • stop local product containers",
-    "release.correct": "release,note • append an editorial correction",
+    "release.correct": "release,note,expected[,change,audience] • append a verified editorial correction",
     "notes.feed": "project[,release,audience] • current and past customer notes",
     "notes.publish": "project,destination,draft,format,audience • explicit opt-in distribution",
     "notes.compensate": "release,receipt • separately authorized withdrawal notice",
@@ -316,12 +316,14 @@ def plan(p, t):
         inputs={
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
-                      checks.ROOT / "core.py", checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py"]
+                      checks.ROOT / "core.py", checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
+                      checks.ROOT / "intent.py", checks.ROOT / "scopes.py"]
         },
     )
 
 
 def validate_note(note):
+    require(isinstance(note, dict) and isinstance(note.get("es", {}), dict), "unsafe_note")
     for data in (note, note.get("es", note)):
         for k in ("title", "body", *[key for key in ("action", "restriction", "migration", "deadline")
                                      if key in data]):
@@ -356,13 +358,44 @@ def validate_note(note):
     return out
 
 
-def changes(t):
+def serving_policy(policy):
+    # Editing copy approvals does not change a previously signed deployment.
+    return digest({key: value for key, value in policy.items()
+                   if key not in ("note_contracts", "require_note_contracts")})
+
+
+def note_contract(policy, change):
+    contracts = policy.get("note_contracts", {})
+    require(isinstance(contracts, dict), "unapproved_claim", change)
+    if change not in contracts:
+        return None
+    contract = contracts[change]
+    require(isinstance(contract, dict) and isinstance(contract.get("checks"), list)
+            and contract["checks"] and all(isinstance(rule, str) and rule.strip() for rule in contract["checks"])
+            and isinstance(contract.get("corrections", []), list), "unapproved_claim", change)
+    audience = safe(contract.get("audience", "public"))
+    for copy in [contract.get("note"), *contract.get("corrections", [])]:
+        require(isinstance(copy, dict) and copy.get("audience", audience) == audience,
+                "unapproved_claim", change)
+    return contract
+
+
+def changes(t, policy):
+    key = t.get("prd") or t.get("parent") or t["id"]
+    contract = note_contract(policy, key)
     note = t.get("note")
     audience = "public"
-    if note:
-        audience = safe(note.get("audience", "public"))
+    journey = None
+    if note is not None or contract:
+        # A ticket may suggest text or add evidence, never authorize its own claims.
+        if note is None:
+            note = contract.get("note")
         public = validate_note(note)
+        require(contract and public == validate_note(contract.get("note")), "unapproved_claim", key)
+        audience = safe(contract.get("audience", "public"))
+        require(note.get("audience", audience) == audience, "unapproved_claim", key)
     elif t.get("scenario") == "waitlist":
+        journey = "waitlist"
         public = dict(
             title="Join the waitlist for an earlier visit",
             body="Choose Join waitlist in Appointments. Keep your visit until you accept another time. Declining an offer keeps your booking.",
@@ -372,6 +405,7 @@ def changes(t):
             ),
         )
     elif t.get("scenario") == "checkout":
+        journey = "checkout"
         public = dict(title="Checkout update", body="This version includes changes to order processing.")
     else:
         public = dict(
@@ -383,10 +417,11 @@ def changes(t):
     evidence = metadata.get("evidence", [])
     require(isinstance(evidence, list) and all(isinstance(v, str) for v in evidence), "note_evidence")
     return dict(
-        id=t.get("prd") or t.get("parent") or t["id"],
-        category=safe(metadata.get("category", "change" if note or t.get("scenario") else "maintenance")),
+        id=key,
+        category=safe(metadata.get("category", "change" if note or journey else "maintenance")),
         surface=safe(metadata.get("surface", "product")),
-        checks=evidence,
+        checks=sorted(set(evidence + (contract["checks"] if contract else []))),
+        journey=journey,
         audience=audience,
         note=public,
         tickets=[t["id"]],
@@ -519,17 +554,8 @@ def reconcile(c, p, candidate, previous):
             for ref in proof["evidence"]:
                 c.read(ref)
             records[work["id"]] = dict(run=proof["run"], evidence=proof["evidence"], intent=intent)
-        entry = changes(task)
+        entry = changes(task, p["policy"])
         entry["paths"] = sorted(surviving[work["id"]])
-        contracts = p["policy"].get("note_contracts", {})
-        contract = contracts.get(entry["id"])
-        if contract:
-            require(validate_note(contract["note"]) == entry["note"]
-                    and contract.get("audience", "public") == entry["audience"]
-                    and contract.get("checks"), "unapproved_claim", entry["id"])
-            entry["checks"] = sorted(set(entry["checks"] + contract["checks"]))
-        elif task.get("note") and p["policy"].get("require_note_contracts"):
-            raise Error("unapproved_claim", entry["id"])
         identity = (entry["id"], entry["audience"], digest(entry["note"]))
         if identity not in grouped:
             grouped[identity] = entry
@@ -561,7 +587,9 @@ def resolved_plan(c, p, t, candidate=None):
     spec.update(pins=candidate["pins"], version_clients=[], python=sys.version,
                 staged="scope and private file checks", release="signed readback",
                 target=p["policy"].get("remote_target", {}).get("origin", "local"))
-    knowledge.bind_checks(c, t, spec)
+    knowledge.bind_checks(c, t, spec, p["policy"])
+    if spec["outside_scope"]:
+        delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
     for repo, pin in candidate["pins"].items():
@@ -637,6 +665,7 @@ def recipe(c, candidate, p, t):
         previous=previous,
         intent=c.need("attempt", candidate["attempt"])["intent"],
         policy=digest(p["policy"]),
+        serving_policy=serving_policy(p["policy"]),
         deployment=d.get("sequence", 0),
         config=p["policy"].get("configuration", {}),
         migrations=[dict(id=m["id"], phase=m["phase"], revision=m["rev"], read=m["read"])
@@ -843,7 +872,9 @@ def verify(c, a):
         if run.get("integrated"):
             observed += ["browser", run["integrated"]["scenario"]]
         for change in manifest["changes"]:
-            require(set(change["checks"]) <= set(observed), "unverified_note", change["id"])
+            require(set(change["checks"]) <= set(observed)
+                    and (not change["journey"] or run.get("integrated", {}).get("scenario") == change["journey"]),
+                    "unverified_note", change["id"])
         changed = [repo + "/" + path for repo, names in cand["changed"].items() for path in names]
         excluded = [
             path
@@ -1084,7 +1115,9 @@ def production(c, r, install=False):
     p = c.need("project", r["project"])
     policy = p["policy"]
     artifact = authenticate(c, r)
-    require(digest(policy) == r["manifest"]["policy"], "policy_changed")
+    require(digest(policy) == r["manifest"]["policy"]
+            or (r["state"] in ("active", "retired")
+                and r["manifest"].get("serving_policy") == serving_policy(policy)), "policy_changed")
     if "remote_target" in policy:
         require(not r.get("canary"), "unsupported_remote_canary")
         return remote(c, r, policy["remote_target"], install)
@@ -1700,13 +1733,33 @@ def handle(c, op, a):
             if v["id"] == a.get("change", v["id"]) and v["audience"] == a.get("audience", v["audience"])
         ]
         require(len(match) == 1, "ambiguous_change")
-        edits = c.get("correction", r["id"], {}).get("entries", {})
+        change = match[0]
+        key = digest(change)
+        record = c.get("correction", r["id"], {})
+        edits = record.get("entries", {})
         edit = validate_note(a["note"])
-        prior = match[0]["note"]
-        require(all(k in edit for k in prior.keys() & {"action", "restriction", "deadline", "migration", "es"}),
-                "incomplete_correction")
-        edits[digest(match[0])] = edit
-        return c.put("correction", r["id"], dict(entries=edits, project=r["project"]), a["expected"])
+        prior = change["note"]
+        mandatory = {"action", "restriction", "deadline", "migration", "es"}
+        require((prior.keys() | edits.get(key, {}).keys()) & mandatory <= edit.keys(), "incomplete_correction")
+        policy = c.need("project", r["project"])["policy"]
+        contract = note_contract(policy, change["id"])
+        require(contract and contract.get("audience", "public") == change["audience"]
+                and a["note"].get("audience", change["audience"]) == change["audience"]
+                and validate_note(contract.get("note")) == prior
+                and edit in [prior, *(validate_note(v) for v in contract.get("corrections", []))],
+                "unapproved_claim", change["id"])
+        # An editorial amendment cannot borrow evidence from a newer version.
+        authenticate(c, r)
+        proof = c.need("verification", r["manifest"]["run"])
+        required = set(contract["checks"]) | set(change["checks"])
+        require(proof["passed"] and proof["manifest"]["artifact"] == r["manifest"]["artifact"]
+                and change in proof["manifest"]["changes"] and required <= set(proof["review"]["accepted"]),
+                "unverified_note", change["id"])
+        edits[key] = edit
+        approvals = record.get("approvals", {})
+        approvals[key] = dict(contract=digest(contract), checks=sorted(required))
+        return c.put("correction", r["id"], dict(entries=edits, project=r["project"],
+                     approvals=approvals, run=proof["run"]), a["expected"])
     if op == "notes.publish":
         return transport.publish(c, a, handle(c, "notes.draft", a))
     if op == "notes.compensate":

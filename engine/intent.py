@@ -1,10 +1,49 @@
 """Resolve the known parts of a project decision before asking its owner."""
 
 import intent_sources
+import scopes
 from core import digest, now, require, safe
 
 
+def check_rules(command):
+    return {arg["decision"] for arg in command.get("argv", []) if isinstance(arg, dict)}
+
+
+def applicable(policy, ticket, command):
+    """A ticket can expand a decision boundary but cannot opt out of a protected input."""
+    rules = check_rules(command)
+    if not rules or command["id"] in policy.get("required", []) or rules.intersection(ticket["rules"]):
+        return True
+    scope = ticket["scope"]
+    for rule in rules:
+        definition = policy.get("intent", {}).get(rule)
+        if not definition:
+            return True
+        for field in definition["fields"].values():
+            for src in field.get("sources", []):
+                if scopes.matches(src["repo"] + "/" + src["path"], scope):
+                    return True
+    if paths := command.get("applies_to"):
+        return scopes.overlaps(scope, paths)
+    # Older policies lack an explicit boundary. Only permit a separate,
+    # independently verified document change. Never infer scope from a title.
+    return not document_scope(scope)
+
+
+def document_scope(scope):
+    return bool(scope) and all(name.lower().endswith((".svg", ".md", ".txt", ".rst")) for name in scope)
+
+
 def validate(c, project, policy):
+    for command in policy.get("checks", []):
+        for index, arg in enumerate(command.get("argv", [])):
+            if isinstance(arg, dict):
+                require(index and set(arg) == {"decision", "field"} and safe(arg["decision"])
+                        and safe(arg["field"]), "invalid_check_binding")
+        if "applies_to" in command:
+            paths = command["applies_to"]
+            require(isinstance(paths, list) and paths and all(isinstance(x, str) and x for x in paths)
+                    and check_rules(command), "invalid_check_scope")
     rules = policy.get("intent", {})
     require(isinstance(rules, dict) and len(rules) <= 64, "invalid_intent")
     for rule, spec in rules.items():

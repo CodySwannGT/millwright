@@ -58,4 +58,14 @@ for decision in ("accept", "decline"):
     if case == "checkout":
         for _ in range(2):
             check(post("checkout", id=key, items=[2, 5])["result"] == 207, "checkout and retry")
+
+# This verifier is a separate, pinned HTTP consumer. Even a candidate that
+# changes both product code and test expectations has to preserve the contract.
+for items in ([1, 2], [5, 12, 49]):
+    identity = uuid.uuid4().hex
+    expected = sum(100 + sku for sku in items)
+    for order in (items, list(reversed(items))):
+        actual = post("checkout", id=identity, items=order)["result"]
+        check(type(actual) is int and actual == expected, "checkout total " + str(expected))
+
 print(json.dumps({"case": case, "passed": True}))

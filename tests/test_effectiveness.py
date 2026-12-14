@@ -1,0 +1,152 @@
+"""Exercise mutation evidence via public commands over disposable Git and Docker."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from helper import Factory
+from test_control import repo
+
+
+class Effectiveness(unittest.TestCase):
+    def setUp(self):
+        self.f = Factory()
+        self.addCleanup(self.f.close)
+
+    def prepare(self):
+        task = self.f("ticket.submit", project="transit", title="Preserve checkout totals",
+                      scope=["app/**"], acceptance=["Two items cost 203 cents"], authorized=True)
+        self.args = dict(ticket=task["id"], attempt=self.f("claim", ticket=task["id"])["id"])
+        self.root = Path(self.f("git.prepare", **self.args)["paths"]["app"])
+
+    def verify(self):
+        self.cid = self.f("git.commit", **self.args)["id"]
+        return self.f("check.run", candidate=self.cid)
+
+    def blocked(self, proof):
+        self.assertFalse(proof["passed"])
+        for op in ("git.land", "release.run"):
+            self.assertEqual(self.f.fail(op, candidate=self.cid), "proof_required")
+        self.assertFalse(self.f("release.list", project="transit"))
+
+    def test_hollow_product(self):
+        self.f("project.create", id="transit")
+        self.prepare()
+        unit = self.root / "test_app.py"
+        original = unit.read_text()
+        hollow = original.split("    def test_slot")[0]
+        unit.write_text(hollow + "    def test_slot(self): pass\n    def test_order(self): pass\n")
+        result = self.verify()
+        self.blocked(result)
+        check = result["tests"][0]
+        self.assertEqual(check["state"], "inconclusive")
+        self.assertEqual(check["observed"], 0)
+        self.assertCountEqual(check["missing"], ["test_slot", "test_order"])
+        self.assertEqual([row["outcome"] for row in check["controls"]], ["not_exercised"] * 2)
+        # Matching names and two real assertions still do not establish the
+        # missing behavior if one simply duplicates the other.
+        unit.write_text(original.split("    def test_order")[0] + "    def test_order(self): self.test_slot()\n")
+        swapped = self.verify()
+        self.blocked(swapped)
+        self.assertEqual(swapped["tests"][0]["missing"], ["test_order"])
+
+    def test_controlled_price(self):
+        self.f("project.create", id="transit")
+        self.prepare()
+        prices = self.root / "checkout.py"
+        unit = self.root / "test_app.py"
+        before, tests = prices.read_text(), unit.read_text()
+        prices.write_text(before.replace("100+i", "101+i"))
+        intact = self.verify()
+        self.blocked(intact)
+        self.assertIn("205 != 203", intact["tests"][0]["detail"])
+
+        unit.write_text(tests.split("    def test_order")[0] + "    def test_order(self): pass\n")
+        vacant = self.verify()
+        self.blocked(vacant)
+        self.assertEqual(vacant["tests"][0]["missing"], ["test_order"])
+
+        # A real, sensitive test can still be wrong. The external HTTP consumer
+        # must reject candidate-controlled changes to both behavior and oracle.
+        unit.write_text(tests.replace("203", "205"))
+        changed = self.verify()
+        self.blocked(changed)
+        self.assertEqual(changed["tests"][0]["observed"], 2)
+        self.assertEqual(changed["reason"], "journey_failed")
+        self.assertIn("checkout total 203", changed["message"])
+
+        prices.write_text(before)
+        unit.write_text(tests.split("    def test_order")[0] + """
+    def test_order(self):
+        verify_total(self.db, 203)
+
+
+def verify_total(db, expected):
+    if checkout.checkout(db, 'trip', [1, 2]) != expected:
+        raise ValueError("incorrect amount")
+""")
+        fixed = self.verify()
+        self.assertTrue(fixed["passed"], fixed.get("message"))
+        self.assertIn("checkout total 366", fixed["integrated"]["driver"])
+        controls = {row["case"].split(".")[-1]: row for row in fixed["tests"][0]["controls"]}
+        self.assertEqual(controls["test_order"]["detected"], "ValueError")
+        self.assertEqual(controls["test_slot"]["field"], "slot")
+        cached = self.f("check.run", candidate=self.cid)
+        self.assertTrue(cached["cached"])
+        self.assertEqual(fixed["tests"], cached["tests"])
+
+    def test_external_suite(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "source"
+        repo(path, {"fare.py": "def quote(units): return 71 * units\n"})
+        rule = dict(id="tariff", cases=["test_total"], cwd="app", argv=["python3", "-m", "unittest"])
+        self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
+        self.prepare()
+        test = self.root / "test_charge.py"
+        header = "import fare, unittest\nclass Review(unittest.TestCase):\n    def test_total(self):\n"
+        test.write_text(header + "        self.assertEqual(fixed(), 568)\n\ndef fixed(): return 568\n")
+        local = self.verify()
+        self.blocked(local)
+        self.assertEqual(local["tests"][0]["controls"][0]["outcome"], "not_exercised")
+        for body, outcome in [
+            ("pass", "not_exercised"),
+            ("fare.quote(8)\n        self.assertEqual(9, 9)", "survived"),
+        ]:
+            test.write_text(header + "        " + body + "\n")
+            report = self.verify()
+            self.blocked(report)
+            self.assertEqual(report["tests"][0]["controls"][0]["outcome"], outcome)
+        (self.root / "helper.py").write_text(
+            "def compare(value):\n    if value != 568:\n        raise RuntimeError('unexpected amount')\n"
+        )
+        test.write_text(header + "        from helper import compare\n        compare(fare.quote(8))\n"
+                        "    def test_optional(self): self.assertTrue(callable(fare.quote))\n")
+        valid = self.verify()
+        self.assertTrue(valid["passed"], valid.get("message"))
+        check = valid["tests"][0]
+        self.assertEqual(check["passed_cases"], ["test_charge.Review.test_total"])
+        optional, control = check["controls"]
+        self.assertEqual(optional["outcome"], "not_exercised")
+        self.assertEqual((control["target"], control["detected"]), ("app.fare.quote", "RuntimeError"))
+        self.assertEqual(self.f("git.land", candidate=self.cid)["verified_run"], valid["run"])
+
+    def test_inline_control(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "ledger"
+        repo(path, {"prices.py": "total = 93\n"})
+        commands = [
+            "import prices;print('probe')",
+            "import prices;assert prices.total == 93;print('probe')",
+            "import prices;assert 2 == 2;print('probe')",
+            "import prices\nif False: assert prices.total == 0\nprint('probe')",
+        ]
+        rules = [dict(id=str(i), cwd="app", argv=["python3", "-c", c], cases=["probe"])
+                 for i, c in enumerate(commands)]
+        self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": rules})
+        self.prepare()
+        (self.root / "prices.py").write_text("total = 90 + 3\n")
+        proof = self.verify()
+        self.assertEqual([item["state"] for item in proof["tests"]],
+                         ["passed", "passed", "inconclusive", "inconclusive"])
+        self.blocked(proof)

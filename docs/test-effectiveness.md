@@ -1,0 +1,40 @@
+# Checking that a test detects a defect
+
+For Python services, register a protected command and the behavior it must detect. For example, a project with an `app` component can specify the following policy.
+
+```json
+{
+  "checks": [{
+    "id": "tariff",
+    "cwd": "app",
+    "argv": ["python3", "-m", "unittest"],
+    "cases": ["test_charge.Review.test_total"]
+  }]
+}
+```
+
+Run `check.run` on the committed candidate. Inspect `tests[].controls`, `passed_cases`, `missing` and `log_ref` in `check.show`. A successful RPC can carry an inconclusive or failed verdict. An inconclusive required case prevents ordinary landing and promotion. With `fresh:true` the controller re-executes the check.
+
+## What counts
+
+The controller supplies a Python driver to a networkless container. The original discovery run uses ordinary unittest results. Failures stop verification. Skips, absent cases, duplicate identities and incomplete results cannot supply passing evidence. A clean original run triggers a fault trial in the same container. The controller forks before application imports and extracts the same immutable archive afresh for the trial. There is one container launch per command. The arms share the container's scratch space outside their source directories.
+
+During each test method the trial perturbs values returned by local application functions. This includes scalar values and immediate scalar members of mappings, lists and tuples. Test modules matching unittest discovery and conventional test directories are excluded. Fixture setup and teardown do not earn detections. The unchanged test must now reject a result after a perturbation. Helpers, ordinary comparisons and explicit exceptions work. The observer records the first touched boundary, hit count and observed exception type. No test syntax is prescribed.
+
+| Control outcome | Meaning |
+| --- | --- |
+| `detected` | The originally successful case rejected a fault during the test body. |
+| `survived` | The changed output failed to trigger a rejection. Check that the test actually examines the result. |
+| `not_exercised` | The driver saw no supported value change in this test. Check the behavior and adapter. |
+
+Only detected cases count toward required names or the minimum. A successful additional case without a detectable control earns no credit and may remain advisory. Register full case IDs to distinguish methods with the same name. The managed appointments product narrows the slot and checkout trials to their actual API functions. The first offsets the returned slot by one. The second increases the returned amount by two cents. Changing a test to exercise an unrelated behavior cannot satisfy those bindings.
+
+The managed product also runs a protected HTTP price check against the actual packaged service during verification and staging. It uses two new identities and orders of two and three items with reversed retries. This checks the example's published synthetic price schedule even if an edit changes the tests and prices together. Its independent consumer runs in a separate container with no candidate files.
+
+## Limits
+
+A mutation sample demonstrates sensitivity to the exercised fault. A test might fail for an incidental reason, particularly with flaky tests or shared state. The generic trial does not cover every domain or side effect. For example, a process invoked through a shell, native extensions and exception-only APIs may expose no Python return to perturb. Bind those cases to an independent protected verifier at the appropriate interface. Keep its challenge inputs and signing authority away from implementers. In-process Python results cannot establish integrity against hostile introspection or deliberate instrumentation tampering.
+
+Registered Python inline probes support local import checks and reached assertions with a referenced name. These are smoke or contract probes, separate from the unittest detection count. A literal comparison, unreachable assertion, empty wrapper or printed success message alone supplies no evidence.
+
+Run the controls through the public interface with `PYTHONPATH=tests python3 -B -m unittest -v test_effectiveness`. The suite includes a seeded pricing regression, hollow cases, swapped behaviors, a coordinated change of implementation and fixture expectations, helper checks, optional cases and inline wrappers.

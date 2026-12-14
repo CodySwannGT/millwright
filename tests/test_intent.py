@@ -38,6 +38,36 @@ class Intent(unittest.TestCase):
     def reply(self, q, **answer):
         return self.f("decision.answer", question=q["id"], expected=q["rev"], answer=answer)
 
+    def test_scoped_checks(self):
+        bound = dict(id="limit", argv=["python3", "verify.py", dict(decision="hold",field="days")])
+        self.policy["checks"] = [bound]
+        self.change()
+        def submit(name):
+            return self.f("ticket.submit",project="library",title=name,scope=[name],
+                          authorized=True,acceptance=["independent check"])["id"]
+        def reasons(ticket):
+            return self.f("explain",ticket=ticket)["reasons"]
+        change = submit("app/billing.py")
+        artwork = submit("app/header.svg")
+        self.assertEqual(reasons(artwork), [])
+        self.assertIn("unbound_intent:hold",reasons(change))
+        self.assertEqual(self.f.fail("claim",ticket=change),"ineligible")
+        bound["applies_to"] = ["app/reservations/**"]
+        self.change()
+        self.assertIn("missing_check",reasons(change))
+        self.policy["checks"].append(dict(id="base",argv=["python3","base.py"]))
+        self.change()
+        self.assertEqual(reasons(change),[])
+        plan = self.f("check.plan",ticket=change)
+        self.assertEqual([c["id"] for c in plan["commands"]],["base"])
+        self.assertEqual(plan["outside_scope"][0]["decisions"],["hold"])
+        for path in ("app/config.json","app/reservations/**","app/**","app/manual"):
+            self.assertIn("unbound_intent:hold",reasons(submit(path)))
+        self.policy["required"] = ["limit"]
+        self.change()
+        self.assertIn("unbound_intent:hold",reasons(artwork))
+        self.assertEqual(self.f.fail("claim",ticket=artwork),"ineligible")
+
     def test_material_only(self):
         self.assertIsNone(self.read()["question"])
         t = self.submit()
