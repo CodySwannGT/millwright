@@ -34,11 +34,11 @@ OPS = {
 }
 
 
-def outcome(c, o, experiment=None):
+def outcome(c, o, experiment=None, *, measurements=None):
     # Attribute at the subject, treatment and release boundary. Keep prior
     # corrections useful even if they arrive after the attribution window.
     rows = [
-        x for x in c.all("measurement")
+        x for x in (c.all("measurement") if measurements is None else measurements)
         if x["objective"] == o["id"] and x["revision"] == o["rev"] and x["cohort"] == o["cohort"]
         and x.get("experiment") == (experiment and experiment["id"])
         and (not experiment or (x["release"] == experiment["release"] and x["at"] >= experiment["started"]))
@@ -82,6 +82,24 @@ def outcome(c, o, experiment=None):
         estimate=len(numerator) / denom if denom else None, fresh=healthy,
         state="guardrail" if danger else ("measured" if adequate else "insufficient"),
     )
+
+
+def objective_coverage(c, project):
+    """One ledger pass, current revisions and untreated cohorts only."""
+    objectives = {o["id"]: o for o in c.all("objective") if o["project"] == project}
+    grouped = collections.defaultdict(list)
+    if objectives:
+        for row in c.all("measurement"):
+            if row["objective"] in objectives and not row.get("experiment"):
+                grouped[row["objective"]].append(row)
+    results = [outcome(c, o, measurements=grouped[key]) for key, o in objectives.items()]
+    measured = sum(r["state"] == "measured" for r in results)
+    missing = sum(not r["events"] for r in results)
+    return dict(defined=len(results), measured=measured, missing=missing,
+                guardrail=sum(r["state"] == "guardrail" for r in results),
+                stale=sum(bool(r["period"]) and not r["fresh"] for r in results),
+                state="unknown" if missing == len(results) else
+                      "ready" if measured == len(results) else "partial")
 
 
 def gain(o, value, baseline):
@@ -761,6 +779,7 @@ def handle(c, op, a):
                 [now() - t["created"] for t in tickets if t["state"] == "submitted" and t.get("created")]
                 or [0]
             ),
+            objective_coverage=objective_coverage(c, a["project"]),
             missing_instruments=sum(x["result"]["verdict"] == "unavailable" for x in evaluations) + sum(
                 x["verdict"] == "unavailable" and any(t["id"] == x["ticket"] for t in tickets)
                 for x in c.all("trial")

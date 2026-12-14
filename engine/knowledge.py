@@ -14,8 +14,8 @@ import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
-    "project.create": "Seed private main from shipped example {id,policy?}",
-    "project.adopt": "Inventory local Git without checkout {id,repos:{name:path},branch?,policy?}",
+    "project.create": "Seed private main from shipped example {id,policy?,missions?}",
+    "project.adopt": "Inventory local Git without checkout {id,repos:{name:path},branch?,policy?,missions?}",
     "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
@@ -30,7 +30,7 @@ OPS = {
     "intent.reconcile": "Refresh a configured decision request {project,rule}",
     "claim.record": "Evidence {project,rule,scope,value,source,confidence,kind}",
     "decision.ask": "Persist scoped {project,rule,scope,tickets,audience,question,fields,options,recommendation,evidence}",
-    "decision.answer": "Bind {question,expected,answer:{...},rationale?}",
+    "decision.answer": "Bind {question,expected,answer:{...},rationale?,respondent_kind?:human|agent|unknown}",
     "decision.revise": "Supersede {rule,expected,answer,rationale,withdraw?}",
     "prd.put": "Version {id,project,problem,success,requirements,exclusions,scope,acceptance,recovery,expected?}",
     "prd.coverage": "List uncovered claims and exclusions {id}",
@@ -254,6 +254,13 @@ def adopt(c, op, a):
     intent.validate(c, id, policy)
     root = c.home / "repos" / id
     root.mkdir(exist_ok=True)
+    import readiness
+    missions = a.get("missions", [])
+    require(isinstance(missions, list), "invalid_mission")
+    for m in missions:
+        require(isinstance(m, dict) and set(m) == {"title", "id", "needs"}, "invalid_mission")
+        readiness.validate(m)
+    require(len({m["id"] for m in missions}) == len(missions), "duplicate_mission")
     managed = op == "project.create"
     if managed:
         require(branch == "main", "branch")
@@ -310,6 +317,8 @@ def adopt(c, op, a):
         0,
     )
     index(c, p)
+    for m in missions:
+        c.call("mission.set", dict(m, project=id))
     return curate(c, "project", p)
 
 
@@ -523,6 +532,8 @@ def decision(c, op, a):
         c.event("decision.required", key, obj)
         return obj
     if op == "decision.answer":
+        kind = a.get("respondent_kind", "unknown")
+        require(kind in ("human", "agent", "unknown"), "invalid_respondent")
         q = c.need("question", a["question"])
         require(q["state"] == "pending" and c.actor in q["audience"], "decision_denied")
         require(a["expected"] == q["rev"], "stale_revision")
@@ -542,7 +553,7 @@ def decision(c, op, a):
         )
         base = q["base"]
         rule = q["rule"]
-        c.put("question", q["id"], dict(q, state="answered", by=c.actor))
+        c.put("question", q["id"], dict(q, state="answered", by=c.actor, respondent_kind=kind))
     else:
         rule = a["rule"]
         q = c.need("decision", rule)

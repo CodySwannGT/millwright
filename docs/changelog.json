@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.7.0", "date":"2026-12-14",
+      "audience":"operators",
+      "changes":[
+        {"id":"readiness","title":"Check readiness for a mission","body":"Use mission.status or the project-scoped mission_status MCP tool. Use mission.portfolio for decisions and access requests across local projects."},
+        {"id":"repair","title":"Track gaps through repair","body":"Declare needs during creation or adoption, or use mission.set later. Run mission.scan to create unapproved local proposals. Ticks revisit enrolled projects."},
+        {"id":"coverage","title":"Inspect measurement coverage before a trial","body":"Review learning.status for current objective coverage. Add a factory need to inspect verified outcomes, costs, interventions and missing evidence."}
+      ],
+      "limitations":["Readiness uses recorded evidence and cannot establish live provider availability. Answer attribution is self-reported. Proposals grant no authority."]
+    },
+    {
       "version":"1.6.1", "date":"2026-12-14",
       "audience":"operators",
       "changes":[

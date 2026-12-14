@@ -34,18 +34,18 @@ Use an independent consumer to compare API and MCP outcomes. Include the expecte
 
 The [example service](product-mcp.md) includes a stdio adapter and a skill. Run its tests against the API before and after adding the waitlist.
 
-Millwright exposes project intent and quality review through a read-only local adapter. On an operator-controlled installation, select one project when launching the server. Set MW_HOME in that trusted environment. Connect a local MCP client to the following command with its arguments.
+Millwright exposes [mission readiness](readiness.md), project intent and quality review through a read-only local adapter. On an operator-controlled installation, select one project when launching the server. Set MW_HOME in that trusted environment. Connect a local MCP client to the following command with its arguments.
 
 ```sh
 python3 -IB "$prefix/current/scripts/millwright_mcp.py" --project visits
 ```
 
-The service negotiates a [stdio session](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and offers `intent_inspect`, `quality_intake`, `guidance_audit`, [`guidance_selection`](attention.md), `quality_catalog` and `evaluate_rule`. The adapter calls the installed controller API. It exposes no generic RPC bridge, shell, decision answers, policy writes, worker credentials or release tools. Share it only with a client authorized to read the selected project's intake, observations, ticket references, questions and decisions. The [quality review skill](../skills/millwright-quality/SKILL.md) is installed under skills. No external registration occurs.
+The service negotiates a [stdio session](https://modelcontextprotocol.io/specification/2025-11-25/basic/lifecycle) and offers [`mission_status`](../skills/millwright-readiness/SKILL.md), `intent_inspect`, `quality_intake`, `guidance_audit`, [`guidance_selection`](attention.md), `quality_catalog` and `evaluate_rule`. The adapter calls the installed controller API. It exposes no generic RPC bridge, shell, decision answers, policy writes, worker credentials or release tools. Share it only with a client authorized to read the selected project's intake, observations, ticket references, questions and decisions. The [quality review skill](../skills/millwright-quality/SKILL.md) is installed under skills. No external registration occurs.
 
 Call `intent_inspect` with `{"project":"visits","rule":"notice"}`. Both IDs are required. The project must match the operator's `--project` value. Each ID starts with an ASCII letter or digit, has at most 100 characters, and permits letters, digits, underscores, hyphens and single dots. Extra arguments are rejected.
 
 The tool reads `intent.inspect` from the controller. An unconfigured rule returns the two IDs and `configured: false`. A configured rule returns `scope`, `tickets`, `observations`, candidate `options`, `conflicting` fields, `known` values and `missing` fields. It includes the full pending `question` or null, the effective `decision` or null, the `scheduled` flag, the base revision and the discovery fingerprint. An observation or suggested answer does not grant authority. When a question is pending, check the intended audience and use a separately authorized decision channel. Reread the tool after resolution to confirm the effective terms.
 
 ```sh
-PYTHONPATH=tests python3 -B -m unittest -v test_quality_mcp test_product_mcp
+PYTHONPATH=tests python3 -B -m unittest -v test_quality_mcp test_readiness_mcp test_product_mcp
 ```

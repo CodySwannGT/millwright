@@ -97,6 +97,8 @@ def invoke(q):
                 op
                 in (
                     "status",
+                    "mission.status",
+                    "mission.portfolio",
                     "list",
                     "record",
                     "explain",

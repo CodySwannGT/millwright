@@ -1,0 +1,261 @@
+"""Mission readiness is a current evidence query. Only reconciliation creates work."""
+
+import knowledge
+from core import Error, canonical, digest, now, require, safe, uid
+
+OPS = {
+    "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
+    "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
+    "mission.status": "Read current evidence and next actions {project,id?}",
+    "mission.portfolio": "Read outstanding human and agent actions across local projects",
+    "mission.scan": "Reconcile private, unapproved repair proposals {project}",
+}
+OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
+OUTCOMES = {"objective", "experiment", "factory"}
+NAMED = {"worker", "integration", "objective", "experiment", "decision", "check"}
+
+
+def validate(a):
+    require(set(a) <= {"project", "id", "title", "needs", "expected"}, "invalid_mission")
+    key = safe(a.get("id"))
+    require(not key.startswith("auto-") and isinstance(a.get("title"), str)
+            and a["title"].strip() and len(a["title"]) <= 300, "invalid_mission")
+    needs = a.get("needs")
+    require(isinstance(needs, list) and 1 <= len(needs) <= 32, "invalid_needs")
+    for item in needs:
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str), "invalid_need")
+        kind = item["kind"]
+        require(kind in OPERATIONS | OUTCOMES | NAMED, "invalid_need")
+        keys = {"kind"}
+        if kind in NAMED:
+            safe(item.get("id"))
+            keys.add("id")
+        if kind == "integration" and "action" in item:
+            safe(item["action"])
+            keys.add("action")
+        require(set(item) == keys, "invalid_need")
+    require(len(set(map(canonical, needs))) == len(needs), "duplicate_need")
+    require(type(a.get("expected", 0)) is int and a.get("expected", 0) >= 0, "stale_revision")
+
+
+def definitions(c, p):
+    project = p["id"]
+    declared = [m for m in c.all("mission") if m["project"] == project and m["active"]]
+    result = [dict(m, id=m["name"]) for m in declared]
+    measured = {n["id"] for m in declared for n in m["needs"] if n["kind"] in ("objective", "experiment")}
+    for obj in c.all("objective"):
+        if obj["project"] == project and obj["id"] not in measured:
+            result.append(dict(id="auto-" + digest(obj["id"])[:20], rev=obj["rev"],
+                               title="Measure " + obj["id"], needs=[dict(kind="objective", id=obj["id"])]))
+    decisions = {n["id"] for m in declared for n in m["needs"] if n["kind"] == "decision"}
+    for q in c.all("question"):
+        if q["project"] == project and q["state"] == "pending" and q["rule"] not in decisions:
+            decisions.add(q["rule"])
+            result.append(dict(id="auto-" + digest(["decision", q["rule"]])[:20], rev=q["rev"],
+                               title="Resolve " + q["rule"], needs=[dict(kind="decision", id=q["rule"])]))
+    if not declared:
+        result.insert(0, dict(id="auto-project", rev=p["rev"], title="Receive work and deliver changes",
+                              needs=[dict(kind="intake"), dict(kind="delivery")]))
+    if not any(n["kind"] in OUTCOMES for m in result for n in m["needs"]):
+        result.append(dict(id="auto-outcome", rev=0, title="Establish how to measure improvement",
+                           needs=[dict(kind="discovery")]))
+    return result
+
+
+def row(state, reason, owner, action, **evidence):
+    return dict(state=state, reason=reason, owner=owner, next=action, evidence=evidence)
+
+
+def assess(c, p, n, observations):
+    kind = n["kind"]
+    if kind in OPERATIONS:
+        import readiness_operations
+        return readiness_operations.assess(c, p, n)
+    if kind in OUTCOMES:
+        import readiness_outcomes
+        return readiness_outcomes.assess(c, p, n, observations)
+    if kind == "discovery":
+        inventory = c.get("index", p["id"], {})
+        return [row("unknown", "outcomes_undefined", "agent",
+                    "Inventory existing signals, propose a meaningful outcome and verify its source and baseline.",
+                    managed=p["managed"], repositories=len(p["mirrors"]), index=inventory.get("rev"))]
+    if kind == "decision":
+        import intent
+        rule = n["id"]
+        current = knowledge.governing(c, rule, p["id"])
+        spec = p["policy"].get("intent", {}).get(rule)
+        pending = intent.pending(c, p["id"], rule)
+        if pending:
+            return [row("blocked", "decision_pending", "human",
+                        "Answer the pending decision through its authorized channel.", question=pending[0]["id"])]
+        if current and (not spec or len(intent.known(spec, current)) == len(spec["fields"])):
+            return [row("ready", "decision_current", "none", "", revision=current["rev"])]
+        return [row("unknown", "decision_unresolved", "agent",
+                    "Inspect governing sources and ask only for the missing material decision.")]
+    # A project-specific capability can be established by an ordinary protected check.
+    import delivery
+    binding = c.get("verified", p["id"], {})
+    proof = c.get("verification", binding.get("verification"), {})
+    manifest = proof.get("manifest", {})
+    try:
+        current = bool(binding) and delivery.heads(p) == binding["pins"]
+    except (Error, OSError):
+        current = False
+    if (current and proof.get("project") == p["id"] and proof.get("passed") and proof["verifier"] == c.instance
+            and manifest.get("policy") == digest(p["policy"])
+            and manifest["pins"] == binding["pins"]
+            and manifest["intent"] == knowledge.pins(c, c.need("ticket", proof["ticket"]))
+            and n["id"] in proof["review"]["accepted"]):
+        return [row("ready", "verified_check", "none", "", run=proof["run"], pins=manifest["pins"])]
+    return [row("unknown", "check_unverified", "agent",
+                "Register or run the protected check on the current project revision and verify the result.")]
+
+
+def state(rows):
+    states = {x["state"] for x in rows}
+    if "blocked" in states:
+        return "blocked"
+    if states == {"ready"}:
+        return "ready"
+    return "unknown" if not states or states == {"unknown"} else "partial"
+
+
+def report(c, p, selected=None, observations=None):
+    import readiness_outcomes
+    observations = observations or readiness_outcomes.measurements(c)
+    missions, cache, actions, references = [], {}, {}, {}
+    for m in definitions(c, p):
+        if selected and selected != m["id"]:
+            continue
+        checks = []
+        for need in m["needs"]:
+            key = canonical(need)
+            if key not in cache:
+                cache[key] = assess(c, p, need, observations)
+            for observation in cache[key]:
+                check = dict(need, **observation)
+                checks.append(check)
+                if check["owner"] not in ("human", "agent"):
+                    continue
+                kind, name = need["kind"], need.get("id")
+                if kind == "intake" and p.get("tracker"):
+                    kind, name = "integration", p["tracker"]
+                if kind == "automation" and check["reason"].startswith("worker_"):
+                    kind, name = "worker", "local"
+                if kind == "experiment" and "treatment" not in check["evidence"]:
+                    kind = "objective"
+                identity = digest([p["id"], kind, name, check.get("action"), check["reason"]])
+                if identity not in actions:
+                    public = {k: v for k, v in check.items() if k != "evidence"}
+                    if check["reason"] == "decision_pending":
+                        public["question"] = check["evidence"]["question"]
+                    actions[identity] = dict(public, missions=[])
+                    references[identity] = []
+                references[identity].append(check)
+                action = actions[identity]
+                if m["id"] not in action["missions"]:
+                    action["missions"].append(m["id"])
+                prior = c.get("mission_gap", identity)
+                if prior and prior.get("active") and prior.get("ticket"):
+                    check["ticket"] = action["ticket"] = prior["ticket"]
+        missions.append(dict(id=m["id"], title=m["title"], rev=m["rev"], state=state(checks), checks=checks))
+    require(missions, "missing_mission")
+    result = dict(project=p["id"], state=state(missions), missions=missions,
+                  human=[x for x in actions.values() if x["owner"] == "human"],
+                  agent=[x for x in actions.values() if x["owner"] == "agent"])
+    return result, actions, references
+
+
+def reconcile(c, p, *, create=True):
+    """Track one open episode per cause, even when several missions share it."""
+    import work
+    project = p["id"]
+    active = {g["id"]: g for g in c.all("mission_gap") if g["project"] == project and g["active"]}
+    if not create and not active:
+        return
+    result, actions, references = report(c, p)
+    for key, gap in active.items():
+        if key in actions:
+            continue
+        ticket = c.get("ticket", gap.get("ticket"))
+        if ticket and ticket["rev"] == 1 and not ticket["authorized"] and ticket["state"] == "submitted":
+            work.transition(c, ticket, "cancelled", "readiness gap no longer present")
+        c.put("mission_gap", key, dict(gap, active=False), gap["rev"])
+    for key, action in actions.items():
+        info = {k: v for k, v in action.items() if k != "ticket"}
+        prior = active.get(key)
+        if prior and prior["action"] == info:
+            continue
+        if not create and not prior:
+            continue
+        ticket = (prior or {}).get("ticket")
+        if not prior and action["owner"] == "agent":
+            subject = action["kind"] + (" " + action["id"] if "id" in action else "")
+            # No claim rights, write scope, tracker link or execution profile are delegated by a gap.
+            task = work.submit(c, dict(project=project, kind="readiness", source="mission.scan", dedup=uid(),
+                                      title="Restore " + subject + " · " + action["reason"],
+                                      value="Unblock " + ", ".join(action["missions"]),
+                                      instructions=action["next"], scope=[], authorized=False,
+                                      acceptance=["Verify " + subject + " through mission.status",
+                                                  "Confirm the original evidence gap is closed"]))
+            ticket = task["id"]
+            action["ticket"] = ticket
+            for check in references[key]:
+                check["ticket"] = ticket
+        c.put("mission_gap", key, dict(project=project, active=True, action=info, ticket=ticket))
+    return result
+
+
+def schedule(c):
+    """Reconcile at most one enrolled project per tick, without holding up dispatch on a failed probe."""
+    watches = c.all("mission_watch")
+    if not watches:
+        return
+    watch = min(watches, key=lambda w: w["due"])
+    if watch["due"] > now():
+        return
+    project = watch["id"]
+    c.put("mission_watch", project, dict(due=now() + 300))
+    c.db.execute("SAVEPOINT mission_watch")
+    try:
+        reconcile(c, c.need("project", project))
+    except (Error, OSError, ValueError, TypeError, KeyError) as exc:
+        c.db.execute("ROLLBACK TO mission_watch")
+        c.event("mission.deferred", project, dict(reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
+    finally:
+        c.db.execute("RELEASE mission_watch")
+
+
+def handle(c, op, a):
+    require(c.role == "owner", "denied")
+    if op == "mission.portfolio":
+        require(set(a) <= {"owner"} and a.get("owner", "human") in ("human", "agent"), "invalid_owner")
+        owner = a.get("owner", "human")
+        import readiness_outcomes
+        observations = readiness_outcomes.measurements(c)
+        return [dict(project=p["id"], **item) for p in c.all("project")
+                for item in report(c, p, observations=observations)[0][owner]]
+    p = c.need("project", safe(a.get("project")))
+    project = p["id"]
+    if op == "mission.status":
+        require(set(a) <= {"project", "id"}, "invalid_mission")
+        return report(c, p, safe(a["id"]) if "id" in a else None)[0]
+    if op == "mission.scan":
+        require(set(a) == {"project"}, "invalid_mission")
+        return reconcile(c, p)
+    name = safe(a.get("id"))
+    key = digest([project, name])
+    if op == "mission.set":
+        validate(a)
+        m = c.put("mission", key, dict(name=name, project=project, title=a["title"].strip(),
+                                       active=True, needs=a["needs"]), a.get("expected", 0))
+        if not c.get("mission_watch", project):
+            c.put("mission_watch", project, dict(due=now()))
+    else:
+        require(set(a) == {"project", "id", "expected"} and type(a["expected"]) is int, "invalid_mission")
+        prior = c.need("mission", key)
+        m = c.put("mission", key, dict(prior, active=False), a["expected"])
+        if not any(x["project"] == project and x["active"] for x in c.all("mission")):
+            c.delete("mission_watch", project)
+    reconcile(c, p, create=False)
+    return dict(m, id=name)

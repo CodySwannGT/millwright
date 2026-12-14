@@ -23,8 +23,62 @@ def valid_id(value):
     return isinstance(value, str) and re.fullmatch(ID_PATTERN, value) is not None
 
 
+def mission_tool():
+    spec = tool(
+        "mission_status",
+        "Read current mission checks and separate human and agent gaps in the selected project. "
+        "Optionally filter by mission id. This does not scan or create work.",
+        {"project": ID_SCHEMA, "id": ID_SCHEMA},
+        True,
+    )
+    spec["inputSchema"]["required"] = ["project"]
+    return spec
+
+
+def mission_view(report, project, selected=None):
+    """Expose controller-generated status fields. Omit free text and underlying evidence."""
+    def require(condition):
+        if not condition:
+            raise ToolError("invalid_mission_response")
+
+    def summary(row, fields):
+        require(isinstance(row, dict) and row.get("project", project) == project)
+        require(all(isinstance(row.get(key), str) for key in fields))
+        return {key: row[key] for key in fields}
+
+    def gap(row, grouped=False):
+        item = summary(row, ("kind", "state", "reason", "next"))
+        for key in ("id", "action", "ticket", "owner", "question"):
+            if row.get(key) is not None:
+                require(isinstance(row[key], str))
+                item[key] = row[key]
+        if grouped:
+            refs = row.get("missions")
+            require(isinstance(refs, list) and refs and all(valid_id(ref) and ref in ids for ref in refs))
+            item["missions"] = refs
+        return item
+
+    result = summary(report, ("project", "state"))
+    require(all(isinstance(report.get(k), list) for k in ("missions", "human", "agent")))
+    require(report["missions"])
+    ids = set()
+    result["missions"] = []
+    for row in report["missions"]:
+        entry = summary(row, ("id", "state"))
+        key = entry["id"]
+        require(valid_id(key) and key not in ids and selected in (None, key))
+        require(type(row.get("rev")) is int and isinstance(row.get("checks"), list))
+        ids.add(key)
+        entry.update(rev=row["rev"], checks=[gap(check) for check in row["checks"]])
+        result["missions"].append(entry)
+    for actor in ("human", "agent"):
+        result[actor] = [gap(row, grouped=True) for row in report[actor]]
+    return result
+
+
 class Quality:
     tools = {
+        "mission_status": mission_tool(),
         "intent_inspect": tool(
             "intent_inspect",
             "Read observations, unresolved fields, affected tickets, pending question and effective decision "
@@ -70,12 +124,23 @@ class Quality:
             )
             data = json.loads(reply.stdout)
             if reply.returncode != 0 or not data["ok"]:
+                if op == "mission.status":
+                    if data.get("reason") == "missing_mission":
+                        raise ToolError("missing_mission")
+                    raise ToolError("check_project_and_mission")
                 raise ToolError("check_project_and_rule")
             return data["result"]
         except (OSError, KeyError, ValueError, subprocess.TimeoutExpired) as exc:
             raise ToolError("controller_unavailable") from exc
 
     def invoke(self, name, arguments):
+        if name == "mission_status":
+            if set(arguments) not in ({"project"}, {"project", "id"}) or not all(map(valid_id, arguments.values())):
+                raise ToolError("invalid_mission_scope")
+            if arguments["project"] != self.project:
+                raise ToolError("project_out_of_scope")
+            report = self.rpc("mission.status", **arguments)
+            return result(mission_view(report, self.project, arguments.get("id")))
         if name == "intent_inspect":
             if set(arguments) != {"project", "rule"} or not all(map(valid_id, arguments.values())):
                 raise ToolError("invalid_intent_scope")
