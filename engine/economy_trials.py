@@ -12,6 +12,12 @@ from core import Error, canonical, digest, now, require, safe, uid
 READ_LIMIT = 64 * 1024
 
 
+def fingerprint():
+    """Holdout orchestration and decision logic are one trusted instrument."""
+    return digest([digest(Path(__file__).with_name(name).read_bytes())
+                   for name in ("economy_trials.py", "economy_learn.py", "delivery_checks.py")])
+
+
 def profile(c, name):
     p = c.need("profile", name)
     require(
@@ -164,7 +170,7 @@ def register(c, a):
             interval=a.get("interval", 604800),
             state="ready",
             due=a.get("due", now()),
-            evaluator=digest(Path(__file__).read_bytes()),
+            evaluator=fingerprint(),
         ),
         a.get("expected", 0),
     )
@@ -244,9 +250,11 @@ def check(c, s, target_rev, lease):
         and s["until"] > now(),
         "trial_superseded",
     )
-    require(s["evaluator"] == digest(Path(__file__).read_bytes()), "evaluator_changed")
+    require(s["evaluator"] == fingerprint(), "evaluator_changed")
     for name, rev in s["profiles"].items():
         require(profile(c, name)["rev"] == rev, "profile_changed")
+    allowed = c.need("project", s["project"])["policy"].get("profiles")
+    require(not allowed or set(s["profiles"]) <= set(allowed), "profile_denied")
     require(target(c, s)[0]["rev"] == target_rev, "target_changed")
 
 
@@ -269,7 +277,7 @@ def run(c, s, judge_only=False):
     require(
         c.role == "owner" and s["remaining"] > 0 and s["until"] > now() and s["state"] == "ready", "closed"
     )
-    require(s["evaluator"] == digest(Path(__file__).read_bytes()), "evaluator_changed")
+    require(s["evaluator"] == fingerprint(), "evaluator_changed")
     target_record, tid = target(c, s)
     profiles = [profile(c, s[key]) for key in ("baseline", "candidate")]
     require(all(s["profiles"][p["id"]] == p["rev"] for p in profiles), "profile_changed")
@@ -306,11 +314,14 @@ def run(c, s, judge_only=False):
     parameter = {target_record["parameter"]: target_record["value"]} if s["kind"] == "experiment" else {}
     failure = None
     try:
+        ordering = {digest(case["input"]): i for i, case in enumerate(cases)}
         for n in range(s["repeats"]):
             random.Random(batch + str(n)).shuffle(cases)
             for case in cases:
                 row = dict(case=digest(case["input"]), repeat=n, instrument=True, held_out=True)
-                for i in (0, 1) if len(rows) % 2 == 0 else (1, 0):
+                # Balance first-run bias within each case even after the case shuffle.
+                row["order"] = [0, 1] if (ordering[row["case"]] + n) % 2 == 0 else [1, 0]
+                for i in row["order"]:
                     check(c, s, target_record["rev"], lease)
                     require(lease["expires"] > now() + 5, "trial_budget")
                     c.unlock()
@@ -388,7 +399,7 @@ def covers(c, suite, at):
     return (suite["kind"] == "guidance" and suite["until"] > at
             and (suite["state"] in ("ready", "running")
                  or (suite.get("recurring") and suite["state"] == "finished"))
-            and suite["evaluator"] == digest(Path(__file__).read_bytes())
+            and suite["evaluator"] == fingerprint()
             and all((p := c.get("profile", name, {})).get("rev") == rev and p["expires"] > at
                     for name, rev in suite["profiles"].items()))
 

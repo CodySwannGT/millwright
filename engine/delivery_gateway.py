@@ -36,7 +36,8 @@ def select(c, session):
     r = c.need("release", active)
     require(r["state"] in ("active", "canary"), "not_serving")
     require(production(c, r) == r["receipt"], "wrong_target")
-    return r, policy.get("audiences", {}).get(session["subject"], "public")
+    entitlement = c.get("entitlement", digest([r["id"], session["subject"]]), {})
+    return r, entitlement.get("audience", policy.get("audiences", {}).get(session["subject"], "public"))
 
 
 BOOKING = """

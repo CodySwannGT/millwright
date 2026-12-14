@@ -1,6 +1,7 @@
 """Independent product-level review. All expected results stay on the verifier."""
 
 import json
+import itertools
 
 import delivery_checks as checks
 from core import Error, canonical, digest, require, safe, uid
@@ -36,8 +37,25 @@ def suite(project, prd):
                 require(isinstance(bound, list) and all(isinstance(v, str) and v in prd[field] for v in bound),
                         "unknown_obligation", field + " in " + ident)
                 covered[field].update(bound)
-            cases.append(dict(id=ident, argv=argv, cwd=journey.get("cwd", "."), obligations=obligations,
-                              input=case["input"], expect=expected, forbid=forbidden))
+            base = dict(id=ident, argv=argv, cwd=journey.get("cwd", "."), obligations=obligations,
+                        input=case["input"], expect=expected, forbid=forbidden)
+            cases.append(base)
+            # Explore interactions between independently varied inputs where
+            # the protected outcome must remain invariant. Keep all failures.
+            vary = case.get("vary", {})
+            if vary:
+                require(isinstance(vary, dict) and isinstance(case["input"], dict)
+                        and all(k in case["input"] and isinstance(values, list) and values
+                                for k, values in vary.items()), "invalid_variants", ident)
+                keys = sorted(vary)
+                dimensions = [[case["input"][k], *vary[k]] for k in keys]
+                for i, values in enumerate(itertools.product(*dimensions)):
+                    if i == 0:
+                        continue
+                    require(len(cases) < 32, "journey_bounds", ident)
+                    cases.append(dict(base, id=ident + "/variant-" + str(i),
+                                      input={**case["input"], **dict(zip(keys, values))}))
+    require(len(cases) <= 32, "journey_bounds")
     for field in FIELDS:
         missing = sorted(set(prd[field]) - covered[field])
         require(not missing, "unreviewed_prd", field + " " + str(missing))

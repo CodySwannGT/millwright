@@ -22,6 +22,19 @@ DEFAULTS = dict(
 TERMINAL = ("success", "failed", "empty")
 
 
+def emergency(home, op):
+    """Fail closed when even opening SQLite may require more space than available."""
+    if not (home / "state.db").is_file() or home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o077:
+        return None
+    free = shutil.disk_usage(home).free
+    if free >= 256 * 1024:
+        return None
+    if op == "tick":
+        return dict(state="held", reason="storage_pressure", journal_available=False)
+    return dict(alerts=[["low_disk"], ["journal_unavailable"]], time=now(), free=free,
+                storage=dict(paused=True, automatic=True, free=free), journal_available=False)
+
+
 def limits(c, a):
     prior = c.get("health_policy", "limits", {})
     policy = {k: a.get(k, prior.get(k, v)) for k, v in DEFAULTS.items()}
@@ -93,8 +106,6 @@ def pressure(c, policy, apply=False, detailed=False):
 
 def admission_held(c):
     """Record the first pressure cycle, then stop allocating journal entries until recovery."""
-    if not c.need("system", "instance")["paused"]:
-        return False
     return bool(pressure(c, limits(c, {}), apply=True)["alerts"])
 
 
@@ -225,6 +236,9 @@ def investigate(c, policy, deep):
             if (r.get("expires", 0) < stamp or not worker.get("enabled")
                     or worker.get("generation") != r.get("generation")):
                 alerts.append(["orphan_job", r["id"]])
+    for effect in c.all("effect"):
+        if effect.get("state") == "uncertain":
+            alerts.append(["effect_reconciliation", effect["id"]])
     for r in c.all("reservation"):
         if r["status"] == "reserved" and c.get("attempt", r["id"], {}).get("state") != "active":
             alerts.append(["orphan_reservation", r["id"]])

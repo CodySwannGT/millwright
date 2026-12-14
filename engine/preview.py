@@ -2,7 +2,6 @@
 
 import base64
 import http.server
-import json
 import os
 import sqlite3
 import sys
@@ -11,6 +10,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import delivery_checks as checks
+from core import Context, Error, uid
 
 env, generation, expires, grant = sys.argv[1:]
 token = input().strip()
@@ -25,14 +25,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.server.server_port
         ):
             return self.send_error(403)
-        with sqlite3.connect(Path(os.environ["MW_HOME"]) / "state.db") as db:
-            if grant:
-                g = db.execute("select data from records where kind='access' and id=?", (grant,)).fetchone()
-                if not g or not json.loads(g[0])["enabled"]:
-                    return self.send_error(403)
-            e = json.loads(
-                db.execute("select data from records where kind='environment' and id=?", (env,)).fetchone()[0]
-            )
+        # Keep a shared writer fence through the response. A previous host
+        # cannot serve previews after custody moves to its replacement.
+        try:
+            c = Context(Path(os.environ["MW_HOME"]).resolve(), uid())
+            try:
+                if grant:
+                    g = c.need("access", grant)
+                    x = c.need("attempt", g["attempt"])
+                    worker = c.need("worker", x["worker"])
+                    if (not g["enabled"] or g["expires"] <= time.time() or not worker["enabled"]
+                            or g["generation"] != worker["generation"]):
+                        return self.send_error(403)
+                e = c.need("environment", env)
+            finally:
+                c.db.close()
+        except (Error, sqlite3.Error, OSError):
+            return self.send_error(410)
         if e["state"] != "ready" or str(e["generation"]) != generation:
             return self.send_error(410)
         if self.path == "/" + token:

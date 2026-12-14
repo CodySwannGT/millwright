@@ -388,7 +388,7 @@ def response(name, path):
     return json.loads(value)
 
 
-def readback(name, release):
+def readback(name, release, artifact=None):
     data = json.loads(cmd("docker", "inspect", "--type=container", name)[1])[0]
     require(
         data["Config"]["Labels"].get("millwright") == release
@@ -397,6 +397,21 @@ def readback(name, release):
         "target_mismatch",
     )
     require(response(name, "/")["status"] == 200, "unhealthy_target")
+    if artifact:
+        # Probe the installed files independently of the application's health
+        # response. Only data outside the packaged source may change at runtime.
+        probe = """
+import hashlib, sys, tarfile
+from pathlib import Path
+archive = Path('/input.tar')
+assert hashlib.sha256(archive.read_bytes()).hexdigest() == sys.argv[1]
+with tarfile.open(archive) as tf:
+    for item in tf:
+        p = Path('/tmp/app') / item.name
+        assert p.resolve() == p and p.is_file() and p.read_bytes() == tf.extractfile(item).read()
+"""
+        code, _ = cmd("docker", "exec", name, "/usr/local/bin/python3", "-ISc", probe, artifact, check=False)
+        require(not code, "target_mismatch")
     return data["Id"]
 
 
@@ -440,7 +455,7 @@ def integrated(artifact, policy, ticket, history, expected_script):
     name = "mw-" + uid()
     try:
         launch(artifact, policy, ["python3", "server.py"], "app", True, name, name)
-        readback(name, name)
+        readback(name, name, artifact.name)
         scenario = ticket.get("scenario", "basic")
         require(scenario in ("basic", "checkout", "waitlist"), "unknown_scenario")
         runner = "mw-" + uid()

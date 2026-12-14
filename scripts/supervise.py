@@ -25,7 +25,19 @@ def rollback(prefix, failed):
 
 
 def supervise(prefix):
-    current = Path(prefix) / "current"
+    prefix = Path(prefix).resolve()
+
+    def committed():
+        state = json.loads((prefix / "install.json").read_bytes())
+        if state.get("switch"):
+            # Serialized with the installer. A dead installer leaves a
+            # journal entry, a live one finishes before recovery runs.
+            out = subprocess.check_output(
+                [sys.executable, prefix / "recovery.py", "recover", "--prefix", prefix], timeout=180
+            )
+            state = json.loads(out)
+        return prefix / "versions" / state["active"]
+
     stopping = False
 
     def stop(sig, frame):
@@ -36,7 +48,7 @@ def supervise(prefix):
     signal.signal(signal.SIGTERM, stop)
     resume_revision = None
     while not stopping:
-        pinned = current.resolve(strict=True)
+        pinned = committed()
         exe = pinned / "bin/millwright"
         child = subprocess.Popen([exe, "serve"])
         failures = 0
@@ -45,7 +57,7 @@ def supervise(prefix):
         try:
             while not stopping and child.poll() is None:
                 time.sleep(2)
-                if current.resolve() == pinned and time.monotonic() >= next_probe:
+                if committed() == pinned and time.monotonic() >= next_probe:
                     next_probe = time.monotonic() + 20
                     try:
                         health = call(exe, "health", "--controller")
@@ -57,7 +69,7 @@ def supervise(prefix):
                     if failures >= 3:
                         unhealthy = True
                         break
-                if resume_revision is not None and current.resolve() == pinned:
+                if resume_revision is not None and committed() == pinned:
                     # An intervening operator revision must survive the switch.
                     try:
                         status = call(exe, "status")["instance"]
@@ -65,7 +77,7 @@ def supervise(prefix):
                             call(exe, "resume", "--expected", str(resume_revision))
                     finally:
                         resume_revision = None
-                if current.resolve() != pinned:
+                if committed() != pinned:
                     try:
                         status = call(exe, "status")["instance"]
                         if not status["paused"]:
@@ -83,7 +95,7 @@ def supervise(prefix):
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=30)
-        if unhealthy and not stopping and current.resolve() == pinned:
+        if unhealthy and not stopping and committed() == pinned:
             rollback(prefix, pinned.name)
 
 

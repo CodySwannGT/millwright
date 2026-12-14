@@ -28,32 +28,29 @@ def snapshot(c, path, sha):
     return c.blob(git(path, "cat-file", "blob", sha + ":checkout.py", binary=True))
 
 
-def collect(c, source, probe, recipe):
-    payload = tar({"checkout.py": (0o444, c.read(source)), "probe.py": (0o444, c.read(probe))})
+def collect(c, source, probe, peer, recipe):
+    # The only shared resource is the network namespace of a container started
+    # with no interfaces except loopback. The reviewer owns all persistent state.
+    payload = tar({"checkout.py": (0o444, c.read(source)), "peer.py": (0o444, c.read(peer))})
+    driver = tar({"probe.py": (0o444, c.read(probe))})
     container = "mw-probe-" + uid()
+    app = "mw-app-" + uid()
+    runtime = ["--network=container:" + app if x == "--network=none" else x for x in RUNTIME]
     c.unlock()
     try:
+        cmd("docker", "run", "--rm", "--name", app, *RUNTIME, "-d", PYTHON, "sleep", "150")
+        cmd("docker", "exec", "-i", app, "tar", "xf", "-", "-C", "/tmp", stdin=payload)
+        cmd("docker", "exec", "-d", app, "python3", "/tmp/peer.py")
         code, out = cmd(
-            "docker",
-            "run",
-            "--rm",
-            "--name",
-            container,
-            *RUNTIME,
-            "-i",
-            PYTHON,
-            "sh",
-            "-ec",
-            'cd /tmp && tar xf - && python3 probe.py "$1"',
-            "--",
-            canonical(recipe),
-            stdin=payload,
-            timeout=90,
-            check=False,
+            "docker", "run", "--rm", "--name", container, *runtime, "-i", PYTHON,
+            "sh", "-ec", 'cd /tmp && tar xf - && python3 probe.py "$1"', "--",
+            canonical(recipe), stdin=driver, timeout=90, check=False,
         )
     finally:
-        cmd("docker", "rm", "-f", container, check=False)
-        c.lock()
+        try:
+            cmd("docker", "rm", "-f", container, app, check=False)
+        finally:
+            c.lock()
     if code != 0:
         return dict(valid=False, error="probe_failed", log_digest=digest(out))
     try:
@@ -102,22 +99,27 @@ def assess(c, data, recipe):
             and row["fault"] == ("timeout" if row["run"] % 2 == 0 else "ok")
             and row["tries"] == (2 if row["fault"] == "timeout" else 1) * n + 1
             and row["effects"] == [[str(j), total] for j in range(n)]
+            and row["inventory_ok"] is True
+            and row["orders"] == [[str(j), total, repr(sorted(row["items"]))] for j in range(n)]
             and row["reservations"] == size * n
             and len(row["samples"]) == n
         ):
             errors += 1
         for s in row["samples"]:
-            errors += s["actual"] != total
+            errors += s["actual"] != total or s["stock_rows"] != size
             batches &= s["queries"] == 1
             original &= s["queries"] == size
-            group = groups.setdefault(str(key[:4]), {"latency": [], "queries": []})
+            group = groups.setdefault(str(key[:4]), {"latency": [], "queries": [], "stock_rows": [], "sql_ms": []})
+            group["stock_rows"].append(s["stock_rows"])
+            group["sql_ms"].append(s["sql_ms"])
             group["latency"].append(s["elapsed_ms"])
             group["queries"].append(s["queries"])
     valid = not expected and not errors and data["overlap"] == ["101", "sold out"] and data["charged"] == 1
     largest = max(recipe["sizes"])
     timings = groups[str((largest, max(recipe["latencies"]), False, 1))]["latency"]
     return dict(
-        valid=valid,
+        valid=valid and data["interfaces"] == ["lo"],
+        interfaces=data["interfaces"],
         errors=errors,
         single=batches,
         per_item=original,
@@ -194,6 +196,7 @@ def handle(c, op, a):
             image=PYTHON,
             recipe=recipe,
             probe=c.blob((c.root / "engine/economy_probe.py").read_bytes()),
+            peer=c.blob((c.root / "engine/economy_peer.py").read_bytes()),
             source={k: snapshot(c, path, sha) for k, sha in refs.items()},
             threshold=replay_bundle.THRESHOLD,
         )
@@ -206,7 +209,7 @@ def handle(c, op, a):
     try:
         for order in (("affected", "base", "candidate"), ("candidate", "base", "affected")):
             for arm in order:
-                result = collect(c, spec["source"][arm], spec["probe"], spec["recipe"])
+                result = collect(c, spec["source"][arm], spec["probe"], spec["peer"], spec["recipe"])
                 samples.append(dict(result, arm=arm))
     except Error as ex:
         samples.append(dict(error=ex.code, valid=False))
@@ -233,12 +236,13 @@ def handle(c, op, a):
             samples=samples,
             seconds=time.monotonic() - started,
             reviewer=c.actor,
+        independent_evaluator=env["verifier"],
             state="verified_locally" if proved else "unresolved",
             exposure="pending",
             evidence=[s["raw"] for s in samples if "raw" in s],
             spent_usd=0,
             rerun=("millwright diagnostic replay --file PATH --sha256 " + origin["sha256"]) if origin else 'millwright reproduce \'{"bundle":"' + bid + "\"}'",
-            limits="SQLite and deterministic round-trip latency. Separate process for SQL timing and counts. Local test payments only.",
+            limits="SQLite and deterministic round-trip latency. Independent container for fixtures, databases, timing and counts. Local test payments only.",
         ),
     )
 
@@ -265,7 +269,7 @@ def gate(c, candidate):
             and spec["probe"] == digest((c.root / "engine/economy_probe.py").read_bytes()),
             "environment_changed",
         )
-        for ref in [*r["evidence"], *spec["source"].values(), spec["probe"]]:
+        for ref in [*r["evidence"], *spec["source"].values(), spec["probe"], spec["peer"]]:
             c.read(ref)
         summaries.append(dict(bundle=r["id"], spec=digest(spec), evidence=r["evidence"]))
     return summaries

@@ -116,10 +116,13 @@ def agent_sources(files):
 
 
 def inspect(root, ref="HEAD"):
+    return inspect_snapshot(*snapshot(root, ref))
+
+
+def inspect_snapshot(rev, files, skipped):
     import guidance
     from quality_inventory import inventory
 
-    rev, files, skipped = snapshot(root, ref)
     return dict(
         inventory(files),
         revision=rev,

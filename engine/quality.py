@@ -61,6 +61,8 @@ def _protected(rule, controls):
 def validate(policy):
     import guidance_delivery
 
+    import worker_policy
+    worker_policy.validate(policy)
     guidance_delivery.settings(policy)
     q = policy.get("quality", {})
     require(isinstance(q, dict) and "quality_retired" not in policy, "invalid_quality_policy")
@@ -116,12 +118,14 @@ def plan(p, *, read_only=False):
     )
 
 
-def ingest(c, p, pins=None):
+def ingest(c, p, pins=None, reports=None):
     """Record declarations and design evidence separately from execution authority."""
     from delivery import heads
 
     pins = pins or heads(p)
-    reports = {k: quality_git.inspect(root, pins[k]) for k, root in p["mirrors"].items()}
+    if reports is None:
+        reports = {k: quality_git.inspect(root, pins[k]) for k, root in p["mirrors"].items()}
+    require({name: item["revision"] for name, item in reports.items()} == pins, "inventory_changed")
     blob = c.blob(canonical(reports).encode())
     summary = {
         k: dict(

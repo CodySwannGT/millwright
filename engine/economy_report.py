@@ -6,7 +6,7 @@ import os
 import tarfile
 from pathlib import PurePosixPath
 
-from core import digest, require, uid
+from core import Error, digest, require, uid
 from delivery_checks import cmd
 
 CHECK = """
@@ -79,7 +79,9 @@ def report(c, a):
     require(a.get("audience", "public") == binding.get("audience", "public"), "wrong_audience")
     affected = [r for r in releases if not a.get("current") or r["id"] == a["current"]]
     initial = [r for r in releases if not a.get("first") or r["id"] == a["first"]]
-    require(initial and affected, "missing_history")
+    if not initial or not affected:
+        return c.put("followup", uid(), dict(project=pid, state="history_unavailable", surface=surface,
+                                             missing="original" if not initial else "affected", clarification=True))
     # Only an explicit commitment may correct a historical success. A caller
     # can report what they expected but cannot create a past obligation.
     def commitment(release):
@@ -91,23 +93,52 @@ def report(c, a):
         )
 
     current = affected[-1] if a.get("current") else next((r for r in affected if r["state"] == "active"), affected[-1])
-    candidates = [r for r in initial if commitment(r)]
+    # An older client cannot have received a later commitment. Follow the
+    # actual deployment ancestry, not mutable release row order.
+    by_id = {r["id"]: r for r in releases}
+    ancestry = set()
+    cursor = current
+    while cursor and cursor["id"] not in ancestry:
+        ancestry.add(cursor["id"])
+        cursor = by_id.get(cursor["manifest"].get("previous"))
+    if a.get("first") and a["first"] not in ancestry:
+        return c.put("followup", uid(), dict(project=pid, state="unlinked", surface=surface,
+                                             reason="unrelated_release"))
+    candidates = [r for r in initial if r["id"] in ancestry and commitment(r)]
     if not a.get("first") and len(candidates) > 1 and a.get("intent") != "preference":
-        return c.put("followup", uid(), dict(project=pid, state="ambiguous", surface=surface))
+        return c.put("followup", uid(), dict(project=pid, state="ambiguous", surface=surface,
+                                             candidates=[r["id"] for r in candidates], clarification=True))
     first = candidates[0] if candidates else (initial[0] if a.get("first") else current)
     intent = a.get("intent", "defect")
-    key = digest([pid, project["rev"], surface, binding, first["id"], current["id"], a["theme"], a["expected"], intent])
+    themes = a.get("themes", policy.get("themes", [])) if intent == "preference" else [a["theme"]]
+    require(isinstance(themes, list) and all(v in ("light", "dark") for v in themes), "invalid_design")
+    target = [v for v in ("light", "dark") if v in themes]
+    key = digest([pid, project["rev"], surface, binding, first["id"], current["id"], a["theme"],
+                  a["expected"], intent, target])
     if c.get("followup", key):
         c.event("duplicate_report", key, dict(surface=a["surface"]))
         return c.need("followup", key)
-    original = measure(c, first, binding)
-    actual = original if first == current else measure(c, current, binding)
+    try:
+        actual = measure(c, current, binding)
+        original = actual if first == current else measure(c, first, binding)
+    except Error as err:
+        if err.code not in ("missing_artifact", "unavailable_surface"):
+            raise
+        return c.put("followup", key, dict(project=pid, surface=surface, state="history_unavailable",
+                                           reason=err.code, first=first["id"], affected=current["id"],
+                                           clarification=True))
     col = lambda r: r["render"][a["theme"]]["value"]
     origin = c.need("ticket", original["ticket"])
     if intent == "preference":
         state = "new_intent"
     elif not commitment(first) and (col(original) != a["expected"] or col(actual) != a["expected"]):
         state = "unconfirmed_commitment"
+    elif first != current and col(actual) != a["expected"] and any(
+        rule.get("selector") == binding["selector"] and rule.get("property") == binding["property"]
+        and rule.get(a["theme"]) == col(actual)
+        for rule in c.need("ticket", actual["ticket"]).get("design", [])
+    ):
+        state = "superseded_intent"
     elif col(original) != a["expected"]:
         state = "incomplete" if col(actual) != a["expected"] else "corrected"
     else:
@@ -127,21 +158,25 @@ def report(c, a):
                 declared=origin.get("design", []),
             ),
         )
-    themes = a.get("themes", policy.get("themes", []))
-    conflict = set(policy.get("protected_themes", [])) & set(themes)
-    clarification = state == "unconfirmed_commitment" or (state == "new_intent" and (not themes or bool(conflict)))
-    target = themes if state == "new_intent" else [a["theme"]]
+    conflict = set(policy.get("protected_themes", [])) & set(target)
+    clarification = state == "unconfirmed_commitment" or (state == "new_intent" and (not target or bool(conflict)))
     follow = None
-    if state in ("incomplete", "regression", "new_intent"):
+    if state in ("incomplete", "regression", "new_intent") and not clarification:
+        values = {theme: a["expected"] if theme in target else actual["render"][theme]["value"]
+                  for theme in ("light", "dark")}
+        design = [dict(selector=binding["selector"], property=binding["property"], **values)] \
+            if binding["path"] == "app/index.html" else []
         follow = c.call(
             "ticket.submit",
             dict(
                 project=pid,
                 scope=[binding["path"]],
                 source=key,
+                design=design,
                 title="Apply " + surface + " design " + a["expected"],
                 authorized=False,
-                acceptance=["Rendered " + theme + " " + surface + " " + binding["property"] + " " + a["expected"] for theme in target],
+                acceptance=["Rendered " + theme + " " + surface + " " + binding["property"] + " " + value
+                            for theme, value in values.items()],
             ),
         )
     return c.put(

@@ -21,6 +21,7 @@ OPS = {
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
     "project.policy": "Replace owner-controlled policy {project,expected,policy}",
     "ontology.rebuild": "Restore missing curated pages from verified history and regenerate the source index {project}",
+    "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
     "ontology.index": "Rebuild revision index {project}",
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
@@ -155,34 +156,47 @@ def inspect(path, branch):
     )
 
 
+def source_kind(file):
+    path = Path(file.lower())
+    if path.name in ("package.json", "gemfile", "cargo.toml", "pyproject.toml", "go.mod", "pom.xml",
+                      "composer.json", "requirements.txt", "dockerfile") or path.name.endswith((".lock", "-lock.json")):
+        return "dependencies"
+    if path.suffix in (".sql", ".graphql", ".prisma", ".proto") or "migrations" in path.parts:
+        return "schemas"
+    if path.suffix in (".md", ".rst", ".adoc"):
+        return "documentation"
+    if ".github" in path.parts or ".circleci" in path.parts or path.name in ("jenkinsfile", ".gitlab-ci.yml"):
+        return "automation"
+
+
 def index(c, p):
-    rows = []
-    sources = {}
-    gaps = []
-    clients = []
+    import quality_git
+    import quality_inventory
+
+    rows, gaps, clients = [], [], []
+    sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
-        rev = git(path, "rev-parse", "refs/heads/" + p["branch"])
+        rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"])
+        reports[name] = quality_git.inspect_snapshot(rev, files, skipped)
         sources[name] = rev
-        for item in git(path, "ls-tree", "-r", "-z", rev, binary=True).split(b"\0"):
-            if not item:
+        # Store locations and content identities separately from observations.
+        inventory[name] = {}
+        for file, raw in files.items():
+            if quality_inventory._PRIVATE.search(file):
                 continue
-            desc, filename = item.split(b"\t", 1)
-            mode, kind, oid = desc.decode().split()
-            file = filename.decode(errors="replace")
-            if mode not in ("100644", "100755") or re.search(
-                r"(^|/)(\.env|\.npmrc|\.netrc)|\.(key|pem)$", file
-            ):
-                continue
+            group = source_kind(file)
+            if group:
+                inventory[name].setdefault(group, []).append(dict(path=file, sha256=digest(raw)))
             ref = dict(repo=name, path=file, revision=rev)
             rows.append(dict(**ref, line=0, text=file, kind="file"))
             if not re.search(
                 r"\.(py|rb|php|go|rs|html|md|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$", file
             ):
                 continue
-            if int(git(path, "cat-file", "-s", oid)) > 512000:
+            if len(raw) > 512000:
                 gaps.append(file)
                 continue
-            body = git(path, "cat-file", "blob", oid)
+            body = raw.decode(errors="replace")
             if file.endswith((".html", ".swift", ".kt")) and "release-history" not in body:
                 clients.append(name + "/" + file)
             if file.endswith(".py"):
@@ -200,7 +214,7 @@ def index(c, p):
                                     kind=type(node).__name__,
                                 )
                             )
-                except SyntaxError:
+                except (SyntaxError, ValueError, RecursionError):
                     gaps.append(file)
             for i, line in enumerate(body.splitlines(), 1):
                 if re.search(r"(?i)(token|password|secret|credential|private.key)", line):
@@ -212,12 +226,13 @@ def index(c, p):
                     rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed"))
     import quality
 
-    quality.ingest(c, p, sources)
+    quality.ingest(c, p, sources, reports=reports)
     data = c.blob(canonical(rows).encode())
     return c.put(
         "index",
         p["id"],
-        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, verify_version_ui=clients),
+        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, verify_version_ui=clients,
+             inventory=c.blob(canonical(inventory).encode())),
     )
 
 
@@ -599,6 +614,7 @@ def handle(c, op, a):
         for name, path in sorted(p["mirrors"].items()):
             if not p["managed"]:
                 git(path, "fetch", "origin", f"refs/heads/{p['branch']}:refs/heads/{p['branch']}")
+                p["inventory"][name] = inspect(p["repos"][name], p["branch"])
         curate(c, "project", c.put("project", p["id"], p, p["rev"]))
         intent.reconcile(c, p)
         return index(c, p)
@@ -647,6 +663,16 @@ def handle(c, op, a):
         )
     if op == "ontology.rebuild":
         return rebuild(c, a["project"])
+    if op == "project.inventory":
+        idx = c.need("index", a["project"])
+        require(idx.get("inventory"), "reindex_required")
+        start = a.get("offset", 0)
+        require(type(start) is int and start >= 0 and a["repo"] in idx["sources"]
+                and a["kind"] in ("dependencies", "schemas", "documentation", "automation"), "invalid_inventory")
+        rows = json.loads(c.read(idx["inventory"]))[a["repo"]].get(a["kind"], [])
+        return dict(project=a["project"], repo=a["repo"], kind=a["kind"], revision=idx["sources"][a["repo"]],
+                    entries=rows[start:start+100], next=start+100 if len(rows) > start+100 else None,
+                    gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
     if op == "ontology.search":

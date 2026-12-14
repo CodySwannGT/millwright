@@ -262,6 +262,27 @@ def reconcile(a, prefix):
 
     if a.action == "status":
         return state
+    # The version string is not an identity. If a process died between
+    # symlink replacement and receipt commit, recover offline by digest.
+    pending = state.get("switch")
+    if pending or a.action == "recover":
+        reverse = pending and pending["rollback"]
+        stable = pending["target"] if reverse else state.get("healthy")
+        if stable:
+            trusted = state["versions"][stable]
+            require(trusted["signer"] not in state["revoked"], "recovery signer revoked")
+            require(inventory(prefix / "versions" / stable) == trusted["files"], "recovery tree drift")
+            if (prefix / "current").resolve() != prefix / "versions" / stable:
+                switch(prefix, stable)
+            if reverse:
+                state.update(previous=state["active"], active=stable, healthy=stable, pinned=True)
+        elif pending:
+            (prefix / "current").unlink(missing_ok=True)
+        if pending:
+            state["interrupted"] = state.pop("switch")
+            save()
+        if a.action == "recover":
+            return state
     if a.action == "rollback":
         if a.failed:
             require(a.failed == state["active"] and not state.get("pinned")
@@ -272,9 +293,12 @@ def reconcile(a, prefix):
         m = state["versions"][prev]
         require(m["signer"] not in state["revoked"], "previous signer revoked")
         probe(prefix / "versions" / prev, m)
-        switch(prefix, prev)
         if a.failed:
             state["failure"] = dict(release=a.failed, when=int(time.time()))
+        state["switch"] = dict(target=prev, rollback=True)
+        save()
+        switch(prefix, prev)
+        del state["switch"]
         state.update(previous=state["active"], active=prev, healthy=prev, pinned=True)
         save()
         return state
@@ -354,7 +378,13 @@ def reconcile(a, prefix):
         proof = probe(root, m, commission=bool(state.get("healthy") and state["healthy"] != d
                                                and not state.get("validation",{}).get(d,{}).get("commission")))
         state.setdefault("validation", {})[d] = {**state.get("validation", {}).get(d, {}), **proof}
-        state.update(validated=d)
+        # Keep the independently installed bootstrap path available before
+        # switching, including during the first activation.
+        if not (prefix / "supervise.py").exists():
+            atomic(prefix / "supervise.py", (root / "scripts/supervise.py").read_bytes())
+        if not (prefix / "recovery.py").exists():
+            atomic(prefix / "recovery.py", Path(__file__).read_bytes())
+        state.update(validated=d, switch=dict(target=d, rollback=False))
         save()
         old = state.get("healthy")
         switch(prefix, d)
@@ -365,24 +395,22 @@ def reconcile(a, prefix):
                 switch(prefix, old)
             else:
                 (prefix / "current").unlink()
+            del state["switch"]
+            save()
             raise
         if old and old != d:
             state["previous"] = old
         state.update(active=d, healthy=d, pinned=False)
         state["versions"][d] = m
+        del state["switch"]
         save()
-        # Deliberately never overwrite the independent bootstrap path.
-        if not (prefix / "supervise.py").exists():
-            atomic(prefix / "supervise.py", (root / "scripts/supervise.py").read_bytes())
-        if not (prefix / "recovery.py").exists():
-            atomic(prefix / "recovery.py", Path(__file__).read_bytes())
         return state
 
 
 def main():
     os.umask(0o077)
     arg = argparse.ArgumentParser(description=__doc__)
-    arg.add_argument("action", choices=("build", "install", "status", "trust", "revoke", "rollback", "watch"))
+    arg.add_argument("action", choices=("build", "install", "status", "trust", "revoke", "rollback", "recover", "watch"))
     arg.add_argument("--key", default=".signing/release.pem")
     arg.add_argument("--out", default="dist")
     arg.add_argument("--channel", choices=CHANNELS, default="stable")

@@ -25,7 +25,7 @@ NODE = "node@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13
 RUBY = "ruby@sha256:65680693964528b522a38d85ec5065538c7ab9e75268802aab9770f39ee56de0"
 
 
-def git(p, *args, data=None, index=None):
+def git(p, *args, data=None, index=None, raw=False):
     env = dict(
         PATH=os.environ["PATH"],
         HOME="/dev/null",
@@ -62,7 +62,7 @@ def git(p, *args, data=None, index=None):
         timeout=20,
     )
     require(r.returncode == 0, "GIT_INSPECTION_FAILED", str(args[0]))
-    return r.stdout.decode().strip()
+    return r.stdout if raw else r.stdout.decode().strip()
 
 
 def read(p):
@@ -74,25 +74,96 @@ def read(p):
     return {}
 
 
-def observe(p, control):
+def inputs(root, sources):
+    """Only owner-named exports. Never walk the user's home or follow Git includes."""
+    require(isinstance(sources, dict) and set(sources) <= {"global_git", "plugins", "receipt", "templates"},
+            "INVALID_SOURCES")
+    templates = sources.get("templates", {})
+    require(isinstance(templates, dict) and templates.keys() <= TEMPLATES.keys(), "INVALID_TEMPLATE")
+    files = {k: v for k, v in sources.items() if k != "templates"}
+    files.update(templates)
+    hashes = {}
+    for name, value in files.items():
+        path = Path(value)
+        require(path.is_absolute() and path.resolve() == path and not path.is_relative_to(root)
+                and path.is_file() and path.stat().st_size < 1024**2, "INVALID_SOURCE", name)
+        hashes[name] = digest(path.read_bytes())
+    return hashes
+
+
+def registrations(path, unknown):
+    data = read(path)
+    if isinstance(data, dict) and data and data.keys() <= {"scoped", "shared"}:
+        if all(isinstance(v, list) and all(isinstance(x, str) and
+               re.fullmatch(r"[@A-Za-z0-9./_+-]{1,120}", x) for x in v) for v in data.values()):
+            if data.get("scoped"):
+                unknown.append("active project plugin registration")
+            return data
+    unknown.append("unresolved plugin registrations")
+    return {}
+
+
+def compatible(rel, template, data):
+    # A historical file requires both independent byte identity and understood
+    # behavior. Only annotation drift of the shipped shell and YAML wrappers.
+    if rel not in (".husky/pre-push", "lefthook.yml"):
+        return False
+    def body(b):
+        return [line for line in b.split(b"\n") if not line.startswith(b"# ")]
+    return body(template) == body(data)
+
+
+def literal_calls(rel, data, unknown):
+    """Follow simple local shell aliases. Hold dynamic commands instead of evaluating them."""
+    variables = {}
+    shell = (rel.startswith(".husky/") or rel.endswith(".sh") or rel == "checks/push"
+             or data.startswith((b"#!/bin/sh", b"#!/usr/bin/env bash")))
+    for n, line in enumerate(data.decode(errors="replace").splitlines(), 1):
+        text = line.strip()
+        if not text or text.startswith("#"):
+            continue
+        if shell:
+            assign = re.fullmatch(r"""(\w+)=["']?([a-zA-Z0-9_./-]+)["']?""", text)
+            if assign:
+                variables[assign[1]] = assign[2]
+                continue
+            text = re.sub(r"\$\{?(\w+)\}?", lambda m: variables.get(m[1], m[0]), text)
+            if re.search(r"\$[a-zA-Z_{(]|`|\beval\b", text):
+                unknown.append(f"dynamic caller:{rel}:{n}")
+        yield n, text
+
+
+def observe(p, control, sources=None):
     require((p / ".git").exists(), "NOT_GIT_ROOT")
     common = Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     head = git(p, "rev-parse", "HEAD")
     index = git(p, "ls-files", "-s", "-z")
     tracked = {s.split("\t", 1)[1]: s.split()[1] for s in index.split("\0") if "\t" in s}
+    sources = sources or {}
+    unknown = []
+    source_hashes = inputs(p, sources)
+    plugins = {}
+    if "plugins" in sources:
+        plugins["global"] = registrations(Path(sources["plugins"]), unknown)
     config = git(p, "config", "--local", "--no-includes", "--list")
+    if "global_git" in sources:
+        inherited = git(p, "config", "--file", sources["global_git"], "--no-includes", "--list")
+        config = inherited + "\n" + config
     dangerous = re.search("(?im)^(filter\\.|include|core\\.sshcommand|diff\\.|merge\\.)", config)
     hooks = next(
-        (s.split("=", 1)[1] for s in config.splitlines() if s.startswith("core.hookspath=")), ".git/hooks"
+        (s.split("=", 1)[1] for s in reversed(config.splitlines()) if s.startswith("core.hookspath=")), ".git/hooks"
     )
     files = {}
     snapshot = {}
-    unknown = ["inherited configuration"] if dangerous else []
+    if dangerous:
+        unknown.append("inherited configuration")
     calls = {}
     workflows = {}
     records = []
     for root, dirs, names in os.walk(p):
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "vendor", ".bundle")]
+        unknown.extend("linked directory:" + str((Path(root) / d).relative_to(p))
+                       for d in dirs if (Path(root) / d).is_symlink())
         for name in names:
             f = Path(root) / name
             rel = str(f.relative_to(p))
@@ -107,11 +178,12 @@ def observe(p, control):
             cls = "project"
             if rel in TEMPLATES:
                 template = (T / TEMPLATES[rel][0]).read_bytes()
-                cls = "managed" if template == data else "modified"
+                historical = source_hashes.get(rel) == d and compatible(rel, template, data)
+                cls = "managed" if template == data or historical else "modified"
                 if cls == "managed" and (
                     rel not in tracked
                     or tracked[rel] != git(p, "hash-object", "--no-filters", rel)
-                    or git(p, "rev-parse", "HEAD:" + rel) != tracked[rel]
+                    or git(p, "ls-tree", "HEAD", "--", rel).split()[2:3] != [tracked[rel]]
                 ):
                     unknown.append("dirty:" + rel)
                 if cls == "modified" and b"lisa" in data.lower():
@@ -134,8 +206,6 @@ def observe(p, control):
                 )
             ):
                 calls[rel] = []
-                if cls != "managed" and re.search(rb"(?i)\blisa\b", data) and rel != ".lisa/plugins.json":
-                    unknown.append("caller:" + rel)
                 if "workflow" in rel:
                     workflows[rel] = re.findall(r"uses:\s+([\w./-]+@[\w.-]+)", data.decode(errors="replace"))
             files[rel] = dict(
@@ -144,15 +214,18 @@ def observe(p, control):
                 tracked=rel in tracked,
                 mode=f.stat().st_mode & 0o777,
                 action="replace" if cls == "managed" else "retain",
+                replacement=digest(TEMPLATES[rel][1]) if cls == "managed" else None,
+                inverse=d if cls == "managed" else None,
             )
     # Trace local filenames in execution order across nested scripts. Only report
     # identifiers and line numbers, never arbitrary command text or environment values.
     edges = []
     pending = list(calls)
     for rel in pending:
-        for n, line in enumerate(snapshot[rel].decode(errors="replace").splitlines(), 1):
-            if line.lstrip().startswith("#"):
-                continue
+        if (files[rel]["ownership"] != "managed" and rel != ".lisa/plugins.json"
+                and re.search(rb"(?i)\blisa\b", snapshot[rel])):
+            unknown.append("caller:" + rel)
+        for n, line in literal_calls(rel, snapshot[rel], unknown):
             for token in re.findall(r"[a-zA-Z0-9_./-]+", line):
                 name = token.removeprefix("./")
                 local = (Path(rel).parent / name).as_posix()
@@ -201,8 +274,14 @@ def observe(p, control):
     if effective.is_symlink():
         unknown.append("linked hooks directory")
     receipts = {}
-    for name in sorted(k for k in files if k.startswith(".lisa/") and "receipt" in k and k.endswith(".json")):
-        receipt = read(p / name)
+    if ".lisa/plugins.json" in files:
+        plugins["local"] = registrations(p / ".lisa/plugins.json", unknown)
+    receipt_paths = {k: p / k for k in files
+                     if k.startswith(".lisa/") and "receipt" in k and k.endswith(".json")}
+    if "receipt" in sources:
+        receipt_paths["machine"] = Path(sources["receipt"])
+    for name, path in sorted(receipt_paths.items()):
+        receipt = read(path)
         version = receipt.get("version", receipt.get("lisaVersion")) if isinstance(receipt,dict) else None
         if isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version):
             receipts[name] = version
@@ -212,13 +291,40 @@ def observe(p, control):
         unknown.append("conflicting receipts")
     if not any(k in files for k in (".husky/pre-push", "lefthook.yml")):
         unknown.append("no supported layer")
-    for r in read(p / ".lisa/records.json"):
+    history = read(p / ".lisa/records.json") if ".lisa/records.json" in files else []
+    if not isinstance(history, list):
+        unknown.append("unreadable history")
+        history = []
+    for r in history:
         if isinstance(r, dict):
             records.append(dict({k:r[k] for k in ("id","state","channel","links","date","type") if k in r},
                                 source=".lisa/records.json", position=len(records), sha256=digest(r)))
-    package = read(p / "package.json")
+
+    def pin(rel, *keys):
+        path = p / rel
+        if path.resolve() != path:
+            unknown.append("linked version source:" + rel)
+            return None
+        value = read(path)
+        for k in keys:
+            if not isinstance(value, dict):
+                unknown.append("unresolved version source:" + rel)
+                return None
+            value = value.get(k, {})
+        if isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z.~^+*<>=| -]{1,100}", value):
+            return value
+        if value:
+            unknown.append("unresolved version source:" + rel)
+        return None
+
+    if any(f in files for f in (".npmrc", "binding.gyp", "npm-shrinkwrap.json")):
+        unknown.append("unresolved install configuration")
     return dict(
         root=str(p),
+        sources=sources,
+        source_hashes=source_hashes,
+        plugins=plugins,
+        shared_owner=digest(str(common)),
         common=str(common),
         head=head,
         files=files,
@@ -235,10 +341,11 @@ def observe(p, control):
         worktrees=git(p, "worktree", "list", "--porcelain").splitlines(),
         stashes=git(p, "stash", "list", "--format=%H").splitlines(),
         branches=git(p, "branch", "--format=%(refname) %(objectname)").splitlines(),
-        declared=package.get("devDependencies", {}).get("lisa"),
-        installed=read(p / "node_modules/lisa/package.json").get("version"),
+        declared=(pin("package.json", "devDependencies", "lisa") or pin("package.json", "dependencies", "lisa")),
+        installed=pin("node_modules/lisa/package.json", "version"),
         receipt=next(iter(receipts.values()), None) if len(set(receipts.values())) == 1 else None,
-        pinned=read(p / "package-lock.json").get("packages", {}).get("node_modules/lisa", {}).get("version"),
+        pinned=(pin("package-lock.json", "packages", "node_modules/lisa", "version")
+                or pin("package-lock.json", "dependencies", "lisa", "version")),
         control=control.spec if control else None,
         controls=controls,
         unknown=sorted(set(unknown)),
@@ -307,9 +414,29 @@ def compare(files):
     return dict(image=image, command=command, cases=result, external_jobs=0)
 
 
+def clean_install(p, commit):
+    # Extract the installation inputs directly from the new commit, never from
+    # a developer's worktree, npm configuration or node_modules.
+    files = {}
+    for path in ("package.json", "package-lock.json", "lisa-install.js"):
+        if git(p, "ls-tree", commit, "--", path):
+            files[path] = (0o644, git(p, "show", commit + ":" + path, raw=True))
+    require(not json.loads(files["package.json"][1])["scripts"], "REACTIVATION_RISK")
+    data = tar(files)
+    r = subprocess.run(
+        ["docker", "run", "--rm", "-i", *RUNTIME, NODE, "sh", "-ec",
+         "cd /tmp; mkdir project; cd project; tar xf -; "
+         "npm install --offline --no-audit --no-fund; test ! -e node_modules/lisa"],
+        input=data, capture_output=True, timeout=45,
+    )
+    require(r.returncode == 0, "REINSTALL_FAILED")
+    return dict(commit=commit, image=NODE, inputs=digest(data), status=r.returncode,
+                output=digest(r.stdout + r.stderr))
+
+
 def prepare(c, m):
     p = Path(m["root"])
-    require(observe(p, Authority(c, m["control"])) == m["observed"], "PLAN_DRIFT")
+    require(observe(p, Authority(c, m["control"]), m["observed"].get("sources")) == m["observed"], "PLAN_DRIFT")
     prior = m["observed"]["head"]
     selected = {
         k: (p / k).read_bytes() for k, v in m["observed"]["files"].items() if v["action"] == "replace"
@@ -363,7 +490,7 @@ def prepare(c, m):
         commit = git(p, "commit-tree", tree, "-p", prior, "-m", m["ticket"] + " transfer project checks")
     return dict(
         m,
-        shadow=dict(source=before, replacement=target),
+        shadow=dict(source=before, replacement=target, reinstall=clean_install(p, commit)),
         commit=commit,
         controls={k: digest(v) for k, (_, v) in files.items() if k not in selected},
         changes=list(selected),
@@ -374,13 +501,21 @@ def prepare(c, m):
 
 def preserve_quality(m, p, control):
     """Recheck all declarations and opaque files, including untracked overlays."""
+    for k, h in m["controls"].items():
+        src = p / k
+        require(
+            src.resolve().is_relative_to(p) and src.is_file() and digest(src.read_bytes()) == h,
+            "CONTROL_DRIFT",
+            k,
+        )
     original = m["observed"].get("quality")
     require(original is not None, "REPLAN_QUALITY")
     # Only exact known wrappers may change. Their replacements are separately
     # compared on passing and failing controls. Every other byte stays pinned.
     changed = set(m["changes"])
     require(changed <= TEMPLATES.keys(), "UNOWNED_QUALITY_CHANGE")
-    scan = observe(p, control)
+    scan = observe(p, control, m["observed"].get("sources"))
+    require(scan["source_hashes"] == m["observed"].get("source_hashes", {}), "SOURCE_DRIFT")
     require(scan["config"] == m["observed"]["config"] and scan["hooks"] == m["observed"]["hooks"],
             "HOOK_CONFIG_DRIFT")
     require(set(scan["unknown"]) <= {"unverifiable writer"}, "CONTROL_DRIFT")
@@ -398,6 +533,22 @@ def preserve_quality(m, p, control):
     )
 
 
+def readback(m, p, rollback):
+    goal = m["observed"]["head"] if rollback else m["commit"]
+    require(git(p, "rev-parse", "HEAD") == goal, "HEAD_MOVED")
+    for k in m["changes"]:
+        path = p / k
+        info = git(p, "ls-tree", goal, "--", k).split()
+        staged = git(p, "ls-files", "-s", "--", k).split()
+        require(not path.is_symlink() and path.resolve().is_relative_to(p), "CONCURRENT_EDIT", k)
+        if info:
+            require(path.is_file() and git(p, "hash-object", "--no-filters", k) == info[2]
+                    and bool(path.stat().st_mode & 0o111) == (info[0] == "100755"), "CONCURRENT_EDIT", k)
+            require(staged[:2] == [info[0], info[2]], "CONCURRENT_INDEX", k)
+        else:
+            require(not path.exists() and not staged, "CONCURRENT_EDIT", k)
+
+
 def transfer(c, m, rollback, control, ctrl, nextstate):
     p = Path(m["root"])
     observed = m["observed"]
@@ -406,13 +557,6 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
     base, goal = (new, old) if rollback else (old, new)
     require(ctrl.get("writer") == "none" and ctrl["plan"] == m["id"], "FENCE_REQUIRED")
     require(git(p, "rev-parse", "HEAD") in (base, goal), "HEAD_MOVED")
-    for k, h in m["controls"].items():
-        src = p / k
-        require(
-            src.resolve().is_relative_to(p) and src.is_file() and digest(src.read_bytes()) == h,
-            "CONTROL_DRIFT",
-            k,
-        )
     preserve_quality(m, p, control)
     sealed = (c.home / "migrations" / m["id"]).read_bytes()
     require(m["snapshot"] == digest(sealed), "SNAPSHOT_CHANGED")
@@ -434,15 +578,17 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
         require(
             path.resolve().is_relative_to(p)
             and not path.is_symlink()
-            and (path.read_bytes() if path.exists() else b"") in (a, b),
+            and (path.read_bytes() if path.exists() else None) in (a, b or None),
             "CONCURRENT_EDIT",
             k,
         )
         data = a if rollback else b
-        changes.append((path, data, k))
+        changes.append((path, data, k, a, b))
     # Check every wrapper before touching any of them.
     require(control.read() == ctrl, "WRITER_DRIFT")
-    for path, data, k in changes:
+    for path, data, k, a, b in changes:
+        require(not path.is_symlink() and path.resolve().is_relative_to(p)
+                and (path.read_bytes() if path.exists() else None) in (a, b or None), "CONCURRENT_EDIT", k)
         if data:
             write(path, data)
             path.chmod(observed["files"][k]["mode"])
@@ -451,7 +597,7 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
     if git(p, "rev-parse", "HEAD") == base:
         git(p, "update-ref", "HEAD", goal, base)
     git(p, "reset", "-q", goal, "--", *m["changes"])
-    require(git(p, "rev-parse", "HEAD") == goal, "READBACK_FAILED")
+    readback(m, p, rollback)
     if not rollback:
         require(
             "postinstall" not in json.loads(git(p, "show", "HEAD:package.json"))["scripts"],
@@ -474,7 +620,8 @@ def handle(c, op, a):
         require(supported(s) and s.get("plan") == m["id"] and m["phase"] in ("active","rolled_back")
                 and s["generation"] == m["generation"], "STALE_CALLBACK")
         require(s["generation"] == a["generation"] and s["writer"] == a["source"] != "none", "STALE_CALLBACK")
-        key = digest([m["id"], a["key"]])
+        require(isinstance(a["key"], str) and 0 < len(a["key"]) <= 256, "INVALID_KEY")
+        key = digest(["migration", m["observed"]["common"], a["key"]])
         return c.get("callback", key) or c.put("callback", key, dict(source=a["source"], plan=m["id"]))
     actions = [k for k in ("status", "apply", "resume", "rollback") if k in a]
     if not actions:
@@ -493,7 +640,8 @@ def handle(c, op, a):
                 spec = str(file.resolve())
             else:
                 spec = None
-            observed = observe(p, Authority(c, spec) if spec else None)
+            sources = a.get("sources", {}).get(str(p), a.get("sources", {}).get(path))
+            observed = observe(p, Authority(c, spec) if spec else None, sources)
             if any(r["observed"]["common"] == observed["common"] for r in result):
                 continue
             mid = digest([c.instance, observed])
@@ -580,8 +728,7 @@ def reconcile(c, m, control, action, stop):
     if state == goal:
         # A prior write may have succeeded before the journal commit.
         p = Path(m["root"])
-        expected = m["observed"]["head"] if reverse else m["commit"]
-        require(git(p, "rev-parse", "HEAD") == expected, "HEAD_MOVED")
+        readback(m, p, reverse)
         result = dict(m, phase="rolled_back" if reverse else "active", generation=goal["generation"],
                       quality_preservation=preserve_quality(m, p, control))
     else:

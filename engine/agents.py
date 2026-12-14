@@ -5,7 +5,6 @@ import json
 import os
 import platform
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -15,6 +14,7 @@ from pathlib import Path
 import delivery_checks as checks
 import economy
 import guidance_delivery
+import worker_io
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
@@ -175,7 +175,7 @@ def inspect(provider):
     )
 
 
-def native(c, p, spec, tmp):
+def native(c, p, spec, tmp, limit=None):
     provider = p["provider"]
     args = []
     if provider == "codex":
@@ -213,6 +213,8 @@ def native(c, p, spec, tmp):
     network = safe(p.get("network", "none"))
     require(network not in ("host", "bridge", "default"), "network")
     name = "mw-" + uid()
+    size = 256 << 20 if limit is None else int(limit) // 4096 * 4096
+    require(size > 0, "storage_budget")
     cmd = [
         "docker",
         "run",
@@ -231,13 +233,15 @@ def native(c, p, spec, tmp):
         "--cpus=1",
         "--user",
         f"{os.getuid()}:{os.getgid()}",
-        "--tmpfs=/tmp:size=256m,mode=1777",
+        "--ipc=none",
+        "--log-driver=none",
+        f"--tmpfs=/tmp:size={size},mode=1777,nr_inodes=60000",
         "-e",
         "HOME=/tmp/home",
         "--mount",
-        f"type=bind,src={tmp},dst=/work",
+        f"type=bind,src={tmp},dst=/seed,readonly",
         "-w",
-        "/work",
+        "/tmp",
     ]
     if p.get("volume"):
         cmd += ["--mount", "type=volume,src=" + safe(p["volume"]) + ",dst=/tmp/home"]
@@ -247,14 +251,42 @@ def native(c, p, spec, tmp):
             "unbounded_meter",
         )
         cmd += ["-e", "ANTHROPIC_API_KEY" if provider == "claude" else "CODEX_API_KEY"]
+    if limit is not None:
+        cmd.extend(["--entrypoint", "/bin/sh"])
+        args = ["-c", worker_io.WRAPPER, "millwright", *args]
     return cmd + [checks.image(p), *args], name
+
+
+def reported_error(provider, raw):
+    """Some clients put the final failure in their structured stream instead of stderr."""
+    if provider not in ("codex", "claude"):
+        return None
+    try:
+        if provider == "codex":
+            outcome = next(x for x in reversed([json.loads(s) for s in raw.splitlines() if s.strip()])
+                           if x.get("type") in ("turn.completed", "turn.failed", "error"))
+            if outcome.get("type") == "turn.completed":
+                return None
+        else:
+            outcome = json.loads(raw)
+            if outcome.get("type") != "result" or not outcome.get("is_error"):
+                return None
+        diagnostic = json.dumps(outcome).lower()
+        if any(key in diagnostic for key in ("quota", "rate limit", "usage limit", "rate_limit")):
+            return "quota"
+        if any(key in diagnostic for key in ("authentication", "unauthorized", "login", "not logged in")):
+            return "reauthenticate"
+        return "agent_error"
+    except (ValueError, TypeError, AttributeError, StopIteration, RecursionError):
+        return None
 
 
 def parse(provider, stdout):
     try:
         if provider == "codex":
             lines = [json.loads(s) for s in stdout.splitlines() if s.strip()]
-            done = next(x for x in reversed(lines) if x["type"] == "turn.completed")
+            done = next(x for x in reversed(lines) if x["type"] in ("turn.completed", "turn.failed"))
+            require(done["type"] == "turn.completed", "agent_error")
             session = next((x.get("thread_id") for x in lines if x["type"] == "thread.started"), None)
             result = dict(
                 outcome="edited", session=session, usage=done.get("usage", {}), model=done.get("model")
@@ -270,6 +302,11 @@ def parse(provider, stdout):
                     usage=result.get("usage", {}),
                 )
         require(result["outcome"] == "edited" and isinstance(result.get("usage", {}), dict), "invalid_output")
+        require(all(result.get(k) is None or isinstance(result[k], str) and len(result[k]) <= 300
+                    for k in ("session", "model", "effort")), "invalid_output")
+        if "guidance_used" in result:
+            require(isinstance(result["guidance_used"], list)
+                    and all(isinstance(x, str) and len(x) == 64 for x in result["guidance_used"]), "invalid_output")
         u = result.get("usage", {})
         usage = {k: u[k] for k in ("input", "output", "read", "write") if k in u}
         for raw, k in [
@@ -283,6 +320,7 @@ def parse(provider, stdout):
                 usage[k] = u[raw]
         require(all(type(x) == int and x >= 0 for x in usage.values()), "invalid_usage")
         if provider == "codex":
+            require(usage.get("read", 0) <= usage.get("input", 0), "invalid_usage")
             usage["includes_read"] = True
         if provider == "offline":
             usage["cash"] = 0
@@ -290,7 +328,7 @@ def parse(provider, stdout):
             session=result.get("session"), usage=usage, model=result.get("model"), effort=result.get("effort"),
             guidance_used=result.get("guidance_used", [])
         )
-    except (TypeError, KeyError, ValueError, StopIteration, AttributeError):
+    except (TypeError, KeyError, ValueError, StopIteration, AttributeError, RecursionError):
         raise Error("invalid_output")
 
 
@@ -319,40 +357,6 @@ def launch_budget(c, x, spec):
     )
 
 
-def execute(cmd, name, env, cwd, spec):
-    payload = canonical(spec).encode()
-    deadline = spec["budget"]["expires"]
-    with tempfile.TemporaryFile() as stdout, tempfile.TemporaryFile() as stderr:
-        remaining = min(spec["budget"]["remaining_seconds"], deadline - time.time())
-        require(remaining > 0, "agent_timeout")
-        end = time.monotonic() + remaining
-        p = subprocess.Popen(
-            cmd, env=env, cwd=cwd, stdout=stdout, stderr=stderr, stdin=subprocess.PIPE, start_new_session=True
-        )
-        try:
-            timeout = min(end - time.monotonic(), deadline - time.time())
-            if timeout <= 0:
-                raise subprocess.TimeoutExpired(cmd, 0)
-            p.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
-            p.wait()
-            if name:
-                checks.remove(name)
-            raise Error("agent_timeout")
-        if p.returncode:
-            stderr.seek(0)
-            reason = stderr.read(12000).lower()
-            if any(x in reason for x in [b"rate limit", b"quota", b"usage limit"]):
-                raise Error("quota")
-            if any(x in reason for x in [b"login", b"authentication", b"unauthorized"]):
-                raise Error("reauthenticate")
-            raise Error("agent_failed", f"exit {p.returncode}")
-        require(stdout.tell() < 4 << 20, "invalid_output")
-        stdout.seek(0)
-        return stdout.read()
-
-
 def launch(c, t, w, x, *, returned=None, expected_tree=None):
     from work import current
 
@@ -373,7 +377,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
     )
     economy.check_storage(c, x["id"], w["paths"])
     prior = tree(w["paths"])
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as output:
         paths = {n: str(Path(tmp) / n) for n in w["paths"]}
         for n, path in w["paths"].items():
             shutil.copytree(path, paths[n], ignore=shutil.ignore_patterns(".git"))
@@ -389,7 +393,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             name = None
         else:
             require(p["authorized"] and p["expires"] > now(), "reauthenticate")
-            cmd, name = native(c, p, spec, tmp)
+            limit = route["limits"]["storage"]
+            cmd, name = native(c, p, spec, tmp, limit)
             endpoint = subprocess.check_output(
                 ["docker", "context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"],
                 text=True,
@@ -409,13 +414,27 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                                            launch_budget=spec["budget"], assignment=digest(spec)))
         c.unlock()
         try:
-            raw = execute(cmd, name, env, tmp, spec)
-            r = parse(provider, raw)
+            raw, failure = worker_io.exchange(cmd, name, env, tmp, canonical(spec).encode(), spec["budget"])
+            if name:
+                tmp = output
+                paths = {n: str(Path(tmp) / n) for n in w["paths"]}
+                for path in paths.values():
+                    Path(path).mkdir()
+                raw = worker_io.receive(raw, paths, limit)
+            reason = reported_error(provider, raw) or failure
+            exhausted = reason == "quota"
+            if reason and not exhausted:
+                raise Error("agent_failed" if reason == "failed" else reason)
+            r = dict(outcome="quota", usage={}) if exhausted else parse(provider, raw)
         finally:
             c.lock()
-        current(c, t["id"])
+        active = current(c, t["id"])
+        require(active["id"] == x["id"] and active["fence"] == x["fence"], "stale_attempt")
         require(c.need("profile", p["id"])["rev"] == p["rev"], "profile_changed")
-        if t.get("mandatory"):
+        # A rejected edit still consumed resources. Preserve observations before validation.
+        x = c.put("attempt", x["id"], dict(active, launching=False, session=r.get("session"),
+                  observed=r, usage=dict(r["usage"], model=r.get("model"), effort=r.get("effort"))))
+        if not exhausted and t.get("mandatory"):
             require(
                 all(not t.get(k) or t[k] == r.get(k) for k in ("model", "effort")), "unconfirmed_settings"
             )
@@ -426,32 +445,24 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
         economy.check_storage(c, x["id"], paths)
         sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior)
+        require(not exhausted, "quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
-        c.put(
-            "attempt",
-            x["id"],
-            dict(
-                x,
-                launching=False,
-                launched=True,
-                session=r.get("session"),
-                observed=r,
-                usage=dict(r["usage"], model=r.get("model"), effort=r.get("effort")),
-            ),
-        )
+        c.put("attempt", x["id"], dict(x, launched=True))
 
 
 def fingerprint(c, w):
-    tools = {
-        tool: subprocess.check_output(argv, timeout=15).decode().strip()
-        for tool, argv in {
-            "git": ["git", "--version"],
-            "docker": ["docker", "version", "--format", "{{.Server.Version}}"],
-            "image": ["docker", "image", "inspect", "--format", "{{.Id}}", checks.PYTHON],
-            "python": [sys.executable, "--version"],
-        }.items()
-    }
+    tools = {}
+    for tool, argv in {
+        "git": ["git", "--version"],
+        "docker": ["docker", "version", "--format", "{{.Server.Version}}"],
+        "image": ["docker", "image", "inspect", "--format", "{{.Id}}", checks.PYTHON],
+        "python": [sys.executable, "--version"],
+    }.items():
+        try:
+            tools[tool] = subprocess.check_output(argv, stderr=subprocess.DEVNULL, timeout=15).decode().strip()
+        except (OSError, subprocess.SubprocessError):
+            raise Error("commission_prerequisite", "Check " + " ".join(argv)) from None
     return digest(
         dict(
             host=platform.node(),
@@ -463,6 +474,8 @@ def fingerprint(c, w):
             generation=w["generation"],
             slots=w["slots"],
             roles=w.get("roles"),
+            capacity=c.need("system", "instance")["slots"],
+            verification=digest((c.root / "engine/delivery.py").read_bytes()),
             runtime=digest(Path(__file__).read_bytes()),
             checks=digest(Path(checks.__file__).read_bytes()),
         )
@@ -481,6 +494,7 @@ def commission(c, a):
     worker = a.get("worker", "local")
     w = c.need("worker", worker)
     require(w["enabled"], "revoked")
+    require(worker == "local" or w.get("remote"), "worker_heartbeat_required")
     fp = fingerprint(c, w)
     if w.get("qualified") and fp == w["fingerprint"] and not a.get("fresh"):
         return w
@@ -512,7 +526,8 @@ def commission(c, a):
             evidence=["commission"],
         ),
     )
-    require(not c.call("explain", {"ticket": ticket["id"]})["eligible"], "unsafe_probe")
+    blockers = c.call("explain", {"ticket": ticket["id"]})["reasons"]
+    require("question:" + q["id"] in blockers, "unsafe_probe")
     c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer={"isolated": True}))
     c.qualifying_ticket = ticket["id"]
     slot = c.call("claim", dict(ticket=ticket["id"], worker=worker))
@@ -525,6 +540,7 @@ def commission(c, a):
         raise Error("unfenced")
     except Error as e:
         require(e.code in ("missing", "stale_attempt"), "fence")
+        denial = e.code
     for content in (
         "def invalid(:",
         'import unittest\nclass Probe(unittest.TestCase):\n    def test_failure(self): self.fail("seeded")',
@@ -543,8 +559,26 @@ def commission(c, a):
         )
     import work
 
+    # Reopen the durable verification from an independent, clean interpreter.
+    # Scope this read to the synthetic proof and never export client state.
+    c.unlock()
+    try:
+        check = subprocess.run(
+            [sys.executable, "-IB", c.root / "engine/controller.py"],
+            input=canonical(dict(schema=1, op="record", target=c.instance,
+                                 args=dict(kind="proof", id=cand["id"]))),
+            env=dict(PATH=os.environ["PATH"], MW_HOME=str(c.home)),
+            capture_output=True, text=True, timeout=45, check=True,
+        )
+        readback = json.loads(check.stdout).get("result")
+    finally:
+        c.lock()
+    work.current(c, ticket["id"])
+    review = result.get("review", {})
     good = (
-        results[0]["reason"] == "static_failure"
+        readback == result and review.get("accepted")
+        and not review["unverified"] and not review["excluded"]
+        and results[0]["reason"] == "static_failure"
         and results[1]["state"] == "failed"
         and results[2]["state"] == "passed"
     )
@@ -552,7 +586,9 @@ def commission(c, a):
     w = c.put(
         "worker",
         worker,
-        dict(w, qualified=good, fingerprint=fp, proofs=results, probe=ticket["id"]),
+        dict(w, qualified=bool(good), fingerprint=fp, proofs=results, probe=ticket["id"],
+             qualification=dict(question=q["id"], blocked=blockers, denied=denial,
+                                readback=digest(readback), review=review, generation=w["generation"])),
         w["rev"],
     )
     c.commit()
@@ -567,7 +603,8 @@ def remote(c, op, a):
     w = c.need("worker", c.actor)
     if op == "worker.heartbeat":
         fp = safe(a["fingerprint"])
-        c.put("worker", w["id"], dict(w, remote=fp, qualified=w["qualified"] and w.get("remote") == fp))
+        if w.get("remote") != fp:
+            c.put("worker", w["id"], dict(w, remote=fp, qualified=False))
         return {"generation": w["generation"], "now": now()}
     qualified(c, c.actor)
     if op == "worker.pull":
@@ -673,10 +710,21 @@ def handle(c, op, a):
                 "unbounded_meter",
             )
         if a["provider"] == "external":
-            require(isinstance(a.get("argv"), list) and a["argv"], "argv")
+            require(isinstance(a.get("argv"), list) and a["argv"] and all(
+                isinstance(arg, str) and "\0" not in arg for arg in a["argv"]) and a["argv"][0], "argv")
         import math
 
-        for key in ("acceptance", "expected_seconds", "expected_cost"):
+        if "concurrency" in a:
+            require(type(a["concurrency"]) is int and 0 < a["concurrency"] <= 128, "invalid_profile")
+        if a.get("resume"):
+            prior = c.need("attempt", safe(a["resume_attempt"])) if a.get("resume_attempt") else {}
+            old = c.get("profile", a["id"], {})
+            require(a["provider"] in ("claude", "codex") and prior.get("session") == safe(a["resume"])
+                    and prior["route"]["profile"] == a["id"] and prior["state"] != "active"
+                    and prior["route"]["profile_revision"] == old.get("rev")
+                    and all(old.get(k) == a.get(k) for k in ("provider", "identity", "volume", "credential")),
+                    "unsupported_resume")
+        for key in ("acceptance", "expected_seconds", "expected_cost", "quality", "quota", "timeout"):
             if key in a:
                 value = a[key]
                 require(type(value) in (int, float) and math.isfinite(value) and value >= 0, "invalid_profile")
@@ -707,6 +755,8 @@ def handle(c, op, a):
                 "hard_cap_reference",
                 "argv",
                 "resume",
+                "resume_attempt",
+                "concurrency",
                 "timeout",
                 "quota",
                 "quality",
@@ -730,17 +780,21 @@ def handle(c, op, a):
     if op == "workspace.list":
         return [w for w in c.all("workspace") if not a.get("ticket") or a["ticket"] == w["ticket"]]
     if op == "preview":
-        envs = [
-            e
-            for e in c.all("environment")
-            if e["state"] == "ready" and (not a.get("environment") or e["id"] == a["environment"])
-        ]
+        require(a.get("service", "web") == "web", "unsupported")
+        envs = []
+        for e in c.all("environment"):
+            if e["state"] != "ready" or a.get("environment", e["id"]) != e["id"]:
+                continue
+            x = c.need("attempt", c.need("candidate", e["candidate"])["attempt"])
+            if a.get("ticket", x["ticket"]) == x["ticket"] and a.get("attempt", x["id"]) == x["id"]:
+                envs.append(e)
         require(len(envs) == 1, "ambiguous_environment")
         e = envs[0]
         require(e["generation"] == a["generation"], "wrong_generation")
         ttl = a.get("ttl", 120)
         require(1 <= ttl <= 900, "ttl")
         token = uid()
+        expiry = now() + ttl
         p = subprocess.Popen(
             [
                 sys.executable,
@@ -748,7 +802,7 @@ def handle(c, op, a):
                 str(c.root / "engine/preview.py"),
                 e["id"],
                 str(e["generation"]),
-                str(now() + ttl),
+                str(expiry),
                 getattr(c, "grant", {}).get("id", ""),
             ],
             stdin=subprocess.PIPE,
@@ -760,8 +814,8 @@ def handle(c, op, a):
         p.stdin.write(token + "\n")
         p.stdin.close()
         port = int(p.stdout.readline())
-        c.event("preview", e["id"], dict(pid=p.pid, generation=e["generation"], expires=now() + ttl))
-        return dict(url=f"http://127.0.0.1:{port}/{token}", expires=now() + ttl)
+        c.event("preview", e["id"], dict(pid=p.pid, generation=e["generation"], expires=expiry))
+        return dict(url=f"http://127.0.0.1:{port}/{token}", expires=expiry)
     w = c.need("workspace", a["attempt"])
     if op == "logs":
         return dict(attempt=c.need("attempt", w["id"]), proof=c.get("proof", w.get("candidate")))

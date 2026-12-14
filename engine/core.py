@@ -198,11 +198,13 @@ class Context:
             s = self.need("system", "instance")
             if a:
                 require(
-                    set(a) <= set(("label", "slots", "mode", "expected"))
+                    set(a) <= set(("label", "slots", "mode", "routing", "expected"))
                     and type(a.get("slots", 1)) == int
                     and 1 <= a.get("slots", 1) <= 128,
                     "invalid_setup",
                 )
+                import worker_policy
+                worker_policy.validate(a)
                 if "label" in a:
                     safe(a["label"])
                 config = {k: v for k, v in a.items() if k != "expected"}

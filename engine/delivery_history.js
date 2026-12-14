@@ -25,6 +25,7 @@
     section{border-top:1px solid #dedede;margin-top:15px;padding:15px 0}
     nav{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}`);
   const v=history[0].version;
+  const client=history[0].client_version || v;
   const button=el('button',root,'v'+v);
   button.className='version';
   button.setAttribute('aria-label',select('Version '+v+', view release notes','Versión '+v+', ver novedades'));
@@ -34,6 +35,7 @@
   const next=el('button',nav,select('Newer','Siguiente'));
   const older=el('button',nav,select('Older','Anterior'));
   const close=el('button',nav,select('Close','Cerrar'));
+  const copy=el('button',nav,select('Copy version','Copiar versión'));
   const body=el('section',dialog);
   body.setAttribute('aria-live','polite');
   let i=0;
@@ -42,17 +44,36 @@
     const release=history[i];
     body.replaceChildren();
     el('h2',body,select('Version ','Versión ')+release.version);
+    if(release.client_version){
+      el('p',body,select('Service update · Client ','Actualización del servicio · Cliente ')+release.client_version);
+    }
     el('time',body,release.date);
     for(const note of release.notes){
       const data=es && note.es || note;
       el('h3',body,data.title);
       el('p',body,data.body);
+      for(const field of ['action','restriction','migration','deadline']){
+        if(data[field])el('p',body,data[field]);
+      }
     }
     older.disabled=i===history.length-1;
     next.disabled=i===0;
   }
   const status=el('small',dialog);
   status.setAttribute("role","status");
+  copy.onclick=async()=>{
+    const value=history[i].version;
+    try{
+      await navigator.clipboard.writeText(value);
+      status.textContent=select('Copied version ','Versión copiada ')+value;
+    }catch{
+      const input=el('input',status);
+      input.readOnly=true;
+      input.setAttribute('aria-label',select('Copy version','Copiar versión'));
+      input.value=value;
+      input.select();
+    }
+  };
   let pending;
   function forget(){
     pending?.abort();
@@ -74,7 +95,9 @@
         mode:'same-origin',redirect:'error',signal:controller.signal});
       if(!r.ok)throw Error();
       const data=await r.json();
-      if(data.schema!==1 || data.history?.[0]?.version!==v ||
+      const sameClient=data.history?.[0]?.client_version===client &&
+        data.history.some(entry=>entry.version===v);
+      if(data.schema!==1 || (data.history?.[0]?.version!==v && !sameClient) ||
         !data.history.every(entry=>typeof entry.version==='string' && Array.isArray(entry.notes) &&
           entry.notes.every(n=>typeof n?.title==='string' && typeof n.body==='string')))throw Error();
       if(dialog.open && controller===pending && !controller.signal.aborted){

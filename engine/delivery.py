@@ -15,6 +15,7 @@ from pathlib import Path
 import delivery_checks as checks
 import delivery_environment
 import delivery_review
+import delivery_scope
 import quality
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
@@ -26,7 +27,7 @@ OPS = {
     "git.pr": "candidate • inspect review package",
     "git.prune": "attempt • remove clean, merged worktrees only",
     "check.plan": "ticket • resolve executor plan and controls",
-    "check.edit": "attempt • scan current worktrees",
+    "check.edit": "attempt[,stage=edit|staged|push] • fast feedback without remote execution",
     "check.run": "candidate[,fresh] • independently package and verify",
     "check.exception": "candidate,reason,expires • record an exception without granting promotion",
     "check.show": "candidate • protected report and check history",
@@ -35,13 +36,16 @@ OPS = {
     "release.rollback": "release • explicit application recovery",
     "release.list": "project • inspect manifests, receipts and exposure",
     "release.readback": "release • verify signature and actual target",
+    "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
     "release.preview": "release,path • isolated local HTTP GET",
     "release.gateway": "project,subject,output[,ttl,synthetic_booking] • issue private local gateway",
     "release.revoke": "gateway • revoke a local serving session",
+    "release.entitle": "release,subject,audience,expected • revise a serving audience without rebuilding",
     "release.stop": "project • stop local product containers",
     "release.correct": "release,note • append an editorial correction",
     "notes.feed": "project[,release,audience] • current and past customer notes",
     "notes.publish": "project,destination,draft,format,audience • explicit opt-in distribution",
+    "notes.compensate": "release,receipt • separately authorized withdrawal notice",
     "notes.draft": "project[,audience,format] • prepare unsent copy",
     **delivery_environment.OPS,
     "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
@@ -199,10 +203,10 @@ def commit(c, a):
                 n + "/" + filename,
             )
             item = Path(path) / filename
+            require(not checks.PRIVATE.search(filename), "private_file", filename)
             if item.exists():
                 require(
                     not item.is_symlink()
-                    and not checks.PRIVATE.search(filename)
                     and not checks.SECRET.search(item.read_bytes()),
                     "private_file",
                     filename,
@@ -219,6 +223,21 @@ def commit(c, a):
                 re.search(r"(?<![\w.-])" + re.escape(t["id"]) + r"(?![\w.-])", subject),
                 "missing_ticket",
             )
+        if head != w["bases"][n]:
+            # Publication sends ancestry too. A final deletion cannot sanitize a
+            # secret that remains readable in an earlier local checkpoint.
+            revision = w["bases"][n] + "..HEAD"
+            history = git(path, "log", "--format=%B", revision, binary=True)
+            require(not checks.SECRET.search(history), "private_history", n)
+            ids = git(path, "rev-list", "--objects", "--no-object-names", revision).splitlines()
+            total = 0
+            for oid in ids:
+                if git(path, "cat-file", "-t", oid) == "blob":
+                    total += int(git(path, "cat-file", "-s", oid))
+                    require(total <= 96 * 1024 * 1024, "source_budget")
+                    require(not checks.SECRET.search(git(path, "cat-file", "blob", oid, binary=True)),
+                            "private_history", n)
+        require(not checks.SECRET.search(t["title"].encode()), "private_history", n)
         if git(path, "diff", "--cached", "--name-only", "HEAD"):
             git(path, "commit", "-m", t["id"] + " " + t["title"][:120])
         pins[n] = git(path, "rev-parse", "HEAD")
@@ -283,20 +302,29 @@ def plan(p, t):
         authority="controller",
         ticket=t["id"],
         edit="static",
+        stages={
+            "edit": "check.edit • current worktree",
+            "staged": "check.edit stage=staged • Git index",
+            "push": "check.edit stage=push • committed HEAD, local only",
+            "candidate": "check.run • isolated pinned commands, attested services and product checks",
+            "promotion": "release.run • signed artifact readback",
+        },
         push="local only",
         scope="all pinned components",
         claims=t["acceptance"],
         exclusions=t.get("exclusions", []),
         inputs={
             f.name: digest(f.read_bytes())
-            for f in [*checks.ROOT.glob("delivery*.*"), checks.ROOT / "economy_verify.py"]
+            for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
+                      checks.ROOT / "core.py", checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py"]
         },
     )
 
 
 def validate_note(note):
     for data in (note, note.get("es", note)):
-        for k in ("title", "body"):
+        for k in ("title", "body", *[key for key in ("action", "restriction", "migration", "deadline")
+                                     if key in data]):
             v = data.get(k, "")
             require(
                 isinstance(v, str)
@@ -313,13 +341,18 @@ def validate_note(note):
                     r"|\b\d+(?:\.\d+)?\s*(?:ms|seconds?|minutes?|hours?|days?|x)\b",
                     v, re.I,
                 )
+                and not re.search(r"\b(?:faster|quicker|speedup|speedier|accelerat\w+|instantly|"
+                                  r"half the time|no waiting|without delay|in seconds|milliseconds|"
+                                  r"más rápid[oa]s?|instantáne[oa]s?|sin demora|en segundos)\b", v, re.I)
                 and not checks.SECRET.search(v.encode()),
                 "unsafe_note",
                 k,
             )
-    out = {k: note[k] for k in ("title", "body")}
+    fields = ("title", "body", "action", "restriction", "migration", "deadline")
+    out = {k: note[k] for k in fields if k in note}
     if "es" in note:
-        out["es"] = {k: note["es"][k] for k in ("title", "body")}
+        require(set(out) <= note["es"].keys(), "incomplete_translation")
+        out["es"] = {k: note["es"][k] for k in out}
     return out
 
 
@@ -346,8 +379,14 @@ def changes(t):
             body="No customer-facing changes announced in this version.",
             es=dict(title="Mantenimiento", body="No se anuncian novedades en esta versión."),
         )
+    metadata = note or {}
+    evidence = metadata.get("evidence", [])
+    require(isinstance(evidence, list) and all(isinstance(v, str) for v in evidence), "note_evidence")
     return dict(
         id=t.get("prd") or t.get("parent") or t["id"],
+        category=safe(metadata.get("category", "change" if note or t.get("scenario") else "maintenance")),
+        surface=safe(metadata.get("surface", "product")),
+        checks=evidence,
         audience=audience,
         note=public,
         tickets=[t["id"]],
@@ -380,8 +419,44 @@ def feed(c, project, audience="public", release=None):
                 for change in m["changes"]
                 if change["audience"] in ("public", audience)
             ]
-        result.append(dict(version=m["version"], date=m["date"], notes=notes))
+        result.append(history_entry(m, notes))
         rid = m.get("previous")
+    return result
+
+
+def history_entry(manifest, notes):
+    entry = dict(version=manifest["version"], date=manifest["date"], notes=notes)
+    if manifest.get("client_version"):
+        entry["client_version"] = manifest["client_version"]
+    return entry
+
+
+def surviving_paths(project, prior, material, contributions):
+    """Cancel complete file reversions, even when a later change touches the file again."""
+    touches = {}
+    result = {}
+    for work, paths in contributions:
+        result[work["id"]] = material.intersection(paths)
+        for path in result[work["id"]]:
+            touches.setdefault(path, []).append(work)
+    for path, works in touches.items():
+        if len(works) < 2:
+            continue
+        repo, name = path.split("/", 1)
+        def identity(pin):
+            return git(mirrors(project)[repo], "ls-tree", "-z", pin, "--", ":(literal)" + name,
+                       binary=True)
+        stack = [(identity(prior[repo]), None)]
+        for work in works:
+            current = identity(work["pins"][repo])
+            match = next((i for i, item in enumerate(stack) if item[0] == current), None)
+            if match is None:
+                stack.append((current, work["id"]))
+            else:
+                for _, key in stack[match+1:]:
+                    result[key].discard(path)
+                result[work["id"]].discard(path)
+                del stack[match+1:]
     return result
 
 
@@ -405,6 +480,7 @@ def reconcile(c, p, candidate, previous):
         if r["state"] == "landed" and r["project"] == p["id"] and r["id"] != candidate["id"]
     ]
     records, cancelled, grouped = {}, [], {}
+    contributions = []
     for work in [*(c.need("candidate", x["id"]) for x in landed), candidate]:
         applicable = False
         for n in work["changed"]:
@@ -417,7 +493,10 @@ def reconcile(c, p, candidate, previous):
         if not applicable:
             continue
         paths = {n + "/" + s for n, names in work["changed"].items() for s in names}
-        if not material.intersection(paths):
+        contributions.append((work, paths))
+    surviving = surviving_paths(p, prior, material, contributions)
+    for work, _ in contributions:
+        if not surviving[work["id"]]:
             cancelled.append(work["ticket"])
             continue
         task = c.need("ticket", work["ticket"])
@@ -425,7 +504,9 @@ def reconcile(c, p, candidate, previous):
         require(
             intent == knowledge.pins(c, task)
             and not task["hold"]
-            and task["state"] not in ("cancelled", "rejected", "suspended"),
+            and (task["state"] not in ("cancelled", "rejected", "suspended")
+                 or (work["id"] == candidate["id"] and task["state"] == "suspended"
+                     and task.get("cause") == "deployment_uncertain")),
             "stale_companion",
             task["id"],
         )
@@ -439,10 +520,24 @@ def reconcile(c, p, candidate, previous):
                 c.read(ref)
             records[work["id"]] = dict(run=proof["run"], evidence=proof["evidence"], intent=intent)
         entry = changes(task)
+        entry["paths"] = sorted(surviving[work["id"]])
+        contracts = p["policy"].get("note_contracts", {})
+        contract = contracts.get(entry["id"])
+        if contract:
+            require(validate_note(contract["note"]) == entry["note"]
+                    and contract.get("audience", "public") == entry["audience"]
+                    and contract.get("checks"), "unapproved_claim", entry["id"])
+            entry["checks"] = sorted(set(entry["checks"] + contract["checks"]))
+        elif task.get("note") and p["policy"].get("require_note_contracts"):
+            raise Error("unapproved_claim", entry["id"])
         identity = (entry["id"], entry["audience"], digest(entry["note"]))
         if identity not in grouped:
             grouped[identity] = entry
         else:
+            require(grouped[identity]["surface"] == entry["surface"]
+                    and grouped[identity]["category"] == entry["category"], "conflicting_change")
+            for field in ("checks", "paths"):
+                grouped[identity][field] = sorted(set(grouped[identity][field] + entry[field]))
             grouped[identity]["tickets"].append(task["id"])
             grouped[identity]["after"].extend(task["acceptance"])
     require(
@@ -472,16 +567,23 @@ def resolved_plan(c, p, t, candidate=None):
     for repo, pin in candidate["pins"].items():
         files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-r", pin, binary=True).decode().splitlines()
         for name in files:
-            if name.startswith((".github/workflows/", ".husky/", ".githooks/")) or name in (
+            if name.startswith((".github/workflows/", ".husky/", ".githooks/", ".claude/hooks/",
+                                ".circleci/", ".codex/hooks/", ".buildkite/")) or name in (
                 ".pre-commit-config.yaml",
                 "lefthook.yml",
                 "Jenkinsfile",
                 ".gitlab-ci.yml",
+                ".claude/settings.json",
+                ".codex/config.toml",
+                ".pre-commit-config.yml",
+                "lefthook.yaml",
             ):
                 spec["controls"].append([repo, name, "pinned", "not invoked"])
                 if p["policy"].get("strict_controls") and name not in p["policy"].get("known_controls", []):
                     spec["conflicts"].append("unregistered control " + name)
-            if name.lower() in ("index.html", "public/index.html", "src/index.html", "web/index.html") or name.endswith((".swift", "Activity.kt")):
+            if (name.lower().split("/")[-1] == "index.html" and not name.startswith(("examples/", "tests/"))
+                    or name.endswith((".swift", "Activity.kt", "Activity.java", ".xaml", ".storyboard"))
+                    or repo + "/" + name in p["policy"].get("client_entries", [])):
                 spec["version_clients"].append(repo + "/" + name)
     if spec["version_clients"] and not spec["browser"]:
         # Non-Orchard clients must supply an independent installed-client verdict.
@@ -505,6 +607,9 @@ def inspection_plan(c, t, cid=None):
 
 
 def recipe(c, candidate, p, t):
+    ttl = p["policy"].get("canary_seconds", 86400)
+    require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "invalid_canary_period")
+    require(not (t.get("canary") and p["policy"].get("remote_target")), "unsupported_remote_canary")
     spec = resolved_plan(c, p, t, candidate)
     d = c.get("deployment", p["id"], {})
     previous = d.get("active")
@@ -534,10 +639,20 @@ def recipe(c, candidate, p, t):
         policy=digest(p["policy"]),
         deployment=d.get("sequence", 0),
         config=p["policy"].get("configuration", {}),
+        migrations=[dict(id=m["id"], phase=m["phase"], revision=m["rev"], read=m["read"])
+                    for m in c.all("schema") if m["project"] == p["id"]],
     )
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
+    if previous and entries and all(v["surface"] == "service" for v in entries):
+        # Preserve client identity only for a service-only deployment. A changed
+        # client must earn a fresh rendered-verification result as a new build.
+        paths = reconciliation["material"]
+        require(not any(s.lower().endswith((".html", ".js", ".css", ".swift", ".kt", ".tsx", ".jsx"))
+                        for s in paths), "client_changed")
+        prior = c.need("release", previous)["manifest"]
+        record["client_version"] = manifest["client_version"] = prior.get("client_version", prior["version"])
     return spec, manifest, [record, *history]
 
 
@@ -587,25 +702,52 @@ def verify_batch(c, p, candidate, run):
         subsets = [order[:i] for i in range(1, len(order))]
     require(commands and len(subsets) <= 16, "batch_review_required")
     outcomes = run["intermediate"] = []
-    for subset in subsets:
+    def probe(subset):
         pins = dict(candidate["bases"])
         pins.update({name: candidate["pins"][name] for name in subset})
-        artifact = c.blob(checks.tar(source(p, pins)))
-        run["evidence"].append(artifact)
+        files = source(p, pins)
         checks_run = []
         for command in commands:
+            components = command.get("components", pins)
+            artifact = c.blob(checks.tar({k:v for k,v in files.items() if k.partition("/")[0] in components}))
+            run["evidence"].append(artifact)
             check = checks.test_command(c.home / "artifacts" / artifact, policy, command)
+            check["artifact"] = artifact
             check["log_ref"] = c.blob(check.pop("log").encode())
             run["evidence"].append(check["log_ref"])
             checks_run.append(check)
         passed = all(t["state"] == "passed" for t in checks_run)
         outcomes.append(dict(components=subset, pins=pins, artifact=artifact,
                              passed=passed, checks=checks_run))
+        return passed
+    for subset in subsets:
+        passed = probe(subset)
         if not failed:
             require(passed, "unsafe_landing_order", ", ".join(subset))
     if failed:
         run["isolation"] = ("interaction" if all(x["passed"] for x in outcomes)
                             else "individual failure or inconclusive")
+        if run["isolation"] == "interaction" and len(outcomes)<16 and probe([]):
+            # Bisect, then try single removals when neither half fails alone.
+            # Never accept a broken instrument as evidence of a smaller cause.
+            suspect = list(order)
+            seen = {tuple(x["components"]) for x in outcomes}
+            while len(suspect)>2 and len(outcomes)<16:
+                half = len(suspect)//2
+                options = [suspect[:half], suspect[half:]]
+                options.extend(suspect[:i] + suspect[i+1:] for i in range(len(suspect)))
+                for subset in options:
+                    if tuple(subset) in seen or len(outcomes)>=16:
+                        continue
+                    seen.add(tuple(subset))
+                    probe(subset)
+                    if {v["rule"] for v in outcomes[-1]["checks"] if v["state"]=="failed"} == failed:
+                        suspect = subset
+                        break
+                else:
+                    break
+            run["suspect"] = dict(components=suspect, failed=sorted(failed), base=candidate["bases"],
+                                  bounded=len(outcomes)>=16, action="repair before integration")
 
 
 def verify(c, a):
@@ -667,6 +809,7 @@ def verify(c, a):
         artifact = c.blob(checks.tar(files))
         manifest.update(artifact=artifact, inventory=scan["inventory"])
         run.update(manifest=manifest, evidence=[*run["evidence"], artifact], tests=[])
+        planned = delivery_scope.authorize(c, run, files, policy, a.get("fresh"))
         require(
             spec["commands"] or spec["remote"] or policy.get("static_only") is True
             or any(not group["pending"] for group in spec["prd_checks"].values()),
@@ -676,8 +819,7 @@ def verify(c, a):
         c.unlock()
         try:
             path = c.home / "artifacts" / artifact
-            for test in spec["commands"]:
-                run["tests"].append(checks.test_command(path, policy, test))
+            delivery_scope.execute(c, run, policy, planned)
             verify_batch(c, p, cand, run)
             if spec["browser"] and all(r["state"] == "passed" for r in run["tests"]):
                 run["integrated"] = checks.integrated(path, policy, t, history, manifest["script"])
@@ -700,6 +842,8 @@ def verify(c, a):
         observed = [r["rule"] for r in run["tests"] if r["state"] == "passed"]
         if run.get("integrated"):
             observed += ["browser", run["integrated"]["scenario"]]
+        for change in manifest["changes"]:
+            require(set(change["checks"]) <= set(observed), "unverified_note", change["id"])
         changed = [repo + "/" + path for repo, names in cand["changed"].items() for path in names]
         excluded = [
             path
@@ -721,17 +865,33 @@ def verify(c, a):
         run["passed"] = run["state"] == "passed"
     except (Error, OSError, ValueError) as e:
         reason = getattr(e, "code", "verification_error")
-        state = "unavailable" if reason in ("service_unavailable", "executor_unavailable", "pack_unavailable") else "failed"
+        # A changed verifier or intent invalidates evidence. Never ask a worker to fix the product for it.
+        unavailable = ("service_unavailable", "executor_unavailable", "pack_unavailable",
+                       "superseded", "stale_intent", "stale_policy")
+        state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     for test in run.get("tests", []):
+        if test.get("cached"):
+            c.read(test["log_ref"])
+            run["evidence"].append(test["log_ref"])
+            continue
         log = test.pop("log")
         test["log_ref"] = c.blob(log.encode())
         run["evidence"].append(test["log_ref"])
         if test["state"] != "passed":
             test["detail"] = log[-800:]
+    delivery_scope.retain(c, run)
     run["seconds"] = time.monotonic() - started
     c.put("verification", run["run"], run)
     return c.put("proof", cid, run)
+
+
+def disclosure(t, p, cand, proof):
+    order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
+    return dict(ticket=t["id"], claims=t["acceptance"], scope=t["scope"], risk=t["risk"],
+                dependencies=t["dependencies"], rollback=t["recovery"], evidence=proof["run"],
+                pins=cand["pins"], rollout=dict(canary=bool(t.get("canary")), order=order,
+                    requires=["verified combination", "signed staging", "target readback"]))
 
 
 def land(c, a):
@@ -762,13 +922,8 @@ def land(c, a):
         require(current[n] in (base, cand["pins"][n]), "stale_base", n)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
     pr = dict(
-        ticket=t["id"],
+        disclosure(t, p, cand, proof),
         project=p["id"],
-        claims=t["acceptance"],
-        risk=t.get("risk"),
-        dependencies=t.get("dependencies", []),
-        rollback=t.get("recovery"),
-        pins=cand["pins"],
         evidence=proof["evidence"],
         verified_run=None if waiver else proof["run"],
         exception=waiver,
@@ -951,7 +1106,7 @@ def production(c, r, install=False):
     name = r["container"]
     if install and name not in checks.cmd("docker", "ps", "-a", "--format", "{{.Names}}")[1].splitlines():
         checks.launch(artifact, policy, ["python3", "server.py"], "app", True, name, r["id"])
-    instance = checks.readback(name, r["id"])
+    instance = checks.readback(name, r["id"], r["manifest"]["artifact"])
     response = checks.response(name, "/millwright.js")
     require(
         response["status"] == 200
@@ -985,6 +1140,14 @@ def activate(c, r):
     return c.put("release", r["id"], dict(r, state="active", exposure=100, flag=None))
 
 
+def review_remote(c, project, proof):
+    for check in proof["plan"]["remote"]:
+        verdict = transport.attest(c, project, check, proof["manifest"], readback=True)
+        require(verdict["state"] == "passed"
+                and any(old.get("effect") == verdict["effect"] and old["state"] == "passed"
+                        for old in proof["tests"]), "remote_verdict_changed")
+
+
 def promote(c, a):
     cid = a["candidate"]
     existing = next((r for r in c.all("release") if r["manifest"]["candidate"] == cid), None)
@@ -996,8 +1159,12 @@ def promote(c, a):
     t, p, _, _, _, key = preflight(c, cand)
     proof = report(c, cid, key)
     require(not proof.get("pending_prd"), "incomplete_prd")
-    require(c.need("verified", p["id"])["candidate"] == cid and heads(p) == cand["pins"], "stale_candidate")
+    verified = c.get("verified", p["id"], {})
+    require(verified.get("candidate") == cid and heads(p) == cand["pins"]
+            and verified["verification"] == proof["run"]
+            and c.need("pr", cid).get("verified_run") == proof["run"], "stale_candidate")
     d = c.get("deployment", p["id"], dict(sequence=0))
+    review_remote(c, p, proof)
     if not existing:
         require(not d.get("pending"), "pending_canary")
         manifest = dict(
@@ -1042,19 +1209,61 @@ def promote(c, a):
         and c.need("deployment", p["id"]).get("pending") == rid,
         "stale_candidate",
     )
+    if r.get("container"):
+        review_remote(c, p, proof)
     receipt = production(c, r, True)
     r = dict(r, receipt=receipt, stages=[*r["stages"], "production-equivalent"])
     c.put("deployment", p["id"], dict(d, pending=rid, sequence=d["sequence"] + 1))
     if r["canary"]:
+        ttl = p["policy"].get("canary_seconds", 86400)
         r = dict(
             r, state="canary", exposure=5,
-            flag=dict(owner=t["id"], expires=now() + 86400, goal=t["acceptance"]),
+            flag=dict(owner=t["id"], expires=now() + ttl, goal=t["acceptance"]),
         )
         if t.get("experiment") and c.get("experiment", t["experiment"]):
             import economy_learn
             return economy_learn.bind_canary(c, r, t)
         return c.put("release", rid, r)
     return activate(c, r)
+
+
+def reconcile_delivery(c, a):
+    """Only complete a previously authorized install proven by independent GET.
+
+    Neither replay PUT nor resurrect the worker whose launch lost the reply.
+    """
+    import work
+    r = c.need("release", a["release"])
+    require(c.role == "owner" and not r["canary"], "denied")
+    if r["state"] == "active":
+        require(production(c, r) == r["receipt"], "target_mismatch")
+        return r
+    m = r["manifest"]
+    d = c.need("deployment", r["project"])
+    t = c.need("ticket", m["ticket"])
+    cand = c.need("candidate", m["candidate"])
+    p = c.need("project", r["project"])
+    require(r["state"] == "installing" and "staging" in r["stages"]
+            and d.get("pending") == r["id"] and d["sequence"] == m["deployment"]
+            and t["state"] == "suspended" and t.get("cause") == "deployment_uncertain"
+            and t.get("last_attempt") == cand["attempt"]
+            and not work.blockers(c, t, False) and heads(p) == cand["pins"]
+            and c.need("verified", p["id"])["verification"] == m["run"], "stale_candidate")
+    slot = c.need("attempt", cand["attempt"])
+    require(slot["project_revision"] == p["rev"] and slot["version"] == t.get("version", 0),
+            "stale_policy")
+    import knowledge
+    require(knowledge.pins(c, t) == m["intent"], "stale_intent")
+    spec, manifest, history = recipe(c, cand, p, t)
+    key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
+    proof = report(c, cand["id"], key)
+    require(proof["run"] == m["run"], "proof_required")
+    review_remote(c, p, proof)
+    receipt = production(c, r)
+    c.put("deployment", p["id"], dict(d, sequence=d["sequence"] + 1))
+    active = activate(c, dict(r, receipt=receipt, stages=[*r["stages"], "production-equivalent"]))
+    work.transition(c, t, "completed", "delivery reconciled", release=r["id"])
+    return active
 
 
 def rollback(c, r, reason):
@@ -1086,7 +1295,8 @@ def rollback(c, r, reason):
     c.put(
         "incident",
         r["id"],
-        dict(project=r["project"], ticket=r["manifest"]["ticket"], cause=reason, restored=previous),
+        dict(project=r["project"], ticket=r["manifest"]["ticket"], cause=reason, restored=previous,
+             announcements=[item["id"] for item in c.all("announcement") if item["release"] == r["id"]]),
     )
     result = c.put("release", r["id"], dict(r, state="withdrawn", exposure=0, flag=None, reason=reason))
     from work import transition
@@ -1102,6 +1312,22 @@ def rollback(c, r, reason):
     c.commit()
     checks.remove(r.get("container"))
     return result
+
+
+def expire_flags(c):
+    """Expiration cannot depend on a healthy observer reporting back."""
+    for deployment in c.all("deployment"):
+        if not deployment.get("pending"):
+            continue
+        release = c.need("release", deployment["pending"])
+        if release["state"] not in ("paused", "canary") or release["flag"]["expires"] > now():
+            continue
+        try:
+            rollback(c, release, "expired canary")
+        except Error as exc:
+            c.db.rollback()
+            c.lock()
+            c.event("recovery.error", release["id"], dict(reason=exc.code))
 
 
 def observe(c, a):
@@ -1182,6 +1408,7 @@ def observe(c, a):
     cand = c.need("candidate", r["manifest"]["candidate"])
     _, reconciliation = reconcile(c, c.need("project", r["project"]), cand, r["manifest"]["previous"])
     require(reconciliation == r["manifest"]["reconciliation"], "stale_companion")
+    review_remote(c, p, c.need("proof", cand["id"]))
     require(production(c, r) == r["receipt"], "target_mismatch")
     if t.get("experiment") and c.get("experiment", t["experiment"]):
         import economy_learn
@@ -1308,6 +1535,8 @@ def handle(c, op, a):
         return c.need("pr", a["candidate"])
     if op == "git.prune":
         w = c.need("workspace", a["attempt"])
+        if w.get("removed"):
+            return w
         validate(w)
         p = c.need("project", w["project"])
         require(c.need("pr", w["candidate"])["state"] == "landed", "unmerged")
@@ -1325,10 +1554,17 @@ def handle(c, op, a):
         t = c.need("ticket", a["ticket"])
         return inspection_plan(c, t, a.get("candidate"))
     if op == "check.edit":
+        started = time.monotonic()
         w = c.need("workspace", a["attempt"])
         validate(w)
+        stage = a.get("stage", "edit")
+        require(stage in ("edit", "staged", "push"), "invalid_stage")
         files = {}
         for n, path in w["paths"].items():
+            if stage != "edit":
+                pin = git(path, "write-tree") if stage == "staged" else git(path, "rev-parse", "HEAD")
+                files.update(source({"mirrors": {n: path}}, {n: pin}))
+                continue
             for item in Path(path).rglob("*"):
                 if item.is_file() and not item.is_symlink() and item.name != ".git":
                     files[n + "/" + str(item.relative_to(path))] = (0o644, item.read_bytes())
@@ -1336,7 +1572,8 @@ def handle(c, op, a):
         result = checks.scan(files, p["policy"])
         if quality.plan(p)["packs"]:
             result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)
-        return result
+        return dict(result, stage=stage, elapsed=time.monotonic() - started, authority="feedback",
+                    remote_submissions=0)
     if op == "check.exception":
         proof = c.need("proof", a["candidate"])
         require(
@@ -1364,6 +1601,8 @@ def handle(c, op, a):
         return [r for r in c.all("verification") if r["candidate"] == a["candidate"]]
     if op == "release.run":
         return promote(c, a)
+    if op == "release.reconcile":
+        return reconcile_delivery(c, a)
     if op == "release.observe":
         return observe(c, a)
     if op == "release.rollback":
@@ -1428,6 +1667,19 @@ def handle(c, op, a):
     if op == "release.revoke":
         row = c.need("gateway", a["gateway"])
         return c.put("gateway", row["id"], dict(row, enabled=False))
+    if op == "release.entitle":
+        r = c.need("release", a["release"])
+        subject, audience = safe(a["subject"]), safe(a["audience"])
+        require(c.role == "owner" and r["state"] == "active"
+                and c.need("deployment", r["project"]).get("active") == r["id"], "not_serving")
+        require(audience == "public" or any(v["audience"] == audience for v in r["manifest"]["changes"]),
+                "audience")
+        key = digest([r["id"], subject])
+        old = c.get("entitlement", key)
+        if old and old["audience"] == audience and old["rev"] in (a["expected"], a["expected"]+1):
+            return old
+        return c.put("entitlement", key, dict(project=r["project"], release=r["id"],
+                     audience=audience, subject=subject, actor=c.actor), a["expected"])
     if op == "release.stop":
         stopped = []
         for row in c.all("gateway"):
@@ -1440,7 +1692,7 @@ def handle(c, op, a):
         return {"stopped": stopped}
     if op == "release.correct":
         r = c.need("release", a["release"])
-        require(r["state"] in ("active", "retired"), "not_serving")
+        require(c.role == "owner" and r["state"] in ("active", "retired"), "not_serving")
         changes = r["manifest"]["changes"]
         match = [
             v
@@ -1449,10 +1701,16 @@ def handle(c, op, a):
         ]
         require(len(match) == 1, "ambiguous_change")
         edits = c.get("correction", r["id"], {}).get("entries", {})
-        edits[digest(match[0])] = validate_note(a["note"])
+        edit = validate_note(a["note"])
+        prior = match[0]["note"]
+        require(all(k in edit for k in prior.keys() & {"action", "restriction", "deadline", "migration", "es"}),
+                "incomplete_correction")
+        edits[digest(match[0])] = edit
         return c.put("correction", r["id"], dict(entries=edits, project=r["project"]), a["expected"])
     if op == "notes.publish":
         return transport.publish(c, a, handle(c, "notes.draft", a))
+    if op == "notes.compensate":
+        return transport.compensate(c, a)
     if op in ("notes.feed", "notes.draft"):
         audience = a.get("audience", "public")
         require(audience == "public" or c.role == "owner", "audience")
@@ -1464,22 +1722,29 @@ def handle(c, op, a):
         # News and notifications concern only the current serving release.
         # Never replay prior announcements just because the version advanced.
         selected = entries if fmt == "digest" else entries[:1]
+        language = a.get("language", "en")
+        require(language in ("en", "es"), "language")
         lines = []
         for entry in selected:
-            heading = "Version " + entry["version"] + " · " + entry["date"]
+            heading = ("Versión " if language == "es" else "Version ") + entry["version"] + " · " + entry["date"]
             for note in entry["notes"]:
+                if language == "es":
+                    require("es" in note, "missing_translation")
+                    note = note["es"]
+                body = "\n".join(note[k] for k in ("body","action","restriction","migration","deadline") if k in note)
                 if fmt == "notification":
                     lines.append("v" + entry["version"] + " · " + note["title"])
                 elif fmt == "blog":
-                    lines.append(note["title"] + "\n" + heading + "\n\n" + note["body"])
+                    lines.append(note["title"] + "\n" + heading + "\n\n" + body)
                 elif fmt == "email":
-                    lines.append(note["title"] + "\n" + note["body"])
+                    lines.append(note["title"] + "\n" + body)
                 else:
-                    lines.append(heading + "\n" + note["title"] + "\n" + note["body"])
+                    lines.append(heading + "\n" + note["title"] + "\n" + body)
         if fmt == "email" and lines:
-            lines.insert(0, "What’s new in " + entries[0]["version"])
+            lines.insert(0, ("Novedades de " if language=="es" else "What’s new in ") + entries[0]["version"])
         body = "\n\n".join(lines)
-        return dict(format=fmt, body=body, id=digest([fmt, audience, selected, body]), sent=False)
+        return dict(format=fmt, language=language, body=body,
+                    id=digest([fmt, language, audience, selected, body]), sent=False)
     if op in delivery_environment.OPS:
         return delivery_environment.handle(c, op, a)
     if op == "schema.evolve":
