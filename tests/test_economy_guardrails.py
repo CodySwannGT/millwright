@@ -364,6 +364,105 @@ order=list(range(len(points)))
         self.assertIsNone(blocked["ticket"])
         self.assertFalse(f("learning.report", **dict(report, expected=red), themes=["light"])["clarification"])
 
+    def test_cost_after_reversion(self):
+        """Matched repair costs must affect dispatch even after the pilot preference is gone."""
+        f = self.f
+        repo = f.home / "fixture"
+        test_control.repo(repo, {"level": "0"})
+        check = "assert int(open('level').read())>0; print('positive')"
+        policy = dict(checks=[dict(id="positive", cwd="gauge", argv=["python3", "-ISc", check],
+                                   cases=["positive"])])
+        f("project.adopt", id="range", repos={"gauge": str(repo)}, policy=policy)
+        prices = {"scale": dict(input=8, output=4, date="2026-01-01", source="fixture")}
+        f("cost.policy", id="range", mode="custom", weights=[1, 0, 0], prices=prices)
+        code = """import json,sys,pathlib
+item=json.load(sys.stdin)['work']
+short=__SHORT__
+if isinstance(item,list):
+    result=list(range(len(item)))
+    if short: result.sort(key=lambda i:item[i][0])
+else:
+    n=int(item['title'].split()[-1])
+    pathlib.Path("gauge/level").write_text(str(-n if short else n))
+    counts={"input":100 if short else 500,"output":50}
+    if not short and n==7: counts={}
+    result=dict(outcome="edited",model="scale",usage=counts)
+print(json.dumps(result))"""
+        names = ["short", "steady"]
+        def enroll(name, rev=0):
+            self.profile(name, code.replace("__SHORT__", str(name == "short")), model="scale",
+                         expected_cost=.002, quality=2 if name == "short" else 1, expected=rev)
+        for name in names:
+            enroll(name)
+
+        def task(n, profiles=names, **kw):
+            return f("ticket.submit", project="range", title="Level " + str(n), profiles=profiles,
+                     authorized=True, scope=["gauge/level"], acceptance=["positive"], **kw)
+        for n in range(1, 9):
+            t = task(n, names if n % 2 else names[::-1])
+            run = f("run", ticket=t["id"])
+            if n % 2:
+                self.assertEqual(run["state"], "repair")
+                f("ticket.revise", ticket=t["id"], expected=run["rev"], changes={"profiles":names[::-1]})
+                run = f("run", ticket=t["id"])
+            self.assertEqual(run["state"], "completed", run)
+            if n == 7:
+                delayed = run["last_attempt"]
+
+        def policy_mode(mode, rev, **kwargs):
+            f("cost.policy", id="range", mode=mode, expected=rev, prices=prices, **kwargs)
+        def claim(ticket, expected):
+            self.assertEqual(f("explain", ticket=ticket["id"])["route"]["profile"], expected)
+            route = f("claim", ticket=ticket["id"])["route"]
+            self.assertEqual(route["profile"], expected)
+            self.assertIsNone(route["choice_evaluation"])
+            f("ticket.cancel", ticket=ticket["id"], expected=2, reason="inspect reservation only")
+            return route["alternatives"]["short"]
+
+        policy_mode("adaptive", 1)
+        trial = task(9)
+        self.assertEqual(f("explain", ticket=trial["id"])["route"]["profile"], "short")
+        f("cost.usage", attempt=delayed, source="actual", usage=dict(model="scale", input=500, output=50))
+        self.assertEqual(f("explain", ticket=trial["id"])["route"]["profile"], "steady")
+        self.assertEqual(f("list", kind="choice"), [])
+        policy_mode("custom", 2, weights=[1, 0, 0])
+        self.assertEqual(f("explain", ticket=trial["id"])["route"]["profile"], "short")
+        f("learning.register", id="stops", kind="route", ticket=trial["id"], baseline="steady",
+          candidate="short", metric="distance", until=int(time.time())+600,
+          cases=[dict(input=[[x,0],[102,0],[13,0],[177,0]]) for x in range(1, 5)])
+        self.assertEqual(f("learning.run", id="stops")["result"]["verdict"], "accepted")
+        f("learning.scan")
+        choice, = f("list", kind="choice")
+        self.assertEqual((choice["stage"], choice["reason"]), ("reverted", "cost_regression"))
+        self.assertIsNone(choice["profile"])
+        self.assertAlmostEqual(claim(trial, "steady")["score"], .003)
+        policy_mode("adaptive", 3)
+        for order in (names, names[::-1]):
+            alt = claim(task(10, order), "steady")
+            evidence = alt["acceptance_cost"]
+            self.assertEqual(evidence["matched_per_arm"], 4)
+            self.assertAlmostEqual(evidence["cost_per_acceptance"], .0052)
+            self.assertAlmostEqual(evidence["floor"], .003)
+        self.assertNotIn("acceptance_cost", claim(task(11, routing="highest-quality"), "short"))
+        self.assertNotIn("acceptance_cost", claim(task(12, scenario="independent"), "short"))
+        policy_mode("custom", 4, weights=[0, 1, 0])
+        self.assertNotIn("acceptance_cost", claim(task(13), "short"))
+        prices["scale"]["input"] = 9
+        policy_mode("adaptive", 5)
+        self.assertNotIn("acceptance_cost", claim(task(14), "short"))
+        prices["scale"]["input"] = 8
+        policy_mode("adaptive", 6)
+        self.assertIn("acceptance_cost", claim(task(15), "steady"))
+        f("cost.usage", attempt=delayed, source="correction",
+          usage=dict(model="scale", replaces="actual", input=10, output=0))
+        self.assertNotIn("acceptance_cost", claim(task(16), "short"))
+        f("cost.usage", attempt=delayed, source="verified",
+          usage=dict(model="scale", replaces="correction", input=500, output=50))
+        self.assertIn("acceptance_cost", claim(task(17), "steady"))
+        enroll("steady", 1)
+        self.assertNotIn("acceptance_cost", claim(task(18), "short"))
+        f("audit.verify")
+
     def test_modes_and_scarce_capacity(self):
         import shutil
         f = self.f

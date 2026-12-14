@@ -28,6 +28,8 @@ def episodes(reservations, tickets, corrections, incidents):
             ticket=tid, profile=first["profile"], revision=first["profile_revision"],
             comparable=first["comparable"], stratum=first.get("stratum"), attempts=len(group),
             sequence=[x["profile"] for x in group],
+            revisions=[(x["profile"], x["profile_revision"]) for x in group],
+            unused=len(group) == 1 and first.get("unused_claim", False) and not adverse,
             first_cost=first.get("equivalent", 0), cost=sum(x.get("equivalent", 0) for x in group),
             seconds=sum(x["debit"]["seconds"] for x in group),
             cash=sum(x["debit"]["cash"] for x in group),
@@ -39,10 +41,10 @@ def episodes(reservations, tickets, corrections, incidents):
         )
 
 
-def history(c, project):
+def history(c, project, ledger=None):
     tickets = {t["id"]: t for t in c.all("ticket") if t["project"] == project}
     return list(episodes(
-        [r for r in c.all("reservation") if r["project"] == project], tickets,
+        [r for r in (ledger if ledger is not None else c.all("reservation")) if r["project"] == project], tickets,
         {r["id"] for r in c.all("correction")},
         {r.get("ticket") for r in c.all("incident")},
     ))
@@ -55,11 +57,25 @@ def compare(rows, left, right):
     Do not impute incomplete usage or a final outcome for open work.
     """
     require(left != right, "same_method")
-    arms = (left, right)
-    strata = defaultdict(lambda: {left: [], right: []})
+    result = _matched(rows, (left, right))
+    decision = "uncertain" if result["overlap"] else "no_overlap"
+    baseline, candidate = [result["arms"][arm].get("cost_interval") for arm in (left, right)]
+    if baseline and candidate:
+        if candidate[0] > baseline[1]:
+            decision = "cost_regression"
+        elif candidate[1] < baseline[0]:
+            decision = "paired_trial_required"
+    return dict(result, status=decision)
+
+
+def _matched(rows, arms):
+    strata = defaultdict(lambda: {name: [] for name in arms})
     totals = {}
+    samples = defaultdict(list)
+    for row in rows:
+        samples[row["profile"]].append(row)
     for name in arms:
-        sample = [x for x in rows if x["profile"] == name]
+        sample = samples[name]
         for r in sample:
             if r["stratum"]:
                 strata[r["stratum"]][name].append(r)
@@ -109,15 +125,50 @@ def compare(rows, left, right):
                     variance += (weights[key]/support)**2 * sum((x-center)**2 for x in residual)/(n*(n-1))
                 margin = 2 * math.sqrt(variance) / rate
                 result["cost_interval"] = [max(0, ratio-margin), ratio+margin]
-    decision = "no_overlap" if not overlap else "uncertain"
-    baseline, candidate = [totals[arm].get("cost_interval") for arm in arms]
-    if baseline and candidate:
-        if candidate[0] > baseline[1]:
-            decision = "cost_regression"
-        elif candidate[1] < baseline[0]:
-            decision = "paired_trial_required"
     return dict(arms=totals, matched_per_arm=support, strata=len(strata), overlap=len(overlap),
-                status=decision, evidence=sorted(evidence), unit="USD API equivalent at frozen rates")
+                evidence=sorted(evidence), unit="USD API equivalent at frozen rates")
+
+
+def cost_floors(c, project, ledger, stratum, priors, reverted=None):
+    """Only charge for a demonstrated disadvantage. Never confer a new preference."""
+    pins = {name: c.need("profile", name)["rev"] for name in priors}
+    if reverted:
+        import economy_trials
+        evaluation = c.get("evaluation", reverted["evaluation"], {})
+        if (reverted["pins"] != pins or reverted["until"] <= now()
+                or evaluation.get("evaluator") != economy_trials.fingerprint()):
+            return {}
+    rows = [r for r in history(c, project, ledger) if r["stratum"] == stratum
+            and not r["unused"] and pins.get(r["profile"]) == r["revision"]]
+    # A repair might have used another authorized profile. Do not silently
+    # drop the difficult tickets if that repair path has since changed.
+    for row in rows:
+        for name, revision in row["revisions"][1:]:
+            if name not in pins:
+                pins[name] = c.get("profile", name, {}).get("rev")
+            if pins[name] != revision:
+                return {}
+    result = _matched(rows, priors)
+    arms = result["arms"]
+    # Require at least as many separate tickets per arm as independent cases
+    # in a protected comparison. No unsupported alternative can benefit.
+    if result["matched_per_arm"] < 4 or any(not a.get("cost_interval") for a in arms.values()):
+        return {}
+    reference = min(arms, key=lambda k: (arms[k]["cost_interval"][1], priors[k], k))
+    if reverted and reference != reverted["baseline"]:
+        return {}
+    upper = arms[reference]["cost_interval"][1]
+    floors = {}
+    evidence = digest(sorted((r["ticket"], r["accepted"], r["cost"]) for r in rows))
+    for name, arm in arms.items():
+        gap = arm["cost_interval"][0] - upper
+        if gap > 0:
+            # Preserve any existing disadvantage. Do not count it twice.
+            floors[name] = dict(reference=reference, reference_interval=arms[reference]["cost_interval"],
+                                interval=arm["cost_interval"], cost_per_acceptance=arm["cost_per_acceptance"],
+                                matched_per_arm=result["matched_per_arm"], prior=priors[name],
+                                floor=priors[reference] + gap, evidence=evidence)
+    return floors
 
 
 def report(c, project, baseline, candidate, comparable=None):

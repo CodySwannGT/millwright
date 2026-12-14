@@ -61,3 +61,40 @@ def retain(c, run):
             run["evidence"].append(proof)
             c.put("check_result", record["input"], dict(run=run["run"], project=run["project"],
                                                         proof=proof, at=int(time.time())))
+
+
+# Run in the same networkless, read-only executor as other protected checks.
+# Verify actual packaged paths, not just the proposed task description.
+DOCUMENTS = r"""
+import json, pathlib, sys, xml.etree.ElementTree as ET
+paths = json.loads(sys.argv[1])
+assert paths
+for name in paths:
+    path = pathlib.Path(name)
+    assert path.is_file() and not (path.stat().st_mode & 0o111)
+    text = path.read_text(encoding="utf-8")
+    assert text.strip() and "\0" not in text
+    if path.suffix.lower() == ".svg":
+        assert "<!DOCTYPE" not in text.upper()
+        root = ET.fromstring(text)
+        assert root.tag in ("svg", "{http://www.w3.org/2000/svg}svg")
+        for node in root.iter():
+            assert node.tag.split("}")[-1].lower() not in ("script", "foreignobject")
+            assert all(not key.lower().startswith("on") for key in node.attrib)
+    else:
+        assert path.suffix.lower() in (".txt", ".md", ".rst")
+print("packaged document integrity")
+"""
+
+
+def check_documents(spec, ticket, candidate):
+    import intent
+
+    if not intent.document_scope(ticket["scope"]):
+        return
+    changed = sorted(repo + "/" + name for repo, paths in candidate.get("changed", {}).items()
+                     for name in paths)
+    require(not any(item["id"] == "millwright.document" for item in spec["commands"] + spec["remote"]),
+            "control_conflict")
+    spec["commands"].append(dict(id="millwright.document", cases=["packaged document integrity"],
+                                 compatibility=False, argv=["python3", "-ISc", DOCUMENTS, canonical(changed)]))

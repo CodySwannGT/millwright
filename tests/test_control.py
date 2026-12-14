@@ -277,6 +277,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             "ticket.submit",
             project="calendar",
             title="new logo",
+            edits=[{"web":patch("logo.svg","","<svg><title>Calendar</title></svg>\n")}],
             authorized=True,
             scope=["web/logo.svg"],
             acceptance=["accessible"],
@@ -299,6 +300,24 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         self.assertEqual(len([x for x in f("list",kind="question") if x["state"]=="pending"]), 1)
         self.assertFalse(f("explain", ticket=second["id"])["eligible"])
         self.assertTrue(f("explain", ticket=logo["id"])["eligible"])
+        self.assertFalse(f("explain", ticket=t["id"])["eligible"])
+        # Eligibility alone does not establish progress. Require a real delivery
+        # before answering, and preserve the dependent question across the advance.
+        brand = f("run", ticket=logo["id"])
+        self.assertEqual(brand["state"], "completed")
+        brand_release = f("record", kind="release", id=brand["release"])
+        self.assertEqual(brand_release["manifest"]["intent"], {})
+        self.assertEqual(f("release.readback",release=brand["release"]),brand_release["receipt"])
+        brand_heads = brand_release["manifest"]["pins"]
+        self.assertEqual(git(mirrors["web"],"show",brand_heads["web"]+":logo.svg"),
+                         "<svg><title>Calendar</title></svg>")
+        artwork = f("record",kind="proof",id=brand["candidate"])
+        self.assertEqual(artwork["plan"]["outside_scope"][0]["decisions"],["notice"])
+        self.assertEqual(artwork["review"]["accepted"],["millwright.document"])
+        refreshed = f("intent.reconcile", **inspect)["question"]
+        self.assertEqual(refreshed["id"], q["id"])
+        self.assertEqual(refreshed["options"], q["options"])
+        q = refreshed
         self.assertFalse(f("explain", ticket=t["id"])["eligible"])
         for name in ("slack", "teams"):
             r = f("record", kind="route", id=name)
@@ -370,7 +389,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         first = f("record",kind="candidate",id=stage["candidate"])
         allowed = replay(first["pins"])
         self.assertEqual(allowed,dict(web=True,api=True))
-        self.assertEqual(first["bases"], bases)
+        self.assertEqual(first["bases"], brand_heads)
         # An unrelated knowledge edit must not invalidate the protected result.
         f("ontology.put",project="calendar",id="branding",meaning="Portal logo",
           scope="branding",source="design handbook")
@@ -422,7 +441,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         corrected = replay(release["manifest"]["pins"])
         self.assertEqual(corrected,dict(web=False,api=False))
         self.assertEqual(f("release.readback",release=release["id"]),release["receipt"])
-        self.assertEqual(len(f("release.list", project="calendar")), 1)
+        self.assertEqual(len(f("release.list", project="calendar")), 2)
         after = f("intent.inspect", **inspect)
         self.assertEqual(after["known"], governing["answer"])
         self.assertEqual(after["missing"], [])
@@ -443,7 +462,12 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             self.assertEqual((self.base/name/"README.md").read_text(),"dirty\n")
         print("J2 at 30 hours", before, "revision 1", allowed, "revision 2", corrected,
               "release",release["id"],"fresh workers",len(attempts),flush=True)
-        self.assertTrue(f("explain", ticket=logo["id"])["eligible"])
+        self.assertEqual(git(mirrors["web"],"show","main:logo.svg"),"<svg><title>Calendar</title></svg>")
+        more = f("ticket.submit",project="calendar",title="Footer copy",authorized=True,
+                 scope=["web/credits.txt"],acceptance=["Include attribution"],
+                 edits=[{"web":patch("credits.txt","","Design team\n")}])
+        self.assertEqual(f("run",ticket=more["id"])["state"],"completed")
+        self.assertEqual(git(mirrors["web"],"show","main:credits.txt"),"Design team")
         from test_economy import Economy
 
         follow = Economy()

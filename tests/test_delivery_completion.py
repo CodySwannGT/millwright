@@ -322,9 +322,14 @@ print('clean')"""
         origin = self.receiver("announce")
         endpoint = dict(origin=origin, credential="announce", consent_until=int(time.time())+600,
                         audience="public", format="email", corrections=True)
-        self.setup_task(dict(static_only=True, destinations={"news":endpoint},
-                             sqlite_migrations=True, recovery_window=600),
-                        edits=[patch("text.md", "old\n","new\n")])
+        note = dict(title="Updated schedule",body="Current slots are in the guide.")
+        self.setup_task(dict(destinations={"news":endpoint}, sqlite_migrations=True, recovery_window=600,
+                             note_contracts={"SLOTS-2": dict(checks=["slots"],note=note)},
+                             checks=[dict(id="slots",cwd="app",argv=["python3","-c",
+                                 "from pathlib import Path; import re; "
+                                 "assert re.fullmatch(r'Current slots: [0-9]+ and [0-9]+', Path('text.md').read_text().strip()); "
+                                 "print('schedule')"],cases=["schedule"])]),
+                        edits=[patch("text.md", "old\n","Current slots: 8 and 11\n")])
         base = f("run",ticket=self.task["id"])
         target = f.home/"targets/tool/data.sqlite"
         db=sqlite3.connect(target,isolation_level=None)
@@ -338,9 +343,8 @@ print('clean')"""
         self.assertEqual(step("backfill")["remaining"],1)
         db.execute("UPDATE slots SET prior=10 where id=2")
         step("switch")
-        task=f("ticket.submit",project="tool",title="Revision two",scope=["app/**"],acceptance=["current"],
-               edits=[patch("text.md","new\n","newer\n")],authorized=True,
-               note=dict(title="Updated schedule",body="Current slots are in the guide."))
+        task=f("ticket.submit",id="SLOTS-2",project="tool",title="Revision two",scope=["app/**"],acceptance=["current"],
+               edits=[patch("text.md","Current slots: 8 and 11\n","Current slots: 8 and 10\n")],authorized=True, note=note)
         r=f("run",ticket=task["id"])
         self.assertEqual(r["state"],"completed",r)
         db.execute("UPDATE slots SET current=9 where id=1")
@@ -385,7 +389,14 @@ print('clean')"""
         import urllib.request
         f = self.f
         self.addCleanup(f, "release.stop", project="tool")
-        project = f("project.create",id="tool",policy={"pilot_subjects":["team"],"audiences":{"team":"beta"}})
+        # This two-release fixture first has a health check, then a new service field.
+        status = dict(id="window",cwd="app",cases=["window"],argv=["python3","-c",
+            "from server import Handler; from pathlib import Path; import json; "
+            "history=json.loads(Path('../MILLWRIGHT-RELEASE.json').read_text()); "
+            "h=object.__new__(Handler); h.path='/health'; items=[]; h.response=items.append; h.do_GET(); "
+            "assert items==[{'ok': True} if len(history)==1 else {'ok': True,'window':'Sunday'}]; print('window')"])
+        project = f("project.create",id="tool",policy={"pilot_subjects":["team"],"audiences":{"team":"beta"},
+                                                       "checks":[status]})
         first = f("ticket.submit",project="tool",title="Appointment copy",authorized=True,
                   acceptance=["Appointment"],scope=["app/**"],edits=["copy.patch"])
         old = f("run",ticket=first["id"])
@@ -397,7 +408,9 @@ print('clean')"""
                     action="Check the window before booking.", evidence=["product","browser"],
                     es=dict(title="Horario del servicio",body="El estado incluye el horario de mantenimiento.",
                             action="Consulte el horario antes de reservar."))
-        task = f("ticket.submit",project="tool",title="Window",authorized=True,scope=["app/server.py"],
+        policy = dict(project["policy"], note_contracts={"WINDOW-4":dict(audience="beta",note=note,checks=["window"])})
+        f("project.policy", project="tool", expected=project["rev"], policy=policy)
+        task = f("ticket.submit",id="WINDOW-4",project="tool",title="Window",authorized=True,scope=["app/server.py"],
                  acceptance=["Status includes maintenance window"],edits=[patch("server.py",source,revised)],
                  note=note,canary=True)
         current = f("run",ticket=task["id"])

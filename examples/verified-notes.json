@@ -1,0 +1,34 @@
+{
+  "checks": [
+    {
+      "id": "appointment-heading",
+      "cwd": "app",
+      "argv": [
+        "python3",
+        "-Ic",
+        "from pathlib import Path; html = Path('index.html').read_text(); assert '<h1>Home comfort appointment</h1>' in html; print('new-heading')"
+      ],
+      "cases": ["new-heading"]
+    }
+  ],
+  "note_contracts": {
+    "COPY-7": {
+      "audience": "public",
+      "checks": ["appointment-heading", "browser"],
+      "note": {
+        "title": "Appointment details",
+        "body": "The page heading now reads “Home comfort appointment”.",
+        "action": "Look under Your Appointments.",
+        "restriction": "This wording applies to home comfort visits."
+      },
+      "corrections": [
+        {
+          "title": "Home comfort visits",
+          "body": "The new heading is “Home comfort appointment”.",
+          "action": "Look under Your Appointments.",
+          "restriction": "This wording applies to home comfort visits."
+        }
+      ]
+    }
+  }
+}

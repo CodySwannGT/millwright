@@ -226,7 +226,7 @@ def reserve(c, ticket, attempt_id):
         "budget_exhausted",
     )
     require(_checkout_floor(c, t) <= min(free, left["storage"]), "storage_budget")
-    rank = []
+    eligible = {}
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
     learned = economy_routes.monitor(c, learned)
@@ -265,33 +265,44 @@ def reserve(c, ticket, attempt_id):
             reasons.append("independence")
         if c.get("restriction", digest([name, _class(t)]), {}).get("active"):
             reasons.append("drift")
-        score = None
         if not reasons:
-            cost = p.get("expected_cost", cap)
-            duration = p.get("expected_seconds", 60)
-            score = (
-                weights[0] * cost + weights[1] * duration + weights[2] * used / max(1, p.get("quota", 1e12))
-            ) / p.get("acceptance", 1)
-            if t.get("risk") in ("high", "critical") or mode == "high-assurance":
-                score /= p.get("acceptance", 1)
-            rank.append(
-                (
-                    preference,
-                    0
-                    if learned.get("profile") == name
-                    and learned.get("revision") == p["rev"]
-                    and learned.get("until", 0) > now()
-                    else 1,
-                    score,
-                    len(rank),
-                    name,
-                )
-            )
-        options[name] = dict(excluded=reasons, score=score, acceptance=p.get("acceptance"),
+            eligible[name] = p
+        options[name] = dict(excluded=reasons, score=None, acceptance=p.get("acceptance"),
                              quota_used=used, quota=p.get("quota"), window_start=p.get("quota_start"),
                              preference=preference, risk=t.get("risk"),
                              confidence="configured" if "acceptance" in p else "unknown")
-    require(rank, "no_eligible_profile", str(options))
+    require(eligible, "no_eligible_profile", str(options))
+    baseline = c.get("feature_baseline", t["id"], {})
+    frozen = t.get("frozen") or baseline.get("forecast")
+    pricing = frozen["pricing"] if frozen else _rates(c, t, policy)
+    stratum = digest([_class(t), len(t["acceptance"]), sorted(t.get("tools", [])),
+                      t.get("scenario"), t.get("min_quality"), t.get("mandatory"),
+                      sorted(eligible), digest(pricing)])
+    priors = {name: p.get("expected_cost", p["enforced_cash"] if p.get("metered") else 0)
+              / p.get("acceptance", 1) for name, p in eligible.items()}
+    floors = {}
+    reverted = learned.get("stage") == "reverted" and learned.get("reason") == "cost_regression"
+    if (not t["tries"] and weights[0] and len(eligible) > 1 and (mode == "adaptive" or reverted)
+            and len({(options[n]["preference"], bool(p.get("metered"))) for n, p in eligible.items()}) == 1):
+        floors = economy_routes.cost_floors(c, t["project"], ledger, stratum, priors,
+                                            None if mode == "adaptive" else learned)
+    rank = []
+    for name, p in eligible.items():
+        option = options[name]
+        cost = priors[name]
+        if name in floors:
+            option["acceptance_cost"] = floors[name]
+            cost = max(cost, floors[name]["floor"])
+        pressure = option["quota_used"] / p["quota"] if p.get("quota") else 0
+        score = weights[0] * cost + (
+            weights[1] * p.get("expected_seconds", 60) + weights[2] * pressure
+        ) / p.get("acceptance", 1)
+        if t.get("risk") in ("high", "critical") or mode == "high-assurance":
+            score /= p.get("acceptance", 1)
+        option["score"] = score
+        preferred = (learned.get("profile") == name and learned.get("revision") == p["rev"]
+                     and learned.get("until", 0) > now())
+        rank.append((option["preference"], not preferred, score, len(rank), name))
     name = min(rank)[-1]
     p = c.need("profile", name)
     bound = int(min(left["seconds"], left["compute"], p.get("timeout", 900)))
@@ -312,8 +323,7 @@ def reserve(c, ticket, attempt_id):
             agreed = parent.get("frozen") or parent.get("reforecast") or parent["forecast"]
             c.put("feature_baseline", parent["id"], dict(project=t["project"], forecast=agreed,
                   revision=parent["rev"], child=t["id"], attempt=attempt_id), 0)
-    baseline = c.get("feature_baseline", t["id"], {})
-    estimate = t.get("frozen") or baseline.get("forecast") or forecast(c, t, name)
+    estimate = frozen or forecast(c, t, name)
     routing = worker_policy.resolve(c, t)
     return c.put(
         "reservation",
@@ -334,7 +344,8 @@ def reserve(c, ticket, attempt_id):
             ticket_revision=t.get("rev"),
             routing=routing,
             reason=("funding constraints and routing preference, then " if routing else "")
-                   + "eligible paired winner or minimum expected cost through acceptance",
+                   + "eligible paired winner or minimum expected cost through acceptance"
+                   + (" with matched cost floors" if floors else ""),
             alternatives=options,
             scopes=scopes,
             debit=debit,
@@ -344,10 +355,7 @@ def reserve(c, ticket, attempt_id):
             forecast=estimate,
             metered=bool(p.get("metered")),
             comparable=_class(t),
-            stratum=digest([_class(t), len(t["acceptance"]), sorted(t.get("tools", [])),
-                            t.get("scenario"), t.get("min_quality"), t.get("mandatory"),
-                            sorted(k for k,v in options.items() if not v["excluded"]),
-                            digest(estimate["pricing"])]),
+            stratum=stratum,
             choice_evaluation=(learned.get("evaluation") if learned.get("profile") == name else None),
         ),
     )
@@ -358,6 +366,10 @@ def settle(c, ticket, attempt_id, usage):
     if r["status"] != "reserved":
         return r
     w = c.get("workspace", attempt_id, {})
+    if (usage or {}).get("outcome") == "cancelled" and ticket["state"] == "planning" and not w:
+        x = c.need("attempt", attempt_id)
+        if x["worker"] == "local" and not x.get("launch_budget") and not r["metered"]:
+            r["unused_claim"] = True
     r["peak_storage"] = max(_bytes(w.get("paths", {})), r.get("peak_storage", 0))
     return _receipt(c, r, "terminal", usage or {}, True)
 
@@ -389,6 +401,10 @@ def _receipt(c, r, source, usage, terminal=False):
     c.put("receipt", key, dict(attempt=r["id"], source=source, usage=usage, actor=c.actor))
     running = not terminal and r["status"] == "reserved"
     receipts = [x for x in c.all("receipt") if x["attempt"] == r["id"]]
+    # Ignore only a cancelled local reservation with no workspace or worker activity.
+    # Any separate receipt (including an inferred or late one) invalidates that exemption.
+    if len(receipts) > 1:
+        r.pop("unused_claim", None)
     removed = {x["usage"].get("replaces") for x in receipts}
     lines = {}
     known = {x["source"] for x in receipts}

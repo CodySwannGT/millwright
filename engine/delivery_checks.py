@@ -259,53 +259,60 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
 # The controller owns this driver and supplies the check, case names and mode.
 # Ordinary stdout, including a fabricated "Ran ... OK", never confers credit.
 DRIVER = r"""
-import ast, builtins, json, os, sys, unittest
+import ast, builtins, json, os, sys
 marker, mode, program, isolated = sys.argv[1:5]
 sys.argv = ["-c", *sys.argv[5:]]
 if not int(isolated):
     sys.path.insert(0, os.getcwd())
 passed = []
-if mode == "unittest":
-    class Cases(unittest.TextTestResult):
-        def addSuccess(self, test):
-            super().addSuccess(test)
-            passed.append(test.id())
-    suite = unittest.defaultTestLoader.discover(".")
-    result = unittest.TextTestRunner(resultclass=Cases, verbosity=2).run(suite)
-    if not result.wasSuccessful():
-        sys.exit(1)
-    if result.skipped or result.expectedFailures or len(passed) != result.testsRun:
-        sys.exit(0)
-else:
-    # Count only assertions or local import probes actually reached by
-    # the registered inline verifier. Ignore messages from imported code.
-    seen = []
-    def mark(kind):
-        seen.append(kind)
-    def emit(*values, **kwargs):
-        builtins.print(*values, **kwargs)
-        if seen and values and isinstance(values[0], str):
-            passed.append(values[0])
-    class Instrument(ast.NodeTransformer):
-        def visit_Assert(self, node):
-            if isinstance(node.test, ast.Constant):
-                return node
-            return [node, ast.parse("_verified('assert')").body[0]]
-        def visit_Import(self, node):
-            return [node, *[ast.parse("_local("+repr(alias.name)+")").body[0] for alias in node.names]]
-        def visit_ImportFrom(self, node):
-            return [node, ast.parse("_local("+repr(node.module)+")").body[0]]
-    def local(name):
-        source = getattr(sys.modules.get(name), "__file__", None)
-        if source and os.path.realpath(source).startswith(os.getcwd()+os.sep):
-            mark("import")
-    tree = Instrument().visit(ast.parse(program))
-    namespace = dict(__name__="__main__", print=emit, _verified=mark, _local=local)
-    exec(compile(tree,"<registered-check>","exec"), namespace)
-    if any(isinstance(n, ast.Assert) for n in ast.walk(tree)) and "assert" not in seen:
-        sys.exit(0)
+# Count only assertions or local import probes actually reached by
+# the registered inline verifier. Ignore messages from imported code.
+seen = []
+def mark(kind):
+    seen.append(kind)
+def emit(*values, **kwargs):
+    builtins.print(*values, **kwargs)
+    if seen and values and isinstance(values[0], str):
+        passed.append(values[0])
+class Instrument(ast.NodeTransformer):
+    def visit_Assert(self, node):
+        if not any(isinstance(x, ast.Name) for x in ast.walk(node.test)):
+            return node
+        return [node, ast.parse("_verified('assert')").body[0]]
+    def visit_Import(self, node):
+        return [node, *[ast.parse("_local("+repr(alias.name)+")").body[0] for alias in node.names]]
+    def visit_ImportFrom(self, node):
+        return [node, ast.parse("_local("+repr(node.module)+")").body[0]]
+def local(name):
+    source = getattr(sys.modules.get(name), "__file__", None)
+    if source and os.path.realpath(source).startswith(os.getcwd()+os.sep):
+        mark("import")
+tree = Instrument().visit(ast.parse(program))
+namespace = dict(__name__="__main__", print=emit, _verified=mark, _local=local)
+exec(compile(tree,"<registered-check>","exec"), namespace)
+if any(isinstance(n, ast.Assert) for n in ast.walk(tree)) and "assert" not in seen:
+    sys.exit(0)
 print("\n"+marker+json.dumps(passed))
 """
+
+
+# Registered product cases must detect a changed slot or total respectively.
+# The challenge driver uses the same return perturbations for arbitrary helpers.
+PRODUCT_FAULTS = {
+    "test_slot": ["app.booking.appointment", "slot", -1],
+    "test_order": ["app.checkout.checkout", None, 2],
+}
+
+
+def effective(payloads):
+    observed, reports = map(json.loads, payloads)
+    if (not isinstance(observed, list) or not isinstance(reports, list)
+            or not all(isinstance(name, str) for name in observed)
+            or len(observed) != len(set(observed))
+            or not all(isinstance(r, dict) for r in reports)
+            or sorted(observed) != sorted(r["case"] for r in reports)):
+        return [], []
+    return [r["case"] for r in reports if r["outcome"] == "detected" and r["hits"] > 0], reports
 
 
 def test_command(artifact, policy, spec):
@@ -316,7 +323,8 @@ def test_command(artifact, policy, spec):
     if argv and argv[0] in ("python3", "python"):
         if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
             mode = "unittest"
-            command = [argv[0], "-IBc", DRIVER, marker, mode, "", "0"]
+            faults = PRODUCT_FAULTS if policy.get("product") and spec["id"] == "product" else {}
+            command = [argv[0], "-IBc", (ROOT / "delivery_unittest.py").read_text(), marker, canonical(faults)]
         elif len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
             mode = "inline"
             flag = "-ISBc" if "S" in argv[1] else "-IBc"
@@ -329,16 +337,27 @@ def test_command(artifact, policy, spec):
     expected = spec.get("cases", [])
     passed = []
     payloads = [line[len(marker):] for line in text.splitlines() if line.startswith(marker)]
-    if mode and len(payloads) == 1:
+    controls = []
+    if mode == "unittest" and len(payloads) == 2:
+        try:
+            passed, controls = effective(payloads)
+        except (ValueError, KeyError, TypeError):
+            pass
+    if mode == "inline" and len(payloads) == 1:
         try:
             result = json.loads(payloads[0])
             if isinstance(result, list) and all(isinstance(item, str) for item in result):
                 passed = result
         except ValueError:
             pass
-    missing = [case for case in expected if not any(
-        case == name or (mode == "unittest" and name.endswith("." + case)) for name in passed
-    )]
+
+    def established(case):
+        if mode != "unittest":
+            return case in passed
+        matches = [r["case"] for r in controls if r["case"] == case or r["case"].endswith("." + case)]
+        return bool(matches) and all(name in passed for name in matches)
+
+    missing = [case for case in expected if not established(case)]
     actual = len(set(passed))
     enough = bool(expected or spec.get("minimum")) and actual >= max(1, spec.get("minimum", 1))
     state = (
@@ -359,6 +378,7 @@ def test_command(artifact, policy, spec):
         expected=expected,
         observed=actual,
         passed_cases=passed,
+        controls=controls,
         missing=missing,
         state=state,
         rc=rc,

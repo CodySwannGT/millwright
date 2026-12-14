@@ -180,6 +180,16 @@ def blockers(c, t, admit=True, worker="local"):
         if rule not in pins or (spec and len(intent.known(spec, knowledge.governing(c, rule, t["project"])))
                                 < len(spec["fields"])):
             reasons.append("decision:" + rule)
+    # Use the same applicability decision at admission and during verification.
+    policy = p["policy"]
+    commands = policy.get("checks", [])
+    applicable = [cmd for cmd in commands if intent.applicable(policy, t, cmd)]
+    for rule in sorted({key for cmd in applicable for key in intent.check_rules(cmd)} - set(t["rules"])):
+        reasons.append("unbound_intent:" + rule)
+    if (commands and not applicable and not intent.document_scope(t["scope"]) and not
+            (policy.get("product") or policy.get("remote_checks") or policy.get("static_only") is True
+             or t.get("prd"))):
+        reasons.append("missing_check")
     for q in c.all("question"):
         if q["state"] == "pending" and t["id"] in q["tickets"]:
             reasons.append("question:" + q["id"])
@@ -309,6 +319,8 @@ def explain(c, t, preview=False):
     for reason in reasons:
         if reason.startswith(("decision:", "question:")):
             wake.append("governing answer")
+        elif reason.startswith("unbound_intent:"):
+            wake.append("link governing rule or narrow scope")
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
             wake.append("complete tracker or signal reconciliation")
         elif reason.startswith("conflict:") or reason in ("worker_busy", "capacity", "ci_backpressure"):
