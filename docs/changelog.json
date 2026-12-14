@@ -5,9 +5,10 @@
       "version":"1.6.1", "date":"2026-12-14",
       "audience":"operators",
       "changes":[
-        {"id":"effectiveness","title":"Check whether required tests catch defects","body":"Inspect the negative control for each required Python unittest case. An empty case no longer provides proof of the behavior."},
+        {"id":"effectiveness","title":"Check whether required tests catch defects","body":"Inspect the negative control for each required Python unittest case. Empty cases and incidental runtime errors cannot establish detection."},
         {"id":"intent-scope","title":"Deliver unrelated work while a decision is pending","body":"Use applies_to to scope decision-dependent checks. Inspect check.plan for excluded checks and explain for missing rule bindings."},
         {"id":"approved-copy","title":"Require evidence for release notes","body":"Register approved copy and the checks that support it in note_contracts before publishing custom text or a correction."},
+        {"id":"gateway-context","title":"Keep local previews on the selected Docker engine","body":"The local release gateway now uses the controller’s resolved Unix socket even when the account has a different default context."},
         {"id":"routing","title":"Include repair costs in routing","body":"Compare the assignment alternatives after comparable work is accepted. A demonstrably more expensive route can lose priority even when its first attempt was cheaper."}
       ],
       "limitations":["Previously accepted free-form release copy may need an approved contract. Rerun verification on open candidates after upgrading. Local offline evidence does not establish live provider compatibility."]

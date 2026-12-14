@@ -398,6 +398,7 @@ print(json.dumps(result))"""
         def task(n, profiles=names, **kw):
             return f("ticket.submit", project="range", title="Level " + str(n), profiles=profiles,
                      authorized=True, scope=["gauge/level"], acceptance=["positive"], **kw)
+        repairs = []
         for n in range(1, 9):
             t = task(n, names if n % 2 else names[::-1])
             run = f("run", ticket=t["id"])
@@ -405,6 +406,7 @@ print(json.dumps(result))"""
                 self.assertEqual(run["state"], "repair")
                 f("ticket.revise", ticket=t["id"], expected=run["rev"], changes={"profiles":names[::-1]})
                 run = f("run", ticket=t["id"])
+                repairs.append(run["last_attempt"])
             self.assertEqual(run["state"], "completed", run)
             if n == 7:
                 delayed = run["last_attempt"]
@@ -459,8 +461,19 @@ print(json.dumps(result))"""
         f("cost.usage", attempt=delayed, source="verified",
           usage=dict(model="scale", replaces="correction", input=500, output=50))
         self.assertIn("acceptance_cost", claim(task(17), "steady"))
-        enroll("steady", 1)
+        # Repeated oversized bills on inherited work would make the repair
+        # profile win, even with disjoint intervals. Keep the bills, abstain.
+        for attempt in repairs:
+            f("cost.usage", attempt=attempt, source="extra", usage=dict(model="scale", input=100000, output=0))
+        report = f("cost.routes", project="range", baseline="steady", candidate="short")
+        self.assertAlmostEqual(report["arms"]["short"]["measured_total"], 4 * .8052)
         self.assertNotIn("acceptance_cost", claim(task(18), "short"))
+        for attempt in repairs:
+            f("cost.usage", attempt=attempt, source="fix",
+              usage=dict(model="scale", replaces="extra", input=0, output=0))
+        self.assertIn("acceptance_cost", claim(task(19), "steady"))
+        enroll("steady", 1)
+        self.assertNotIn("acceptance_cost", claim(task(20), "short"))
         f("audit.verify")
 
     def test_modes_and_scarce_capacity(self):

@@ -55,6 +55,7 @@ class Intent(unittest.TestCase):
         bound["applies_to"] = ["app/reservations/**"]
         self.change()
         self.assertIn("missing_check",reasons(change))
+        self.assertIn("independent check", self.f("explain", ticket=change)["next"])
         self.policy["checks"].append(dict(id="base",argv=["python3","base.py"]))
         self.change()
         self.assertEqual(reasons(change),[])

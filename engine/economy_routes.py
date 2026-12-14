@@ -24,6 +24,10 @@ def episodes(reservations, tickets, corrections, incidents):
         complete = t["state"] == "completed" and not adverse
         pending = not adverse and t["state"] not in ("completed", "cancelled", "rejected", "suspended")
         known = all(r.get("coverage") == "reported" and not r.get("unpriced") for r in group)
+        repairs = defaultdict(float)
+        for attempt in group[1:]:
+            if attempt["profile"] != first["profile"]:
+                repairs[attempt["profile"]] += attempt.get("equivalent", 0)
         yield dict(
             ticket=tid, profile=first["profile"], revision=first["profile_revision"],
             comparable=first["comparable"], stratum=first.get("stratum"), attempts=len(group),
@@ -37,7 +41,7 @@ def episodes(reservations, tickets, corrections, incidents):
             tokens=sum(sum(x.get("usage", {}).values()) for x in group),
             accepted=complete, pending=pending, known=known, corrected=adverse,
             choice=first.get("choice_evaluation"),
-            inherited=any(r["profile"] != first["profile"] for r in group[1:]),
+            inherited=bool(repairs), repairs=dict(repairs),
         )
 
 
@@ -153,6 +157,15 @@ def cost_floors(c, project, ledger, stratum, priors, reverted=None):
     # Require at least as many separate tickets per arm as independent cases
     # in a protected comparison. No unsupported alternative can benefit.
     if result["matched_per_arm"] < 4 or any(not a.get("cost_interval") for a in arms.values()):
+        return {}
+    # A rival's own repair reports must not buy it a better ranking outside
+    # the costs observed on its independent starts. Keep every actual in the
+    # ledger and comparison. Sum by ticket so splitting a repair cannot help.
+    direct = defaultdict(float)
+    for row in rows:
+        name = row["profile"]
+        direct[name] = max(direct[name], row["first_cost"])
+    if any(cost > direct[name] for row in rows for name, cost in row["repairs"].items() if name in arms):
         return {}
     reference = min(arms, key=lambda k: (arms[k]["cost_interval"][1], priors[k], k))
     if reverted and reference != reverted["baseline"]:

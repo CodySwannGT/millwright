@@ -1669,6 +1669,7 @@ def handle(c, op, a):
         booking = a.get("synthetic_booking") is True
         require(not booking or (p["policy"].get("synthetic_waitlist") is True
                                 and subject in p["policy"].get("pilot_subjects", [])), "denied")
+        endpoint = checks.private_docker()
         token = secrets.token_urlsafe(32)
         ops.write(Path(a["output"]), token, exclusive=True)
         process = subprocess.Popen(
@@ -1676,7 +1677,7 @@ def handle(c, op, a):
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
-            env=dict(PATH=os.environ["PATH"], MW_HOME=str(c.home), HOME=os.environ["HOME"]),
+            env=dict(PATH=os.environ["PATH"], MW_HOME=str(c.home), HOME=os.environ["HOME"], DOCKER_HOST=endpoint),
             text=True,
             start_new_session=True,
         )

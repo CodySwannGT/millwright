@@ -42,6 +42,17 @@ SECRET = re.compile(
 PRIVATE = re.compile(r"(^|/)(\.env(?:\..*)?|\.git|\.npmrc|\.netrc|id_rsa|[^/]+\.(?:pem|p12|key))($|/)", re.I)
 
 
+def private_docker():
+    """Pin trusted child processes to the controller's local engine."""
+    endpoint = subprocess.check_output(
+        ["docker", "context", "inspect", "--format", "{{ .Endpoints.docker.Host }}"],
+        text=True,
+        timeout=10,
+    ).strip()
+    require(endpoint.startswith("unix:///"), "private_docker_required")
+    return endpoint
+
+
 def cmd(*args, stdin=b"", timeout=60, env=None, check=True):
     # Avoid buffering unbounded candidate output in the controller.
     with tempfile.TemporaryFile() as log:

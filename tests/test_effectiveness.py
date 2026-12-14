@@ -150,3 +150,49 @@ def verify_total(db, expected):
         self.assertEqual([item["state"] for item in proof["tests"]],
                          ["passed", "passed", "inconclusive", "inconclusive"])
         self.blocked(proof)
+
+    def test_runtime_error_is_not_a_rejection(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "source"
+        repo(path, {"fare.py": "def quote(units): return 71 * units\n"})
+        rule = dict(id="tariff", cases=["test_total"], cwd="app", argv=["python3", "-m", "unittest"])
+        self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
+        self.prepare()
+        test = self.root / "test_charge.py"
+        header = "import fare, unittest\nclass Review(unittest.TestCase):\n    def test_total(self):\n"
+        for body, expected in [
+            ("{568: 'day'}[fare.quote(8)]", "KeyError"),
+            ("with self.subTest(n=8):\n            {568: 9}.get(fare.quote(8)) + 1", "TypeError"),
+        ]:
+            test.write_text(header + "        " + body + "\n")
+            proof = self.verify()
+            self.blocked(proof)
+            report, = proof["tests"][0]["controls"]
+            self.assertEqual((report["outcome"], report["error"]), ("runtime_error", expected))
+        for check in ("self.assertEqual(actual, 568)", "if actual != 568: raise TypeError('bad fare')"):
+            test.write_text(header + "        with self.subTest(n=8):\n"
+                            "            actual = fare.quote(8)\n            " + check + "\n")
+            proof = self.verify()
+            self.assertTrue(proof["passed"], proof)
+            self.assertEqual(proof["tests"][0]["controls"][0]["outcome"], "detected")
+
+    def test_side_effect(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        path = Path(temp.name) / "source"
+        repo(path, {"receipt.py": "def write(path, amount): pass\n"})
+        probe = ("import receipt, pathlib; p = pathlib.Path('output'); receipt.write(p, 203); "
+                 "assert p.is_file() and p.read_text() == '203'; print('amount recorded')")
+        rule = dict(id="receipt", cases=["amount recorded"], cwd="app", argv=["python3", "-c", probe])
+        self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
+        self.prepare()
+        code = self.root / "receipt.py"
+        code.write_text("def write(path, amount): path.write_text(str(amount + 1))\n")
+        wrong = self.verify()
+        self.blocked(wrong)
+        self.assertEqual(wrong["tests"][0]["state"], "failed")
+        code.write_text("def write(path, amount): path.write_text(str(amount))\n")
+        fixed = self.verify()
+        self.assertTrue(fixed["passed"])
+        self.assertEqual(fixed["tests"][0]["passed_cases"], ["amount recorded"])
