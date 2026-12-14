@@ -29,6 +29,8 @@ Until a project declares a mission, status shows local or selected tracker intak
 
 | Need | Evidence and limits |
 | --- | --- |
+| `capability` with operation `id`, `environment` and optional `expect` | [Bind scoped evidence](capabilities.md) from a gateway, brokered read, integration action or protected check. Use `restricted` to identify an intentional boundary. |
+| `embedded` | The indexed Git heads have current [project guidance and skills](embedded.md) for this installation. Agent host trust and discovery require separate confirmation. |
 | `intake` | Local submission or a recent complete read from the selected tracker. The administrator controls which systems can submit to it. |
 | `integration` with route `id` and optional `action` | Consent, grants and receipts for the selected action or each configured action. Receipts must follow configuration changes and be at most five minutes old. A quiet route may need a fresh observation. |
 | `worker` with `id` | Enrollment, generation and qualification within a day. Remote liveness needs separate confirmation. Dispatch rechecks the runtime. |
@@ -40,7 +42,7 @@ Until a project declares a mission, status shows local or selected tracker intak
 | `experiment` with objective `id` | Measurement plus bounded authority, trial limits, stop rules and any current treatment. A measured gain and authorization for wider adoption are separate decisions. |
 | `factory` | Project history in this controller. Inspect verified deliveries, median lead time, escapes, cost coverage, verification controls, compute, retries and measured improvements. Human intervention counts cover self-reported `decision.answer` responses with `respondent_kind` set to `human` or `agent`. Unknown respondents are counted separately. |
 
-`ready` means the requested checks have evidence. `blocked` identifies a specific obstacle. `unknown` means the capability has yet to be established. `partial` covers mixed, incomplete or stale evidence. A blocker takes precedence. Readiness never grants authority or blocks unrelated work. It does not contact providers, read credential contents or rerun verification. A ready measurement may still show a missed target. Missing prices and missing comparisons yield unknown rates.
+`ready` means the requested checks have evidence. `blocked` identifies a specific obstacle. `unknown` means the capability has yet to be established. `partial` covers mixed, incomplete or stale evidence. A blocker takes precedence. A `restricted` row is excluded from the aggregate unless all rows are restricted. Successful access across that boundary is a blocker. Readiness never grants authority or blocks unrelated work. It does not contact providers, read credential contents or rerun verification. A ready measurement may still show a missed target. Missing prices and missing comparisons yield unknown rates.
 
 For the booking example, use [objective.set and objective.record](economy.md) with a real source, eligible cohort, denominator and correction events. Check `learning.status` for coverage before the first trial. If conversion is measurable but exposure lacks authority, measuring can be ready while improving is blocked. Agents own instrumentation and repairs. Ask a human only for missing intent, access, consent or limits. Use established credential channels.
 

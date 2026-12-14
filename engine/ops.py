@@ -222,7 +222,7 @@ def secret(c, ref, action, project, ticket=None, *, broker_get=False):
             )
             require(r.returncode == 0, "VAULT_UNAVAILABLE")
             doc = json.loads(r.stdout)
-            require(doc.get("id") == g["bitwarden"], "VAULT_MISMATCH")
+            require(isinstance(doc, dict) and doc.get("id") == g["bitwarden"], "VAULT_MISMATCH")
             value = doc["value"]
     require(value and "\n" not in value and "\r" not in value, "MALFORMED_CREDENTIAL")
     return value
@@ -233,6 +233,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         raise Error("REDIRECT_DENIED")
 
 
+def observe_read(c, grant, outcome, status=None):
+    """Only after secret's scope check, under the same controller transaction."""
+    if c.role != "owner" or c.actor != "owner" or grant.get("ticket") is not None:
+        return
+    project = c.get("project", grant["project"])
+    if project:
+        c.put("broker_read", digest([project["id"], grant["id"]]),
+              dict(project=project["id"], project_revision=project["rev"], grant_revision=grant["rev"],
+                   outcome=outcome, status=status))
+
+
 def credential(c, op, a):
     ref = a["ref"]
     require(re.fullmatch(r"(secret://)?[a-zA-Z0-9_./:-]{1,200}", ref), "INVALID_REF")
@@ -240,24 +251,40 @@ def credential(c, op, a):
     root.mkdir(mode=0o700, exist_ok=True)
     old = c.get("grant", ref)
     if op == "credential.use":
+        action, project = a["action"], a["project"]
         try:
-            token = secret(c, ref, a["action"], a["project"], a.get("ticket"), broker_get=True)
-        except Error:
+            token = secret(c, ref, action, project, a.get("ticket"), broker_get=True)
+        except (Error, OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as exc:
+            # Denied callers cannot supersede another principal's valid receipt.
+            if not isinstance(exc, Error) or exc.code != "CREDENTIAL_SCOPE":
+                observe_read(c, old, "vault" if old.get("bitwarden") else "failed")
             c.commit()
-            raise
-        request = urllib.request.Request(old["url"], headers={"Authorization": "Bearer " + token})
+            if isinstance(exc, Error):
+                raise
+            raise Error("BROKER_UNAVAILABLE") from None
         try:
+            request = urllib.request.Request(old["url"], headers={"Authorization": "Bearer " + token})
             with urllib.request.build_opener(NoRedirect, urllib.request.ProxyHandler({})).open(
                 request, timeout=10
             ) as r:
-                return {"status": r.status, "digest": digest(r.read(1048576))}
+                response = {"status": r.status, "digest": digest(r.read(1048576))}
         except (OSError, http.client.HTTPException, Error) as exc:
             code = exc.code if isinstance(exc, Error) else "BROKER_UNAVAILABLE"
+            status = None
             if isinstance(exc, urllib.error.HTTPError):
+                status = exc.code
                 exc.close()
+            observe_read(c, old, "redirect" if code == "REDIRECT_DENIED" else "failed", status)
             c.event("credential.failure", ref, dict(reason=code, ticket=a.get("ticket")))
             c.commit()
             raise Error(code) from None
+        except (ValueError, TypeError):
+            observe_read(c, old, "failed")
+            c.commit()
+            raise Error("BROKER_UNAVAILABLE") from None
+        status = response["status"]
+        observe_read(c, old, "success" if 200 <= status < 300 else "failed", status)
+        return response
     require(c.role == "owner", "DENIED")
     if op == "credential.grant":
         value = private(Path(a["file"]))
