@@ -81,7 +81,9 @@
     body.replaceChildren();
     status.textContent="";
   }
-  dialog.addEventListener("close",forget);
+  // A queued close may belong to the previous opening. The click handler
+  // already discarded that history before rendering this session.
+  dialog.addEventListener("close",()=>{if(!dialog.open)forget()});
   window.addEventListener("pagehide",()=>{dialog.close(); forget()});
   window.addEventListener("millwright-audience-change",()=>{dialog.close(); forget()});
   button.onclick=async()=>{

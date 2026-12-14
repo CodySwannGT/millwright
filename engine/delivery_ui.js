@@ -83,6 +83,13 @@ sys.stdout.buffer.write(r.read(65536))`;
         }
       }
       const picture=await p.screenshot();
+      // Reopen in the same frame, before the browser delivers the old close.
+      await d.evaluate(dialog=>new Promise(resolve=>{
+        dialog.addEventListener("close",()=>resolve(),{once:true});
+        dialog.close();
+        dialog.getRootNode().querySelector("button.version").click();
+      }));
+      assert.ok((await d.innerText()).includes(version));
       await p.keyboard.press("Escape");
       assert.equal(await d.isVisible(),false);
       evidence.push({width,locale,colorScheme,es,version,themeChecks,journey,browsed:history.length,offline:true,
