@@ -126,6 +126,8 @@ test('bounded first boot checks bundle before extraction and signals Host', () =
   const text = parts.map(v => typeof v === 'string' ? v : refs[v.Ref]).join('')
   execFileSync('bash', ['-n'], { input: text })
   assert(Buffer.byteLength(text) < 16384)
+  assert(text.includes("MW_STACK_ID='stack-id'"))
+  assert(text.includes('update --error-on=any'))
   assert(text.includes(`MW_DATA_VOLUME_ID='${refs.DataVolume}'`))
   assert(text.includes(`--key '${cfg.key}'`))
   assert(text.includes("signal-resource --stack-name 'stack-id' --logical-resource-id Host"))

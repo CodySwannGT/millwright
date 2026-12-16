@@ -120,9 +120,12 @@ def encrypted(home):
         return False
 
 
-def initialize_allowed(disk, signatures, probe, first, known):
-    # Failure to identify a filesystem is insufficient evidence of a blank disk.
-    return (first and not known and not disk.get("SnapshotId") and signatures == [] and probe == 2
+def initialize_allowed(disk, signatures, probe, stack, known):
+    # New encrypted blocks can contain pseudorandom bytes. Require AWS-owned creation tags.
+    tags = {t["Key"]: t["Value"] for t in disk.get("Tags", [])}
+    return (bool(stack) and tags.get("aws:cloudformation:stack-id") == stack
+            and tags.get("aws:cloudformation:logical-id") == "DataVolume"
+            and known is None and not disk.get("SnapshotId") and signatures == [] and probe == 2
             and 0 <= time.time() - datetime.datetime.fromisoformat(disk["CreateTime"]).timestamp() <= 3600)
 
 
@@ -133,22 +136,20 @@ def existing(previous, volume, signatures, probe):
             and attrs.get("LABEL") == "millwright" and attrs.get("UUID") == previous["uuid"])
 
 
-def prepare(disk, row, first):
+def prepare(disk, row, stack):
     device = "/dev/" + row["name"]
     volume = disk["VolumeId"]
     previous = json.loads(IDENTITY.read_text()) if IDENTITY.exists() else None
     signatures = json.loads(command("wipefs", "-nJ", "--output", "TYPE", device))["signatures"]
     probe = subprocess.run(["blkid", "-p", "-o", "export", device], capture_output=True, text=True, timeout=30)
     mounted_on = [path for path in row["mountpoints"] if path]
-    if initialize_allowed(disk, signatures, probe.returncode, first, previous):
+    if initialize_allowed(disk, signatures, probe.returncode, stack, previous):
         require(not mounted_on and not probe.stdout and not probe.stderr, "busy or indeterminate device")
         with open(device, "rb", buffering=0) as raw:
             meta = os.fstat(raw.fileno())
             require(stat.S_ISBLK(meta.st_mode) and row["maj:min"] ==
                     f"{os.major(meta.st_rdev)}:{os.minor(meta.st_rdev)}", "device changed")
             check_serial(device, volume)
-            for offset in (0, row["size"] - 1048576):
-                require(os.pread(raw.fileno(), 1048576, offset) == bytes(1048576), "nonblank device")
             # Durable, exclusive format intent. A crash cannot turn a retry into a second format.
             fsid = str(uuid.uuid4())
             with IDENTITY.open("x") as out:
@@ -194,4 +195,4 @@ if __name__ == "__main__":
             if time.monotonic() >= deadline:
                 raise
             time.sleep(5)
-    prepare(disk, row, args.initialize)
+    prepare(disk, row, os.environ.get("MW_STACK_ID") if args.initialize else None)

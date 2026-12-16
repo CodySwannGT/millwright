@@ -39,7 +39,7 @@ function userData(p, stack, volume) {
 set -euo pipefail
 export PATH=/snap/bin:$PATH AWS_REGION='${p.region}' AWS_DEFAULT_REGION='${p.region}'
 export AWS_PAGER='' AWS_RETRY_MODE=standard AWS_MAX_ATTEMPTS=8
-export MW_DATA_VOLUME_ID='${volume.ref}' MW_TAILSCALE_PARAMETER='${p.tailscaleParameter}'
+export MW_STACK_ID='${stack.stackId}' MW_DATA_VOLUME_ID='${volume.ref}' MW_TAILSCALE_PARAMETER='${p.tailscaleParameter}'
 stage=''
 finish() {
   local code=$1 status=FAILURE
@@ -52,7 +52,12 @@ finish() {
 }
 trap 'finish "$?"' EXIT
 export DEBIAN_FRONTEND=noninteractive
-apt-get -o Acquire::Retries=5 update
+# A mirror can publish new packages while an older index is cached.
+for delay in 0 15 45; do
+  sleep "$delay"
+  if apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update --error-on=any; then break; fi
+  if [[ "$delay" == 45 ]]; then exit 1; fi
+done
 apt-get -o DPkg::Lock::Timeout=300 -y install ca-certificates snapd tar coreutils gzip
 if ! command -v aws >/dev/null; then
   snap wait system seed.loaded
