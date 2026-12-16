@@ -109,7 +109,7 @@ def main():
         exe = package / "bin/millwright"
         env = {
             k: os.environ[k]
-            for k in ("HOME", "PATH", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "DOCKER_CONTEXT", "USER")
+            for k in ("HOME", "PATH", "TMPDIR", "LANG", "PLAYWRIGHT_BROWSERS_PATH", "DOCKER_CONTEXT", "USER", "USHR_TEST_RELEASE")
             if k in os.environ
         }
         env.update(

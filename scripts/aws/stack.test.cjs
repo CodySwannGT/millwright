@@ -147,3 +147,19 @@ test('reject scope expansion, unexpected secrets and shell metacharacters', () =
     assert.throws(() => synth({ ...cfg, ...patch }), /Invalid/)
   }
 })
+
+test('public IPv4 is opt-in on the primary interface, T3 and T3a use standard credits', () => {
+  assert.deepEqual(synth({ ...cfg, publicIpv4: false }), stack)
+  for (const publicIpv4 of [null, 1, 'false', 'true']) {
+    assert.throws(() => synth({ ...cfg, publicIpv4 }), /Invalid/)
+  }
+  for (const [instanceType, publicIpv4] of [[cfg.instanceType, true], ['t3.small', false], ['t3a.medium', true]]) {
+    const expected = structuredClone(stack)
+    const properties = expected.Resources.Host.Properties
+    properties.NetworkInterfaces[0].AssociatePublicIpAddress = publicIpv4
+    properties.InstanceType = instanceType
+    if (instanceType !== cfg.instanceType) properties.CreditSpecification = { CPUCredits: 'standard' }
+    // Full comparison also rules out extra ingress, permissions, public outputs and EIPs.
+    assert.deepEqual(synth({ ...cfg, publicIpv4, instanceType }), expected)
+  }
+})

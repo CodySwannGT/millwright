@@ -214,15 +214,20 @@ fn run() -> Result<bool> {
         return Ok(true);
     }
     // Operator-local only. No controller, RPC access or project-supplied plugins.
-    if words.first().is_some_and(|s| s == "factory") {
-        let script = match words.get(1).map(String::as_str) {
-            Some("agent" | "mcp") => "operator_agent.py",
-            _ => "factory.py",
+    if matches!(
+        words.first().map(String::as_str),
+        Some("factory" | "ci" | "foundation" | "account")
+    ) {
+        let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
+            ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
+            ("factory", _) => ("factory.py", 1),
+            ("ci", Some("baseline")) => ("ci_baseline.py", 2),
+            _ => ("infrastructure.py", 0),
         };
         let status = Command::new("python3")
             .args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
-            .args(&words[1..])
+            .args(&words[skip..])
             .env_remove("MW_HOME")
             .status()?;
         return Ok(status.success());

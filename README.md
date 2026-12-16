@@ -16,6 +16,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Set up a remote factory](docs/operator.md).** Install the operator CLI on your workstation and ask Codex or Claude Code to prepare a plan. Choose an existing SSH host or an optional AWS CDK stack. Review the target, costs and permissions before authorizing deployment. No local controller is required.
 
+**[Deploy independent AWS components](docs/aws-deployment.md).** Choose existing infrastructure or provision a Control Tower member, private network, factory or Linux CI host separately. Use `millwright ci baseline OWNER/REPO` to compare GitHub Actions performance before changing runners. Hosted CI remains supported.
+
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.
 
 **[Check mission readiness](docs/readiness.md).** Run `millwright mission status --project NAME` to see what the factory can verify today. Use `millwright mission portfolio` for decisions and access requests across projects. Add `--owner agent` for the engineering work. [Check access](docs/capabilities.md) against specific operations, including ones handled by an external credential gateway.

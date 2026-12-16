@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.12.0", "date":"2026-12-16",
+      "audience":"operators",
+      "changes":[
+        {"id":"independent-ci","title":"Place CI independently","body":"Measure GitHub Actions runs with ci baseline. Optionally provision an AWS Linux ushr host. GitHub enrollment requires a separate scoped activation. Existing workflows stay unchanged."},
+        {"id":"account-factory","title":"Prepare dedicated AWS accounts and networking","body":"Use account to review and create Control Tower accounts and foundation for an optional private subnet and bundle bucket. Check the exact single-AZ gp3 price and bucket public access blocks before host deployment."}
+      ],
+      "limitations":["Single-zone hosting incurs ongoing costs. Account provisioning, deployment, GitHub access and workflow changes require separate authority. Use only trusted private repositories with the self-hosted runner."]
+    },
+    {
       "version":"1.11.0", "date":"2026-12-16",
       "audience":"operators",
       "changes":[
