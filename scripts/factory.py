@@ -18,9 +18,13 @@ def parse():
     cmds = parser.add_subparsers(dest="op", required=True)
     cmds.add_parser("list", help="List locally registered factories without contacting them")
     cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh"])
-    discover = cmds.add_parser("discover", help="Read AWS account, subnets, buckets and Ubuntu AMIs")
+    discover = cmds.add_parser("discover", help="Read one AWS discovery scope without registering a factory")
     discover.add_argument("--region", required=True)
     discover.add_argument("--profile", default="")
+    discover.add_argument("--account", help="Verify this caller account ID before reading the selected scope")
+    discover.add_argument("--scope", choices=("identity", "organization", "control-tower", "resources"),
+                          default="resources", help="Default resources. Use the landing zone home region for Control Tower")
+    discover.add_argument("--parent", help="Read direct children of this root or OU in organization scope")
     for op, desc in {
         "init": "Register one operator configuration locally",
         "prepare": "Install optional CDK dependencies and cache the verified Linux package",
@@ -50,7 +54,14 @@ def handle(a):
     if a.op == "discover":
         from factory_cloud import discover
         require(valid(REGION, a.region) and valid(r"[A-Za-z0-9_.-]{0,100}", a.profile), "invalid_target")
-        return discover(dict(region=a.region, profile=a.profile))
+        c = dict(region=a.region, profile=a.profile)
+        if a.account is not None:
+            require(valid(r"[0-9]{12}", a.account), "invalid_account")
+            c["account"] = a.account
+        if a.parent is not None:
+            require(a.scope == "organization" and valid(r"(?:r-[a-z0-9]{4,32}|ou-[a-z0-9]{4,32}-[a-z0-9]{8,32})",
+                                                        a.parent), "invalid_organization_parent")
+        return discover(c, a.scope, a.parent)
     base = directory()
     if a.op == "list":
         return [x.name for x in sorted(base.iterdir()) if valid(NAME, x.name) and not x.is_symlink()

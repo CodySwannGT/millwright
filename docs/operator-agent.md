@@ -21,7 +21,9 @@ Try this request in a new session.
 
 The agent can run `millwright factory example ssh` or `millwright factory example aws` to help prepare private configuration. Save only the response's `result` object as `forge.json`. Use a private working directory outside project repositories. The factory name is a CLI argument. Set `slots`, `agents` (for example `["claude","codex"]`), `routes` and `projects` to the intended scope.
 
-For AWS, fill in the template's flat fields. Check `profile`, `account`, `region`, `subnet`, `vpc`, `az`, `instanceType`, `ami`, `bucket` and `storageGiB`. For optional access settings use only a public key in `sshKey`, a parameter name in `tailscaleParameter`, and the intended boolean for `rex`. Credentials belong in the operator's credential provider. With permission to query the account, `millwright factory discover --region REGION --profile PROFILE` can help identify candidates.
+For AWS, fill in the template's flat fields. Check `profile`, `account`, `region`, `subnet`, `vpc`, `az`, `instanceType`, `ami`, `bucket` and `storageGiB`. For optional access settings use only a public key in `sshKey`, a parameter name in `tailscaleParameter`, and the intended boolean for `rex`. Credentials belong in the operator's credential provider. With permission to query the account, `millwright factory discover --region REGION --profile PROFILE --account TARGET_ACCOUNT_ID` can help identify candidates.
+
+If AWS placement is unresolved, see [choosing a target](operator.md#choose-an-aws-target-when-placement-is-open). Use only authorized discovery scopes. Organization inventory can require a different profile from the deployment target.
 
 When authorized, register the local configuration with `millwright factory init forge --config ./forge.json`. AWS planning needs local dependencies and a verified release. If those are missing, the agent should report the prerequisite. `millwright factory prepare forge` may download them. Live inspection with `millwright factory inspect forge` requires authority to query that target. Use `millwright factory plan forge` for an offline proposal.
 

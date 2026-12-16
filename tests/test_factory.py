@@ -14,7 +14,7 @@ from test_control import git, repo
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from factory_common import Invalid, encode, example, sha, validate
-from factory_cloud import owned, verify
+from factory_cloud import baseline, owned, verify
 
 
 class Operator(unittest.TestCase):
@@ -59,6 +59,26 @@ class Operator(unittest.TestCase):
         self.assertFalse((self.registry / "forge/deployment.json").exists())
         self.registry.chmod(0o755)
         self.call("list", error="private_operator_directory_required")
+
+    def test_discovery_scope_validation(self):
+        args = ("discover", "--region", "us-east-1")
+        self.call(*args, "--account", "123", error="invalid_account")
+        self.call(*args, "--scope", "organization", "--parent", "infrastructure",
+                  error="invalid_organization_parent")
+        for scope in ("identity", "resources", "control-tower"):
+            self.call(*args, "--scope", scope, "--parent", "ou-abcd-01234567",
+                      error="invalid_organization_parent")
+        self.assertFalse(self.registry.exists())
+
+    def test_enrollment_evidence(self):
+        row = dict(targetIdentifier="arn:aws:organizations::000000000000:account/o-abcdefghij/012345678901",
+                   baselineIdentifier="baseline-id", statusSummary=dict(status="SUCCEEDED", statusMessage="private"))
+        names = {"baseline-id": "AWSControlTowerBaseline"}
+        self.assertEqual(baseline(row, names), dict(target="012345678901", name="AWSControlTowerBaseline",
+                                                  status="SUCCEEDED", inheritance_drift=None))
+        row["driftStatusSummary"] = {"types": {"inheritance": {"status": "DRIFTED"}}}
+        self.assertEqual(baseline(row, names)["inheritance_drift"], "DRIFTED")
+        self.assertEqual(baseline(row, {})["name"], "baseline-id")
 
     def test_aws_config_and_isolation(self):
         aws = self.call("example", "aws")
