@@ -96,14 +96,18 @@ def example(provider):
                     trust="/absolute/path/to/trust.pem", **COMMON)
     return dict(provider="aws", account="123456789012", region="us-east-1", vpc="vpc-0123456789abcdef0",
                 subnet="subnet-0123456789abcdef0", az="us-east-1a", ami="ami-0123456789abcdef0",
-                bucket="acme-private-installers", **AWS, **COMMON)
+                bucket="acme-private-installers", publicIpv4=False, **AWS, **COMMON)
 
 
 def validate(config):
     require(isinstance(config, dict) and config.get("provider") in ("aws", "ssh"), "invalid_provider")
     aws = config["provider"] == "aws"
     c = {**COMMON, **(AWS if aws else SSH), **config}
-    require(c.keys() == example(c["provider"]).keys(), "unexpected_or_missing_config_fields")
+    fields = example(c["provider"])
+    if aws and "publicIpv4" not in c:
+        fields.pop("publicIpv4")  # Preserve previous registration hashes.
+    require(c.keys() == fields.keys(), "unexpected_or_missing_config_fields")
+    require(type(c.get("publicIpv4", False)) is bool, "invalid_public_ipv4")
     require(type(c["slots"]) is int and 1 <= c["slots"] <= 128, "invalid_slots")
     for group in ("agents", "projects", "routes"):
         items = c[group]

@@ -26,7 +26,7 @@ function validate(p) {
   for (const [key, rule] of Object.entries(fields)) {
     if (typeof p?.[key] !== 'string' || !rule.test(p[key])) throw Error('Invalid ' + key)
   }
-  if (Object.keys(p).length !== Object.keys(fields).length + 2 ||
+  if (Object.keys(p).length !== Object.keys(fields).length + 3 || typeof p.publicIpv4 !== 'boolean' ||
       !Number.isInteger(p.storageGiB) || p.storageGiB < 20 || p.storageGiB > 16384 ||
       p.az.slice(0, -1) !== p.region || /^(cn-|us-gov-|us-iso)/.test(p.region) ||
       p.tailscaleParameter.length > 950 || /^\/(aws|ssm)/i.test(p.tailscaleParameter) ||
@@ -114,7 +114,8 @@ function snapshots(stack, p, volume, marker) {
   })
 }
 
-function synth(p) {
+function synth(input) {
+  const p = { publicIpv4: false, ...input }
   validate(p)
   const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'millwright-cdk-'))
   try {
@@ -149,8 +150,9 @@ function synth(p) {
     // Bootstrap installs the supplied key for the restricted account only. Leave the AMI account keyless.
     const host = new ec2.CfnInstance(stack, 'Host', {
       imageId: p.ami, instanceType: p.instanceType, availabilityZone: p.az,
+      creditSpecification: /^t3a?\./.test(p.instanceType) ? { cpuCredits: 'standard' } : undefined,
       networkInterfaces: [{ deviceIndex: '0', subnetId: p.subnet, groupSet: [sg.attrGroupId],
-        associatePublicIpAddress: false, deleteOnTermination: true }],
+        associatePublicIpAddress: p.publicIpv4, deleteOnTermination: true }],
       iamInstanceProfile: profile.ref,
       metadataOptions: { httpTokens: 'required', httpEndpoint: 'enabled', httpPutResponseHopLimit: 1 },
       blockDeviceMappings: [{ deviceName: '/dev/sda1',

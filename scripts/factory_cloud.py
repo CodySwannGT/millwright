@@ -108,15 +108,15 @@ def discover(c, scope="resources", parent=None):
                 next="Verify private routing, outbound connectivity and bucket ownership before selection.")
 
 
-def price(c, family, unit, **fields):
+def price(c, family, unit, service="AmazonEC2", **fields):
     filters = [dict(Type="TERM_MATCH", Field=k, Value=v)
                for k, v in dict(regionCode=c["region"], **fields).items()]
-    rows = aws(c, "pricing", "get-products", "--service-code", "AmazonEC2", "--filters",
+    rows = aws(c, "pricing", "get-products", "--service-code", service, "--filters",
                encode(filters).decode(), region="us-east-1")["PriceList"]
     prices = set()
     for item in rows:
         r = json.loads(item) if isinstance(item, str) else item
-        if r["product"]["productFamily"] != family:
+        if family and r["product"].get("productFamily") != family:
             continue
         for term in r["terms"]["OnDemand"].values():
             for dim in term["priceDimensions"].values():
@@ -126,13 +126,23 @@ def price(c, family, unit, **fields):
     return prices.pop()
 
 
+def address_price(c):
+    return price(c, None, "Hrs", service="AmazonVPC", group="VPCPublicIPv4Address",
+                 groupDescription="Hourly charge for In-use Public IPv4 Addresses")
+
+
 def estimate(c):
-    scope = "730 h Linux shared on-demand plus 60 GiB root and data gp3. Excludes snapshots, traffic, NAT, S3, monitoring, agent usage, tax and discounts."
+    disk = c["storageGiB"] + (0 if "githubParameter" in c else 60)
+    scope = (f"730 h Linux shared on-demand plus {disk} GiB single-AZ gp3. "
+             "Excludes snapshots, traffic, NAT, S3, monitoring, agent usage, tax and discounts.")
     hourly = price(c, "Compute Instance", "Hrs", instanceType=c["instanceType"], operatingSystem="Linux",
                    tenancy="Shared", preInstalledSw="NA", capacitystatus="Used", licenseModel="No License required")
-    storage = price(c, "Storage", "GB-Mo", volumeApiName="gp3")
-    return dict(scope=scope, hourly_usd=hourly, gib_month_usd=storage,
-                monthly_usd=round(730 * hourly + (60 + c["storageGiB"]) * storage, 2))
+    storage = price(c, "Storage", "GB-Mo", volumeApiName="gp3", ebsAzConfiguration="single-az")
+    address = address_price(c) if c.get("publicIpv4") else 0
+    if address:
+        scope += " Includes 730 hours of in-use public IPv4."
+    return dict(scope=scope, hourly_usd=hourly, gib_month_usd=storage, ipv4_hourly_usd=address,
+                monthly_usd=round(730 * (hourly + address) + disk * storage, 2))
 
 
 def target(c):
@@ -141,6 +151,12 @@ def target(c):
     require(subnet["VpcId"] == c["vpc"] and subnet["AvailabilityZone"] == c["az"]
             and not subnet["MapPublicIpOnLaunch"] and not subnet.get("AssignIpv6AddressOnCreation") and subnet["State"] == "available"
             and subnet["AvailableIpAddressCount"] > 0, "subnet_mismatch")
+    if c.get("publicIpv4"):
+        routes = aws(c, "ec2", "describe-route-tables", "--filters",
+                     "Name=association.subnet-id,Values=" + c["subnet"])["RouteTables"]
+        require(any(r.get("DestinationCidrBlock") == "0.0.0.0/0" and r.get("State") == "active"
+                    and r.get("GatewayId", "").startswith("igw-") for t in routes for r in t["Routes"]),
+                "explicit_internet_gateway_route_required")
     require(ubuntu(c) == c["ami"], "image_mismatch")
     info, = aws(c, "ec2", "describe-instance-types", "--instance-types", c["instanceType"])["InstanceTypes"]
     require("x86_64" in info["ProcessorInfo"]["SupportedArchitectures"] and info["Hypervisor"] == "nitro",
@@ -148,7 +164,11 @@ def target(c):
     location = aws(c, "s3api", "get-bucket-location", "--bucket", c["bucket"],
                    "--expected-bucket-owner", c["account"])["LocationConstraint"] or "us-east-1"
     require(("eu-west-1" if location == "EU" else location) == c["region"], "bucket_region_mismatch")
-    if c["tailscaleParameter"]:
+    block = aws(c, "s3api", "get-public-access-block", "--bucket", c["bucket"],
+                "--expected-bucket-owner", c["account"])["PublicAccessBlockConfiguration"]
+    require(all(block.get(k) is True for k in ("BlockPublicAcls", "BlockPublicPolicy",
+                                               "IgnorePublicAcls", "RestrictPublicBuckets")), "private_bucket_required")
+    if c.get("tailscaleParameter"):
         params = aws(c, "ssm", "describe-parameters", "--parameter-filters",
                      "Key=Name,Option=Equals,Values=" + c["tailscaleParameter"])["Parameters"]
         require(len(params) == 1 and params[0]["Type"] == "SecureString" and
@@ -200,14 +220,19 @@ def prepare(path, args):
     data = (args.feed / asset).read_bytes() if args.feed else fetch(asset)
     require(sha(data) == meta["sha256"], "linux_package_mismatch")
     save(feed / asset, data)
+    prepared = prepare_cdk(path)
+    save(path / "prepared.json", dict(signer=signer, **prepared))
+    return dict(package=meta["sha256"], signer=signer, expires=meta["expires"], next="inspect")
+
+
+def prepare_cdk(path):
     cdk = path / "cdk"
     cdk.mkdir(exist_ok=True)
     for name in ["package.json", "package-lock.json"]:
         shutil.copyfile(SCRIPTS / "aws" / name, cdk / name)
     run(["npm", "ci", "--ignore-scripts", "--no-audit", "--no-fund", "--prefer-offline"], "install_cdk_failed",
         cwd=cdk, timeout=480)
-    save(path / "prepared.json", dict(signer=signer, lock=sha((cdk / "package-lock.json").read_bytes())))
-    return dict(package=meta["sha256"], signer=signer, expires=meta["expires"], next="inspect")
+    return dict(lock=sha((cdk / "package-lock.json").read_bytes()))
 
 
 def bundle(path, c, signer):
@@ -222,6 +247,10 @@ def bundle(path, c, signer):
     for filename in ("trust.pem", "stable.json", "stable.sig", package):
         files["feed/" + filename] = (feed / filename).read_bytes()
     require(sha(files["feed/" + package]) == meta["sha256"], "linux_package_mismatch")
+    return pack(path, files), meta
+
+
+def pack(path, files):
     out = io.BytesIO()
     with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as z, tarfile.open(fileobj=z, mode="w|") as tar:
         for name, data in sorted(files.items()):
@@ -229,7 +258,7 @@ def bundle(path, c, signer):
             entry.size = len(data)
             tar.addfile(entry, io.BytesIO(data))
     save(path / "bundle.tar.gz", out.getvalue())
-    return sha(out.getvalue()), meta
+    return sha(out.getvalue())
 
 
 def synth(path, c):
@@ -246,16 +275,25 @@ def synth(path, c):
     key = f"millwright/{path.name}/{digest}.tar.gz"
     fields = {k: c[k] for k in ("account", "region", "vpc", "subnet", "az", "ami", "instanceType",
                                 "storageGiB", "bucket", "tailscaleParameter", "sshKey")}
+    fields["publicIpv4"] = c.get("publicIpv4", False)
+    template = render(path, "stack", dict(fields, name=path.name, sha256=digest, key=key))
+    return dict(key=key, bundle=digest, package=meta["sha256"], signer=meta["signer"],
+                expires=meta["expires"], stack="millwright-" + path.name, **template)
+
+
+def render(path, component, fields):
     cdk = path / "cdk"
-    shutil.copyfile(SCRIPTS / "aws/stack.cjs", cdk / "stack.cjs")
-    save(cdk / "input.json", dict(fields, name=path.name, sha256=digest, key=key))
+    require((cdk / "package-lock.json").is_file() and
+            (cdk / "package-lock.json").read_bytes() == (SCRIPTS / "aws/package-lock.json").read_bytes(),
+            "prepare_cdk_required")
+    shutil.copyfile(SCRIPTS / "aws" / (component + ".cjs"), cdk / "stack.cjs")
+    save(cdk / "input.json", fields)
     run(["node", "stack.cjs", "input.json", "stack.json"], "cdk_synthesis_failed", cwd=cdk,
         env=dict(PATH=os.environ["PATH"], HOME=str(cdk), AWS_EC2_METADATA_DISABLED="true"))
     template = read(cdk / "stack.json")
     require(len(encode(template)) <= 51200, "template_too_large")
     save(path / "template.json", encode(template))
-    return dict(key=key, bundle=digest, template_sha256=sha(encode(template)), package=meta["sha256"],
-                signer=meta["signer"], expires=meta["expires"], stack="millwright-" + path.name,
+    return dict(template_sha256=sha(encode(template)),
                 resource_types=sorted(r["Type"] for r in template["Resources"].values()))
 
 
@@ -270,6 +308,20 @@ def owned(row, approval):
     return row["StackId"]
 
 
+def upload(path, c, p):
+    require(sha((path / "bundle.tar.gz").read_bytes()) == p["bundle"], "plan_changed")
+    args = ["--bucket", c["bucket"], "--expected-bucket-owner", c["account"], "--key", p["key"]]
+    result = aws(c, "s3api", "put-object", *args, "--body", str(path / "bundle.tar.gz"),
+                 "--if-none-match", "*", "--server-side-encryption", "AES256",
+                 "--checksum-algorithm", "SHA256", absent=b"PreconditionFailed")
+    if result is None:
+        # An earlier upload may have completed before the client disconnected.
+        with tempfile.TemporaryDirectory(dir=path) as td:
+            dest = Path(td) / "check"
+            aws(c, "s3api", "get-object", *args, str(dest))
+            require(sha(dest.read_bytes()) == p["bundle"], "s3_object_conflict")
+
+
 def deploy(path, c, p):
     # Persist intent before a write. Never infer consent to replace a stack or volume.
     intent = path / "intent.json"
@@ -281,23 +333,15 @@ def deploy(path, c, p):
     remote = stack(c, prior.get("id", name) if prior else name)
     if not remote:
         require(not prior or not prior.get("id"), "recorded_stack_unavailable")
-        snapshot = dict(p["inspection"])
-        observed = snapshot.pop("observed")
-        require(0 <= time.time() - observed < 86400 and target(c) == snapshot, "refresh_inspection_and_plan")
+        if p.get("kind") != "foundation":
+            snapshot = dict(p["inspection"])
+            observed = snapshot.pop("observed")
+            require(0 <= time.time() - observed < 86400 and target(c) == snapshot, "refresh_inspection_and_plan")
         template = (path / "template.json").read_bytes()
-        require(sha(template) == p["template_sha256"] and sha((path / "bundle.tar.gz").read_bytes()) == p["bundle"],
-                "plan_changed")
+        require(sha(template) == p["template_sha256"], "plan_changed")
         save(intent, dict(plan_sha256=request))
-        args = ["--bucket", c["bucket"], "--expected-bucket-owner", c["account"], "--key", p["key"]]
-        result = aws(c, "s3api", "put-object", *args, "--body", str(path / "bundle.tar.gz"),
-                     "--if-none-match", "*", "--server-side-encryption", "AES256",
-                     "--checksum-algorithm", "SHA256", absent=b"PreconditionFailed")
-        if result is None:
-            # An earlier upload may have completed before the client disconnected.
-            with tempfile.TemporaryDirectory(dir=path) as td:
-                dest = Path(td) / "check"
-                aws(c, "s3api", "get-object", *args, str(dest))
-                require(sha(dest.read_bytes()) == p["bundle"], "s3_object_conflict")
+        if p.get("kind") != "foundation":
+            upload(path, c, p)
         result = aws(c, "cloudformation", "create-stack", "--stack-name", name, "--template-body",
                      template.decode(), "--capabilities", "CAPABILITY_IAM", "--enable-termination-protection",
                      "--client-request-token", "mw-" + request, "--tags", "Key=MillwrightPlan,Value=" + request)
@@ -312,8 +356,11 @@ def deploy(path, c, p):
             require(owned(row, request) == stack_id, "stack_changed")
             if row["StackStatus"] == "CREATE_COMPLETE":
                 outputs = {k["OutputKey"]: k["OutputValue"] for k in row["Outputs"]}
+                if p.get("kind") == "foundation":
+                    return dict(state="running", id=stack_id, network=outputs)
                 return dict(state="running", id=stack_id, instance=outputs["InstanceId"],
-                            volume=outputs["VolumeId"], private_ip=outputs["PrivateIp"])
+                            volume=outputs.get("VolumeId") if p.get("kind") == "ci" else outputs["VolumeId"],
+                            private_ip=outputs["PrivateIp"])
             require(row["StackStatus"] == "CREATE_IN_PROGRESS", "inspect_cloudformation_events_before_retry")
         time.sleep(20)
     raise Invalid("stack_pending_resume_same_plan")
@@ -325,8 +372,11 @@ def confirm(c, receipt):
     require(row and owned(row, receipt["plan_sha256"]) == receipt["id"] and
             row["StackStatus"] in ("CREATE_COMPLETE", "UPDATE_COMPLETE"), "stack_not_ready")
     outputs = {k["OutputKey"]: k["OutputValue"] for k in row["Outputs"]}
-    require(outputs["InstanceId"] == receipt["instance"] and outputs["VolumeId"] == receipt["volume"],
-            "host_changed")
+    if "network" in receipt:
+        require(receipt["network"] == outputs, "network_changed")
+    else:
+        require(outputs["InstanceId"] == receipt["instance"] and outputs.get("VolumeId") == receipt["volume"],
+                "host_changed")
 
 
 def snapshots(c, receipt):

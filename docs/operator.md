@@ -19,6 +19,8 @@ The tap builds from the release tag. Alternatively use the signed package in [Gi
 
 The agent can use the commands below. One factory belongs to one trust domain. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
 
+For optional account creation, private networking or a separate runner fleet, see [independent deployments](aws-deployment.md).
+
 ## Choose an AWS target when placement is open
 
 Skip this section for SSH. If the operator already knows the target, go directly to resource discovery. No organization or Control Tower access is needed for ordinary setup.
@@ -57,8 +59,9 @@ Discovery uses the client's authorized AWS CLI v2 identity. It reads the caller,
 
 | Configuration | Meaning |
 | --- | --- |
-| account, profile, region, az, vpc, subnet | An existing account, VPC and private subnet in a commercial region. Provide outbound access to [host dependencies](aws-host.md). Automatic public IP allocation is refused. |
+| account, profile, region, az, vpc, subnet | An existing account, VPC and subnet in a commercial region. Provide outbound access to [host dependencies](aws-host.md). Automatic public IP allocation is refused. |
 | ami, instanceType, storageGiB | Official Canonical Ubuntu 24.04 x86-64 image, Nitro instance type and data volume size. The template adds a 60 GiB root volume. |
+| publicIpv4 | Defaults to false for private egress. For a low-cost host, explicitly enable this on the foundation and host. Requires a direct internet gateway route. The instance gets a temporary public address with zero inbound rules. |
 | bucket | An existing private same-account and same-region bucket permitting the scoped bundle upload with SSE-S3. Keep public access blocked. |
 | slots | Maximum concurrent work capacity. The agent should check this against memory, CPU and expected workloads. |
 | agents | Zero or more of `claude` and `codex`. AWS setup installs the selected host clients. Readiness checks for authorized, probed worker profiles separately. |
@@ -78,7 +81,7 @@ Registration is local and idempotent. A different configuration under the same n
 
 Preparation fetches the matching signed Linux feed and installs the locked optional CDK libraries into the private registry with lifecycle scripts disabled. It needs npm, Node 22 and OpenSSL 3. An operator with a private release can supply `--feed /absolute/linux-feed --signer PUBLIC_PEM_SHA256` with an independently authenticated fingerprint. Use a feed built from the same trusted release. The manifest must have over an hour remaining. Planning then works offline. A plan without current inspection is ineligible for deployment.
 
-Inspection uses STS, EC2, S3, AWS Pricing and optional SSM parameter metadata. The estimate covers 730 hours of Linux shared on-demand compute plus provisioned gp3 capacity. It excludes traffic, NAT, snapshots, S3, monitoring, tax, discounts and agent costs. It is not a spending limit. Read the complete plan, synthesized template, IAM policies, bootstrap and exclusions before approval. See [AWS pricing queries](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html).
+Inspection uses STS, EC2, S3, AWS Pricing and optional SSM parameter metadata. The estimate covers 730 hours of Linux shared on-demand compute plus provisioned gp3 capacity and any directly assigned public IPv4 address. It excludes traffic, NAT, snapshots, S3, monitoring, tax, discounts and agent costs. It is not a spending limit. Read the complete plan, synthesized template, IAM policies, bootstrap and exclusions before approval. See [AWS pricing queries](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html).
 
 ## Authorize and verify
 
