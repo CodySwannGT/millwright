@@ -52,11 +52,15 @@ class EBS(unittest.TestCase):
                 ebs.select_device(DISK, rows)
 
     def test_first_use_and_reboot(self):
-        disk = dict(DISK, CreateTime=datetime.datetime.now(datetime.timezone.utc).isoformat())
-        self.assertTrue(ebs.initialize_allowed(disk, [], 2, True, None))
-        for args in [(disk, ["gpt"], 2, True, None), (disk, [], 2, False, None), (disk, [], 0, True, None),
-                     (disk, [], 2, True, {"uuid": "prior"}), (dict(disk, SnapshotId="source"), [], 2, True, None),
-                     (dict(disk, CreateTime="2020-01-01T00:00:00Z"), [], 2, True, None)]:
+        tags = [dict(Key="aws:cloudformation:stack-id", Value="stack"),
+                dict(Key="aws:cloudformation:logical-id", Value="DataVolume")]
+        disk = dict(DISK, CreateTime=datetime.datetime.now(datetime.timezone.utc).isoformat(), Tags=tags)
+        self.assertTrue(ebs.initialize_allowed(disk, [], 2, "stack", None))
+        for args in [(disk, ["gpt"], 2, "stack", None), (disk, [], 2, None, None), (disk, [], 0, "stack", None),
+                     (disk, [], 2, "other", None), (dict(disk, Tags=tags[:1]), [], 2, "stack", None),
+                     (dict(disk, Tags=[]), [], 2, "stack", None), (disk, [], 2, "stack", {}),
+                     (disk, [], 2, "stack", {"uuid": "prior"}), (dict(disk, SnapshotId="source"), [], 2, "stack", None),
+                     (dict(disk, CreateTime="2020-01-01T00:00:00Z"), [], 2, "stack", None)]:
             self.assertFalse(ebs.initialize_allowed(*args))
         proof = dict(device="/dev/nvme2n1", number="259:2", boot="current", volume=VOL,
                      mount_id="27", encrypted=True)

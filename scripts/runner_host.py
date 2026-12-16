@@ -75,8 +75,9 @@ def foundation(path, c):
     if not (path / "cdk/package-lock.json").is_file():
         cloud.prepare_cdk(path)
     fields = {k: v for k, v in c.items() if k != "profile"}
+    egress = "internet gateway" if c["publicIpv4"] else "internet gateway, public NAT and address"
     return dict(**cloud.render(path, "foundation", fields), estimate=foundation_estimate(c), deployable=True,
-                permissions=["CloudFormation, VPC, routes, public NAT and address, private S3 bucket and policy"],
+                permissions=[f"CloudFormation, VPC, routes, {egress}, private S3 bucket and policy"],
                 resources=["One AZ. Encrypted bucket and bucket policy retained. No workload or IAM roles."])
 
 

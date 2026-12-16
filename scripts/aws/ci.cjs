@@ -49,7 +49,12 @@ finish() {
 trap 'finish "$?"' EXIT
 grep -qx ID=ubuntu /etc/os-release
 [[ "$(uname -m)" == x86_64 ]]
-apt-get -o Acquire::Retries=5 update --error-on=any
+# A mirror can publish new packages while an older index is cached.
+for delay in 0 15 45; do
+  sleep "$delay"
+  if apt-get -o Acquire::Retries=3 -o Acquire::http::No-Cache=true update --error-on=any; then break; fi
+  if [[ "$delay" == 45 ]]; then exit 1; fi
+done
 apt-get -o DPkg::Lock::Timeout=300 -y install ca-certificates snapd tar coreutils gzip
 snap wait system seed.loaded
 if ! command -v aws >/dev/null; then snap install aws-cli --classic; fi
