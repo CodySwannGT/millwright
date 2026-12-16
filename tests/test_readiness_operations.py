@@ -43,6 +43,20 @@ class Operations(unittest.TestCase):
                     actors=["owner"], expires=int(time.time()) + 180, file=str(path))
         self.f("credential.grant", **dict(args, **options))
 
+    def test_qualification_inventory(self):
+        f = self.f
+        f("project.create", id="probe-0123456789")
+        expected = {"tools", "probe-0123456789"}
+        before = f("mission.portfolio", owner="agent")
+        for _ in range(2):
+            w = f("commission", fresh=True)
+            self.assertTrue(w["qualified"])
+        self.assertEqual(len(f("list", kind="project")), 4)
+        self.assertEqual({p["id"] for p in f("list", kind="project", workloads=True)}, expected)
+        self.assertEqual(f("mission.portfolio", owner="agent"), before)
+        ticket = f("record", kind="ticket", id=w["probe"])
+        self.assertEqual(f("mission.status", project=ticket["project"])["project"], ticket["project"])
+
     def test_scheduler_evidence(self):
         f = self.f
         self.mission(dict(kind="automation"), dict(kind="worker", id="local"),

@@ -232,6 +232,9 @@ class Context:
         if op == "record":
             return self.need(a["kind"], a["id"])
         if op == "list":
+            if a["kind"] == "project" and a.get("workloads") is True:
+                import readiness
+                return readiness.workloads(self)
             return self.all(a["kind"])
         if op == "evidence":
             return dict(hash=a["hash"], text=self.read(a["hash"]).decode(errors="replace")[:100000])

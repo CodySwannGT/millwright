@@ -252,6 +252,25 @@ def schedule(c):
         c.db.execute("RELEASE mission_watch")
 
 
+def qualification_project(c, p):
+    # Commission records its disposable decision under the project ID. Follow
+    # indexed references, including on old installations with repeated probes.
+    if not p.get("managed"):
+        return False
+    d = c.get("decision", p["id"], {})
+    if d.get("scope") != "disposable" or d.get("project") != p["id"]:
+        return False
+    q = c.get("question", d.get("source"), {})
+    if q.get("evidence") != ["commission"] or len(q.get("tickets", [])) != 1:
+        return False
+    t = c.get("ticket", q["tickets"][0], {})
+    return t.get("project") == p["id"] and t.get("cause") == "qualification"
+
+
+def workloads(c):
+    return [p for p in c.all("project") if not qualification_project(c, p)]
+
+
 def handle(c, op, a):
     require(c.role == "owner", "denied")
     if op == "mission.portfolio":
@@ -259,7 +278,7 @@ def handle(c, op, a):
         owner = a.get("owner", "human")
         import readiness_outcomes
         observations = readiness_outcomes.measurements(c)
-        return [dict(project=p["id"], **item) for p in c.all("project")
+        return [dict(project=p["id"], **item) for p in workloads(c)
                 for item in report(c, p, observations=observations)[0][owner]]
     p = c.need("project", safe(a.get("project")))
     project = p["id"]

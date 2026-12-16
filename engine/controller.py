@@ -42,7 +42,7 @@ def invoke(q):
                     "rpc": "JSON request on stdin",
                     "audit.verify": "Verify event chain",
                     "record": "Read {kind,id}",
-                    "list": "List {kind}",
+                    "list": "List {kind,workloads?}. For projects, workloads=true excludes worker qualification runs",
                     "evidence": "Read verified text by hash",
                     **{k: v[1] for k, v in sorted(registry().items())},
                 },

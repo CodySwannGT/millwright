@@ -36,7 +36,7 @@ def observe(config):
                   and 0 <= time.time() - local["updated"] <= 86400 and config["slots"] == instance["slots"])
     agents = {a: any(p.get("provider") == a and pre["native_logins"].get(p["id"])
                      for p in rpc("list", kind="profile")) for a in config["agents"]}
-    registered = {p["id"]: p for p in rpc("list", kind="project")}
+    registered = {p["id"]: p for p in rpc("list", kind="project", workloads=True)}
     projects = []
     verified = set()
     selected = sorted(set(registered) | set(config["projects"]))
