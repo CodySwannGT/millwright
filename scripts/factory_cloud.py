@@ -54,8 +54,52 @@ def ubuntu(c):
     return max(images, key=lambda x: x["CreationDate"])["ImageId"]
 
 
-def discover(c):
+def children(c, parent):
+    # Explore one level at a time. Account records also contain email addresses.
+    ous = aws(c, "organizations", "list-organizational-units-for-parent", "--parent-id", parent)
+    accounts = aws(c, "organizations", "list-accounts-for-parent", "--parent-id", parent)
+    return dict(parent=parent,
+                units=[dict(id=o["Id"], name=o["Name"]) for o in ous["OrganizationalUnits"]],
+                accounts=[dict(id=a["Id"], name=a["Name"], state=a.get("State")) for a in accounts["Accounts"]])
+
+
+def governance(c):
+    zones = aws(c, "controltower", "list-landing-zones")["landingZones"]
+    if not zones:
+        return dict(landing_zone=None, baselines=None)
+    zone, = zones
+    lz = aws(c, "controltower", "get-landing-zone", "--landing-zone-identifier", zone["arn"])["landingZone"]
+    names = {b["arn"]: b["name"] for b in aws(c, "controltower", "list-baselines")["baselines"]}
+    enabled = aws(c, "controltower", "list-enabled-baselines", "--include-children")["enabledBaselines"]
+    return dict(landing_zone=dict(status=lz["status"], drift=lz.get("driftStatus", {}).get("status"),
+                                  regions=lz.get("manifest", {}).get("governedRegions"),
+                                  auto_enrollment="INHERITANCE_DRIFT" in lz.get("remediationTypes", [])),
+                baselines=[baseline(b, names) for b in enabled])
+
+
+def baseline(row, names):
+    drift = row.get("driftStatusSummary", {}).get("types", {}).get("inheritance", {})
+    return dict(target=row["targetIdentifier"].rsplit("/", 1)[-1],
+                name=names.get(row["baselineIdentifier"], row["baselineIdentifier"]),
+                status=row["statusSummary"]["status"], inheritance_drift=drift.get("status"))
+
+
+def discover(c, scope="resources", parent=None):
     who = identity(c)
+    if scope != "resources":
+        # Private, live observations only. Even the session ARN may identify an individual.
+        result = dict(scope=scope, account=who["account"], region=c["region"], observed=int(time.time()))
+        if scope == "organization":
+            org = aws(c, "organizations", "describe-organization")["Organization"]
+            if not parent:
+                root, = aws(c, "organizations", "list-roots")["Roots"]
+                parent = root["Id"]
+            result.update(organization=org["Id"], management=org["MasterAccountId"], **children(c, parent))
+        elif scope == "control-tower":
+            result.update(governance(c))
+        else:
+            require(scope == "identity", "invalid_scope")
+        return result
     rows = aws(c, "ec2", "describe-subnets")["Subnets"]
     return dict(**who, region=c["region"], ami=ubuntu(c),
                 candidates=[dict(vpc=r["VpcId"], subnet=r["SubnetId"], az=r["AvailabilityZone"])

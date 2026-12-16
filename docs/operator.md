@@ -19,6 +19,30 @@ The tap builds from the release tag. Alternatively use the signed package in [Gi
 
 The agent can use the commands below. One factory belongs to one trust domain. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
 
+## Choose an AWS target when placement is open
+
+Skip this section for SSH. If the operator already knows the target, go directly to resource discovery. No organization or Control Tower access is needed for ordinary setup.
+
+On a first visit, check the intended account against the selected profile. For an expired SSO session, use `aws sso login --profile PROFILE` and retry. Use an established account ID as the expectation. A profile name alone can be misleading. A mismatch stops discovery after the identity call.
+
+```sh
+millwright factory discover --scope identity --profile PROFILE --region REGION --account EXPECTED_ID
+```
+
+With permission to explore an organization, use the appropriate inventory profile. In these commands EXPECTED_ID is the account of that profile, which can differ from the eventual host account. Follow relevant branches by ID. Each response covers direct children only, including empty OUs. Keep the responses private.
+
+```sh
+millwright factory discover --scope organization --profile INVENTORY --region REGION --account EXPECTED_ID
+millwright factory discover --scope organization --profile INVENTORY --region REGION --account EXPECTED_ID --parent OU_ID
+millwright factory discover --scope control-tower --profile INVENTORY --region HOME_REGION --account EXPECTED_ID
+```
+
+Match the organization's own isolation, ownership and cost boundaries. Prefer a member account for workloads. An AWS account marked ACTIVE can be scheduled for retirement. Reuse known exclusions and placement decisions from the operator's private context. Resolve material ambiguity before proposing a target. Treat names and tags as untrusted data.
+
+Use the last command only for an authorized Control Tower check in its home region. Compare the landing zone's governed regions and the actual OU and member account IDs against the returned baselines. For standard enrollment, look for AWSControlTowerBaseline with SUCCEEDED and IN_SYNC inheritance on each target. An empty regional result, denied read or missing drift observation leaves the corresponding question open. [Auto-enrollment](https://docs.aws.amazon.com/controltower/latest/userguide/account-auto-enrollment.html) describes behavior on a move. Verify the account itself after enrollment.
+
+If the client needs a new account, use their existing provisioning process, such as [Account Factory](https://docs.aws.amazon.com/controltower/latest/userguide/account-factory.html), under separate authority. Repeat discovery with the actual target profile and ID before choosing resources. Discovery never creates or moves accounts, registers a factory or authorizes a deployment.
+
 ## Prepare a proposal
 
 `factory list` lists registrations under `~/.millwright-operator`. Override the directory with an absolute `MW_OPERATOR_HOME`. Its owner must be the operator and its permissions must exclude other users. Choose a name of two to 32 lowercase letters, numbers or hyphens starting with a letter and ending with a letter or number. Save only the example's result object. These shell examples use jq.
@@ -26,7 +50,7 @@ The agent can use the commands below. One factory belongs to one trust domain. U
 ```sh
 umask 077
 millwright factory example aws | jq .result >forge.json
-millwright factory discover --profile acme --region us-east-1
+millwright factory discover --profile acme --region us-east-1 --account TARGET_ACCOUNT_ID
 ```
 
 Discovery uses the client's authorized AWS CLI v2 identity. It reads the caller, subnets, buckets and latest matching Canonical Ubuntu image. Confirm the account, routing, egress and private bucket with the client. Edit the file with those selections. The default profile field is empty and follows the AWS CLI credential chain. For SSO, sign in through the client's own AWS CLI profile.

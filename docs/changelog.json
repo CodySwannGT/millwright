@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.11.0", "date":"2026-12-16",
+      "audience":"operators",
+      "changes":[
+        {"id":"placement","title":"Check where a factory belongs","body":"Use factory discover with an expected account and a selected scope to check identity, explore an organization one level at a time or verify Control Tower baselines. Resource discovery remains the default."}
+      ],
+      "limitations":["AWS Organizations and Control Tower reads are optional and need separate access. Discovery cannot establish deployment authority or whether an active account is still in use."]
+    },
+    {
       "version":"1.10.0", "date":"2026-12-16",
       "audience":"operators",
       "changes":[
