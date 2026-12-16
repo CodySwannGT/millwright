@@ -105,6 +105,23 @@ blkid -p -o export "$f"
         self.assertFalse(ebs.existing(dict(previous, uuid="other"), VOL, table["signatures"], probe))
         self.assertFalse(ebs.existing(previous, "other", table["signatures"], probe))
 
+    def test_private_archive_mount(self):
+        import delivery_checks as checks
+        from core import uid
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "proof"
+            path.write_bytes(checks.tar({"ok": (0o644, b"visible")}))
+            path.chmod(0o600)
+            name = "mw-" + uid()
+            try:
+                code, output = checks.launch(path, {}, ["sh", "-ec",
+                    "test $(id -u) = 65534 && test ! -w /input.tar && cat ok"], ".", name=name)
+                self.assertEqual((code, output), (0, "visible"))
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            finally:
+                checks.remove(name)
+            self.assertFalse(checks.input_directory(name).exists())
+
     def test_backup_timer_program(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve()

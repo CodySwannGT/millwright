@@ -213,7 +213,12 @@ profile millwright-browser $browser flags=(unconfined) {
 }
 PROFILE
 apparmor_parser -r /etc/apparmor.d/millwright-browser
-as_controller millwright commission | jq -e '.ok and .result.qualified' >/dev/null
+if ! as_controller millwright commission >"$tmp/commission.json" ||
+    ! jq -e '.ok and .result.qualified' "$tmp/commission.json" >/dev/null; then
+    jq -r '(.reason // "unknown") | select(type=="string" and test("^[a-z_]{1,80}$")) |
+        "Worker qualification failed: " + .' "$tmp/commission.json" >&2
+    exit 1
+fi
 as_controller millwright status | jq -e '.ok and .result.instance.autonomous == false' >/dev/null
 if [[ -n $recipient ]]; then
     install -d -m 700 -o millwright -g millwright "$data/backups"

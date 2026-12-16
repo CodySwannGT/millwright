@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -226,15 +227,24 @@ def image(policy):
     return value
 
 
+def input_directory(name):
+    require(re.fullmatch(r"mw-[a-f0-9]+", name), "invalid_environment")
+    return Path(os.environ.get("MW_HOME") or tempfile.gettempdir()).resolve() / (".input-" + name)
+
+
 def remove(name):
     if name:
-        require(re.fullmatch(r"mw-[a-f0-9]+", name), "invalid_environment")
+        directory = input_directory(name)
         cmd("docker", "rm", "-f", name, check=False)
         require(
             name not in cmd("docker", "ps", "-a", "--format", "{{.Names}}")[1].splitlines(),
             "quarantine",
             name,
         )
+        if directory.exists():
+            require(not directory.is_symlink() and directory.stat().st_uid == os.getuid(), "invalid_environment")
+            (directory / "input.tar").unlink(missing_ok=True)
+            directory.rmdir()
 
 
 def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b""):
@@ -244,18 +254,12 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         isinstance(command, list) and command and all(isinstance(a, str) for a in command), "missing_executor"
     )
     args = ["docker", "run", "--name", name, "--label", "millwright=" + runtime_id, *RUNTIME]
-    # Immutable content-addressed archive is the only input mount. Scratch is fresh per run.
-    args += [
-        "--mount",
-        "type=bind,src=" + str(artifact) + ",dst=/input.tar,readonly",
-        "--entrypoint",
-        "/bin/sh",
-    ]
+    args += ["--entrypoint", "/bin/sh"]
     if stdin:
         args.append("-i")
     if persistent:
         args.append("-d")
-    args += [
+    payload = [
         image(policy),
         "-ec",
         'mkdir /tmp/app && cd /tmp/app && tar xf /input.tar && cd "$1" && shift && exec "$@"',
@@ -263,7 +267,16 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         cwd,
         *command,
     ]
-    return cmd(*args, stdin=stdin, timeout=min(300, policy.get("timeout", 90)), check=persistent)
+    # Linux preserves host UID and mode across bind mounts. Give the non-root
+    # workload a readable copy inside a private directory. Never chmod the store.
+    # Detached containers still need their input during independent readback.
+    directory = input_directory(name)
+    directory.mkdir(mode=0o700)
+    mounted = directory / "input.tar"
+    shutil.copyfile(artifact, mounted)
+    mounted.chmod(0o444)
+    args += ["--mount", f"type=bind,src={mounted},dst=/input.tar,readonly"]
+    return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)), check=persistent)
 
 
 # Run the registered Python check with the system stdlib imported first.
