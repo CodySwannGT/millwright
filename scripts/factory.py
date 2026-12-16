@@ -1,0 +1,122 @@
+"""Manage independent factories from a workstation. Never starts a local controller."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import sys
+import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from factory_common import (Invalid, NAME, REGION, directory, encode, example, lock, private, read, require,
+                            save, sha, valid, validate)
+
+
+def parse():
+    parser = argparse.ArgumentParser(prog="millwright factory", description=__doc__,
+                                     epilog="Also see factory agent --help and factory mcp --help.")
+    cmds = parser.add_subparsers(dest="op", required=True)
+    cmds.add_parser("list", help="List locally registered factories without contacting them")
+    cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh"])
+    discover = cmds.add_parser("discover", help="Read AWS account, subnets, buckets and Ubuntu AMIs")
+    discover.add_argument("--region", required=True)
+    discover.add_argument("--profile", default="")
+    for op, desc in {
+        "init": "Register one operator configuration locally",
+        "prepare": "Install optional CDK dependencies and cache the verified Linux package",
+        "inspect": "Check AWS account, target and list pricing without creating resources",
+        "plan": "Synthesize a local proposal. Review its files before authorizing",
+        "show": "Read the most recent proposal",
+        "deploy": "Apply an approved plan once. Resume with the same digest",
+        "status": "Read current service and onboarding checks on the target",
+        "steps": "Read the last cached status offline",
+        "adopt": "Preview adoption of existing target repositories. Supply --approve to apply"
+    }.items():
+        sub = cmds.add_parser(op, help=desc)
+        sub.add_argument("name")
+        if op in ("init", "adopt"):
+            sub.add_argument("--config", type=Path, required=True)
+        if op in ("deploy", "adopt"):
+            sub.add_argument("--approve", required=op == "deploy")
+        if op == "prepare":
+            sub.add_argument("--feed", type=Path, help="Use a local, signed Linux feed")
+            sub.add_argument("--signer", help="Independently trusted SHA256 of private feed public PEM")
+    return parser.parse_args()
+
+
+def handle(a):
+    if a.op == "example":
+        return example(a.provider)
+    if a.op == "discover":
+        from factory_cloud import discover
+        require(valid(REGION, a.region) and valid(r"[A-Za-z0-9_.-]{0,100}", a.profile), "invalid_target")
+        return discover(dict(region=a.region, profile=a.profile))
+    base = directory()
+    if a.op == "list":
+        return [x.name for x in sorted(base.iterdir()) if valid(NAME, x.name) and not x.is_symlink()
+                and (x / "factory.json").is_file()]
+    require(valid(NAME, a.name), "invalid_factory_name")
+    path = base / a.name
+    if a.op == "init":
+        path.mkdir(mode=0o700, exist_ok=True)
+    require(path.is_dir(), "unknown_factory")
+    private(path)
+    fd = lock(path)
+    try:
+        return operate(a, path)
+    finally:
+        os.close(fd)
+
+
+def operate(a, path):
+    config = path / "factory.json"
+    if a.op == "init":
+        c = validate(read(a.config))
+        if config.exists():
+            require(c == read(config), "factory_config_conflict")
+        else:
+            save(config, c)
+        return dict(name=a.name, provider=c["provider"], next="prepare" if c["provider"] == "aws" else "plan")
+    c = validate(read(config))
+    if a.op in ("steps", "show"):
+        return read(path / ("plan.json" if a.op == "show" else "status.json"))
+    if a.op in ("prepare", "inspect"):
+        import factory_cloud as cloud
+        require(c["provider"] == "aws", "aws_only")
+        return cloud.prepare(path, a) if a.op == "prepare" else cloud.inspect(path, c)
+    from factory_control import plan, deploy, observe, adopt
+    if a.op == "plan":
+        p = plan(path, c)
+        save(path / "plan.json", p)
+        return p
+    if a.op == "deploy":
+        approved = read(path / "plan.json")
+        require(valid(r"[a-f0-9]{64}", a.approve) and approved["plan_sha256"] == a.approve, "approval_mismatch")
+        receipt = path / "deployment.json"
+        if receipt.exists():
+            previous = read(receipt)
+            require(previous["plan_sha256"] == a.approve and previous["config"] == sha(encode(c)),
+                    "existing_deployment")
+            return dict(previous, replayed=True, next="Historical receipt. Run factory status for live readiness.")
+        require(plan(path, c) == approved, "plan_changed")
+        result = deploy(path, c, approved)
+        if result["state"] == "running":
+            result.update(plan_sha256=a.approve, config=sha(encode(c)), deployed=int(time.time()))
+            save(receipt, result)
+        return result
+    if a.op == "adopt":
+        return adopt(path, c, read(a.config), a.approve)
+    status = observe(path, c)
+    save(path / "status.json", status)
+    return status
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(dict(schema=1, ok=True, result=handle(parse())), indent=2))
+    except Exception as e:
+        # Never expose credentials, session parameters, user data or subprocess output.
+        reason = str(e) if isinstance(e, Invalid) else "operator_input_or_transport_error"
+        print(json.dumps(dict(schema=1, ok=False, reason=reason)))
+        sys.exit(2)

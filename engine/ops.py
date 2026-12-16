@@ -363,6 +363,9 @@ def preflight(c, a):
         boot = probe(["cat", "/proc/sys/kernel/random/boot_id"])
         src = probe(["findmnt", "-no", "SOURCE", "-T", str(c.home)])
         encrypted = bool(src and "crypt" in (probe(["lsblk", "-sno", "TYPE", src]) or "").split())
+        if not encrypted and system == "Linux":
+            import ebs
+            encrypted = ebs.encrypted(c.home)
         ram = os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")
     # Check existing sign-in proof without triggering an interactive client or provider call.
     profiles = {p["id"]: p for p in c.all("profile") if p.get("provider") in ("codex", "claude")}

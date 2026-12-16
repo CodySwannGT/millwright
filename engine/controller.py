@@ -37,6 +37,7 @@ def invoke(q):
                     "embed context": "Find committed project knowledge locally {root?,query}",
                     "platform.notes": "View installed release history",
                     "project migrate --from lisa": "Plan a Lisa transfer for explicit root paths",
+                    "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
                     "serve": "Run local controller until stopped",
                     "rpc": "JSON request on stdin",
                     "audit.verify": "Verify event chain",

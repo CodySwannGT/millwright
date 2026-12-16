@@ -9,3 +9,5 @@ __pycache__/
 /.millwright/
 /.env
 /.env.*
+
+/scripts/aws/node_modules/

@@ -1,0 +1,93 @@
+"""Fixed host-side status projection or approved local adoption. Runs as the controller owner."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import time
+
+ROOT = Path(__file__).resolve().parents[1]
+BIN = ROOT / ("bin/millwright" if (ROOT / "bin/millwright").is_file() else "target/release/millwright")
+
+
+def rpc(op, request=None, **args):
+    q = dict(schema=1, op=op, args=args)
+    if request:
+        q["request"] = request
+    p = subprocess.run([BIN, "rpc"], input=json.dumps(q), capture_output=True, text=True, timeout=240)
+    data = json.loads(p.stdout)
+    if not data["ok"]:
+        raise ValueError("operation failed")
+    return data["result"]
+
+
+def observe(config):
+    instance = rpc("status")["instance"]
+    pre = rpc("preflight")
+    checks = pre["checks"]
+    alerts = rpc("health", controller=True)["alerts"]
+    local = next((w for w in rpc("list", kind="worker") if w["id"] == "local"), {})
+    qualified = local.get("qualification", {})
+    worker = bool(local.get("enabled") and local.get("qualified") and local.get("fingerprint")
+                  and qualified.get("generation") == local.get("generation") and qualified.get("readback")
+                  and 0 <= time.time() - local["updated"] <= 86400 and config["slots"] == instance["slots"])
+    agents = {a: any(p.get("provider") == a and pre["native_logins"].get(p["id"])
+                     for p in rpc("list", kind="profile")) for a in config["agents"]}
+    registered = {p["id"]: p for p in rpc("list", kind="project")}
+    projects = []
+    verified = set()
+    selected = sorted(set(registered) | set(config["projects"]))
+    if len(selected) > 64:
+        raise ValueError("narrow project scope")
+    for name in selected:
+        if name not in registered:
+            projects.append(dict(name=name, state="missing"))
+        else:
+            report = rpc("mission.status", project=name)
+            for mission in report["missions"]:
+                for check in mission["checks"]:
+                    if check["kind"] == "integration" and check["state"] == "ready":
+                        verified.add(check["id"])
+            projects.append(dict(name=name, state=report["state"], gaps=bool(registered[name]["gaps"]),
+                                 human=len(report["human"]), agent=len(report["agent"])))
+    routes = {r["id"] for r in rpc("list", kind="route") if r["enabled"]}
+    data = dict(instance=instance["uuid"], boot=pre["boot_session"], autonomous=instance["autonomous"],
+                service=not any(a[0] in ("controller_disconnected", "stale_scheduler_proof",
+                                         "missing_scheduler_proof") for a in alerts),
+                health=not any(x[0] != "backup_overdue" for x in alerts) and not instance.get("paused"),
+                backup=not any(x[0].startswith("backup_") for x in alerts), worker=worker,
+                storage=bool(checks["disk"] and checks["encryption"]), agents=agents,
+                host=all(checks[k] for k in ("identity", "non_root", "platform", "memory", "container", "restart"))
+                     and all(checks["tools"].values()),
+                projects=projects, routes={k: k in routes for k in config["routes"]}, verified_routes=sorted(verified))
+    if config.get("tailscale"):
+        result = subprocess.run(["tailscale", "status", "--json"], capture_output=True, timeout=10) if shutil.which(
+            "tailscale") else None
+        data["tailscale"] = bool(result and result.returncode == 0 and
+                                 json.loads(result.stdout)["BackendState"] == "Running")
+    if config.get("rex"):
+        data["rex"] = bool(shutil.which("rex") and subprocess.run(
+            ["rex", "server", "status"], timeout=10, capture_output=True).returncode == 0)
+    return data
+
+
+def main(payload):
+    if payload["op"] == "status":
+        return observe(payload)
+    if payload["op"] == "adopt":
+        if rpc("status")["instance"]["uuid"] != payload["instance"]:
+            raise ValueError("changed instance")
+        project = rpc("project.adopt", request="adopt-" + payload["approval"], **payload["project"])
+        return dict(project=project["id"], mirrors=len(project["mirrors"]), gaps=len(project["gaps"]))
+    raise ValueError("unsupported operation")
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        print(json.dumps(main(json.loads(base64.b64decode(sys.argv[1], validate=True)))))
+    except Exception:
+        sys.exit(2)
