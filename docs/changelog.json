@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.10.0", "date":"2026-12-16",
+      "audience":"operators",
+      "changes":[
+        {"id":"operator","title":"Manage named factories from a workstation","body":"Use factory agent for Codex or Claude Code setup, then inspect, plan and verify a remote factory. A local controller is optional. Project adoption has a separate preview and approval."},
+        {"id":"aws","title":"Provision a private AWS host","body":"The optional CDK adapter targets an existing VPC and subnet. Review the synthesized stack, estimated compute and storage costs, signed Linux package and permissions before authorizing creation."}
+      ],
+      "limitations":["AWS provisioning needs client permissions, private network egress and live host qualification. Tailscale, Rex and agent clients are optional. Sign-ins and autonomous dispatch require separate authorization."]
+    },
+    {
       "version":"1.9.0", "date":"2026-12-14",
       "audience":"operators",
       "changes":[

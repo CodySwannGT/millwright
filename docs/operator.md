@@ -1,0 +1,99 @@
+# Create and operate a remote factory
+
+Install Millwright once on the trusted workstation you use to administer factories. Open your usual coding agent. The [operator skill](operator-agent.md) lets the agent prepare infrastructure, show costs and permissions, and check the result. No workstation service or project checkout is required. A project can also use [embedded instructions](embedded.md) independently.
+
+## Install on a Mac
+
+Review the [formula](../Formula/millwright.rb) and source before trusting this third-party tap. On Homebrew versions that require explicit trust, authorize only this formula.
+
+```sh
+brew tap codyswanngt/millwright https://github.com/CodySwannGT/millwright.git
+brew trust --formula codyswanngt/millwright/millwright
+brew install codyswanngt/millwright/millwright
+millwright factory agent
+```
+
+The tap builds from the release tag. Alternatively use the signed package in [GitHub releases](https://github.com/CodySwannGT/millwright/releases) or the [source build](../README.md#build-and-exercise). For a signed package put the installation's current/bin on PATH. Install the skill for your chosen client with `millwright factory agent --install --client codex` or `--client claude`. Start a new session.
+
+> Use millwright-operator to plan a factory named forge for our AWS account. Use our existing private subnet, three worker slots, Claude and Codex. Include Rex and Tailscale. Show me the exact target, what will cost money and which authorizations I need to provide. Stop before provisioning.
+
+The agent can use the commands below. One factory belongs to one trust domain. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
+
+## Prepare a proposal
+
+`factory list` lists registrations under `~/.millwright-operator`. Override the directory with an absolute `MW_OPERATOR_HOME`. Its owner must be the operator and its permissions must exclude other users. Choose a name of two to 32 lowercase letters, numbers or hyphens starting with a letter and ending with a letter or number. Save only the example's result object. These shell examples use jq.
+
+```sh
+umask 077
+millwright factory example aws | jq .result >forge.json
+millwright factory discover --profile acme --region us-east-1
+```
+
+Discovery uses the client's authorized AWS CLI v2 identity. It reads the caller, subnets, buckets and latest matching Canonical Ubuntu image. Confirm the account, routing, egress and private bucket with the client. Edit the file with those selections. The default profile field is empty and follows the AWS CLI credential chain. For SSO, sign in through the client's own AWS CLI profile.
+
+| Configuration | Meaning |
+| --- | --- |
+| account, profile, region, az, vpc, subnet | An existing account, VPC and private subnet in a commercial region. Provide outbound access to [host dependencies](aws-host.md). Automatic public IP allocation is refused. |
+| ami, instanceType, storageGiB | Official Canonical Ubuntu 24.04 x86-64 image, Nitro instance type and data volume size. The template adds a 60 GiB root volume. |
+| bucket | An existing private same-account and same-region bucket permitting the scoped bundle upload with SSE-S3. Keep public access blocked. |
+| slots | Maximum concurrent work capacity. The agent should check this against memory, CPU and expected workloads. |
+| agents | Zero or more of `claude` and `codex`. AWS setup installs the selected host clients. Readiness checks for authorized, probed worker profiles separately. |
+| projects, routes | Expected IDs for onboarding. These selections give no permission to copy repositories, enable routes or access providers. |
+| sshKey, tailscaleParameter, rex | Optional Ed25519 public key without a comment, a path to a one-use Tailscale auth key in an SSM SecureString under the default key, and a boolean for Rex. Rex requires the public key. The stack has zero inbound rules. Use Tailscale or a preauthorized private transport such as a Session Manager tunnel. |
+| backupRecipient | Optional age public recipient for twice-daily application exports. Keep the decryption identity off the host. The AWS template also schedules daily encrypted data snapshots with 14 retained. |
+
+```sh
+millwright factory init forge --config forge.json
+millwright factory prepare forge
+millwright factory inspect forge
+millwright factory plan forge
+millwright factory show forge
+```
+
+Registration is local and idempotent. A different configuration under the same name is refused. To revise an undeployed proposal, move its private registration directory aside after checking there is no deployment, pending intent or corresponding stack. Preserve deployed directories for future recovery.
+
+Preparation fetches the matching signed Linux feed and installs the locked optional CDK libraries into the private registry with lifecycle scripts disabled. It needs npm, Node 22 and OpenSSL 3. An operator with a private release can supply `--feed /absolute/linux-feed --signer PUBLIC_PEM_SHA256` with an independently authenticated fingerprint. Use a feed built from the same trusted release. The manifest must have over an hour remaining. Planning then works offline. A plan without current inspection is ineligible for deployment.
+
+Inspection uses STS, EC2, S3, AWS Pricing and optional SSM parameter metadata. The estimate covers 730 hours of Linux shared on-demand compute plus provisioned gp3 capacity. It excludes traffic, NAT, snapshots, S3, monitoring, tax, discounts and agent costs. It is not a spending limit. Read the complete plan, synthesized template, IAM policies, bootstrap and exclusions before approval. See [AWS pricing queries](https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/using-price-list-query-api.html).
+
+## Authorize and verify
+
+Human consent must cover the specific account, deployment, infrastructure costs and permissions. The digest binds that proposal. Anyone with the operator's shell and cloud credentials can issue commands, so enforce access in IAM and the operator environment. Do not let a worker approve its own deployment.
+
+```sh
+millwright factory deploy forge --approve REVIEWED_SHA256
+millwright factory status forge
+millwright factory steps forge
+```
+
+The AWS adapter uses CDK to synthesize a self-contained CloudFormation template. It calls CreateStack through the AWS CLI with IAM acknowledgment and termination protection. No global CDK CLI or CDK bootstrap stack is needed. A digest-addressed installer bundle is uploaded to the client bucket. The approved principal needs the stack creation, IAM creation and pass-role permissions for these resources, upload and read access to that object and read access for inspection. Deploy rechecks identity and the inspection snapshot within 24 hours. A change requires renewed review before any new creation.
+
+The stack waits for a [first boot signal](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-attribute-creationpolicy.html) after commissioning. Verify the CloudWatch alarm and arrange notification routing with the client. Live reports verify stack identity and issue a fixed status query via Systems Manager Run Command. This requires privileged SendCommand and GetCommandInvocation access. Keep these permissions on the operator workstation. Use [scoped MCP](operator-agent.md) for cached reports. The optional remote MCP mode uses the same privileged transport. It exposes only a fixed status request.
+
+A signed installation, a running service, a successful reboot, fresh backups, working integrations and delegated automation are different observations. Use `steps` for the last saved observation, including its timestamp. Obtain permission before rebooting. Check status again after a restart. A first EBS snapshot may take a day. A snapshot does not prove that a restore will work.
+
+If disconnected during creation, preserve the registry and rerun deploy with the same approval. Millwright reconciles its intent and stack tag, refuses unrelated stacks and returns the historical receipt on completed retries. Check live status independently. On failure inspect CloudFormation events and cloud-init logs. Review retained storage, snapshots and S3 objects for continuing costs. Replacement, deletion, recovery and infrastructure changes require separate review. No automatic destroy or stack update is attempted.
+
+## Use an existing SSH host
+
+Start with `millwright factory example ssh | jq .result >forge.json`. Choose a verified SSH alias, expected hostname, absolute target paths for home, prefix and a local signed stable feed, and the operator's independently verified public trust file. Prepare the [host prerequisites](ops.md) including Linux user lingering or macOS user login. This path trusts the selected signer's stable channel at deployment time. Use an immutable feed path for a specific version. Use the same or newer compatible operator-aware release on the target.
+
+Run init, plan, deploy and status as above. Skip AWS preparation and inspection. The shared installer checks the target and registers a user service when preflight succeeds. Resolve failed prerequisites and repeat. Commission the worker with `millwright commission --fresh` on the host. Configure the host's agent clients, networking and backups under its existing policy.
+
+## Hand over the work
+
+The new AWS service starts in manual mode. Use the [provider and worker guide](control.md) to enroll approved worker images and login volumes. Run profile.probe after sign-in. Configure authorized integrations and select the actions to check in a mission. An installed CLI or an enabled route alone cannot establish working access.
+
+After authorizing access to the source, stage a trusted Git checkout on the target. Preview ingestion using a file such as the following. Use only nonsensitive paths and mission descriptions because SSM records command parameters.
+
+```json
+{"id":"store","repos":{"app":"/srv/projects/store"},"branch":"main","missions":[{"id":"maintain","title":"Maintain the store","needs":[{"kind":"worker","id":"local"},{"kind":"integration","id":"github","action":"sync"},{"kind":"embedded"}]}]}
+```
+
+```sh
+millwright factory adopt forge --config adopt.json
+millwright factory adopt forge --config adopt.json --approve REVIEWED_ADOPTION_SHA256
+millwright factory status forge
+```
+
+Adoption requires a prior live status. It binds the request to the observed controller and imports existing local Git repositories without writing to the checkout. Check missing mirrors and [mission evidence](readiness.md) on the host. Review resource ceilings, scopes, recovery and explicit delegation before enabling autonomous admission through the controller's revision-checked configure operation. The workstation can disconnect while the service runs.

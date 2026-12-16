@@ -213,6 +213,20 @@ fn run() -> Result<bool> {
         println!("millwright {}", env!("CARGO_PKG_VERSION"));
         return Ok(true);
     }
+    // Operator-local only. No controller, RPC access or project-supplied plugins.
+    if words.first().is_some_and(|s| s == "factory") {
+        let script = match words.get(1).map(String::as_str) {
+            Some("agent" | "mcp") => "operator_agent.py",
+            _ => "factory.py",
+        };
+        let status = Command::new("python3")
+            .args(["-I", "-B"])
+            .arg(root()?.join("scripts").join(script))
+            .args(&words[1..])
+            .env_remove("MW_HOME")
+            .status()?;
+        return Ok(status.success());
+    }
     if words == ["serve"] {
         serve()?;
         return Ok(true);

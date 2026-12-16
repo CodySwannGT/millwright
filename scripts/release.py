@@ -80,6 +80,8 @@ def inputs():
         "node_modules/playwright-core",
     ):
         for p in sorted((ROOT / name).rglob("*")):
+            if p.is_relative_to(ROOT / "scripts/aws/node_modules"):
+                continue
             if p.is_file() and not any(
                 x.startswith(".") or x == "__pycache__" for x in p.relative_to(ROOT).parts
             ):

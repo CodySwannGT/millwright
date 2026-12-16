@@ -1,0 +1,125 @@
+"""Operator paths run outside the controller. These tests never need cloud credentials."""
+
+import base64
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from helper import BIN, ROOT, Factory
+from test_control import git, repo
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from factory_common import Invalid, encode, example, sha, validate
+from factory_cloud import owned, verify
+
+
+class Operator(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name).resolve()
+        self.registry = self.path / "registry"
+        self.config = self.path / "input.json"
+
+    def call(self, *args, error=None):
+        p = subprocess.run([BIN, "factory", *args], capture_output=True, timeout=15,
+                           env=dict(os.environ, HOME=str(self.path), MW_OPERATOR_HOME=str(self.registry),
+                                    MW_HOME=str(self.path / "controller"), AWS_EC2_METADATA_DISABLED="true"))
+        r = json.loads(p.stdout)
+        self.assertFalse((self.path / "controller").exists())
+        self.assertEqual((r["ok"], p.returncode == 0), (error is None, error is None), r)
+        if error:
+            self.assertEqual(r["reason"], error)
+        return r.get("result")
+
+    def test_offline_scopes_and_approval(self):
+        trust = self.path / "trust.pem"
+        trust.write_text("untrusted test input")
+        c = dict(self.call("example", "ssh"), trust=str(trust))
+        self.config.write_bytes(encode(c))
+        for name in ("ab", "forge", "ab"):
+            self.call("init", name, "--config", self.config)
+        self.assertEqual(self.call("list"), ["ab", "forge"])
+        self.call("plan", "../ab", error="invalid_factory_name")
+        self.call("steps", "forge", error="missing_status")
+        first = self.call("plan", "forge")
+        self.assertEqual(first, self.call("show", "forge"))
+        self.assertEqual(first, self.call("plan", "forge"))
+        second = self.call("plan", "ab")
+        self.assertNotEqual(first["plan_sha256"], second["plan_sha256"])
+        self.call("deploy", "forge", "--approve", second["plan_sha256"], error="approval_mismatch")
+        trust.write_text("changed trust")
+        self.call("deploy", "forge", "--approve", first["plan_sha256"], error="plan_changed")
+        self.config.write_bytes(encode(dict(c, slots=2)))
+        self.call("init", "forge", "--config", self.config, error="factory_config_conflict")
+        self.assertFalse((self.registry / "forge/deployment.json").exists())
+        self.registry.chmod(0o755)
+        self.call("list", error="private_operator_directory_required")
+
+    def test_aws_config_and_isolation(self):
+        aws = self.call("example", "aws")
+        self.assertEqual(validate(aws), aws)
+        for bad in (dict(slots=True), dict(rex=True), dict(agents=["other"]), dict(agents=["claude", "claude"]),
+                    dict(sshKey="private"), dict(token="secret"), dict(backupRecipient="not-an-age-key"),
+                    dict(account="123"), dict(az="us-west-1a"), dict(tailscaleParameter="/bad/../path"),
+                    dict(profile="x\n"), dict(autonomous=True), dict(instanceType="x;cmd.large")):
+            with self.subTest(bad=bad), self.assertRaises(Invalid):
+                validate(dict(aws, **bad))
+        self.config.write_bytes(encode(aws))
+        self.call("init", "forge", "--config", self.config)
+        self.call("plan", "forge", error="run_factory_prepare")
+        self.call("status", "forge", error="deployment_unconfirmed_resume_same_plan")
+        self.call("deploy", "forge", "--approve", "deadbeef", error="missing_plan")
+        self.call("prepare", "forge", "--feed", self.path, error="private_feed_and_signer_required_together")
+        with self.assertRaises(Invalid):
+            owned({"StackId": "unrelated", "Tags": []}, "abc")
+
+    def test_signature_before_cloud(self):
+        key = self.path / "key"
+        pub = self.path / "trust.pem"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+        subprocess.run(["openssl", "pkey", "-in", key, "-pubout", "-out", pub], check=True)
+        signer = sha(pub.read_bytes())
+        manifest = self.path / "stable.json"
+        manifest.write_bytes(encode(dict(host="Darwin-arm64", schema=1)))
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", manifest,
+                        "-out", self.path / "stable.sig"], check=True)
+        for pin, error in [(signer, "incompatible"), ("0"*64, "untrusted")]:
+            with self.assertRaisesRegex(Invalid, error):
+                verify(self.path, pin)
+        manifest.write_bytes(b"{}")
+        with self.assertRaisesRegex(Invalid, "bad_linux_signature"):
+            verify(self.path, signer)
+
+    def test_actual_host_status_and_adoption(self):
+        f = Factory(self.path / "remote")
+        checkout = self.path / "app"
+        repo(checkout, {"a.py": "print(1)\n"})
+        original = git(checkout, "rev-parse", "HEAD")
+
+        def host(**payload):
+            reply = subprocess.run([sys.executable, "-IB", ROOT / "scripts/factory_host.py",
+                                    base64.b64encode(encode(payload)).decode()], capture_output=True, timeout=60,
+                                   env=dict(os.environ, MW_HOME=str(f.home)))
+            self.assertEqual(reply.returncode, 0, reply.stderr)
+            return json.loads(reply.stdout)
+
+        status = dict(op="status", agents=["codex"], slots=1, projects=["garden"], routes=["unconfigured"])
+        before = host(**status)
+        self.assertEqual(before["projects"], [dict(name="garden", state="missing")])
+        self.assertFalse(before["autonomous"] or before["agents"]["codex"] or before["service"])
+        self.assertFalse(before["routes"]["unconfigured"])
+        args = dict(op="adopt", project=dict(id="garden", repos=dict(app=str(checkout))),
+                    instance=before["instance"], approval="a"*64)
+        result = host(**args)
+        self.assertEqual(result, dict(project="garden", mirrors=1, gaps=0))
+        self.assertEqual(host(**args), result)
+        self.assertNotEqual(host(**status)["projects"][0]["state"], "missing")
+        self.assertEqual(git(checkout, "rev-parse", "HEAD"), original)
+        self.assertFalse(git(checkout, "status", "--porcelain"))
+        self.assertEqual(len(f("list", kind="project")), 1)
+        self.assertEqual(f("list", kind="grant"), [])
