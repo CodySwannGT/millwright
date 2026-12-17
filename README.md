@@ -22,7 +22,7 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Check mission readiness](docs/readiness.md).** Run `millwright mission status --project NAME` to see what the factory can verify today. Use `millwright mission portfolio` for decisions and access requests across projects. Add `--owner agent` for the engineering work. [Check access](docs/capabilities.md) against specific operations, including ones handled by an external credential gateway.
 
-Use the optional [Bitwarden gateway](docs/credential-gateway.md) to give agents named HTTPS reads through a separate OS account. The gateway can supply signed observations for mission readiness.
+Use the optional [Bitwarden gateway](docs/credential-gateway.md) to give agents named HTTPS reads through a separate OS account. A [remote gateway](docs/gateway-remote.md) can authorize factory and CI reads independently, including on an [optional AWS host](docs/gateway-aws.md). The gateway can supply signed observations for mission readiness.
 
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
 

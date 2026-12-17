@@ -132,7 +132,7 @@ def address_price(c):
 
 
 def estimate(c):
-    disk = c["storageGiB"] + (0 if "githubParameter" in c else 60)
+    disk = c["storageGiB"] + (0 if "githubParameter" in c or "peers" in c else 60)
     scope = (f"730 h Linux shared on-demand plus {disk} GiB single-AZ gp3. "
              "Excludes snapshots, traffic, NAT, S3, monitoring, agent usage, tax and discounts.")
     hourly = price(c, "Compute Instance", "Hrs", instanceType=c["instanceType"], operatingSystem="Linux",
@@ -359,7 +359,7 @@ def deploy(path, c, p):
                 if p.get("kind") == "foundation":
                     return dict(state="running", id=stack_id, network=outputs)
                 return dict(state="running", id=stack_id, instance=outputs["InstanceId"],
-                            volume=outputs.get("VolumeId") if p.get("kind") == "ci" else outputs["VolumeId"],
+                            volume=outputs.get("VolumeId") if p.get("kind") in ("ci", "gateway") else outputs["VolumeId"],
                             private_ip=outputs["PrivateIp"])
             require(row["StackStatus"] == "CREATE_IN_PROGRESS", "inspect_cloudformation_events_before_retry")
         time.sleep(20)

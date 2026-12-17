@@ -1,4 +1,4 @@
-"""Serve a reviewed credential policy or use a workload socket from the CLI or MCP."""
+"""Serve a reviewed credential policy or use a workload socket or private TLS client from the CLI or MCP."""
 
 import argparse
 import json
@@ -17,12 +17,16 @@ from mcp_stdio import Server, ToolError, result, serve, tool
 def request(path, operation=None):
     payload = dict(op="list") if operation is None else dict(op="call", operation=operation)
     try:
-        with socket.socket(socket.AF_UNIX) as client:
-            client.settimeout(52)
-            client.connect(str(path))
-            client.sendall(encode(payload) + b"\n")
-            with client.makefile("rb") as stream:
-                reply = json.loads(stream.readline(65537), object_pairs_hook=unique)
+        if isinstance(path, Path):
+            import gateway_remote
+            reply = gateway_remote.exchange(path, payload)
+        else:
+            with socket.socket(socket.AF_UNIX) as client:
+                client.settimeout(52)
+                client.connect(str(path))
+                client.sendall(encode(payload) + b"\n")
+                with client.makefile("rb") as stream:
+                    reply = json.loads(stream.readline(65537), object_pairs_hook=unique)
         if not reply["ok"]:
             raise Invalid("gateway_denied" if reply.get("reason") == "gateway_denied" else "gateway_unavailable")
         return reply["result"]
@@ -55,31 +59,40 @@ def main():
     os.umask(0o077)
     parser = argparse.ArgumentParser(prog="millwright gateway", description=__doc__, allow_abbrev=False)
     actions = parser.add_subparsers(dest="command", required=True)
-    for action in ("init", "public", "plan", "serve", "receipt", "audit", "list", "call", "mcp"):
+    for action in ("init", "identity", "public", "plan", "serve", "receipt", "audit", "list", "call", "mcp"):
         cmd = actions.add_parser(action, allow_abbrev=False)
-        location = "--socket" if action in ("list", "call", "mcp") else "--home"
-        cmd.add_argument(location, type=Path, required=True)
+        if action in ("list", "call", "mcp"):
+            location = cmd.add_mutually_exclusive_group(required=True)
+            location.add_argument("--socket")
+            location.add_argument("--remote", type=Path)
+        else:
+            cmd.add_argument("--home", type=Path, required=True)
         if action in ("call", "receipt"):
             cmd.add_argument("--operation", required=True)
+        if action == "plan":
+            cmd.add_argument("--config", type=Path)
         if action == "serve":
             cmd.add_argument("--approve", required=True)
     args = parser.parse_args()
     if args.command == "mcp":
-        serve(Server(Client(args.socket), "millwright-gateway", VERSION))
+        serve(Server(Client(args.remote or args.socket), "millwright-gateway", VERSION))
         return
     if args.command in ("list", "call"):
-        value = request(args.socket, getattr(args, "operation", None))
+        value = request(args.remote or args.socket, getattr(args, "operation", None))
     else:
         import gateway_host as host
         home = args.home
         require(home.is_absolute() and home.resolve() == home, "absolute_private_home_required")
         if args.command == "init":
             value = host.init(home)
+        elif args.command == "identity":
+            import gateway_remote
+            value = gateway_remote.identity(home)
         elif args.command == "public":
             host.private(home)
             value = dict(public=host.public(home))
         elif args.command == "plan":
-            value = host.plan(home)
+            value = host.plan(home, args.config)
         elif args.command == "serve":
             return host.serve(home, args.approve)
         elif args.command == "receipt":

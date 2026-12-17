@@ -1,4 +1,4 @@
-"""Private end of one workload's Unix socket. No controller or repository access."""
+"""Operator side of a workload socket or authenticated private listener. No controller or repository access."""
 
 import base64
 import fcntl
@@ -65,24 +65,36 @@ def endpoint(url, *, server=False):
 
 
 def validate(policy):
-    required = {"schema", "provider", "socket", "expires", "operations"}
-    require(isinstance(policy, dict) and required <= set(policy) <= required | {"client_gid", "ticket"}
-            and type(policy["schema"]) is int and policy["schema"] == 1, "invalid_policy")
+    require(isinstance(policy, dict) and type(policy.get("schema")) is int and policy["schema"] in (1, 2),
+            "invalid_policy")
+    remote = policy["schema"] == 2
+    required = {"schema", "provider", "remote" if remote else "socket", "expires", "operations"}
+    optional = {"ticket"} if remote else {"ticket", "client_gid"}
+    require(required <= set(policy) <= required | optional, "invalid_policy")
     require(type(policy["expires"]) is int and time.time() < policy["expires"] < 2**63, "expired")
     if "ticket" in policy:
         safe(policy["ticket"])
     provider = policy["provider"]
-    require(isinstance(provider, dict) and provider.get("kind") in PROVIDERS, "unsupported_provider")
+    public_only = provider == {"kind": "public"}
+    require(isinstance(provider, dict) and (public_only or provider.get("kind") in PROVIDERS), "unsupported_provider")
     if "server" in provider:
         endpoint(provider["server"], server=True)
     ops = policy["operations"]
     require(isinstance(ops, list) and 1 <= len(ops) <= 64, "invalid_operations")
     subjects, names = set(), set()
     for op in ops:
-        require(isinstance(op, dict) and set(op) == {"scope", "secret", "url", "auth", "fields"}
-                and op["auth"] in HEADERS, "invalid_operation")
-        endpoint(op["url"])
-        PROVIDERS[provider["kind"]].validate(provider, op["secret"])
+        require(isinstance(op, dict) and op.get("auth") in (*HEADERS, "none", "verify"), "invalid_operation")
+        expected = {"scope", "auth", "fields"}
+        if op["auth"] != "none":
+            require(not public_only, "provider_required")
+            expected.add("secret")
+            PROVIDERS[provider["kind"]].validate(provider, op["secret"])
+        if op["auth"] != "verify":
+            expected.add("url")
+            endpoint(op["url"])
+        else:
+            require(op["fields"] == {}, "invalid_projection")
+        require(set(op) == expected, "invalid_operation")
         s = op["scope"]
         require(isinstance(s, dict) and set(s) == SCOPE and s["purpose"] == "millwright-capability-v1"
                 and all(re.fullmatch("[0-9a-f]{32}", s[k]) for k in ("instance", "binding")), "invalid_scope")
@@ -95,7 +107,13 @@ def validate(policy):
             require(isinstance(path, list) and 1 <= len(path) <= 12 and all(
                 (type(part) is int and 0 <= part < 65536) or (isinstance(part, str) and 0 < len(part) <= 100)
                 for part in path), "invalid_projection")
-    require(len(subjects) == 1 and len(names) == len(ops), "ambiguous_scope")
+    require(len(names) == len(ops), "ambiguous_scope")
+    require(public_only == all(op["auth"] == "none" for op in ops), "unused_provider")
+    if remote:
+        clients = policy["remote"]["clients"]
+        require(isinstance(clients, dict) and set(clients) == {s[2] for s in subjects}, "ambiguous_scope")
+        return
+    require(len(subjects) == 1, "ambiguous_scope")
     sock = Path(policy["socket"])
     require(sock.is_absolute() and 0 < len(bytes(sock)) < 104 and sock.name != ".."
             and sock.parent.resolve() == sock.parent, "invalid_socket")
@@ -107,11 +125,14 @@ def validate(policy):
     ), "unsafe_socket_directory")
 
 
-def plan(home):
+def plan(home, candidate=None):
     private(home)
-    policy = json.loads(protected(home / "policy.json"), object_pairs_hook=unique)
+    policy = json.loads(protected(candidate or home / "policy.json"), object_pairs_hook=unique)
     validate(policy)
     value = dict(policy=policy, public=public(home), home=str(home))
+    if policy["schema"] == 2:
+        import gateway_remote
+        _, value["server_sha256"] = gateway_remote.server(home, policy["remote"])
     return dict(**value, plan_sha256=sha(encode(value)))
 
 
@@ -134,15 +155,18 @@ def projection(content, fields, forbidden):
 
 
 def fetch(op, secret, token):
-    require(re.fullmatch(r"[!-~]{1,8192}", secret) and secret != token, "invalid_key")
+    headers = {"Accept": "application/json", "User-Agent": "Millwright-Gateway"}
+    if op["auth"] != "none":
+        require(re.fullmatch(r"[!-~]{1,8192}", secret) and secret != token, "invalid_key")
+        name, prefix = HEADERS[op["auth"]]
+        headers[name] = prefix + secret
     p = endpoint(op["url"])
-    name, prefix = HEADERS[op["auth"]]
     # No system proxy, header forwarding, cookies, automatic redirects or arbitrary agent input.
     client = http.client.HTTPSConnection(p.hostname, p.port, timeout=10, context=ssl.create_default_context())
     try:
         signal.alarm(12)  # Absolute budget even for slowly streamed responses.
         client.request("GET", (p.path or "/") + ("?" + p.query if p.query else ""),
-                       headers={name: prefix + secret, "Accept": "application/json"})
+                       headers=headers)
         with client.getresponse() as response:
             if response.status in (401, 403):
                 return "denied", {}
@@ -150,7 +174,7 @@ def fetch(op, secret, token):
                 return "unavailable", {}
             content = response.read(1048577) if op["fields"] else b""
             require(len(content) <= 1048576, "response_too_large")
-            return "succeeded", projection(content, op["fields"], (secret, token))
+            return "succeeded", projection(content, op["fields"], (secret, token) if token else ())
     finally:
         signal.alarm(0)
         client.close()
@@ -173,6 +197,8 @@ def ledger(home):
     db.execute("""CREATE TABLE IF NOT EXISTS calls (
         seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, subject TEXT, ticket TEXT,
         operation TEXT, plan TEXT, result TEXT, receipt BLOB)""")
+    if "actor" not in {row["name"] for row in db.execute("PRAGMA table_info(calls)")}:
+        db.execute("ALTER TABLE calls ADD COLUMN actor TEXT")
     return db
 
 
@@ -181,7 +207,7 @@ def inspect(home, operation):
     with closing(ledger(home)) as db:
         if operation is None:
             return [dict(row) for row in db.execute(
-                "SELECT seq,at,subject,ticket,operation,plan,result FROM calls ORDER BY seq DESC LIMIT 100")]
+                "SELECT seq,at,subject,ticket,operation,plan,result,actor FROM calls ORDER BY seq DESC LIMIT 100")]
         row = db.execute("SELECT receipt, plan FROM calls WHERE operation=? ORDER BY seq DESC LIMIT 1",
                          (safe(operation),)).fetchone()
         require(row and row["receipt"] and row["plan"] == plan(home)["plan_sha256"], "no_current_receipt")
@@ -195,7 +221,8 @@ class Workload:
         self.home, self.approved, self.db = home, approved, db
         self.policy = approved["policy"]
         self.ops = {op["scope"]["operation"]: op for op in self.policy["operations"]}
-        self.subject = self.policy["operations"][0]["scope"]["subject"]
+        self.subject = None if "remote" in self.policy else self.policy["operations"][0]["scope"]["subject"]
+        self.actor = None
 
     def current(self, token=None):
         private(self.home)
@@ -203,21 +230,26 @@ class Workload:
         raw = protected(self.home / "policy.json")
         require(encode(json.loads(raw, object_pairs_hook=unique)) == encode(self.policy), "policy_changed")
         require(self.approved["public"] == public(self.home), "signer_changed")
-        sock = Path(self.policy["socket"])
-        info = sock.lstat()
-        gid = self.policy.get("client_gid")
-        require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
-                and (gid is None or info.st_gid == gid)
-                and stat.S_IMODE(info.st_mode) == (0o600 if gid is None else 0o660), "unsafe_socket")
+        if "remote" in self.policy:
+            from gateway_remote import certificate
+            require(sha(certificate(protected(self.home / "tls.pem").decode())) == self.approved["server_sha256"],
+                    "server_changed")
+        else:
+            sock = Path(self.policy["socket"])
+            info = sock.lstat()
+            gid = self.policy.get("client_gid")
+            require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+                    and (gid is None or info.st_gid == gid)
+                    and stat.S_IMODE(info.st_mode) == (0o600 if gid is None else 0o660), "unsafe_socket")
         if token is not None:
             require(protected(self.home / "access-token").decode().strip() == token, "token_changed")
 
     def begin(self, operation, outcome):
         with self.db:
             return self.db.execute(
-                "INSERT INTO calls(at,subject,ticket,operation,plan,result) VALUES (?,?,?,?,?,?)",
+                "INSERT INTO calls(at,subject,ticket,operation,plan,result,actor) VALUES (?,?,?,?,?,?,?)",
                 (int(time.time()), self.subject, self.policy.get("ticket"), operation,
-                 self.approved["plan_sha256"], outcome)).lastrowid
+                 self.approved["plan_sha256"], outcome, self.actor)).lastrowid
 
     def deny(self):
         self.begin(None, "rejected")
@@ -225,21 +257,24 @@ class Workload:
 
     def handle(self, request):
         self.current()
+        ops = {name: op for name, op in self.ops.items() if op["scope"]["subject"] == self.subject}
         if request == {"op": "list"}:
-            return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in self.ops.items()])
+            return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in ops.items()])
         if not (isinstance(request, dict) and set(request) == {"op", "operation"} and request["op"] == "call"
-                and isinstance(request["operation"], str) and request["operation"] in self.ops):
+                and isinstance(request["operation"], str) and request["operation"] in ops):
             return self.deny()
         operation = request["operation"]
-        op = self.ops[operation]
+        op = ops[operation]
         seq = self.begin(operation, "pending")
         provider = self.policy["provider"]
         try:
-            token = protected(self.home / "access-token").decode().strip()
-            require(re.fullmatch(r"[!-~]+", token), "invalid_token")
-            secret = PROVIDERS[provider["kind"]].resolve(provider, op["secret"], token)
-            self.current(token)
-            outcome, fields = fetch(op, secret, token)
+            token = secret = None
+            if op["auth"] != "none":
+                token = protected(self.home / "access-token").decode().strip()
+                require(re.fullmatch(r"[!-~]+", token), "invalid_token")
+                secret = PROVIDERS[provider["kind"]].resolve(provider, op["secret"], token)
+                self.current(token)
+            outcome, fields = ("succeeded", {}) if op["auth"] == "verify" else fetch(op, secret, token)
             self.current(token)
         except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
                 http.client.HTTPException, Error, Invalid):
@@ -265,8 +300,11 @@ def serve(home, approved):
     config = plan(home)
     require(approved == config["plan_sha256"], "plan_mismatch")
     policy = config["policy"]
-    path = Path(policy["socket"])
     signal.signal(signal.SIGALRM, deadline)
+    if "remote" in policy:
+        import gateway_remote
+        return gateway_remote.listen(home, config)
+    path = Path(policy["socket"])
     with closing(ledger(home)) as db, socket.socket(socket.AF_UNIX) as listener:
         worker = Workload(home, config, db)
         with closing(os.fdopen(os.open(path.parent / ".gateway-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
