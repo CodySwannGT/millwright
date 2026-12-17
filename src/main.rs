@@ -216,21 +216,26 @@ fn run() -> Result<bool> {
     // Operator-local only. No controller, RPC access or project-supplied plugins.
     if matches!(
         words.first().map(String::as_str),
-        Some("factory" | "ci" | "foundation" | "account")
+        Some("factory" | "ci" | "foundation" | "account" | "gateway")
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
             ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
+            ("gateway", _) => ("gateway.py", 1),
             ("factory", _) => ("factory.py", 1),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
             _ => ("infrastructure.py", 0),
         };
-        let status = Command::new("python3")
-            .args(["-I", "-B"])
+        let mut cmd = Command::new("python3");
+        cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
             .args(&words[skip..])
-            .env_remove("MW_HOME")
-            .status()?;
-        return Ok(status.success());
+            .env_remove("MW_HOME");
+        if words[0] == "gateway" {
+            // Stop the actual socket owner when an operator terminates the service.
+            use std::os::unix::process::CommandExt;
+            return Err(cmd.exec().into());
+        }
+        return Ok(cmd.status()?.success());
     }
     if words == ["serve"] {
         serve()?;

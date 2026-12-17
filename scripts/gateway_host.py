@@ -1,0 +1,306 @@
+"""Private end of one workload's Unix socket. No controller or repository access."""
+
+import base64
+import fcntl
+import http.client
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import subprocess
+from contextlib import closing
+import sqlite3
+import ssl
+import stat
+import tempfile
+import time
+from urllib.parse import urlsplit
+
+import bitwarden
+from core import Error, safe
+from factory_common import Invalid, encode, private, require, run, sha, unique
+
+PROVIDERS = {"bitwarden": bitwarden}
+HEADERS = {"bearer": ("Authorization", "Bearer "), "token": ("Authorization", "Token "),
+           "x-api-key": ("X-API-Key", "")}
+SCOPE = {"purpose", "instance", "project", "operation", "environment", "subject", "binding"}
+
+
+def protected(path):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
+        info = os.fstat(stream.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_uid == os.getuid() and info.st_nlink == 1
+                and not info.st_mode & 0o077 and info.st_size <= 65536, "unsafe_gateway_file")
+        value = stream.read(65537)
+        require(0 < len(value) <= 65536, "invalid_gateway_file")
+        return value
+
+
+def public(home):
+    key = home / "signer.pem"
+    protected(key)
+    raw = run(["openssl", "pkey", "-in", key, "-passin", "pass:", "-pubout", "-outform", "DER"],
+              "invalid_signer", stdin=subprocess.DEVNULL)
+    require(len(raw) == 44 and raw.startswith(bytes.fromhex("302a300506032b6570032100")), "invalid_signer")
+    return base64.b64encode(raw).decode()
+
+
+def init(home):
+    home.mkdir(mode=0o700)
+    run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", home / "signer.pem"], "signer_unavailable")
+    return dict(public=public(home))
+
+
+def endpoint(url, *, server=False):
+    require(isinstance(url, str) and re.fullmatch(r"[!-~]{1,2048}", url)
+            and not any(c in url for c in "\\#@"), "https_required")
+    p = urlsplit(url)
+    require(p.scheme == "https" and p.hostname and re.fullmatch(r"[a-z0-9.-]+", p.hostname)
+            and p.port != 0 and not p.netloc.endswith(":"), "https_required")
+    if server:
+        require(not p.path and "?" not in url, "vault_origin_required")
+    return p
+
+
+def validate(policy):
+    required = {"schema", "provider", "socket", "expires", "operations"}
+    require(isinstance(policy, dict) and required <= set(policy) <= required | {"client_gid", "ticket"}
+            and type(policy["schema"]) is int and policy["schema"] == 1, "invalid_policy")
+    require(type(policy["expires"]) is int and time.time() < policy["expires"] < 2**63, "expired")
+    if "ticket" in policy:
+        safe(policy["ticket"])
+    provider = policy["provider"]
+    require(isinstance(provider, dict) and provider.get("kind") in PROVIDERS, "unsupported_provider")
+    if "server" in provider:
+        endpoint(provider["server"], server=True)
+    ops = policy["operations"]
+    require(isinstance(ops, list) and 1 <= len(ops) <= 64, "invalid_operations")
+    subjects, names = set(), set()
+    for op in ops:
+        require(isinstance(op, dict) and set(op) == {"scope", "secret", "url", "auth", "fields"}
+                and op["auth"] in HEADERS, "invalid_operation")
+        endpoint(op["url"])
+        PROVIDERS[provider["kind"]].validate(provider, op["secret"])
+        s = op["scope"]
+        require(isinstance(s, dict) and set(s) == SCOPE and s["purpose"] == "millwright-capability-v1"
+                and all(re.fullmatch("[0-9a-f]{32}", s[k]) for k in ("instance", "binding")), "invalid_scope")
+        subjects.add(tuple(safe(s[k]) for k in ("instance", "project", "subject", "environment")))
+        names.add(safe(s["operation"]))
+        fields = op["fields"]
+        require(isinstance(fields, dict) and len(fields) <= 32, "invalid_projection")
+        for name, path in fields.items():
+            safe(name)
+            require(isinstance(path, list) and 1 <= len(path) <= 12 and all(
+                (type(part) is int and 0 <= part < 65536) or (isinstance(part, str) and 0 < len(part) <= 100)
+                for part in path), "invalid_projection")
+    require(len(subjects) == 1 and len(names) == len(ops), "ambiguous_scope")
+    sock = Path(policy["socket"])
+    require(sock.is_absolute() and 0 < len(bytes(sock)) < 104 and sock.name != ".."
+            and sock.parent.resolve() == sock.parent, "invalid_socket")
+    info = sock.parent.lstat()
+    gid = policy.get("client_gid")
+    require(info.st_uid == os.getuid() and stat.S_ISDIR(info.st_mode) and (
+        (gid is None and stat.S_IMODE(info.st_mode) == 0o700)
+        or (type(gid) is int and gid > 0 and info.st_gid == gid and stat.S_IMODE(info.st_mode) == 0o710)
+    ), "unsafe_socket_directory")
+
+
+def plan(home):
+    private(home)
+    policy = json.loads(protected(home / "policy.json"), object_pairs_hook=unique)
+    validate(policy)
+    value = dict(policy=policy, public=public(home), home=str(home))
+    return dict(**value, plan_sha256=sha(encode(value)))
+
+
+def projection(content, fields, forbidden):
+    if not fields:
+        return {}
+    body = json.loads(content, object_pairs_hook=unique)
+    result = {}
+    for name, path in fields.items():
+        value = body
+        for part in path:
+            require((isinstance(value, dict) and isinstance(part, str))
+                    or (isinstance(value, list) and type(part) is int), "invalid_projection")
+            value = value[part]
+        require(value is None or type(value) in (bool, int, float, str), "invalid_projection")
+        require(not any(key in str(value) for key in forbidden), "unsafe_projection")
+        result[name] = value
+    require(len(encode(result)) <= 16384, "projection_too_large")
+    return result
+
+
+def fetch(op, secret, token):
+    require(re.fullmatch(r"[!-~]{1,8192}", secret) and secret != token, "invalid_key")
+    p = endpoint(op["url"])
+    name, prefix = HEADERS[op["auth"]]
+    # No system proxy, header forwarding, cookies, automatic redirects or arbitrary agent input.
+    client = http.client.HTTPSConnection(p.hostname, p.port, timeout=10, context=ssl.create_default_context())
+    try:
+        signal.alarm(12)  # Absolute budget even for slowly streamed responses.
+        client.request("GET", (p.path or "/") + ("?" + p.query if p.query else ""),
+                       headers={name: prefix + secret, "Accept": "application/json"})
+        with client.getresponse() as response:
+            if response.status in (401, 403):
+                return "denied", {}
+            if not 200 <= response.status < 300:
+                return "unavailable", {}
+            content = response.read(1048577) if op["fields"] else b""
+            require(len(content) <= 1048576, "response_too_large")
+            return "succeeded", projection(content, op["fields"], (secret, token))
+    finally:
+        signal.alarm(0)
+        client.close()
+
+
+def sign(home, scope, sequence, expires, outcome):
+    now = int(time.time())
+    data = dict(scope, sequence=sequence, observed=now, expires=min(now + 120, expires), result=outcome)
+    with tempfile.TemporaryDirectory(dir=home) as tmp:
+        msg = Path(tmp) / "observation"
+        msg.write_bytes(encode(data))
+        sig = run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", home / "signer.pem",
+                   "-in", msg], "signer_unavailable", timeout=5, stdin=subprocess.DEVNULL)
+    return dict(data=data, signature=base64.b64encode(sig).decode())
+
+
+def ledger(home):
+    db = sqlite3.connect(home / "audit.sqlite")
+    db.row_factory = sqlite3.Row
+    db.execute("""CREATE TABLE IF NOT EXISTS calls (
+        seq INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, subject TEXT, ticket TEXT,
+        operation TEXT, plan TEXT, result TEXT, receipt BLOB)""")
+    return db
+
+
+def inspect(home, operation):
+    private(home)
+    with closing(ledger(home)) as db:
+        if operation is None:
+            return [dict(row) for row in db.execute(
+                "SELECT seq,at,subject,ticket,operation,plan,result FROM calls ORDER BY seq DESC LIMIT 100")]
+        row = db.execute("SELECT receipt, plan FROM calls WHERE operation=? ORDER BY seq DESC LIMIT 1",
+                         (safe(operation),)).fetchone()
+        require(row and row["receipt"] and row["plan"] == plan(home)["plan_sha256"], "no_current_receipt")
+        item = json.loads(row["receipt"])
+        require(item["data"]["expires"] > time.time(), "stale_receipt")
+        return item
+
+
+class Workload:
+    def __init__(self, home, approved, db):
+        self.home, self.approved, self.db = home, approved, db
+        self.policy = approved["policy"]
+        self.ops = {op["scope"]["operation"]: op for op in self.policy["operations"]}
+        self.subject = self.policy["operations"][0]["scope"]["subject"]
+
+    def current(self, token=None):
+        private(self.home)
+        require(time.time() < self.policy["expires"], "expired")
+        raw = protected(self.home / "policy.json")
+        require(encode(json.loads(raw, object_pairs_hook=unique)) == encode(self.policy), "policy_changed")
+        require(self.approved["public"] == public(self.home), "signer_changed")
+        sock = Path(self.policy["socket"])
+        info = sock.lstat()
+        gid = self.policy.get("client_gid")
+        require(stat.S_ISSOCK(info.st_mode) and info.st_uid == os.getuid()
+                and (gid is None or info.st_gid == gid)
+                and stat.S_IMODE(info.st_mode) == (0o600 if gid is None else 0o660), "unsafe_socket")
+        if token is not None:
+            require(protected(self.home / "access-token").decode().strip() == token, "token_changed")
+
+    def begin(self, operation, outcome):
+        with self.db:
+            return self.db.execute(
+                "INSERT INTO calls(at,subject,ticket,operation,plan,result) VALUES (?,?,?,?,?,?)",
+                (int(time.time()), self.subject, self.policy.get("ticket"), operation,
+                 self.approved["plan_sha256"], outcome)).lastrowid
+
+    def deny(self):
+        self.begin(None, "rejected")
+        return dict(ok=False, reason="gateway_denied")
+
+    def handle(self, request):
+        self.current()
+        if request == {"op": "list"}:
+            return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in self.ops.items()])
+        if not (isinstance(request, dict) and set(request) == {"op", "operation"} and request["op"] == "call"
+                and isinstance(request["operation"], str) and request["operation"] in self.ops):
+            return self.deny()
+        operation = request["operation"]
+        op = self.ops[operation]
+        seq = self.begin(operation, "pending")
+        provider = self.policy["provider"]
+        try:
+            token = protected(self.home / "access-token").decode().strip()
+            require(re.fullmatch(r"[!-~]+", token), "invalid_token")
+            secret = PROVIDERS[provider["kind"]].resolve(provider, op["secret"], token)
+            self.current(token)
+            outcome, fields = fetch(op, secret, token)
+            self.current(token)
+        except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
+                http.client.HTTPException, Error, Invalid):
+            outcome, fields = "unavailable", {}
+        try:
+            signature = sign(self.home, op["scope"], seq, self.policy["expires"], outcome)
+            self.current(token if outcome == "succeeded" else None)
+            receipt = encode(signature)
+        except (OSError, ValueError, Invalid, Error, RecursionError):
+            outcome, receipt = "unavailable", None
+        with self.db:
+            self.db.execute("UPDATE calls SET result=?, receipt=? WHERE seq=?", (outcome, receipt, seq))
+        if outcome != "succeeded":
+            return dict(ok=False, reason="gateway_" + outcome)
+        return dict(ok=True, result=dict(operation=operation, fields=fields))
+
+
+def deadline(*_):
+    raise TimeoutError
+
+
+def serve(home, approved):
+    config = plan(home)
+    require(approved == config["plan_sha256"], "plan_mismatch")
+    policy = config["policy"]
+    path = Path(policy["socket"])
+    signal.signal(signal.SIGALRM, deadline)
+    with closing(ledger(home)) as db, socket.socket(socket.AF_UNIX) as listener:
+        worker = Workload(home, config, db)
+        with closing(os.fdopen(os.open(path.parent / ".gateway-lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+                                        0o600), "r+b")) as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if os.path.lexists(path):
+                st = path.lstat()
+                require(stat.S_ISSOCK(st.st_mode) and st.st_uid == os.getuid(), "socket_conflict")
+                path.unlink()
+            listener.bind(str(path))
+            if "client_gid" in policy:
+                os.chown(path, -1, policy["client_gid"])
+                path.chmod(0o660)
+            else:
+                path.chmod(0o600)
+            listener.listen(8)
+            print(json.dumps(dict(ok=True, result="listening")), flush=True)
+            while True:
+                client, _ = listener.accept()
+                with client:
+                    try:
+                        signal.alarm(3)
+                        with client.makefile("rb") as stream:
+                            line = stream.readline(1025)
+                        signal.alarm(0)
+                        require(len(line) <= 1024 and line.endswith(b"\n"), "invalid_frame")
+                        request = json.loads(line, object_pairs_hook=unique)
+                        reply = worker.handle(request)
+                    except (ValueError, RecursionError, Invalid, OSError, Error):
+                        reply = worker.deny()
+                    finally:
+                        signal.alarm(0)
+                    try:
+                        client.settimeout(3)
+                        client.sendall(encode(reply) + b"\n")
+                    except OSError:
+                        pass

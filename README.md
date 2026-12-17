@@ -22,6 +22,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Check mission readiness](docs/readiness.md).** Run `millwright mission status --project NAME` to see what the factory can verify today. Use `millwright mission portfolio` for decisions and access requests across projects. Add `--owner agent` for the engineering work. [Check access](docs/capabilities.md) against specific operations, including ones handled by an external credential gateway.
 
+Use the optional [Bitwarden gateway](docs/credential-gateway.md) to give agents named HTTPS reads through a separate OS account. The gateway can supply signed observations for mission readiness.
+
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
 
 This build targets local evaluation. Read the [operator guide](docs/ops.md), [work and connector reference](docs/control.md), [delivery guide](docs/delivery.md) and [economics and learning guide](docs/economy.md) before connecting a new system. [Release history](docs/changelog.json) is also available through `millwright platform notes`. Millwright is licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY.md).

@@ -209,21 +209,8 @@ def secret(c, ref, action, project, ticket=None, *, broker_get=False):
     require(ok, "CREDENTIAL_SCOPE")
     value = private(c.home / "keys" / g["file"])
     if g.get("bitwarden"):
-        # Official CLI only. Empty HOME excludes stale state, hooks and operator login.
-        with tempfile.TemporaryDirectory() as home:
-            argv = ["bws", "secret", "get", g["bitwarden"], "--output", "json"]
-            if g.get("vault_url"):
-                argv.extend(["--server-url", g["vault_url"]])
-            r = subprocess.run(
-                argv,
-                env=dict(PATH=os.environ["PATH"], HOME=home, BWS_ACCESS_TOKEN=value),
-                capture_output=True,
-                timeout=30,
-            )
-            require(r.returncode == 0, "VAULT_UNAVAILABLE")
-            doc = json.loads(r.stdout)
-            require(isinstance(doc, dict) and doc.get("id") == g["bitwarden"], "VAULT_MISMATCH")
-            value = doc["value"]
+        import bitwarden
+        value = bitwarden.fetch(value, g["bitwarden"], g.get("vault_url"))
     require(value and "\n" not in value and "\r" not in value, "MALFORMED_CREDENTIAL")
     return value
 
