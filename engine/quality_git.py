@@ -13,7 +13,7 @@ PRIVATE = re.compile(
 )
 
 
-def snapshot(root, ref="HEAD"):
+def snapshot(root, ref="HEAD", *, filenames=None):
     root = Path(root).resolve(strict=True)
     require(root.is_dir() and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", ref), "invalid_source")
     env = dict(
@@ -53,6 +53,7 @@ def snapshot(root, ref="HEAD"):
     entries = []
     skipped = []
     total = 0
+    count = 0
     for row in read("ls-tree", "-rlz", rev).split(b"\0")[:-1]:
         attrs, path = row.split(b"\t", 1)
         mode, typ, oid, size = attrs.split()
@@ -61,7 +62,10 @@ def snapshot(root, ref="HEAD"):
             skipped.append(dict(path=path, reason="private path or link"))
             continue
         total += int(size)
-        require(total <= 512 * 1024**2 and len(entries) < 100000, "quality_source_budget")
+        count += 1
+        require(total <= 512 * 1024**2 and count <= 100000, "quality_source_budget")
+        if filenames is not None and path.rsplit("/", 1)[-1] not in filenames:
+            continue
         entries.append((path, oid, int(size)))
     # cat-file uses literal object IDs. No smudge filters, symlink traversal or archive attributes.
     buf = read("cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid, _ in entries))

@@ -1,0 +1,209 @@
+"""Preview or reconcile a project from committed sources. Never grants execution or publishing rights."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, private, read, require,
+                            run, sha, valid, validate)
+from factory_login import connection, local_home
+import enroll_github
+
+HOST = SCRIPTS / "enroll_host.py"
+ENGINE = SCRIPTS.parent / "engine"
+BRANCH = r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,199}"
+
+
+def parse():
+    p = argparse.ArgumentParser(prog="millwright enroll", description=__doc__, allow_abbrev=False)
+    p.add_argument("sources", nargs="*", metavar="[NAME=]SOURCE",
+                   help="GitHub OWNER/REPO, github.com URL, or an explicit local Git path")
+    p.add_argument("--workspace", type=Path, help="Discover immediate Git roots in this operator directory")
+    p.add_argument("--project", help="Stable project ID. Defaults to first repository or workspace name")
+    p.add_argument("--branch", help="Explicit source branch for all selected repositories")
+    target = p.add_mutually_exclusive_group()
+    target.add_argument("--factory", help="Registered remote factory")
+    target.add_argument("--local", action="store_true", help="Use MW_HOME, setting up an empty home on approval")
+    p.add_argument("--ssh-config", type=Path, help="Trusted OpenSSH configuration for this factory")
+    action = p.add_mutually_exclusive_group()
+    action.add_argument("--approve", help="Apply this enrollment digest after reviewing the preview")
+    action.add_argument("--check", action="store_true", help="Verify exact source pins, scope and private storage")
+    action.add_argument("--create-private", action="store_true", help="Separately preview a new private GitHub repo")
+    p.add_argument("--approve-create", help="With --create-private, approve repository creation only")
+    return p.parse_args()
+
+
+def destination(a, base):
+    if not a.local and a.factory is None:
+        choices = [p.name for p in base.iterdir() if valid(NAME, p.name) and not p.is_symlink()
+                   and (p / "deployment.json").is_file() and (p / "factory.json").is_file()]
+        local = (local_home() / "state.db").is_file()
+        require(len(choices) + int(local) == 1, "specify_local_or_factory")
+        a.local = local
+        if not local:
+            a.factory = choices[0]
+    if a.local:
+        require(not a.ssh_config, "local_has_no_ssh")
+        home = local_home()
+        cli = SCRIPTS.parent / "bin/millwright"
+        if not cli.exists():
+            cli = SCRIPTS.parent / "target/release/millwright"
+        return dict(name="local", home=str(home), cli=str(cli)), []
+    require(valid(NAME, a.factory), "invalid_factory_name")
+    path = base / a.factory
+    private(path)
+    c = validate(read(path / "factory.json"))
+    receipt = read(path / "deployment.json")
+    require(receipt.get("config") == sha(encode(c)) and receipt.get("name") == a.factory
+            and valid("[a-f0-9]{32}", receipt.get("controller")), "run_factory_status")
+    ssh, alias = connection(path, c, a.ssh_config)
+    cli = c["prefix"] + "/current/bin/millwright" if c["provider"] == "ssh" else "/usr/local/bin/millwright"
+    return dict(name=a.factory, controller=receipt["controller"], cli=cli,
+                home=c.get("home", "/srv/millwright/home")), [*ssh, "-T", "-oServerAliveInterval=15", alias]
+
+
+def git(path, *args, github=False):
+    env = dict(PATH=os.environ["PATH"], HOME="/nonexistent", GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+               GIT_ALLOW_PROTOCOL="https" if github else "file", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0",
+               GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
+    flags = ["-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null", "-c", "maintenance.auto=false"]
+    if github:
+        env.update({k: os.environ[k] for k in ("HOME", "GH_CONFIG_DIR", "GH_TOKEN", "GITHUB_TOKEN") if k in os.environ})
+        env.update(GH_HOST="github.com", GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1")
+        flags += ["-c", "credential.helper=", "-c", "credential.https://github.com.helper=!gh auth git-credential",
+                  "-c", "http.followRedirects=false", "-c", "fetch.fsckObjects=true"]
+    return run(["git", *flags, "-C", path, *args], "source_unavailable", env=env, timeout=600).decode().strip()
+
+
+def github_name(value):
+    return re.sub(r"^(?:https://)?github\.com/", "", value).removesuffix("/").removesuffix(".git")
+
+
+def sources(a):
+    entries = list(a.sources)
+    if a.workspace:
+        root = a.workspace.resolve(strict=True)
+        require(not entries and root.is_dir(), "use_workspace_or_explicit_sources")
+        entries = [str(p) for p in sorted(root.iterdir()) if not p.name.startswith(".") and p.is_dir()
+                   and not p.is_symlink() and (p / ".git").exists()]
+    require(0 < len(entries) <= 64, "select_one_to_64_repositories")
+    repos = {}
+    for item in entries:
+        name, sep, value = item.partition("=")
+        if not sep or item.startswith(("/", "./", "../", "~/")):
+            name, value = "", item
+        local = value.startswith(("/", "./", "../", "~/"))
+        if local:
+            path = Path(value).expanduser().resolve(strict=True)
+            require(path.is_dir() and not git(path, "rev-parse", "--show-prefix"), "repository_root_required")
+            branch = a.branch or git(path, "symbolic-ref", "--short", "HEAD")
+            name = name or path.name.removesuffix(".git")
+            spec = dict(path=str(path))
+        else:
+            spec = enroll_github.resolve(github_name(value))
+            branch = a.branch or spec.pop("branch")
+            name = name or spec["repo"].split("/")[1]
+        require(valid(ID, name) and name.lower() not in {n.lower() for n in repos}, "invalid_or_duplicate_repo_name")
+        require(valid(BRANCH, branch) and not branch.endswith(("/", ".", ".lock")) and "//" not in branch and
+                "/." not in branch, "invalid_branch")
+        ref = "refs/heads/" + branch
+        if local:
+            pin = git(path, "rev-parse", "--verify", "--end-of-options", ref + "^{commit}")
+        else:
+            tip = git("/", "ls-remote", "--exit-code", "--refs", spec["url"], ref, github=True).split()
+            require(len(tip) == 2 and tip[1] == ref, "unconfirmed_branch")
+            pin = tip[0]
+        require(valid(r"[0-9a-f]{40}|[0-9a-f]{64}", pin), "invalid_commit")
+        repos[name] = dict(spec, branch=branch, commit=pin)
+    project = a.project or (root.name if a.workspace else next(iter(repos)))
+    require(valid(ID, project), "invalid_project")
+    return project, repos
+
+
+def packet(folder, repos):
+    # Keep the operator's Git configuration, credentials, hooks, untracked files and other refs off the wire.
+    sys.path.insert(0, str(ENGINE))
+    import enroll_inventory
+    import quality_git
+    manifests, bundles = {}, []
+    for name, spec in sorted(repos.items()):
+        ref = "refs/heads/" + spec["branch"]
+        if "url" in spec:
+            tree = folder / (name + ".git")
+            git(folder, "clone", "--bare", "--single-branch", "--no-tags", "--branch", spec["branch"],
+                "--", spec["url"], tree, github=True)
+        else:
+            tree = Path(spec["path"])
+        bundle = folder / (name + ".bundle")
+        git(tree, "bundle", "create", bundle, ref)
+        require(git(folder, "bundle", "list-heads", bundle) == spec["commit"] + " " + ref, "source_changed")
+        _, manifests[name], _ = quality_git.snapshot(tree, spec["commit"], filenames=enroll_inventory.FILES)
+        bundles.append((name, bundle))
+    graph = enroll_inventory.relationships(manifests)
+    stream = (folder / "transfer").open("w+b")
+    stream.write(encode(dict(graph=graph, bundles=[[n, f.stat().st_size] for n, f in bundles])) + b"\n")
+    import shutil
+    for _, bundle in bundles:
+        with bundle.open("rb") as reader:
+            shutil.copyfileobj(reader, stream)
+        bundle.unlink()
+    stream.seek(0)
+    return stream
+
+
+def host(target, transport, mode, project, repos, stream=None):
+    payload = encode(dict(target=target, project=project, repos=repos, mode=mode)).decode()
+    if transport:
+        args = [*transport, shlex.join(["python3", "-IB", "-c", HOST.read_text(), payload])]
+    else:
+        args = [sys.executable, "-IB", HOST, payload]
+    raw = run(args, "enrollment_transport_failed", stdin=stream or subprocess.DEVNULL, timeout=1800)
+    data = json.loads(raw)
+    require(data.get("ok"), data.get("reason", "enrollment_failed"))
+    return data["result"]
+
+
+def enroll(a):
+    base = directory()
+    require(a.create_private or a.approve_create is None, "creation_requires_create_private")
+    if a.create_private:
+        require(len(a.sources) == 1 and not (a.workspace or a.branch or a.project or a.factory or a.local or
+                a.ssh_config) and not a.sources[0].startswith((".", "/", "~")), "creation_requires_one_github_repo")
+        return enroll_github.create(base, github_name(a.sources[0]), requested=True, approve=a.approve_create)
+    target, transport = destination(a, base)
+    project, repos = sources(a)
+    observed = host(target, transport, "inspect", project, repos)
+    if a.check:
+        return observed
+    target["controller"] = observed["controller"]
+    plan = dict(schema=1, target=target, project=project, repositories=repos, host_sha256=sha(HOST.read_bytes()),
+                effect="Prepare private checkouts, Git mirrors, intelligence and inventory. No job or publishing grants.")
+    digest = sha(encode(plan))
+    if a.approve is None:
+        return dict(plan=plan, observed=observed, plan_sha256=digest)
+    # The initial local preview has no controller UUID. Only allow its replay as an exact readback.
+    if a.local and observed["state"] == "enrolled" and a.approve != digest:
+        digest = sha(encode(dict(plan, target=dict(target, controller=None))))
+    require(a.approve == digest, "approval_mismatch")
+    if observed["state"] == "enrolled":
+        return dict(observed, replayed=True)
+    with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos) as stream:
+        return host(target, transport, "apply", project, repos, stream)
+
+
+if __name__ == "__main__":
+    os.umask(0o077)
+    try:
+        result = enroll(parse())
+        print(json.dumps(dict(schema=1, ok=True, result=result), indent=2))
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, Invalid) else "operator_input_or_transport_error"
+        print(json.dumps(dict(schema=1, ok=False, reason=reason)))
+        sys.exit(2)

@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.18.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"workload-enrollment","title":"Enroll a project from GitHub or local Git","body":"Preview a pinned branch or group of sources with millwright enroll. Prepare missing reference checkouts, private Git mirrors, a versioned project manifest and a source inventory. Verify the result with --check."}
+      ],
+      "limitations":["Remote enrollment requires private SSH and a registered controller. Enrollment covers committed Git history at selected revisions. Upstream changes, worker execution and publication require separate action."]
+    },
+    {
       "version":"1.17.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[

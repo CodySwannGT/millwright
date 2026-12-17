@@ -44,6 +44,8 @@ If the owner wants private operator access to an AWS factory, follow docs/factor
 
 For provider sign-in, identify the intended installation. Check the selected host with `millwright login --factory forge --check` or the initialized local controller with `millwright login --local --check`. Each provider has its own login on each installation. For a missing login, have the owner run the same command in a private terminal with `--openai` or `--anthropic` in place of `--check`. Never request or relay a login link, code or credential. Check again afterward. Stored credentials alone cannot qualify an authorized profile or allow jobs.
 
+For workload enrollment, preview `millwright enroll OWNER/REPO --factory forge` or an explicit local Git root. Use `--workspace` only for an authorized group of repositories. Confirm the installation, project, source identity, history and commit scope. Within delegated authority, apply with `--approve SHA` and read back with `--check`. Require state `enrolled`, matching source pins and a committed manifest. Preserve conflicting data. Never infer authority to create a repository, embed files, change upstream, enable dispatch or run a model. See docs/operator.md for separate private creation and recovery.
+
 When asked to adopt an existing checkout, preview the exact target with `millwright factory adopt forge --config ./adopt.json`. Changing an existing project needs separate explicit authorization. Only then run `millwright factory adopt forge --config ./adopt.json --approve SHA` with the reviewed adoption digest and verify the result.
 
 

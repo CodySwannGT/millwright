@@ -1,0 +1,144 @@
+"""Exercise the installed operator and real Git/controller, without network or project execution."""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+from helper import BIN, Factory
+
+
+class Enroll(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.home = self.root / "controller"
+        self.env = dict(os.environ, MW_HOME=str(self.home), MW_OPERATOR_HOME=str(self.root / "operators"))
+        self.workspace = self.root / "store"
+        self.src = self.repo("web", {"name": "shop", "dependencies": {"tools": "*"}})
+        self.pin = self.git(self.src, "rev-parse", "HEAD")
+
+    def git(self, root, *args):
+        return subprocess.check_output(["git", "-C", root, "-c", "user.name=Test", "-c",
+                                        "user.email=test@example.org", "-c", "core.hooksPath=/dev/null",
+                                        "-c", "commit.gpgSign=false", *args], text=True).strip()
+
+    def repo(self, name, pkg):
+        path = self.workspace / name
+        path.mkdir(parents=True)
+        self.git(path, "init", "-q", "-b", "main")
+        (path / "package.json").write_text(json.dumps(pkg))
+        self.git(path, "add", "package.json")
+        self.git(path, "commit", "-qm", "first")
+        return path
+
+    def command(self, *args, fail=False):
+        p = subprocess.run([BIN, "enroll", *args, "--local"], env=self.env, capture_output=True, timeout=90)
+        data = json.loads(p.stdout)
+        self.assertEqual((p.returncode == 0, data["ok"]), (not fail, not fail), data)
+        return data["reason" if fail else "result"]
+
+    def test_local_bootstrap_and_replay(self):
+        self.repo("unrelated", {"name": "unrelated"})
+        self.git(self.src, "branch", "unselected")
+        self.git(self.src, "tag", "unselected")
+        (self.src / "package.json").write_text("draft")
+        (self.src / "other").write_text("untracked")
+        plan = self.command(self.src)
+        self.assertEqual(plan["observed"]["state"], "setup_required")
+        self.assertFalse(self.home.exists())
+        approval = ["--approve", plan["plan_sha256"]]
+        result = self.command(self.src, *approval)
+        self.assertEqual(result["sources"], {"web": self.pin})
+        self.assertFalse(result["autonomous"])
+        self.assertEqual(result["state"], "enrolled")
+        self.assertEqual(result, self.command(self.src, "--check"))
+        self.assertEqual(dict(result, replayed=True), self.command(self.src, *approval))
+        for name in ("projects", "repos", "intelligence", "workspaces", "keys", "logs", "artifacts"):
+            self.assertTrue((self.home / name).is_dir())
+        self.assertFalse((self.home / ".git").exists())
+        dest = self.home / "projects/web/web"
+        self.assertEqual(self.git(dest, "show-ref"), self.pin + " refs/heads/main")
+        self.assertFalse((dest / "other").exists())
+        self.assertIn("shop", (dest / "package.json").read_text())
+        self.assertEqual((self.src / "package.json").read_text(), "draft")
+        self.assertEqual(self.git(self.home / "intelligence", "remote"), "")
+        self.assertIn(self.pin, self.git(self.home / "intelligence", "show", "HEAD:" + result["manifest"]))
+        self.assertEqual(self.git(result["mirrors"]["web"], "rev-parse", "--is-bare-repository"), "true")
+
+    def test_workspace_repair(self):
+        ctl = Factory(self.home)
+        self.repo("tools", {"name": "tools"})
+        (self.workspace / "alias").symlink_to(self.src)
+        (self.workspace / "empty").mkdir()
+        args = ["--workspace", self.workspace]
+        plan = self.command(*args)
+        self.assertEqual(set(plan["plan"]["repositories"]), {"web", "tools"})
+        approval = ["--approve", plan["plan_sha256"]]
+        result = self.command(*args, *approval)
+        self.assertEqual(result["project"], "store")
+        self.assertEqual(result["relationships"]["edges"][0]["to"], "tools")
+        dest = Path(result["references"]["web"])
+        dest.rename(self.root / "saved")
+        self.assertEqual(self.command(*args, "--check")["missing"], ["web"])
+        self.assertEqual(self.command(*args, *approval), result)
+        self.assertEqual(self.git(dest, "rev-parse", "HEAD"), self.pin)
+        self.assertEqual(ctl("record", kind="project", id="store")["rev"], 1)
+        self.assertEqual(ctl("list", kind="ticket"), [])
+        self.assertTrue(ctl("audit.verify"))
+
+    def test_changed_source_and_scope(self):
+        plan = self.command(self.src)
+        self.git(self.src, "commit", "--allow-empty", "-qm", "next")
+        self.assertEqual(self.command(self.src, "--approve", plan["plan_sha256"], fail=True), "approval_mismatch")
+        self.assertFalse(self.home.exists())
+        self.assertEqual(self.command(self.src, self.src, fail=True), "invalid_or_duplicate_repo_name")
+        self.assertEqual(self.command(self.src, "--project", "..", fail=True), "invalid_project")
+        self.assertEqual(self.command(self.src, "--branch", "../main", fail=True), "invalid_branch")
+        self.assertEqual(self.command(self.src, "--approve-create", "x", fail=True), "creation_requires_create_private")
+
+    def test_collisions_and_external_edits(self):
+        Factory(self.home)
+        parent = self.home / "projects"
+        parent.symlink_to(self.workspace)
+        self.assertEqual(self.command(self.src, fail=True), "unsafe_enrollment_path")
+        parent.unlink()
+        parent.mkdir()
+        (parent / ".git").mkdir()
+        self.assertEqual(self.command(self.src, fail=True), "nested_tracking")
+        (parent / ".git").rmdir()
+        dest = parent / "web/web"
+        dest.mkdir(parents=True)
+        (dest / "draft").write_text("retain")
+        self.assertEqual(self.command(self.src, fail=True), "reference_changed")
+        self.assertEqual((dest / "draft").read_text(), "retain")
+        dest.rename(self.root / "drafts")
+        plan = self.command(self.src)
+        result = self.command(self.src, "--approve", plan["plan_sha256"])
+        page = self.home / "intelligence" / result["manifest"]
+        page.write_text("edited")
+        self.git(self.home / "intelligence", "commit", "-qam", "edited")
+        self.assertEqual(self.command(self.src, "--check", fail=True), "unverified_manifest")
+        self.assertEqual(page.read_text(), "edited")
+
+    def test_only_retry_own_mirrors(self):
+        ctl = Factory(self.home)
+        plan = self.command(self.src)
+        dest = self.home / "projects/web/web"
+        dest.parent.mkdir(parents=True)
+        self.git(self.root, "clone", "--no-local", "-q", str(self.src), str(dest))
+        mirrors = self.home / "repos/web"
+        mirrors.mkdir()
+        self.git(mirrors, "clone", "--no-local", "--bare", "-q", str(dest), "web.git")
+        self.assertEqual(self.command(self.src, fail=True), "unregistered_mirror")
+        marker = dest.parent / ".enrolling.json"
+        marker.write_text(json.dumps(dict(controller=ctl("status")["instance"]["uuid"], project="web",
+                                          sources=plan["plan"]["repositories"])))
+        result = self.command(self.src, "--approve", plan["plan_sha256"])
+        self.assertEqual(result["state"], "enrolled")
+        self.assertFalse(marker.exists())
+        saved, = dest.parent.glob(".interrupted-*/web.git")
+        self.assertEqual(self.git(saved, "rev-parse", "HEAD"), self.pin)

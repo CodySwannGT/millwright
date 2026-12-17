@@ -213,16 +213,17 @@ fn run() -> Result<bool> {
         println!("millwright {}", env!("CARGO_PKG_VERSION"));
         return Ok(true);
     }
-    // Direct operator commands. Login can check a local controller. No RPC or project plugins.
+    // Direct operator commands. Login and enrollment can target a local controller. No RPC or project plugins.
     if matches!(
         words.first().map(String::as_str),
-        Some("factory" | "login" | "ci" | "foundation" | "account" | "gateway")
+        Some("factory" | "login" | "enroll" | "ci" | "foundation" | "account" | "gateway")
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
             ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
             ("gateway", Some("aws")) => ("gateway_cloud.py", 2),
             ("gateway", Some("link")) => ("gateway_link.py", 2),
             ("gateway", _) => ("gateway.py", 1),
+            ("enroll", _) => ("enroll.py", 1),
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
@@ -232,7 +233,9 @@ fn run() -> Result<bool> {
         cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
             .args(&words[skip..]);
-        if script != "factory.py" || words.get(skip).map(String::as_str) != Some("login") {
+        if script != "enroll.py"
+            && (script != "factory.py" || words.get(skip).map(String::as_str) != Some("login"))
+        {
             cmd.env_remove("MW_HOME");
         }
         if words[0] == "gateway" {
