@@ -24,6 +24,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.
 
+**[Maintain a standing outcome](docs/standing-outcomes.md).** Track a rolling target across releases. Investigate a sustained miss once, verify recovery, then keep watching. Try [CI duration](docs/ci-baseline.md#observe-a-standing-job-duration-objective) with existing GitHub Actions data. No new hook is required.
+
 **[Check mission readiness](docs/readiness.md).** Run `millwright mission status --project NAME` to see what the factory can verify today. Use `millwright mission portfolio` for decisions and access requests across projects. Add `--owner agent` for the engineering work. [Check access](docs/capabilities.md) against specific operations, including ones handled by an external credential gateway.
 
 Use the optional [Bitwarden gateway](docs/credential-gateway.md) to give agents named HTTPS reads through a separate OS account. A [remote gateway](docs/gateway-remote.md) can authorize factory and CI reads independently, including on an [optional AWS host](docs/gateway-aws.md). The gateway can supply signed observations for mission readiness.

@@ -3,20 +3,19 @@
 from statistics import median
 
 from core import now
+import standing
 from economy_learn import gain, outcome
 
 
 def measurements(c):
-    """Read the ledger only on first use, once per report or portfolio."""
-    grouped = None
+    """Share the indexed result across all missions in this read."""
+    cache = {}
 
     def observe(o, experiment=None):
-        nonlocal grouped
-        if grouped is None:
-            grouped = {}
-            for row in c.all("measurement"):
-                grouped.setdefault(row["objective"], []).append(row)
-        return outcome(c, o, experiment, measurements=grouped.get(o["id"], []))
+        key = o["id"], o["rev"], experiment and experiment["id"]
+        if key not in cache:
+            cache[key] = outcome(c, o, experiment)
+        return cache[key]
 
     return observe
 
@@ -34,6 +33,9 @@ def _measurement(o, result):
     )}
     data.update(min_sample=o["min_sample"], guardrails=len(o["guardrails"]),
                 breaches=sum(value > o["guardrails"][k] for k, value in result["guards"].items()))
+    if "standing" in result:
+        data["standing"] = result["standing"]
+        data["next_close"] = result.get("next_close")
     if result["state"] == "measured":
         data["gain_from_baseline"] = gain(o, result["estimate"], o["baseline"])
         if "target" in o:
@@ -44,6 +46,8 @@ def _measurement(o, result):
 def _measurement_gap(m, data):
     if m["breaches"]:
         return _row("blocked", "guardrail_breach", "Stop exposure and investigate the breached guardrail.", data)
+    if not m["events"] and m.get("next_close"):
+        return _row("partial", "sample_incomplete", "Wait for the next attribution window to close.", data)
     if not m["events"]:
         return _row("unknown", "measurements_missing", "Check the event source and ingest authorized observations.", data)
     if m["missing_exposure"] or m["orphan_exposures"] or m["missing_denominator"] or not m["denominator"]:
@@ -121,12 +125,23 @@ def assess(c, project, need, observe):
         gap = _row("partial", "objective_controls_missing",
                    "Define privacy, stop conditions and measurable guardrails.", data)
     if need["kind"] == "experiment":
-        trial = _experiment(c, o, data, observe)
+        if o.get("standing") and not gap and standing.blocked(c, o, observe):
+            return [_row("blocked", "protected_objective", "Verify higher-priority outcomes before exposure.",
+                         data, "none")]
+        trial = _experiment(c, o, dict(data), observe)
         if gap:
+            if o.get("standing"):
+                gap["evidence"] = dict(data, baseline_gap=True)
             return [gap, trial] if trial["state"] == "blocked" and trial["reason"] != gap["reason"] else [gap]
         return [trial]
     if gap:
         return [gap]
+    if o.get("standing"):
+        if not m["target_met"]:
+            return [_row("blocked", "objective_drift",
+                         "Investigate the recent cohort, compare releases and verify recovery under the guardrails.",
+                         data)]
+        return [_row("ready", "objective_holding", "Continue monitoring the rolling target.", data, "none")]
     return [_row("ready", "objective_measured", "Monitor outcomes and delayed corrections.", data, "none")]
 
 
