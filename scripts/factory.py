@@ -32,6 +32,14 @@ def parse():
     mode.add_argument("--disable", action="store_true", help="Withdraw managed access and log out of Tailscale")
     access.add_argument("--approve", help="Apply this reviewed access digest")
     access.add_argument("--login", action="store_true", help="Open an interactive Tailscale sign-in on this workstation")
+    recovery = cmds.add_parser("recovery", help="Preview or enable independent encrypted AWS factory backups")
+    recovery.add_argument("name")
+    mode = recovery.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--storage", action="store_true", help="Provision a private versioned backup bucket")
+    mode.add_argument("--recipient", help="Schedule exports to this public age recipient")
+    mode.add_argument("--drill", metavar="IMAGE_ID", help="Rehearse a restore in a trusted local Docker image")
+    recovery.add_argument("--identity", type=Path, help="Private age identity file, only for an explicit drill")
+    recovery.add_argument("--approve", help="Apply this exact storage or schedule proposal")
     for op, desc in {
         "init": "Register one operator configuration locally",
         "prepare": "Install optional CDK dependencies and cache the verified Linux package",
@@ -124,6 +132,9 @@ def operate(a, path):
             result.update(plan_sha256=a.approve, config=sha(encode(c)), deployed=int(time.time()))
             save(receipt, result)
         return result
+    if a.op == "recovery":
+        from factory_recovery import recovery
+        return recovery(path, c, a)
     if a.op == "access":
         from factory_access import access
         return access(path, c, None if a.disable else read(a.config), a.approve, a.login)

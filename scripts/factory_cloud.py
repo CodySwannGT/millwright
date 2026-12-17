@@ -241,7 +241,7 @@ def bundle(path, c, signer):
     package = meta["sha256"] + ".tar.gz"
     host = {k: c[k] for k in ("region", "slots", "agents", "rex", "backupRecipient", "tailscaleParameter", "sshKey")}
     files = {"host.json": encode(dict(host, name=path.name))}
-    for name in ("aws_bootstrap.sh", "aws_access.sh", "provision.py", "release.py"):
+    for name in ("aws_bootstrap.sh", "aws_access.sh", "aws_backup.py", "provision.py", "release.py"):
         files[name] = (SCRIPTS / name).read_bytes()
     files["ebs.py"] = (SCRIPTS.parent / "engine/ebs.py").read_bytes()
     for filename in ("trust.pem", "stable.json", "stable.sig", package):
