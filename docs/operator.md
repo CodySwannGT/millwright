@@ -117,6 +117,40 @@ Start with `millwright factory example ssh | jq .result >forge.json`. Choose a v
 
 Run init, plan, deploy and status as above. Skip AWS preparation and inspection. The shared installer checks the target and registers a user service when preflight succeeds. Resolve failed prerequisites and repeat. Commission the worker with `millwright commission --fresh` on the host. Configure the host's agent clients, networking and backups under its existing policy.
 
+## Sign in to coding agents
+
+Run these commands from a private terminal on your workstation. Each launches the provider's own CLI on the target. Choose only the services you want. Codex and Claude Code can stay signed in at the same time.
+
+```sh
+millwright login --openai
+millwright login --anthropic
+millwright login --check
+```
+
+With one deployed factory or one initialized local controller the destination is automatic. With more than one, select the destination each time. Undeployed plans do not count. On a shared project, use a separate installation for each trust boundary and sign in on each machine with an account permitted for that use. A separate login does not establish seat or subscription rights. Keep independent controller state, Docker storage and operator accounts. Never copy a login volume or a live controller between hosts.
+
+```sh
+millwright login --factory forge --anthropic
+millwright login --local --anthropic
+millwright login --factory forge --check
+millwright login --local --openai --check
+```
+
+* **OpenAI** runs [Codex device authentication](https://developers.openai.com/codex/auth/#login-on-headless-devices). Open the displayed link and enter the one-time code on OpenAI's page with the intended ChatGPT account. If necessary enable device login in the account's security settings.
+* **Anthropic** runs [Claude Code sign-in](https://code.claude.com/docs/en/authentication). Open the displayed link with the intended Claude subscription. If prompted, return the browser's code to Claude Code in the same terminal. See [Anthropic's authentication rules](https://code.claude.com/docs/en/legal-and-compliance). The native client manages its own session.
+
+Keep links and codes out of chat, tickets, logs and command arguments. Avoid recorded terminals. Wait for the command to finish. An existing recognized login is left alone. If interrupted, check the target before retrying. A login for a different installation, a volume with conflicting labels or an unexpected credential type cannot replace an identity.
+
+### Prerequisites and readback
+
+Use an existing local controller with `--local` and its normal `MW_HOME`, or a registered factory after `factory status` with the agent selected in `agents`. For a remote installation, use an approved private SSH connection as the controller owner. The alias is the registered host on SSH or the factory name on AWS. Configure the pinned host key in your normal OpenSSH setup, pass `--ssh-config /absolute/path/forge.ssh`, or place the [private SSH configuration](factory-access.md#verify-from-an-authorized-device) in the factory's private operator directory as `login.ssh`. The more specific file takes precedence. Never use a project-supplied config. The command checks the controller identity before touching a volume.
+
+Use a non-root account, Python 3.11+, curl, trusted local Docker over a Unix socket and the pinned Python image from [the build prerequisites](../README.md#build-and-exercise). Linux containers on x86-64 and arm64 are supported, including Docker Desktop on Apple silicon. At sign-in the host uses the verified client from AWS setup or caches the matching Linux executable from the provider's npm package under `~/.cache/millwright/clients`. The login container uses outbound bridge networking, the client and one dedicated home. It mounts no project, host home or Docker socket. Protect Docker administration and the encrypted host disk. The operator command has no facility for importing a session.
+
+`--check` makes no downloads or model calls. It checks each selected client in isolation with its home read-only and networking off. Remote checks still require SSH. Inspect each entry in `result.logins` for `stored`, `missing` or an error. A stored login means the CLI recognizes its local session. Expiry, online access, model entitlement and permitted use need independent verification. A fresh host needs a fresh login after recovery.
+
+Only after authorization, use the returned volume for that provider in its [worker profile](control.md#coding-profiles) on the same installation. Verify the selected worker image and egress policy and run `millwright profile probe --id PROFILE` on the controller. Logging in grants no project access, budget or unattended execution. The operator MCP server cannot start sign-in.
+
 ## Hand over the work
 
 The new AWS service starts in manual mode. Use the [provider and worker guide](control.md) to enroll approved worker images and login volumes. Run profile.probe after sign-in. Configure authorized integrations and select the actions to check in a mission. An installed CLI or an enabled route alone cannot establish working access.

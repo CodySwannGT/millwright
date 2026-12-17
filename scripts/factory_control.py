@@ -151,8 +151,10 @@ def observe(path, c):
         elif key in data:
             add(key, data[key], "access_unconfirmed", "Check factory access, service status and private enrollment.")
     for key, ok in data["agents"].items():
-        add(key, ok, "agent_access_unverified", "Authorize the worker profile and use profile.probe after sign-in.",
-            owner="human", state="unknown")
+        step = "Authorize the worker profile separately and use profile probe after sign-in."
+        flag = "--openai" if key == "codex" else "--anthropic"
+        step = f"Check a dedicated login with millwright login --factory {path.name} {flag} --check. " + step
+        add(key, ok, "agent_access_unverified", step, owner="human", state="unknown")
     for key, ok in data["routes"].items():
         if not ok:
             add("route", False, "route_missing", "Review provider consent and configure the route.", "human", route=key)
