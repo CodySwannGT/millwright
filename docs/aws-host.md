@@ -27,6 +27,8 @@ The non-root account uses `/srv/millwright/account`, state in `/srv/millwright/h
 
 Only the supplied owner key can log in over SSH as `millwright`. Without a key SSH logins are denied. Treat this account, including its Docker access, and administrative SSM sessions as host administrators. Keep them away from untrusted agents. Host metadata is restricted to root, with forwarding blocked by nftables and IMDSv2 hop limit one. Preserve container isolation and never mount the host Docker socket in workloads.
 
+For a new or existing deployment with access off, use [optional private access](factory-access.md) after the first live status. For unattended first boot, select the access fields in the AWS plan.
+
 Optional [Rex](https://www.superlogical.com/rex/docs/linux/installation) runs the personal user service on its Unix socket. Connect over `ssh://millwright@PRIVATE_HOST` after verifying the host fingerprint over SSM. The checksum-pinned Superlogical 1.0.1 package is held to avoid Ubuntu's unrelated rex package. Review the checksum before a deliberate upgrade. Optional [Tailscale](https://tailscale.com/docs/reference/tailscale-cli/up) uses an approved one-use auth key in a named SSM SecureString and a private temporary file. Restrict access by tailnet policy. Remove the spent parameter under the client's retention policy. Tailscale SSH stays disabled.
 
 Optional host CLIs use registry-verified Linux binaries for Codex 0.178.0 and Claude Code 2.1.348. They provide operator tools. No model identity, paid inference, worker image, agent login, project or route is authorized by installation. For automated use, separately approve pinned worker images containing the tools, bounded provider profiles and their credentials.

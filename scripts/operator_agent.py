@@ -113,6 +113,7 @@ CHECKS = {
     "service": "Check the controller service on the approved host.",
     "worker": "Verify worker enrollment, capacity and qualification.",
     "restart": "Check service startup and recovery after restart.",
+    "ssh": "Check the approved owner key and host identity through the operator.",
     "rex": "Check the configured Rex connection.",
     "tailscale": "Verify private network enrollment and reachability.",
     "claude": "Review Claude access on the authorized worker.",
