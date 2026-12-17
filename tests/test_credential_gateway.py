@@ -24,11 +24,13 @@ from pathlib import Path
 base = Path(__file__).parent
 assert os.environ["BWS_ACCESS_TOKEN"] == (base / "current").read_text()
 assert "MW_HOME" not in os.environ and "UNRELATED" not in os.environ
-assert not list(Path.home().iterdir())
+# An emulator can populate ~/.cache before Python starts. Verify bws isolation directly.
+assert Path.home().resolve() == Path.cwd() and not Path.home().stat().st_mode & 0o077
+(Path.home() / ".config" / "bws").mkdir(parents=True, exist_ok=False)
 item = json.loads((base / "item").read_text())
 assert sys.argv[1:] == ["secret","get",item["id"],"--output","json","--server-url","https://vault.bitwarden.eu"]
 with (base / "calls").open("a") as log:
-    log.write("read\\n")
+    log.write(str(Path.home()) + "\\n")
 print(item["value"], file=sys.stderr)
 print(json.dumps(item))
 """
@@ -167,6 +169,9 @@ class Gateway(unittest.TestCase):
         self.assertEqual(self.call(True), "gateway_unavailable")
         self.import_result("gateway_unavailable")
         self.assertEqual(self.hits, [("/stats", True)] * 4)
+        homes = (self.root / "calls").read_text().splitlines()
+        self.assertEqual(len(set(homes)), 4)
+        self.assertFalse(any(Path(home).exists() for home in homes))
         self.assertEqual([r["result"] for r in self.op("audit")],
                          ["unavailable", "denied", "succeeded", "succeeded", "rejected"])
         self.assertFalse((self.root / "forbidden").exists())
