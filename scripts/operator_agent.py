@@ -112,6 +112,7 @@ CHECKS = {
     "backups": "Review backup configuration and confirm recoverability.",
     "service": "Check the controller service on the approved host.",
     "worker": "Verify worker enrollment, capacity and qualification.",
+    "restore": "Verify a recovery drill in an isolated environment.",
     "restart": "Check service startup and recovery after restart.",
     "ssh": "Check the approved owner key and host identity through the operator.",
     "rex": "Check the configured Rex connection.",

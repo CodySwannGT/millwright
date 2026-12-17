@@ -19,7 +19,6 @@ sys.path.insert(0, str(ROOT / "engine"))
 import ebs
 
 
-SCRIPT = ROOT / "scripts/aws_bootstrap.sh"
 HOST = dict(instanceId="i-0123456789abcdef0", region="us-east-1", availabilityZone="us-east-1d")
 VOL = "vol-abcde01234567890a"
 LINK = dict(VolumeId=VOL, InstanceId=HOST["instanceId"], State="attached", Device="/dev/sdf",
@@ -134,11 +133,11 @@ blkid -p -o export "$f"
             identity = root / "age.private"
             subprocess.run(["age-keygen", "-o", identity], check=True, capture_output=True)
             recipient = subprocess.check_output(["age-keygen", "-y", identity], text=True).strip()
-            job = SCRIPT.read_text().split("<<'BACKUP'\n")[1].split("\nBACKUP\n")[0]
+            job = (ROOT / "scripts/aws_backup.py").read_text()
             env = dict(os.environ, MW_HOME=str(f.home), HOME=str(account),
                        PATH=str(Path(BIN).resolve().parent) + os.pathsep + os.environ["PATH"])
             for _ in range(5):
-                subprocess.run([sys.executable, "-IB", "-", recipient], input=job, env=env, check=True, text=True)
+                subprocess.run([sys.executable, "-IB", "-", recipient], input=job, env=env, check=True, text=True, capture_output=True)
             self.assertEqual(len(list(backups.glob("*.age"))), 4)
             latest = f("list", kind="backup")[-1]
             plain = subprocess.check_output(["age", "-d", "-i", identity, latest["output"]])

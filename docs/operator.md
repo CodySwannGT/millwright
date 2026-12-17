@@ -103,6 +103,10 @@ A signed installation, a running service, a successful reboot, fresh backups, wo
 
 If disconnected during creation, preserve the registry and rerun deploy with the same approval. Millwright reconciles its intent and stack tag, refuses unrelated stacks and returns the historical receipt on completed retries. Check live status independently. On failure inspect CloudFormation events and cloud-init logs. Review retained storage, snapshots and S3 objects for continuing costs. Replacement, deletion, recovery and infrastructure changes require separate review. No automatic destroy or stack update is attempted.
 
+## Optional AWS recovery
+
+[Configure encrypted off-host backups and run an isolated restore](factory-recovery.md) before enrolling valuable work. A local timer, a version in object storage, a tested restore and a successful reboot each have separate evidence.
+
 ## Optional private access
 
 After the first live status, a new or running AWS factory with access off can [add private SSH, Rex and Tailscale](factory-access.md). Start with `millwright factory example access` and preview with `millwright factory access forge --config access.json`. Skip this when using unattended enrollment at first boot.

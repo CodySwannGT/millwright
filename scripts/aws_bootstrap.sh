@@ -107,7 +107,7 @@ else
 fi
 
 # Packages needed by the signed runtime and its locked Chromium headless shell.
-apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git openssl age nodejs python3 docker.io dbus-user-session apparmor \
+apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends git openssl age nodejs python3 python3-boto3 docker.io dbus-user-session apparmor \
     openssh-server ripgrep fonts-liberation fonts-noto-color-emoji fonts-unifont libfontconfig1 libfreetype6 \
     libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 libcairo2 libcups2t64 \
     libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 libnspr4 libnss3 libpango-1.0-0 libx11-6 \
@@ -215,51 +215,7 @@ fi
 as_controller millwright status | jq -e '.ok and .result.instance.autonomous == false' >/dev/null
 if [[ -n $recipient ]]; then
     install -d -m 700 -o millwright -g millwright "$data/backups"
-    cat >"$base/backup.py" <<'BACKUP'
-import hashlib
-import json
-from pathlib import Path
-import re
-import subprocess
-import sys
-import uuid
-
-
-def call(*args):
-    output = subprocess.check_output(["millwright", *args])
-    return json.loads(output)["result"]
-
-
-directory = Path.home().parent / "backups"
-if directory.is_symlink() or directory.stat().st_mode & 0o077:
-    raise SystemExit("unsafe backup directory")
-target = directory / ("mw-" + uuid.uuid4().hex + ".age")
-try:
-    receipt = call("backup", "--recipient", sys.argv[1], "--output", str(target))
-except subprocess.CalledProcessError:
-    target.unlink(missing_ok=True)
-    raise
-
-
-def intact(path, record):
-    if path.is_symlink() or not path.is_file():
-        return False
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest() == record["sha256"]
-
-
-if not intact(target, receipt):
-    raise SystemExit("backup integrity failure")
-# Only prune intact local exports with controller receipts, after success.
-copies = []
-for item in call("list", "--kind", "backup"):
-    path = Path(item["output"])
-    if path.parent == directory and re.fullmatch(r"mw-[0-9a-f]{32}\.age", path.name) and path.exists():
-        copies.append((path, item))
-for path, item in copies[:-4]:
-    if intact(path, item):
-        path.unlink()
-BACKUP
+    install -m 644 aws_backup.py "$base/backup.py"
     install -d /etc/systemd/user
     cat >/etc/systemd/user/millwright-backup.service <<UNIT
 [Unit]

@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.16.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"factory-recovery","title":"Rehearse recovery from independent AWS backups","body":"Schedule encrypted application exports to a private versioned bucket. Verify the uploaded version against the controller receipt and restore it inside an isolated local container. Check the latest rehearsal and host restart evidence separately."}
+      ],
+      "limitations":["Optional AWS storage incurs usage charges. Keep the recovery identity outside the factory. Rehearsal requires a trusted local image and access to the original writer marker. A live failover needs exclusive writer authority."]
+    },
+    {
       "version":"1.15.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[
