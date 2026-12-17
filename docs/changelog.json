@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.15.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"factory-access","title":"Add optional private access to an AWS factory","body":"Preview and enroll key-only SSH, a personal Rex server and interactive Tailscale access after deployment. Check identity, pending enrollment and host readiness, or withdraw managed access without replacing the factory."}
+      ],
+      "limitations":["Interactive enrollment requires operator sign-in. Test connectivity from an authorized client. Existing first-boot access remains under the original configuration."]
+    },
+    {
       "version":"1.14.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[

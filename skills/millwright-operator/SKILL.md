@@ -38,6 +38,8 @@ Generate the offline plan with `millwright factory plan forge`. Review the resul
 
 Use the approved digest verbatim. If the plan changes, review again. Verify through live status when authorized. On interruption, check state before any retry. Never infer approval from the request to plan, auto-approve a digest or bypass an unmet prerequisite.
 
+If the owner wants private operator access to an AWS factory, follow docs/factory-access.md after the first live status. Leave access off by default. Use `factory example access` and preview `factory access forge --config access.json`. Confirm the exact host, owner public key and intended network. Use the approved digest with `--login` for browser enrollment, then without it for readback. Keep links, credentials and private results outside chat. Test from the authorized device and distinguish the host checks from a working client session. Never extend access to CI or the credential gateway from this step.
+
 When asked to adopt an existing checkout, preview the exact target with `millwright factory adopt forge --config ./adopt.json`. Changing an existing project needs separate explicit authorization. Only then run `millwright factory adopt forge --config ./adopt.json --approve SHA` with the reviewed adoption digest and verify the result.
 
 

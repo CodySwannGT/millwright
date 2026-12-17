@@ -19,7 +19,7 @@ account=$data/account
 prefix=$data/platform
 mw_home=$data/home
 install -d -m 755 "$base" "$base/feed"
-install -m 644 provision.py release.py ebs.py "$base/"
+install -m 644 provision.py release.py ebs.py aws_access.sh "$base/"
 install -m 644 feed/{trust.pem,stable.json,stable.sig,*.tar.gz} "$base/feed/"
 
 # Never install packages or configure services from within a private cloud-init directory.
@@ -40,7 +40,6 @@ tail_parameter=$(jq -r .tailscaleParameter "$config")
 [[ $tail_parameter == "${MW_TAILSCALE_PARAMETER:-}" ]]
 recipient=$(jq -er '.backupRecipient // ""' "$config")
 [[ -z $recipient || $recipient =~ ^age1[023456789acdefghjklmnpqrstuvwxyz]{58}$ ]]
-name=$(jq -r .name "$config")
 
 # Only host root (SSM and boot verification) needs metadata. Block bridges
 # before Docker's forwarding rules and host processes before SNAT.
@@ -139,12 +138,6 @@ if jq -e '.agents | index("codex") != null' "$config" >/dev/null; then
     agent_cli codex '@openai/codex/-/codex-0.178.0-linux-x64.tgz' \
         'B/+rnXGqC65TJO29PE38R2W/q+fdUe3l/+EMtStML5l2+0RHWO++8U2nOYMz26CYIeXO4b/m6eQluGbi9Upb+g==' \
         vendor/x86_64-unknown-linux-musl/bin/codex
-fi
-if jq -e .rex "$config" >/dev/null; then
-    download https://pkgs.superlogical.com/rex/apt/pool/main/r/rex/rex_1.0.1_amd64.deb "$tmp/rex.deb"
-    echo "184bdd3c16baac8f9aa5b9624b129962ad3e9e6b717b13a6388be1ee07a13810  $tmp/rex.deb" | sha256sum -c -
-    dpkg -i "$tmp/rex.deb"
-    apt-mark hold rex
 fi
 if jq -e '.agents | index("claude") != null' "$config" >/dev/null; then
     agent_cli claude '@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.348.tgz' \
@@ -291,52 +284,7 @@ else
     echo 'No backup recipient set. Configure application backups separately.'
 fi
 
-# Only the owner account can log in. No EC2-imported Ubuntu key is usable.
-ssh_conf=/etc/ssh/sshd_config.d/00-millwright.conf
-if jq -e '.sshKey != ""' "$config" >/dev/null; then
-    jq -er '.sshKey | select(test("^(ssh-ed25519|ecdsa-sha2-nistp256|ssh-rsa) [a-zA-Z0-9+/]+=*$"))' \
-        "$config" >"$tmp/public"
-    ssh-keygen -l -f "$tmp/public" >/dev/null
-    install -m 644 "$tmp/public" /etc/ssh/millwright.pub
-    cat >"$ssh_conf" <<'SSH'
-AllowUsers millwright
-AuthenticationMethods publickey
-AuthorizedKeysFile /etc/ssh/millwright.pub
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin no
-SSH
-else
-    echo 'DenyUsers *' >"$ssh_conf"
-fi
-install -d -m 755 /run/sshd
-sshd -t
-systemctl restart ssh.service
-if jq -e .rex "$config" >/dev/null; then
-    as_controller systemctl --user enable --now rex.service
-    as_controller rex server status >/dev/null
-fi
-
-if [[ -n $tail_parameter ]]; then
-    download https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg "$tmp/tailscale.gpg"
-    echo "3e03dacf222698c60b8e2f990b809ca1b3e104de127767864284e6c228f1fb39  $tmp/tailscale.gpg" | sha256sum -c -
-    install -m 644 "$tmp/tailscale.gpg" /usr/share/keyrings/millwright-tailscale.gpg
-    echo 'deb [signed-by=/usr/share/keyrings/millwright-tailscale.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' \
-        >/etc/apt/sources.list.d/millwright-tailscale.list
-    apt-get -o Acquire::Retries=3 update --error-on=any
-    apt-get -o DPkg::Lock::Timeout=300 install -y --no-install-recommends tailscale
-    systemctl enable --now tailscaled
-    if ! tailscale status --json | jq -e '.BackendState=="Running"' >/dev/null; then
-        # The single-use value travels only through a pipe and a private tmpfs file.
-        (umask 077
-         aws ssm get-parameter --region "$AWS_REGION" --name "$tail_parameter" --with-decryption --output json |
-             jq -er '.Parameter|select(.Type=="SecureString")|.Value|select(startswith("tskey-auth-"))' >"$tmp/auth"
-         tailscale up --auth-key="file:$tmp/auth" --hostname="$name" --ssh=false --accept-dns=false --timeout=2m
-        ) >/dev/null 2>&1
-        rm -f "$tmp/auth"
-    fi
-    tailscale status --json | jq -e '.BackendState=="Running"' >/dev/null
-fi
+bash "$base/aws_access.sh" bootstrap "$config"
 as_controller millwright preflight | jq -e '.ok and .result.ready' >/dev/null
 as_controller millwright health --controller | jq -e --arg recipient "$recipient" '
     .ok and .result.last_scheduler_cycle and .result.terminal > 0 and

@@ -17,7 +17,7 @@ def parse():
                                      epilog="Also see factory agent --help and factory mcp --help.")
     cmds = parser.add_subparsers(dest="op", required=True)
     cmds.add_parser("list", help="List locally registered factories without contacting them")
-    cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh"])
+    cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh", "access"])
     discover = cmds.add_parser("discover", help="Read one AWS discovery scope without registering a factory")
     discover.add_argument("--region", required=True)
     discover.add_argument("--profile", default="")
@@ -25,6 +25,13 @@ def parse():
     discover.add_argument("--scope", choices=("identity", "organization", "control-tower", "resources"),
                           default="resources", help="Default resources. Use the landing zone home region for Control Tower")
     discover.add_argument("--parent", help="Read direct children of this root or OU in organization scope")
+    access = cmds.add_parser("access", help="Preview or apply optional private access on a deployed AWS factory")
+    access.add_argument("name")
+    mode = access.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--config", type=Path, help="Private access configuration with an SSH public key")
+    mode.add_argument("--disable", action="store_true", help="Withdraw managed access and log out of Tailscale")
+    access.add_argument("--approve", help="Apply this reviewed access digest")
+    access.add_argument("--login", action="store_true", help="Open an interactive Tailscale sign-in on this workstation")
     for op, desc in {
         "init": "Register one operator configuration locally",
         "prepare": "Install optional CDK dependencies and cache the verified Linux package",
@@ -50,6 +57,8 @@ def parse():
 
 def handle(a):
     if a.op == "example":
+        if a.provider == "access":
+            return dict(sshKey="", rex=False, tailscaleLogin="", tailnet="")
         return example(a.provider)
     if a.op == "discover":
         from factory_cloud import discover
@@ -115,6 +124,9 @@ def operate(a, path):
             result.update(plan_sha256=a.approve, config=sha(encode(c)), deployed=int(time.time()))
             save(receipt, result)
         return result
+    if a.op == "access":
+        from factory_access import access
+        return access(path, c, None if a.disable else read(a.config), a.approve, a.login)
     if a.op == "adopt":
         return adopt(path, c, read(a.config), a.approve)
     status = observe(path, c)

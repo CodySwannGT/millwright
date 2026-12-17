@@ -103,6 +103,10 @@ A signed installation, a running service, a successful reboot, fresh backups, wo
 
 If disconnected during creation, preserve the registry and rerun deploy with the same approval. Millwright reconciles its intent and stack tag, refuses unrelated stacks and returns the historical receipt on completed retries. Check live status independently. On failure inspect CloudFormation events and cloud-init logs. Review retained storage, snapshots and S3 objects for continuing costs. Replacement, deletion, recovery and infrastructure changes require separate review. No automatic destroy or stack update is attempted.
 
+## Optional private access
+
+After the first live status, a new or running AWS factory with access off can [add private SSH, Rex and Tailscale](factory-access.md). Start with `millwright factory example access` and preview with `millwright factory access forge --config access.json`. Skip this when using unattended enrollment at first boot.
+
 ## Use an existing SSH host
 
 Start with `millwright factory example ssh | jq .result >forge.json`. Choose a verified SSH alias, expected hostname, absolute target paths for home, prefix and a local signed stable feed, and the operator's independently verified public trust file. Prepare the [host prerequisites](ops.md) including Linux user lingering or macOS user login. This path trusts the selected signer's stable channel at deployment time. Use an immutable feed path for a specific version. Use the same or newer compatible operator-aware release on the target.

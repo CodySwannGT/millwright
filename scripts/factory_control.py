@@ -76,7 +76,10 @@ def deploy(path, c, p):
             return dict(state="blocked", next="Resolve target preflight and retry this plan",
                         checks=data["preflight"]["checks"])
         result = dict(state="running", instance=data["instance"], services=data["services"])
-    return dict(result, name=path.name, provider=c["provider"], next="Run factory status for live readiness")
+    step = "Run factory status for live readiness"
+    if c["provider"] == "aws" and not c["sshKey"] and not c["tailscaleParameter"]:
+        step += ". Optionally use factory access to enroll private SSH, Rex or Tailscale"
+    return dict(result, name=path.name, provider=c["provider"], next=step)
 
 
 def remote(c, receipt, payload):
@@ -130,9 +133,15 @@ def observe(path, c):
             state="unknown", kind="ebs")
     add("backups", data["backup"], "application_backup_due",
         "Configure an approved age recipient, run backup and check recovery separately.", state="partial", kind="archive")
-    for key in ("rex", "tailscale"):
-        if key in data:
-            add(key, data[key], "access_unconfirmed", "Verify service status and private enrollment.")
+    if c["provider"] == "aws":
+        from factory_access import readiness
+        data.update(readiness(path, c, receipt))
+    for key in ("ssh", "rex", "tailscale"):
+        if key == "tailscale" and key in data and data[key] is None:
+            add(key, False, "enrollment_pending", "Finish Tailscale sign-in and resume factory access.",
+                owner="human", state="partial")
+        elif key in data:
+            add(key, data[key], "access_unconfirmed", "Check factory access, service status and private enrollment.")
     for key, ok in data["agents"].items():
         add(key, ok, "agent_access_unverified", "Authorize the worker profile and use profile.probe after sign-in.",
             owner="human", state="unknown")
