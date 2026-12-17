@@ -151,11 +151,36 @@ Use a non-root account, Python 3.11+, curl, trusted local Docker over a Unix soc
 
 Only after authorization, use the returned volume for that provider in its [worker profile](control.md#coding-profiles) on the same installation. Verify the selected worker image and egress policy and run `millwright profile probe --id PROFILE` on the controller. Logging in grants no project access, budget or unattended execution. The operator MCP server cannot start sign-in.
 
+## Enroll a workload
+
+From a trusted workstation, preview the exact source, project and installation. For GitHub, use an authenticated GitHub CLI with read access. For remote targets, use the same pinned private SSH connection as [agent login](#sign-in-to-coding-agents) and a prior successful factory status. Choose an installation explicitly when several exist.
+
+```sh
+millwright enroll github.com/example/store --factory forge
+millwright enroll github.com/example/store --factory forge --approve REVIEWED_PLAN_SHA256
+millwright enroll github.com/example/store --factory forge --check
+```
+
+Check the destination controller, repository ID, privacy, URL, branch and commit in the preview. Use the returned `result.plan_sha256` after authorization. A changed source or controller requires a fresh preview. The approval covers this snapshot only. Keep the plan and receipts private. A completed verification has `result.state` equal to `enrolled`.
+
+* **One repository or monorepo** uses its repository name as the project ID by default. Use `--project NAME` to choose another. The default branch comes from GitHub or the current local branch. Use `--branch NAME` to pin a different branch.
+* **Several repositories** can form one project. For example, preview `millwright enroll web=example/shop api=./backend --project store --factory forge`. To discover the immediate, nonhidden Git directories under a local directory, use `millwright enroll --workspace ./store --local`. Review every repository before applying. Direct selection never searches siblings.
+* **Local installations** use `--local` and the current `MW_HOME`. An empty or absent home can be initialized on approval. Use a dedicated private directory outside any source checkout.
+* **A new GitHub repository** needs separate authority. Preview `millwright enroll example/new-store --create-private` and repeat with `--approve-create REVIEWED_CREATION_SHA256` to create just that private repository with an initial commit. This requires owner visibility through GitHub CLI. If creation is uncertain, verify the repository directly in GitHub before doing anything else. Ordinary lookup failure never requests creation. Enroll the resulting source separately.
+
+The operator sends only the selected branch and its reachable committed Git history over the approved connection. Review the sensitivity of that history before transferring it. The operator leaves local drafts, untracked files, GitHub credentials and unrelated refs behind. It never installs dependencies, initializes submodules, downloads Git LFS objects or runs project code. It reads package declarations in npm, Cargo, Python and Go manifests to suggest relationships among the selected sources. Check the coverage and ambiguity counts. These suggestions confer no authority.
+
+Under the controller's private home, `projects/PROJECT/REPO` holds a reference checkout and `repos/PROJECT/REPO.git` holds a bare mirror. The ordinary parent directory has no umbrella Git repository. A shared private Git repository records the project manifest at `intelligence/PROJECT/project/PROJECT.md`. Source pins and paths, relationships, search and quality inventories are checked on readback. Different source branch names map to a common local branch and retain their individual upstream names in the manifest. Worktrees are allocated when assignments start. Login volumes and credentials stay separate.
+
+After an interruption, inspect with `--check`. Replaying an identical completed enrollment returns its receipt without a second adoption. For a missing reference, preview again and approve the exact repair. The operator preserves interrupted mirrors under a private `.interrupted-*` directory when their identity matches the pending enrollment. Conflicting content, missing recorded mirrors or edited intelligence require investigation. Restore lost durable state from [recovery evidence](factory-recovery.md). Enrollment never resets a changed branch or follows upstream changes automatically.
+
+Enrollment grants no write access, tracker connection, execution budget or automatic dispatch. Check `millwright mission status --project store` on the controller before assigning work. Use existing adoption below for a trusted checkout already maintained at a custom path.
+
 ## Hand over the work
 
 The new AWS service starts in manual mode. Use the [provider and worker guide](control.md) to enroll approved worker images and login volumes. Run profile.probe after sign-in. Configure authorized integrations and select the actions to check in a mission. An installed CLI or an enabled route alone cannot establish working access.
 
-After authorizing access to the source, stage a trusted Git checkout on the target. Preview ingestion using a file such as the following. Use only nonsensitive paths and mission descriptions because SSM records command parameters.
+For a custom checkout already staged on the target, use the lower-level adoption command. Preview ingestion using a file such as the following. Use only nonsensitive paths and mission descriptions because SSM records command parameters.
 
 ```json
 {"id":"store","repos":{"app":"/srv/projects/store"},"branch":"main","missions":[{"id":"maintain","title":"Maintain the store","needs":[{"kind":"worker","id":"local"},{"kind":"integration","id":"github","action":"sync"},{"kind":"embedded"}]}]}

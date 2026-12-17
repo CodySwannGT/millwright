@@ -18,6 +18,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Sign in to coding agents](docs/operator.md#sign-in-to-coding-agents).** Run `millwright login --openai` and `millwright login --anthropic` in a private terminal. Both logins can coexist. Check them with `millwright login --check`. Use `--local` or `--factory NAME` to choose an installation.
 
+**[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. Local Git sources and multi-repository projects are supported.
+
 **[Deploy independent AWS components](docs/aws-deployment.md).** Choose existing infrastructure or provision a Control Tower member, private network, factory or Linux CI host separately. Use `millwright ci baseline OWNER/REPO` to compare GitHub Actions performance before changing runners. Hosted CI remains supported. Add [private factory access](docs/factory-access.md) with optional Rex and Tailscale independently of CI.
 
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.
