@@ -38,6 +38,7 @@ def invoke(q):
                     "platform.notes": "View installed release history",
                     "project migrate --from lisa": "Plan a Lisa transfer for explicit root paths",
                     "gateway --help": "Separate credential gateway, local client and MCP tools",
+                    "ci observe --help": "Inspect GitHub Actions timing or append a bounded observation",
                     "enroll --help": "Preview, enroll or verify a project from GitHub or local Git sources",
                     "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
                     "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
@@ -106,6 +107,7 @@ def invoke(q):
                 in (
                     "status",
                     "mission.status",
+                    "objective.result",
                     "capability.inventory",
                     "mission.portfolio",
                     "list",

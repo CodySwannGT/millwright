@@ -1,6 +1,7 @@
 """Mission readiness is a current evidence query. Only reconciliation creates work."""
 
 import knowledge
+import standing
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
@@ -49,8 +50,9 @@ def definitions(c, p):
     declared = [m for m in c.all("mission") if m["project"] == project and m["active"]]
     result = [dict(m, id=m["name"]) for m in declared]
     measured = {n["id"] for m in declared for n in m["needs"] if n["kind"] in ("objective", "experiment")}
+    direct = {n["id"] for m in declared for n in m["needs"] if n["kind"] == "objective"}
     for obj in c.all("objective"):
-        if obj["project"] == project and obj["id"] not in measured:
+        if obj["project"] == project and obj["id"] not in (direct if obj.get("standing") else measured):
             result.append(dict(id="auto-" + digest(obj["id"])[:20], rev=obj["rev"],
                                title="Measure " + obj["id"], needs=[dict(kind="objective", id=obj["id"])]))
     decisions = {n["id"] for m in declared for n in m["needs"] if n["kind"] == "decision"}
@@ -135,7 +137,7 @@ def state(rows):
     return "unknown" if not states or states == {"unknown"} else "partial"
 
 
-def report(c, p, selected=None, observations=None):
+def report(c, p, selected=None, observations=None, only=None):
     import readiness_outcomes
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
@@ -147,6 +149,8 @@ def report(c, p, selected=None, observations=None):
             continue
         checks = []
         for need in m["needs"]:
+            if only is not None and (need["kind"] != "objective" or need["id"] not in only):
+                continue
             key = canonical(need)
             if key not in cache:
                 if (need["kind"] == "capability" and need.get("expect") != "restricted"
@@ -165,12 +169,20 @@ def report(c, p, selected=None, observations=None):
                     kind, name = "integration", p["tracker"]
                 if kind == "automation" and check["reason"].startswith("worker_"):
                     kind, name = "worker", "local"
-                if kind == "experiment" and "treatment" not in check["evidence"]:
+                monitored = check["evidence"].get("measurement", {}).get("standing")
+                if kind == "experiment" and "treatment" not in check["evidence"] and (
+                        not monitored or check["evidence"].get("baseline_gap")):
+                    # Missing experiment authority is a separate human decision.
                     kind = "objective"
                 scope = need["environment"] if kind == "capability" else check.get("action")
                 identity = digest([p["id"], kind, name, scope, check["reason"]])
+                if kind == "objective" and monitored:
+                    # Keep one investigation while the signal goes stale, until verified recovery.
+                    identity = digest([p["id"], "standing", name, check["evidence"]["revision"]])
                 if identity not in actions:
                     public = {k: v for k, v in check.items() if k != "evidence"}
+                    if monitored:
+                        public["kind"] = kind
                     if check["reason"] == "decision_pending":
                         public["question"] = check["evidence"]["question"]
                     actions[identity] = dict(public, missions=[])
@@ -182,33 +194,45 @@ def report(c, p, selected=None, observations=None):
                 prior = c.get("mission_gap", identity)
                 if prior and prior.get("active") and prior.get("ticket"):
                     check["ticket"] = action["ticket"] = prior["ticket"]
+        if only is not None and not checks:
+            continue
         missions.append(dict(id=m["id"], title=m["title"], rev=m["rev"], state=state(checks), checks=checks))
-    require(missions, "missing_mission")
+    require(missions or only is not None, "missing_mission")
     result = dict(project=p["id"], state=state(missions), missions=missions,
                   human=[x for x in actions.values() if x["owner"] == "human"],
                   agent=[x for x in actions.values() if x["owner"] == "agent"])
     return result, actions, references
 
 
-def reconcile(c, p, *, create=True):
+def reconcile(c, p, *, create=True, only=None, ingest=False):
     """Track one open episode per cause, even when several missions share it."""
     import work
     project = p["id"]
     active = {g["id"]: g for g in c.all("mission_gap") if g["project"] == project and g["active"]}
+    if only is not None:
+        active = {k: g for k, g in active.items() if g["action"]["kind"] == "objective"
+                  and g["action"].get("id") in only}
     if not create and not active:
         return
-    result, actions, references = report(c, p)
+    result, actions, references = report(c, p, only=only)
     for key, gap in active.items():
         if key in actions:
             continue
         ticket = c.get("ticket", gap.get("ticket"))
         if ticket and ticket["rev"] == 1 and not ticket["authorized"] and ticket["state"] == "submitted":
             work.transition(c, ticket, "cancelled", "readiness gap no longer present")
+        if gap.get("advice"):
+            task = c.need("ticket", gap["advice"])
+            if task["state"] == "submitted" and task["rev"] == 1:
+                work.transition(c, task, "cancelled", "standing outcome recovered or replaced", authorized=False)
         c.put("mission_gap", key, dict(gap, active=False), gap["rev"])
     for key, action in actions.items():
         info = {k: v for k, v in action.items() if k != "ticket"}
         prior = active.get(key)
-        if prior and prior["action"] == info:
+        check = next((r for r in references[key] if r["kind"] == "objective"), references[key][0])
+        watched = (action["kind"] == "objective" and check["evidence"].get("measurement", {}).get("standing"))
+        if watched and not prior and (action["reason"] == "sample_incomplete" or (
+                ingest and action["reason"] == "measurements_missing")):
             continue
         if not create and not prior:
             continue
@@ -218,8 +242,10 @@ def reconcile(c, p, *, create=True):
             if action["kind"] == "capability":
                 subject += " in " + action["environment"]
             # No claim rights, write scope, tracker link or execution profile are delegated by a gap.
+            title = ("Investigate standing " + subject if watched else
+                     "Restore " + subject + " · " + action["reason"])
             task = work.submit(c, dict(project=project, kind="readiness", source="mission.scan", dedup=uid(),
-                                      title="Restore " + subject + " · " + action["reason"],
+                                      title=title,
                                       value="Unblock " + ", ".join(action["missions"]),
                                       instructions=action["next"], scope=[], authorized=False,
                                       acceptance=["Verify " + subject + " through mission.status",
@@ -228,7 +254,15 @@ def reconcile(c, p, *, create=True):
             action["ticket"] = ticket
             for check in references[key]:
                 check["ticket"] = ticket
-        c.put("mission_gap", key, dict(project=project, active=True, action=info, ticket=ticket))
+        advice = (prior or {}).get("advice")
+        if create and watched and ticket and not advice:
+            advice = standing.queue_advice(c, dict(id=key, ticket=ticket), check)
+        if prior and prior["action"] == info and prior.get("advice") == advice:
+            continue
+        gap = dict(project=project, active=True, action=info, ticket=ticket)
+        if advice:
+            gap["advice"] = advice
+        c.put("mission_gap", key, gap)
     return result
 
 
@@ -244,12 +278,26 @@ def schedule(c):
     c.put("mission_watch", project, dict(due=now() + 300))
     c.db.execute("SAVEPOINT mission_watch")
     try:
-        reconcile(c, c.need("project", project))
+        declared = any(m["project"] == project and m["active"] for m in c.all("mission"))
+        only = None if declared else {o["id"] for o in c.all("objective")
+                                     if o["project"] == project and o.get("standing")}
+        reconcile(c, c.need("project", project), only=only)
     except (Error, OSError, ValueError, TypeError, KeyError) as exc:
         c.db.execute("ROLLBACK TO mission_watch")
         c.event("mission.deferred", project, dict(reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
     finally:
         c.db.execute("RELEASE mission_watch")
+    # A cohort can mature without new input even on ticks that dispatch work.
+    # Rollback may commit, so it must run outside the mission savepoint.
+    pending = c.get("deployment", project, {}).get("pending")
+    if pending:
+        import economy_learn
+        try:
+            economy_learn.protect_exposure(c, project)
+        except Error as exc:
+            c.db.rollback()
+            c.lock()
+            c.event("recovery.error", pending, dict(reason=exc.code))
 
 
 def qualification_project(c, p):
@@ -294,13 +342,10 @@ def handle(c, op, a):
         validate(a)
         m = c.put("mission", key, dict(name=name, project=project, title=a["title"].strip(),
                                        active=True, needs=a["needs"]), a.get("expected", 0))
-        if not c.get("mission_watch", project):
-            c.put("mission_watch", project, dict(due=now()))
     else:
         require(set(a) == {"project", "id", "expected"} and type(a["expected"]) is int, "invalid_mission")
         prior = c.need("mission", key)
         m = c.put("mission", key, dict(prior, active=False), a["expected"])
-        if not any(x["project"] == project and x["active"] for x in c.all("mission")):
-            c.delete("mission_watch", project)
+    standing.watch(c, project)
     reconcile(c, p, create=False)
     return dict(m, id=name)

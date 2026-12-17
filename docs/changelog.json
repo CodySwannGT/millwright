@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.19.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"standing-outcomes","title":"Keep an outcome under observation across releases","body":"Use rolling rates or numeric observations alongside historical results. Detect drift, keep a single investigation through recovery and protect higher-priority outcomes. A separate advisory grant can wake an isolated worker."},
+        {"id":"ci-observations","title":"Track GitHub Actions job duration","body":"Use millwright ci observe to preview a bounded sample, then record it against a matching local objective. Unchanged attempts reuse their cached timing evidence."}
+      ],
+      "limitations":["Observation requires a trusted event source. Reading a GitHub Actions sample does not create a recurring poll. A missed target alone establishes neither causation nor authority to change code."]
+    },
+    {
       "version":"1.18.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[

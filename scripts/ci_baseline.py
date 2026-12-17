@@ -15,9 +15,9 @@ class Unavailable(Exception):
     pass
 
 
-def page(path, kind, bound):
-    fields = ("id,run_attempt,conclusion" if kind == "workflow_runs" else
-              "labels,created_at,started_at,completed_at,conclusion,status")
+def page(path, kind, bound, *, fields=None):
+    fields = fields or ("id,run_attempt,conclusion" if kind == "workflow_runs" else
+                        "labels,created_at,started_at,completed_at,conclusion,status")
     projection = "{total_count, rows: [." + kind + "[] | {" + fields + "}]}"
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_DEBUG="")
     try:

@@ -1,0 +1,162 @@
+"""Controlled GitHub metadata pages, real private controller and RPC ledger."""
+from datetime import datetime, timezone
+import json
+import os
+import subprocess
+import sys
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from helper import BIN, ROOT, Factory
+from test_control import repo
+
+sys.path.insert(0, str(ROOT / "scripts"))
+import ci_outcomes as ci
+
+SOURCE = "github-actions:sample/garden:checks.yml"
+
+
+def timestamp(n):
+    return datetime.fromtimestamp(n, timezone.utc).isoformat().replace("+00:00", "Z")
+
+
+def run(rid, **changes):
+    return dict(dict(id=rid, run_attempt=1, repo="Sample/Garden", repository_id=33,
+                     status="completed", conclusion="success", updated_at="2026-01-01T12:00:00Z",
+                     path=".github/workflows/checks.yml"), **changes)
+
+
+def job(rid, jid, seconds, conclusion="success", *, age=90, **changes):
+    end = int(time.time()) - age
+    return dict(dict(id=jid, run_id=rid, run_attempt=1, started_at=timestamp(end - seconds),
+                     completed_at=timestamp(end), conclusion=conclusion, status="completed",
+                     name="PRIVATE", labels=["PRIVATE"]), **changes)
+
+
+def args(**changes):
+    a = dict(repository="Sample/Garden", workflow="checks.yml", project="garden", objective="speed",
+             limit=2, allow_gap=False, record=False)
+    return SimpleNamespace(**dict(a, **changes))
+
+
+class Pages:
+    def __init__(self):
+        self.runs = [run(5, conclusion="failure"), run(4)]
+        self.jobs = {5: [job(5, 50, 85, "failure"), job(5, 51, 0, "skipped"), job(5, 52, 0, "cancelled")],
+                     4: [job(4, 41, 0), job(4, 42, 45, age=750000)]}
+        self.calls = []
+        self.omitted = 8
+        self.truncated = 0
+
+    def __call__(self, path, kind, limit, *, fields):
+        self.calls.append(path)
+        if kind == "workflow_runs":
+            return self.runs, self.omitted
+        return self.jobs[int(path.split("/runs/")[1].split("/")[0])], self.truncated
+
+
+class Observations(unittest.TestCase):
+    def test_reject_empty_partial_or_ambiguous_attempts(self):
+        cases = [
+            ([], "run_without_jobs"), ([job(5, 50, 0, "skipped")], "run_without_timed_jobs"),
+            ([job(5, 50, 10)], "missing_failed_job"), ([job(5, 50, -1)], "invalid_job_timing"),
+            ([job(5, 50, 10, "timed_out", completed_at=None)], "invalid_github_timestamp"),
+            ([job(5, 50, 10, status="in_progress")], "invalid_or_incomplete_job"),
+            ([job(5, 50, 10, run_attempt=2)], "invalid_or_incomplete_job"),
+            ([job(3, 50, 10)], "invalid_or_incomplete_job"),
+            ([job(5, 50, 10, None)], "invalid_or_incomplete_job"),
+            ([job(5, 41, 10, "failure")], "duplicate_job"),
+        ]
+        o = dict(rev=1, standing=dict(seconds=604800), source=SOURCE)
+        for rows, reason in cases:
+            pages = Pages()
+            pages.jobs[5] = rows
+            with self.subTest(reason=reason), self.assertRaisesRegex(ci.Invalid, reason):
+                ci.sample(args(), o, {}, pages)
+        pages = Pages()
+        pages.truncated = 1
+        with self.assertRaisesRegex(ci.Invalid, "incomplete_job_page"):
+            ci.sample(args(), o, {}, pages)
+        for extra in (dict(repo="wrong/repo"), dict(path=".github/workflows/other.yml"),
+                      dict(status="in_progress"), dict(repository_id=902)):
+            pages = Pages()
+            pages.runs[1].update(extra)
+            with self.assertRaisesRegex(ci.Invalid, "invalid_or_unexpected_run"):
+                ci.sample(args(), o, {}, pages)
+
+    def test_timeout_and_retry_identity(self):
+        pages = Pages()
+        pages.runs[0] = run(5, run_attempt=2, conclusion="timed_out")
+        pages.jobs[5] = [job(5, 501, 240, "timed_out", run_attempt=2)]
+        o = dict(rev=1, standing=dict(seconds=604800), source=SOURCE)
+        report, events, cached, head = ci.sample(args(), o, {}, pages)
+        self.assertEqual([e["kind"] for e in events], ["duration_seconds", "failed", "duration_seconds"])
+        a, b = events[:2]
+        for k in ("subject", "release", "cohort", "at", "source"):
+            self.assertEqual(a[k], b[k])
+        self.assertEqual((a["amount"], b["amount"], report["failed"]), (240, 1, 1))
+        self.assertEqual(report["prior_attempts_outside_sample"], 1)
+        self.assertNotIn("PRIVATE", json.dumps([report, events, cached]))
+        self.assertIn("/runs/5/attempts/2/jobs?page=1", pages.calls[1])
+        pages.runs[0] = run(5, run_attempt=3)
+        pages.jobs[5] = [job(5, 502, 5, run_attempt=3)]
+        new, updated, _, _ = ci.sample(args(), o, cached, pages)
+        self.assertEqual(new["cached_attempts"], 1)
+        self.assertNotEqual(a["id"], updated[0]["id"])
+        self.assertNotEqual(a["release"], updated[0]["release"])
+        with self.assertRaisesRegex(ci.Invalid, "ci_repository_changed"):
+            ci.sample(args(), o, dict(cached, repository_id=100), pages)
+
+    def test_private_controller_preview_retry_and_discontinuity(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        repo(f.home / "seed", {"level": "1\n"})
+        f("project.adopt", id="garden", repos={"seed": str(f.home / "seed")}, policy={"static_only": True})
+        spec = dict(id="speed", project="garden", metric="duration_seconds", direction="minimize",
+                    source=SOURCE, cohort="ci", denominator="jobs", window=0, min_sample=2,
+                    baseline=90, target=60, guardrails={"failed": 0}, privacy="scoped", stop="failure",
+                    freshness=604800, standing=dict(seconds=604800, statistic="p95"))
+        f("objective.set", **spec)
+        env = dict(MW_HOME=str(f.home), MW_OPERATOR_HOME=str(f.home / "operator"))
+        pages = Pages()
+        with patch.dict(os.environ, env):
+            for change in (dict(project="elsewhere"), dict(workflow=None), dict(repository="Sample/Other")):
+                with self.assertRaisesRegex(ci.Invalid, "ci_objective_mismatch"):
+                    ci.observe(args(**change), pages)
+            self.assertEqual(pages.calls, [])
+            preview = ci.observe(args(), pages)
+            self.assertFalse(preview["recorded"])
+            self.assertEqual(preview["runs_omitted"], 8)
+            self.assertEqual(preview["excluded"], dict(skipped=1, cancelled=1, outside_window=1))
+            self.assertEqual(preview["duration_seconds"], dict(observed=2, missing=0, p50=0, p95=85))
+            self.assertIn("/actions/workflows/checks.yml/runs?status=completed", pages.calls[0])
+            self.assertEqual(len(pages.calls), 3)
+            self.assertEqual(f("list", kind="measurement"), [])
+            for _ in range(2):
+                report = ci.observe(args(record=True), pages)
+                self.assertTrue(report["recorded"])
+                self.assertEqual(report["cached_attempts"], 2)
+                outcome = report["outcome"]
+                self.assertEqual((outcome["standing"]["condition"], outcome["estimate"], outcome["guards"]),
+                                 ("guardrail", 85, {"failed": 1}))
+                self.assertEqual(outcome["population_digest"], f("objective.result", id="speed")["population_digest"])
+                self.assertEqual(len(f("list", kind="measurement")), 3)
+            self.assertEqual(len(pages.calls), 5)
+            pages.runs = [run(7), run(6)]
+            pages.jobs = {i: [job(i, i*10, 10)] for i in (6, 7)}
+            self.assertTrue(ci.observe(args(), pages)["gap"])
+            with self.assertRaisesRegex(ci.Invalid, "ci_gap"):
+                ci.observe(args(record=True), pages)
+            self.assertEqual(len(f("list", kind="measurement")), 3)
+            self.assertTrue(ci.observe(args(record=True, allow_gap=True), pages)["gap"])
+            self.assertFalse(ci.observe(args(), pages)["gap"])
+            self.assertEqual(len(f("list", kind="measurement")), 5)
+            for file in (f.home / "operator/.ci-observe").glob("*.json"):
+                self.assertEqual(file.stat().st_mode & 0o077, 0)
+                self.assertNotIn("PRIVATE", file.read_text())
+            bad = subprocess.run([BIN, "ci", "observe", "Sample/Garden", "--project", "garden",
+                                  "--objective", "speed", "--workflow", "different.yml"],
+                                 env=dict(env, PATH=os.environ["PATH"], HOME=str(f.home)), capture_output=True)
+            self.assertEqual(json.loads(bad.stdout)["reason"], "ci_objective_mismatch")

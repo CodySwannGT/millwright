@@ -8,14 +8,15 @@ import statistics
 from core import Error, canonical, digest, now, require, safe, uid
 from knowledge import curate
 import economy_exchange
+import standing
 
 OPS = {
     **economy_exchange.OPS,
     "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
     "learning.run": "id — execute both arms of an approved local evaluation suite",
-    "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant]",
+    "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
     "objective.record": "id,revision,events — idempotent minimized backend observations",
-    "objective.result": "id,[revision] — recompute outcome with delayed corrections",
+    "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
     "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
     "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
     "experiment.expose": "id,expected,cohort,percent — record authorized decision and delivery ticket",
@@ -34,15 +35,30 @@ OPS = {
 }
 
 
-def outcome(c, o, experiment=None, *, measurements=None):
+def outcome(c, o, experiment=None, *, history=False):
+    # Trials keep their own release lifetime. Expiring a monitoring window must
+    # never erase an attributed guardrail violation or a late refund.
+    at = now()
+    rolling = None if experiment or history else o.get("standing")
+    end = at - o["window"]
+    start = end - rolling["seconds"] if rolling else None
+
     # Attribute at the subject, treatment and release boundary. Keep prior
     # corrections useful even if they arrive after the attribution window.
     rows = [
-        x for x in (c.all("measurement") if measurements is None else measurements)
-        if x["objective"] == o["id"] and x["revision"] == o["rev"] and x["cohort"] == o["cohort"]
+        x for x in standing.rows(c, o, start)
+        if x["cohort"] == o["cohort"]
         and x.get("experiment") == (experiment and experiment["id"])
         and (not experiment or (x["release"] == experiment["release"] and x["at"] >= experiment["started"]))
     ]
+    if standing.numeric(o):
+        import outcome_samples
+        result = outcome_samples.summarize(o, rows, at)
+        return standing.annotate(o, result, start, end) if rolling else result
+    if rolling:
+        safety = {r["hash"] for r in rows if r["kind"] in o["guardrails"] and r["at"] > start}
+        rows, immediate, next_close = standing.rate_window(o, rows, start, end)
+
     def identity(x):
         return x["release"], x["subject"]
 
@@ -62,16 +78,22 @@ def outcome(c, o, experiment=None, *, measurements=None):
     capacity = [r for r in initial if r["kind"] == o["denominator"]]
     covered = {identity(r) for r in capacity}
     denom = sum(r["amount"] for r in capacity) if o.get("weighted") else len(covered)
-    guard = {k: len({identity(r) for r in observed if r["kind"] == k}) for k in o["guardrails"]}
+    # Trial safety signals apply from the start, even when the matching exposure is missing.
+    votes = rows if o.get("standing") else observed
+    guard = immediate if rolling else {
+        k: len({identity(r) for r in votes if r["kind"] == k}) for k in o["guardrails"]
+    }
     danger = any(n > o["guardrails"][k] for k, n in guard.items())
     material = [x["at"] for x in observed if x["kind"] != "click"]
-    healthy = bool(material) and now() - max(material) <= o.get("freshness", 86400)
+    healthy = bool(material) and at - max(material) <= o.get("freshness", 86400)
+    if rolling:
+        healthy = bool(exposure) and end - max(exposure.values()) <= o.get("freshness", 86400)
     adequate = (
         not orphan and len(exposure) >= o["min_sample"] and denom > 0 and healthy
         and set(exposure) == eligible == covered
-        and all(at + o["window"] <= now() for at in exposure.values())
+        and all(stamp + o["window"] <= at for stamp in exposure.values())
     )
-    return dict(
+    result = dict(
         revision=o["rev"], source=o["source"], cohort=o["cohort"], events=len(rows),
         direction=o.get("direction", "maximize"), eligible=len(eligible), orphan_exposures=len(orphan),
         missing_exposure=len(eligible - exposure.keys()), missing_denominator=len(exposure.keys() - covered),
@@ -82,17 +104,17 @@ def outcome(c, o, experiment=None, *, measurements=None):
         estimate=len(numerator) / denom if denom else None, fresh=healthy,
         state="guardrail" if danger else ("measured" if adequate else "insufficient"),
     )
+    if rolling:
+        result["next_close"] = next_close
+        if safety:
+            result["population_digest"] = digest(sorted(safety.union(r["hash"] for r in rows)))
+        return standing.annotate(o, result, start, end)
+    return result
 
 
 def objective_coverage(c, project):
-    """One ledger pass, current revisions and untreated cohorts only."""
-    objectives = {o["id"]: o for o in c.all("objective") if o["project"] == project}
-    grouped = collections.defaultdict(list)
-    if objectives:
-        for row in c.all("measurement"):
-            if row["objective"] in objectives and not row.get("experiment"):
-                grouped[row["objective"]].append(row)
-    results = [outcome(c, o, measurements=grouped[key]) for key, o in objectives.items()]
+    """Current objectives use indexed windows and exclude treatment cohorts."""
+    results = [outcome(c, o) for o in c.all("objective") if o["project"] == project]
     measured = sum(r["state"] == "measured" for r in results)
     missing = sum(not r["events"] for r in results)
     return dict(defined=len(results), measured=measured, missing=missing,
@@ -164,11 +186,18 @@ def objective(c, op, a):
         require(o_valid(a), "invalid_objective")
         prior = c.get("objective", oid)
         require(not prior or prior["project"] == a["project"], "wrong_project")
+        if "standing" in a:
+            standing.validate(c, a)
+        standing.index(c)
         o = c.put("objective", oid, a, a.get("expected", 0))
+        if o.get("standing") or (prior or {}).get("standing"):
+            import readiness
+            standing.watch(c, o["project"])
+            readiness.reconcile(c, c.need("project", o["project"]), create=False, only={oid})
         c.put("definition", oid + "-" + str(o["rev"]), dict(o, revision=o["rev"]))
         return curate(c, "objective", o)
     o = c.need("objective", oid)
-    trial = c.need("experiment", a["experiment"]) if a.get("experiment") else None
+    trial = c.need("experiment", safe(a["experiment"])) if a.get("experiment") is not None else None
     if trial:
         require(trial["objective"] == oid and trial["revision"] == a.get("revision", o["rev"])
                 and trial.get("release"), "wrong_experiment")
@@ -176,7 +205,10 @@ def objective(c, op, a):
         if "revision" in a and a["revision"] != o["rev"]:
             d = c.need("definition", oid + "-" + str(a["revision"]))
             o = dict(d, rev=d["revision"], id=oid)
-        return outcome(c, o, trial)
+        result = outcome(c, o, trial)
+        if a.get("history") and o.get("standing") and not trial:
+            result["history"] = outcome(c, o, history=True)
+        return result
     require(a["revision"] == o["rev"], "stale_objective")
     for row in a["events"]:
         require(
@@ -201,12 +233,14 @@ def objective(c, op, a):
         require(not prior or (prior["hash"] == digest(row)
                 and prior.get("experiment") == a.get("experiment")), "measurement_conflict")
         if not prior:
+            subject = digest([c.instance, o["project"], row["subject"]])
+            standing.check_event(c, o, row, a.get("experiment"), subject)
             c.put(
                 "measurement",
                 key,
                 dict(
                     row,
-                    subject=digest([c.instance, o["project"], row["subject"]]),
+                    subject=subject,
                     hash=digest(row),
                     objective=oid,
                     experiment=a.get("experiment"),
@@ -215,6 +249,10 @@ def objective(c, op, a):
                 ),
             )
     result = outcome(c, o, trial)
+    if o.get("standing") and not trial:
+        import readiness
+        readiness.reconcile(c, c.need("project", o["project"]), only={oid}, ingest=True)
+        protect_exposure(c, o["project"])
     if trial and trial["state"] in ("canary", "adopted"):
         if result["state"] == "guardrail":
             reverse(c, trial, "guardrail")
@@ -222,6 +260,22 @@ def objective(c, op, a):
               and gain(o, result["estimate"], o["baseline"]) < o["grant"].get("minimum", .05)):
             reverse(c, trial, "benefit reversed")
     return result
+
+
+def protect_exposure(c, project):
+    """Withdraw affected live trials on observed breaches. Unknowns block increases."""
+    deployment = c.get("deployment", project, {})
+    release = c.get("release", deployment.get("pending") or deployment.get("active"), {})
+    ticket = c.get("ticket", release.get("manifest", {}).get("ticket"), {})
+    trial = c.get("experiment", ticket.get("experiment"), {})
+    if not trial or trial.get("state") not in ("canary", "adopted") or trial.get("release") != release.get("id"):
+        return
+    o = c.need("objective", trial["objective"])
+    if o.get("standing") and o["rev"] == trial["revision"]:
+        if outcome(c, o)["state"] == "guardrail":
+            reverse(c, trial, "guardrail")
+        elif standing.blocked(c, o, lambda other: outcome(c, other)) in ("drift", "guardrail"):
+            reverse(c, trial, "protected_objective")
 
 
 def paired(c, rows, minimum=0.05):
@@ -309,6 +363,8 @@ def propose(c, o, parameter, value):
         failures = sum(e["state"] in ("regression", "inconclusive", "withdrawn") for e in prior)
         require(failures < g["plateau"], "plateau")
     current = outcome(c, o)
+    blocker = standing.experiment_blocker(c, o, current)
+    require(not blocker, blocker)
     require(current["state"] != "guardrail", "guardrail")
     if "target" in o and current["state"] == "measured":
         require(gain(o, current["estimate"], o["target"]) < 0, "objective_met")
@@ -382,7 +438,9 @@ def proof(c, e, t):
 
 def bind_canary(c, r, t):
     e = c.need("experiment", t["experiment"])
-    _, g = grant(c, e)
+    o, g = grant(c, e)
+    blocker = standing.experiment_blocker(c, o)
+    require(not blocker, blocker)
     proof(c, e, t)
     require(e["state"] == "accepted" and g.get("change") and g.get("expose") and t["scope"] == g["scope"]
             and r["manifest"]["ticket"] == e["ticket"] and e["project"] == t["project"]
@@ -412,6 +470,8 @@ def experiment(c, op, a, evaluation=None):
         return reverse(c, e, a["reason"])
     o, g = grant(c, e)
     if op == "experiment.evaluate":
+        blocker = standing.experiment_blocker(c, o)
+        require(not blocker, blocker)
         require(e["state"] in ("proposed", "inconclusive", "unavailable"), "closed")
         result = paired(c, a["pairs"], g.get("minimum", 0.05))
         state = result["verdict"]
@@ -438,6 +498,8 @@ def experiment(c, op, a, evaluation=None):
     require(result["state"] != "guardrail", "guardrail")
     increasing = a["percent"] > e["percent"]
     if increasing:
+        blocker = standing.experiment_blocker(c, o)
+        require(not blocker, blocker)
         require(g.get("adopt") and e.get("health") and now() - e["health"]["at"] <= o.get("freshness", 86400)
                 and result["state"] == "measured"
                 and gain(o, result["estimate"], o["baseline"]) >= g.get("minimum", .05), "adoption_denied")
@@ -508,13 +570,15 @@ def maintain(c):
     for o in c.all("objective"):
         g = o.get("grant", {})
         if g.get("proactive") and g.get("until", 0) > now():
+            if standing.experiment_blocker(c, o):
+                continue
             for name, (low, high) in g["parameters"].items():
                 for value in (low, high):
                     try:
                         propose(c, o, name, value)
                     except Error as e:
                         if e.code not in ("protected_commitment", "trial_limit", "delegation_required",
-                                           "plateau", "guardrail", "objective_met"):
+                                           "plateau", "guardrail", "objective_met", "observation_required", "protected_objective"):
                             raise
     import economy_trials
 
