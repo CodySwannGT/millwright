@@ -42,6 +42,8 @@ For optional encrypted AWS backups use docs/factory-recovery.md. Keep the privat
 
 If the owner wants private operator access to an AWS factory, follow docs/factory-access.md after the first live status. Leave access off by default. Use `factory example access` and preview `factory access forge --config access.json`. Confirm the exact host, owner public key and intended network. Use the approved digest with `--login` for browser enrollment, then without it for readback. Keep links, credentials and private results outside chat. Test from the authorized device and distinguish the host checks from a working client session. Never extend access to CI or the credential gateway from this step.
 
+For provider sign-in, identify the intended installation. Check the selected host with `millwright login --factory forge --check` or the initialized local controller with `millwright login --local --check`. Each provider has its own login on each installation. For a missing login, have the owner run the same command in a private terminal with `--openai` or `--anthropic` in place of `--check`. Never request or relay a login link, code or credential. Check again afterward. Stored credentials alone cannot qualify an authorized profile or allow jobs.
+
 When asked to adopt an existing checkout, preview the exact target with `millwright factory adopt forge --config ./adopt.json`. Changing an existing project needs separate explicit authorization. Only then run `millwright factory adopt forge --config ./adopt.json --approve SHA` with the reviewed adoption digest and verify the result.
 
 

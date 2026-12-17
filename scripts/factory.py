@@ -32,6 +32,17 @@ def parse():
     mode.add_argument("--disable", action="store_true", help="Withdraw managed access and log out of Tailscale")
     access.add_argument("--approve", help="Apply this reviewed access digest")
     access.add_argument("--login", action="store_true", help="Open an interactive Tailscale sign-in on this workstation")
+    login = cmds.add_parser("login", prog="millwright login", allow_abbrev=False,
+                            help="Sign in to Codex or Claude Code on a local or remote factory",
+                            description="Sign in from a private terminal. No project access or jobs are enabled.")
+    select = login.add_mutually_exclusive_group()
+    select.add_argument("--openai", dest="agent", action="store_const", const="codex", help="Use Codex device login")
+    select.add_argument("--anthropic", dest="agent", action="store_const", const="claude", help="Use Claude Code login")
+    destination = login.add_mutually_exclusive_group()
+    destination.add_argument("--factory", dest="name", help="Registered remote factory name")
+    destination.add_argument("--local", action="store_true", help="Use this machine's existing MW_HOME controller")
+    login.add_argument("--ssh-config", type=Path, help="Use a trusted OpenSSH config instead of the factory login.ssh")
+    login.add_argument("--check", action="store_true", help="Check the selected login or all configured agents offline")
     recovery = cmds.add_parser("recovery", help="Preview or enable independent encrypted AWS factory backups")
     recovery.add_argument("name")
     mode = recovery.add_mutually_exclusive_group(required=True)
@@ -79,16 +90,31 @@ def handle(a):
             require(a.scope == "organization" and valid(r"(?:r-[a-z0-9]{4,32}|ou-[a-z0-9]{4,32}-[a-z0-9]{8,32})",
                                                         a.parent), "invalid_organization_parent")
         return discover(c, a.scope, a.parent)
+    if a.op == "login" and a.local:
+        from factory_login import local
+        return local(a)
     base = directory()
     if a.op == "list":
         return [x.name for x in sorted(base.iterdir()) if valid(NAME, x.name) and not x.is_symlink()
                 and (x / "factory.json").is_file()]
+    if a.op == "login" and a.name is None:
+        deployed = [p.name for p in base.iterdir() if valid(NAME, p.name) and not p.is_symlink()
+                    and (p / "deployment.json").is_file() and (p / "factory.json").is_file()]
+        from factory_login import local, local_home
+        if (local_home() / "state.db").is_file():
+            require(not deployed, "specify_local_or_factory")
+            return local(a)
+        require(len(deployed) == 1, "specify_factory")
+        a.name = deployed[0]
     require(valid(NAME, a.name), "invalid_factory_name")
     path = base / a.name
     if a.op == "init":
         path.mkdir(mode=0o700, exist_ok=True)
     require(path.is_dir(), "unknown_factory")
     private(path)
+    if a.op == "login":
+        from factory_login import login
+        return login(path, validate(read(path / "factory.json")), a)
     fd = lock(path)
     try:
         return operate(a, path)

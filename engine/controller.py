@@ -38,6 +38,7 @@ def invoke(q):
                     "platform.notes": "View installed release history",
                     "project migrate --from lisa": "Plan a Lisa transfer for explicit root paths",
                     "gateway --help": "Separate credential gateway, local client and MCP tools",
+                    "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
                     "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
                     "serve": "Run local controller until stopped",
                     "rpc": "JSON request on stdin",

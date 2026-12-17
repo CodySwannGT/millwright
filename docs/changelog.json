@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.17.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"agent-login","title":"Keep OpenAI and Anthropic signed in independently","body":"Use millwright login --openai or --anthropic on a local or remote factory. Each client manages its own session on that installation. Check both with millwright login --check."}
+      ],
+      "limitations":["Interactive sign-in requires a private terminal and a local Docker daemon on the target. Remote access requires private SSH. Local login status cannot establish online entitlement or authorize work."]
+    },
+    {
       "version":"1.16.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[
