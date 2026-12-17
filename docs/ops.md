@@ -79,6 +79,8 @@ Inspect the worker's `qualification` and `proofs` fields after commissioning. Ex
 
 ## Secret enrollment
 
+Use the optional [Bitwarden gateway](credential-gateway.md) to give agents named HTTPS reads through a separate OS account. The gateway can supply signed observations for mission readiness.
+
 Enroll references from operator-owned, non-symlink, mode-600 files outside the installation, repository, logs and backup set. Use a private runtime filesystem and provider-specific least privilege. The broker copies the value into MW_HOME/keys on encrypted storage. Never pass a raw secret as an argument, in a prompt, project file or ticket. Only project, ref, actor, expiry, action, operation metadata and internal handle are journaled. Remove temporary input files under your retention policy. Configure narrow approved endpoints. A local loopback HTTP endpoint is available for synthetic tests.
 
 ```sh

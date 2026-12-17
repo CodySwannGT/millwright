@@ -40,6 +40,8 @@ To replace a source, include the current binding revision as top-level `expected
 
 ## Import a gateway observation
 
+Use the optional [Bitwarden gateway](credential-gateway.md) to give agents named HTTPS reads through a separate OS account. The gateway can supply signed observations for mission readiness.
+
 Configure the gateway or a trusted adapter outside Millwright. Pin its Ed25519 public key through a trusted channel. Use standard base64 of the DER SubjectPublicKeyInfo, obtainable with `openssl pkey -pubin -in gateway.pub -outform DER | openssl base64 -A`. Keep the signing key with the issuer. Replace BASE64_SPKI below and use the current revision if updating a binding.
 
 ```sh

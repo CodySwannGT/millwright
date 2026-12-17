@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.13.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"bitwarden-gateway","title":"Delegate reads through a Bitwarden gateway","body":"Run a separate gateway with a Bitwarden Secrets Manager machine account. Offer approved reads over a private workload socket, CLI or MCP. Import signed outcomes for mission readiness."}
+      ],
+      "limitations":["Fixed HTTPS reads only. Isolate the gateway account and each workload socket. Existing Password Manager logins do not imply Secrets Manager access. No gateway or client connection is enabled by upgrading."]
+    },
+    {
       "version":"1.12.0", "date":"2026-12-16",
       "audience":"operators",
       "changes":[
