@@ -220,6 +220,8 @@ fn run() -> Result<bool> {
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
             ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
+            ("gateway", Some("aws")) => ("gateway_cloud.py", 2),
+            ("gateway", Some("link")) => ("gateway_link.py", 2),
             ("gateway", _) => ("gateway.py", 1),
             ("factory", _) => ("factory.py", 1),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),

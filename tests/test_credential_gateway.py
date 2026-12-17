@@ -248,3 +248,101 @@ class Gateway(unittest.TestCase):
         self.assertTrue(results[3]["isError"] and results[4]["isError"])
         self.assertEqual(results[5]["structuredContent"]["fields"], {"views": 42})
         self.assertEqual(self.hits, [("/stats", True)])
+
+    def remote(self):
+        from test_gateway_oidc import POLICY
+        folder = self.root / "factory"
+        result = subprocess.check_output([BIN, "gateway", "identity", "--home", folder])
+        client = json.loads(result)["result"]
+        key, cert = self.home / "tls.key", self.home / "tls.pem"
+        subprocess.run(["openssl", "req", "-new", "-newkey", "rsa:2048", "-x509", "-nodes",
+                        "-subj", "/CN=gateway", "-days", "1", "-addext", "subjectAltName=IP:127.0.0.1",
+                        "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "extendedKeyUsage=serverAuth",
+                        "-keyout", key, "-out", cert], check=True, capture_output=True)
+        key.chmod(0o600)
+        cert.chmod(0o600)
+        with socket.socket() as s:
+            s.bind(("127.0.0.1", 0))
+            target = dict(address="127.0.0.1", port=s.getsockname()[1])
+        self.settings = dict(target, kind="mtls", certificate=cert.read_text(), subject="metrics-reader")
+        self.client = folder / "remote.json"
+        self.write(self.client, self.settings)
+        del self.policy["socket"]
+        scope = dict(self.route["scope"], operation="ci.verify", subject="job")
+        self.policy.update(schema=2, remote=dict(target, clients={"metrics-reader": client, "job": POLICY}))
+        self.policy["operations"].append(dict(scope=scope, auth="verify", secret=self.item["id"], fields={}))
+        self.configure()
+
+    def client_op(self, operation=None, fail=False):
+        args = ["list"] if operation is None else ["call", "--operation", operation]
+        p = subprocess.run([BIN, "gateway", *args, "--remote", self.client], env=self.env,
+                           capture_output=True, timeout=15)
+        self.clean(p.stdout + p.stderr)
+        self.assertEqual(p.returncode, int(fail), p.stdout)
+        return json.loads(p.stdout)["reason" if fail else "result"]
+
+    def test_remote_identity_and_pinning(self):
+        self.remote()
+        self.start()
+        self.assertEqual(self.client_op(), [dict(operation="views.read", fields=["views"])])
+        self.assertEqual(self.client_op("ci.verify", True), "gateway_denied")
+        self.write(self.client, dict(self.settings, subject="job"))
+        self.assertEqual(self.client_op("ci.verify", True), "gateway_denied")
+        self.write(self.client, dict(self.settings, certificate=(self.root / "cert").read_text()))
+        self.assertEqual(self.client_op("views.read", True), "gateway_unavailable")
+        self.assertFalse((self.root / "calls").exists())
+        self.write(self.client, self.settings)
+        self.assertEqual(self.client_op("views.read")["fields"], {"views": 42})
+        self.assertTrue(self.op("audit")[0]["actor"].startswith("mtls:"))
+        self.import_result("gateway_observed")
+        self.assertEqual(self.hits, [("/stats", True)])
+        self.policy["expires"] -= 1
+        self.configure()
+        self.assertEqual(self.client_op(fail=True), "gateway_denied")
+
+    def test_remote_rejects_invalid_policy_and_untrusted_jobs(self):
+        self.remote()
+        clients = self.policy["remote"]["clients"]
+        job = clients["job"]
+        clients["job"] = clients["metrics-reader"]
+        self.configure()
+        self.op("plan", fail=True)
+        clients["job"] = job
+        self.policy["remote"]["address"] = "0.0.0.0"
+        self.configure()
+        self.op("plan", fail=True)
+        self.policy["remote"]["address"] = "127.0.0.1"
+        self.configure()
+        self.start()
+        ctx = ssl.create_default_context(cadata=self.settings["certificate"])
+        with socket.create_connection(("127.0.0.1", self.settings["port"]), timeout=4) as s:
+            with ctx.wrap_socket(s, server_hostname="127.0.0.1") as t:
+                msg = dict(subject="job", token=self.token, request=dict(op="call", operation="ci.verify"))
+                t.sendall(json.dumps(msg).encode() + b"\n")
+                self.assertEqual(json.loads(t.recv(4096)), dict(ok=False, reason="gateway_denied"))
+        self.assertFalse((self.root / "calls").exists())
+        self.clean((self.home / "audit.sqlite").read_bytes())
+        self.assertEqual(self.op("audit")[0]["subject"], None)
+
+    def test_vault_read_only_and_no_implicit_fallback(self):
+        self.route.pop("url")
+        self.route.update(auth="verify", fields={})
+        self.configure()
+        self.start()
+        self.assertEqual(self.call()["fields"], {})
+        self.import_result("gateway_observed")
+        (self.home / "access-token").unlink()
+        self.assertEqual(self.call(True), "gateway_unavailable")
+        self.assertFalse(self.hits)
+
+    def test_no_credentials_for_public_route(self):
+        self.policy["provider"] = {"kind": "public"}
+        self.route.update(auth="none")
+        self.configure()
+        self.op("plan", fail=True)
+        self.route.pop("secret")
+        self.configure()
+        self.start()
+        self.assertEqual(self.call(True), "gateway_denied")
+        self.assertEqual(self.hits, [("/stats", False)])
+        self.assertFalse((self.root / "calls").exists())

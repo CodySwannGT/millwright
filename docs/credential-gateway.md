@@ -4,6 +4,8 @@ An agent can ask for a named operation such as `analytics.read`. The gateway ret
 
 Use a [local broker](ops.md#secret-enrollment) when the controller is already trusted to hold the credential. For a client with an existing external gateway, [bind its receipts](capabilities.md) directly. The bundled gateway currently supports **Bitwarden Secrets Manager**. An ordinary Password Manager login does not provide this machine account.
 
+For a shared gateway across a factory and CI, use [private TLS and GitHub Actions identities](gateway-remote.md). See [optional AWS deployment](gateway-aws.md) and [private links](gateway-link.md). The following setup is for a local workload socket.
+
 ## Establish the boundary
 
 - Use one dedicated, trusted gateway OS account per client. Protect its installed programs, PATH, TLS roots, configuration, temporary storage, logs and process environment. Use encrypted storage outside repositories, worker mounts and factory backups. Keep the account independent of worker administration, Docker control and CI. Run the gateway without elevated privileges.

@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.14.0", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"remote-gateway","title":"Share a gateway across factory and CI","body":"Use pinned mutual TLS for workloads and single-use GitHub Actions identities for jobs. Authorize named operations separately and verify signed results with the existing controller."},
+        {"id":"gateway-account","title":"Place a gateway in its own AWS account","body":"Review and provision an independent host and private routes. Optionally allow a self-hosted runner to reach a single gateway port."}
+      ],
+      "limitations":["Remote access requires private connectivity, reviewed identities and an approved policy. No production access or vault token is provisioned by default. Native short-lived credentials remain separate."]
+    },
+    {
       "version":"1.13.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[
