@@ -119,7 +119,7 @@ def build(a):
         tar = Path(tmp) / "bundle"
         with (
             tar.open("wb") as f,
-            gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=0) as z,
+            gzip.GzipFile(fileobj=f, mode="wb", filename="", mtime=0, compresslevel=9) as z,
             tarfile.open(fileobj=z, mode="w|") as tf,
         ):
             for p, name in inputs():

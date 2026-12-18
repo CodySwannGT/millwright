@@ -66,7 +66,7 @@ jq .result app-plan.json
 
 A preview before the client files exist can show the GitHub configuration. Its identity is null. Repeat the preview with the identity in place before approval.
 
-Give the gateway operator the reviewed `result.github`. The following builds a **new** schema 2 policy with a dedicated Bitwarden project and read-only machine account. Set the three UUIDs, gateway private address and authorized Unix expiry. The gateway requires more than one hour of policy lifetime remaining to issue a token. For an existing service, preserve unrelated operations and identities. A separate vault project requires its own gateway service.
+Give the gateway operator the reviewed `result.github`. The following builds a **new** schema 2 policy with a dedicated Bitwarden project and read-only machine account. Set the three UUIDs, gateway private address and authorized Unix expiry. The gateway requires more than one hour of policy lifetime remaining to issue a token. For an existing service, preserve unrelated operations and identities. Use the separate `github_provider` slot described below to keep the signing project isolated on the same gateway.
 
 ```sh
 umask 077

@@ -252,7 +252,7 @@ def bundle(path, c, signer):
 
 def pack(path, files):
     out = io.BytesIO()
-    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="") as z, tarfile.open(fileobj=z, mode="w|") as tar:
+    with gzip.GzipFile(fileobj=out, mode="wb", mtime=0, filename="", compresslevel=9) as z, tarfile.open(fileobj=z, mode="w|") as tar:
         for name, data in sorted(files.items()):
             entry = tarfile.TarInfo(name)
             entry.size = len(data)

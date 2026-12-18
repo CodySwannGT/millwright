@@ -1,5 +1,6 @@
 """Prepare, approve and observe a single, initially inactive gateway on an approved AWS foundation."""
 import argparse
+import inspect
 import ipaddress
 import json
 import os
@@ -11,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from factory_common import (Invalid, NAME, SCRIPTS, VERSION, directory, encode, lock,
                             private, read, require, save, sha, valid)
 import factory_cloud as cloud
+from release import inventory
 from runner_host import validate as validate_host
 
 
@@ -136,21 +138,105 @@ def verify_host(c, instance, group):
     require(sorted(peers) == sorted(c["peers"]), "gateway_ingress_changed")
 
 
-def status(c, receipt):
+def installed(package, expected):
+    """Read-only SSM check. Verify the tree before running the host's status probe."""
+    from pathlib import Path
+    import subprocess
+
+    prefix = Path("/opt/mw-gateway")
+    tree = prefix / "versions" / package
+    link = Path("/usr/local/bin/millwright")
+    host = json.loads(Path("/etc/mw-gateway/host.json").read_bytes())
+    state = json.loads((prefix / "install.json").read_bytes())
+    signer = host["signer"]
+    require(tree.resolve() == tree and link.is_symlink() and link.resolve() == tree / "bin/millwright"
+            and host["package"] == state["installed"] == state["desired"] == package
+            and state["channel"] == "stable" and not state.get("switch")
+            and signer not in state["revoked"] and sha(state["keys"][signer].encode()) == signer,
+            "gateway installation changed")
+    require(sha(encode([host["version"], signer, state["sequence"], inventory(tree)])) == expected,
+            "gateway inventory changed")
+    pid = subprocess.check_output(["systemctl", "show", "--property=MainPID", "--value",
+                                   "mw-gateway.service"], text=True).strip()
+    if pid != "0":
+        args = (Path("/proc") / str(int(pid)) / "cmdline").read_bytes().split(b"\0")
+        require(bytes(tree / "scripts/gateway.py") in args, "gateway restart required")
+
+
+def probe(pin):
+    command = "/usr/local/sbin/mw-gateway-status"
+    if not pin:
+        return command
+    import release
+    # Carry the operator's trusted inventory implementation, never import the target tree as root.
+    code = "\n".join(inspect.getsource(f) for f in
+                     (release.require, release.encode, release.sha, inventory, installed))
+    expected = sha(encode(["millwright " + pin["version"], pin["signer"], pin["sequence"], pin["files"]]))
+    require(valid("[a-f0-9]{64}", pin["package"]), "invalid_gateway_receipt")
+    return ("set -eu\n/usr/bin/python3 -IB - <<'PY'\nimport hashlib, json\n" + code
+            + f"\ninstalled('{pin['package']}', '{expected}')\nPY\nexec " + command)
+
+
+def identity(state):
+    return sha(encode([state["instance"], state["privateIp"], state["public"], state["certificate"]]))
+
+
+def status(c, receipt, pin=None):
     require(receipt["private_ip"] == c["privateIp"], "host_changed")
     reservation, = cloud.aws(c, "ec2", "describe-instances", "--instance-ids", receipt["instance"])["Reservations"]
     instance, = reservation["Instances"]
+    require(reservation["OwnerId"] == c["account"] and instance["InstanceId"] == receipt["instance"], "host_changed")
     sg, = instance["SecurityGroups"]
     group, = cloud.aws(c, "ec2", "describe-security-groups", "--group-ids", sg["GroupId"])["SecurityGroups"]
     verify_host(c, instance, group)
-    r = cloud.remote(c, receipt, "/usr/local/sbin/mw-gateway-status")
-    require(r["privateIp"] == c["privateIp"] and r["version"] == "millwright " + receipt["version"]
+    r = cloud.remote(c, receipt, probe(pin))
+    require(r["privateIp"] == c["privateIp"] and r["version"] == "millwright " + (pin or receipt)["version"]
             and r["bws"] == "bws 2.1.0" and r["host_ready"] is True, "host_config_mismatch")
     require(set(r) == {"host_ready", "active", "enabled", "privateIp", "public", "certificate", "version", "bws"}
             and type(r["active"]) is type(r["enabled"]) is bool and valid(r"MCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=", r["public"])
             and valid(r"-----BEGIN CERTIFICATE-----\n[A-Za-z0-9+/=\n]{128,4096}-----END CERTIFICATE-----\n", r["certificate"]),
             "invalid_gateway_status")
-    return dict(r, observed=int(time.time()), instance=receipt["instance"])
+    result = dict(r, observed=int(time.time()), instance=receipt["instance"])
+    if pin:
+        require(identity(result) == pin["identity_sha256"], "gateway_identity_changed")
+        result.update(package=pin["package"], reconciliation=pin["plan_sha256"])
+    return result
+
+
+def reconcile(a, path, c, p, receipt):
+    """Pin an observed signed upgrade without mutating the deployment or the host."""
+    file = path / "reconciliation.json"
+    old = read(file) if file.exists() else None
+    if old is None and a.op != "reconcile":
+        return None
+    anchor = dict(instance=receipt["instance"], account=c["account"], region=c["region"],
+                  deployment_sha256=sha(encode(receipt)), original_plan_sha256=p["plan_sha256"], signer=p["signer"])
+    if old is not None:
+        digest = old.pop("plan_sha256")
+        require(digest == sha(encode(old)) and all(old[k] == v for k, v in anchor.items()), "invalid_gateway_receipt")
+        old["plan_sha256"] = digest
+    if a.op != "reconcile":
+        return old
+    meta = cloud.verify(a.feed, p["signer"])
+    require(sha((a.feed / (meta["sha256"] + ".tar.gz")).read_bytes()) == meta["sha256"], "linux_package_mismatch")
+    require(valid("[a-f0-9]{64}", meta["files"]) and type(meta["sequence"]) is int
+            and meta["sequence"] > 0, "invalid_linux_inventory")
+
+    def principal(arn):
+        return arn.rsplit("/", 1)[0] if ":assumed-role/" in arn else arn
+
+    who = cloud.identity(c)
+    require(principal(who["caller"]) == principal(p["inspection"]["caller"]), "gateway_operator_changed")
+    previous = old["identity_sha256"] if old else identity(read(path / "status.json"))
+    value = dict(anchor, identity_sha256=previous, version=VERSION, files=meta["files"],
+                 package=meta["sha256"], sequence=meta["sequence"])
+    value["plan_sha256"] = sha(encode(value))
+    if old != value:
+        prior = old or receipt
+        require(tuple(map(int, VERSION.split("."))) > tuple(map(int, prior["version"].split(".")))
+                and value["sequence"] > prior.get("sequence", 0), "gateway_rollback")
+    require(a.approve is None or a.approve == value["plan_sha256"], "approval_mismatch")
+    return value
 
 
 def operate(a, path):
@@ -201,7 +287,12 @@ def operate(a, path):
     prior = read(receipt)
     require(prior["plan_sha256"] == digest and prior["version"] == p["version"], "receipt_mismatch")
     cloud.confirm(c, foundation)
-    result = status(c, prior)
+    pin = reconcile(a, path, c, p, prior)
+    result = status(c, prior, pin)
+    if a.op == "reconcile":
+        if a.approve is None:
+            return pin
+        save(path / "reconciliation.json", pin)
     save(path / "status.json", result)
     if a.op in ("policy", "enroll", "activate"):
         import gateway_service
@@ -214,7 +305,8 @@ def main():
     sub = parser.add_subparsers(dest="op", required=True)
     sub.add_parser("example")
     sub.add_parser("list")
-    for op in ("init", "prepare", "inspect", "plan", "deploy", "show", "steps", "status", "policy", "enroll", "activate"):
+    for op in ("init", "prepare", "inspect", "plan", "deploy", "show", "steps", "status", "reconcile",
+               "policy", "enroll", "activate"):
         cmd = sub.add_parser(op, allow_abbrev=False)
         cmd.add_argument("name")
         if op in ("init", "policy"):
@@ -222,6 +314,9 @@ def main():
         elif op == "prepare":
             cmd.add_argument("--feed", type=Path)
             cmd.add_argument("--signer")
+        elif op == "reconcile":
+            cmd.add_argument("--feed", type=Path, required=True, help="Signed Linux package already installed on the gateway")
+            cmd.add_argument("--approve", help="Record the reviewed package after fresh host verification")
         elif op in ("deploy", "enroll", "activate"):
             cmd.add_argument("--approve", required=True)
             if op == "enroll":
