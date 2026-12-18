@@ -12,6 +12,32 @@ npx playwright install chromium --only-shell
 PYTHONPATH=tests python3 -m unittest -v test_delivery test_benchmark
 ```
 
+## Qualify an enrolled project
+
+Once an owner has registered local checks, run them against the current branch tips in the controller’s private mirrors. Confirm the returned pins match the intended upstream revision. This operation never fetches upstream changes.
+
+```sh
+millwright check baseline --project site > baseline.json
+jq -e '.ok and .result.passed' baseline.json
+jq '.result | {pins, image, omitted, finding_count, tests}' baseline.json
+```
+
+Inspect the cases and elapsed time to decide which checks earn their cost. A successful request can return a failed baseline. The controller records a `check_baseline` with the policy digest, verifier inputs, source pins, file count, findings and local check results. It rejects a changed project revision or head during the run. Remote checks, browser journeys, product outcomes and deployment stay outside this observation. No ticket, dispatch, candidate, reusable release proof or delivery credit results from a baseline.
+
+Defaults work for small projects. When a measured workload needs more room, set the following fields on its project policy. Use `project.policy` with the expected revision and the complete policy. Keep enough memory available for the controller and concurrent work.
+
+| Field | Default | Scope |
+| --- | --- | --- |
+| `source_mib` | 96 | Combined source must be below this many MiB, up to 512. The 20,000 file ceiling and separate worker transport limits still apply. |
+| `max_file_bytes` | 8388608 | Static scan threshold for each file. |
+| `check_memory_mib` | 512 | Container RAM for a local check, from 6 to 3072 MiB. |
+| `check_scratch_mib` | 196 | Temporary filesystem inside that RAM limit. Include the extracted source. |
+| `check_scratch_exec` | false | Enable only for suites that execute generated helpers. This allows execution on the check’s temporary filesystem. Networking, capabilities and writable host access remain disabled. |
+
+For a tracked private file that must stay outside the inputs, an owner may set `omit_private` to a map from exact repo-qualified paths to their Git blob IDs. For example, obtain the ID for `src/.env.stage` with `git -C src rev-parse HEAD:.env.stage` at the reviewed commit. Only filenames already classified as private qualify. A changed or missing blob stops verification until the owner reviews the policy. Other private files still fail the scan.
+
+Omissions apply to newly prepared worktrees and packaged source, including candidate checks. They do not erase Git history, protect a mirror from someone with Git access or clean up an existing worktree. Keep mirrors private. Rotate exposed credentials and remove them from version control at the source. A check that needs omitted inputs requires a separate, authorized way to test that behavior.
+
 ## Ordinary operation
 
 Use `project.create` for the synthetic appointments service. Adoption clones committed state to private bare mirrors. Only these mirrors receive ref updates. Use `run` for unattended work. For interactive inspection, `claim` returns an attempt ID. Supply it with the ticket ID to `git.prepare`, edit only authorized paths in the returned worktrees, then use `check.edit` and `git.commit`. Each candidate binds the complete set of repo heads. Pass its ID as `candidate` to `check.run`, `git.land`, `git.pr` and `release.run` in that order. The ordinary orchestrator owns ticket transitions and lease settlement. Lower-level operations leave the claim under caller control. A failure preserves the worktree. A new candidate supersedes the old one. Repeated safe landing resumes an interrupted multi-repo advancement. A changed base requires replanning. `git.prune` refuses unique, ignored or stashed work.

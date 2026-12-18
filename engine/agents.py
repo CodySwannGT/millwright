@@ -32,7 +32,11 @@ OPS = {
 }
 
 
-def tree(paths, blobs=False, c=None):
+def workspace_tree(workspace, *, c=None):
+    return tree(workspace["paths"], c is not None, c, workspace.get("source_limit", 96 << 20))
+
+
+def tree(paths, blobs=False, c=None, limit=96 << 20):
     out = {}
     total = 0
     for name, folder in paths.items():
@@ -46,7 +50,7 @@ def tree(paths, blobs=False, c=None):
                 continue
             require(path.is_file() and path.stat().st_nlink == 1, "unsafe_file", rel)
             total += path.stat().st_size
-            require(total <= 96 * 1024 * 1024 and len(out) < 20000, "workspace_limit")
+            require(total <= limit and len(out) < 20000, "workspace_limit")
             data = path.read_bytes()
             require(not checks.SECRET.search(data), "private_file", rel)
             out[name + "/" + rel] = [
@@ -58,8 +62,8 @@ def tree(paths, blobs=False, c=None):
 
 def snapshot(c, t, x):
     w = c.need("workspace", x["id"])
-    files = tree(w["paths"], True, c)
-    require(files == tree(w["paths"]), "changing_workspace")
+    files = workspace_tree(w, c=c)
+    require(files == workspace_tree(w), "changing_workspace")
     return c.put(
         "checkpoint",
         uid(),
@@ -80,7 +84,7 @@ def snapshot(c, t, x):
     )["id"]
 
 
-def sync_files(dst, files, reader, prior):
+def sync_files(dst, files, reader, prior, limit=96 << 20):
     for name in prior.keys() - files.keys():
         repo, rel = name.split("/", 1)
         (Path(dst[repo]) / rel).unlink()
@@ -98,13 +102,13 @@ def sync_files(dst, files, reader, prior):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
         target.chmod(0o755 if executable else 0o644)
-    require(files == tree(dst), "restore_failed")
+    require(files == tree(dst, limit=limit), "restore_failed")
 
 
 def restore(c, t, w):
     cp = c.need("checkpoint", t["checkpoint"])
     require(cp["ticket"] == t["id"] and cp["digest"] == digest(cp["files"]), "invalid_checkpoint")
-    current = tree(w["paths"])
+    current = workspace_tree(w)
     target = cp["files"]
     if cp["bases"] != w["bases"]:
         import delivery
@@ -123,7 +127,7 @@ def restore(c, t, w):
                 target.pop(k, None)
             else:
                 target[k] = value
-    sync_files(w["paths"], target, lambda n, h: c.read(h), current)
+    sync_files(w["paths"], target, lambda n, h: c.read(h), current, w.get("source_limit", 96 << 20))
 
 
 def patches(c, t, w):
@@ -376,7 +380,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         PATH=os.environ["PATH"], HOME="/nonexistent", GIT_CONFIG_GLOBAL="/dev/null", GIT_CONFIG_NOSYSTEM="1"
     )
     economy.check_storage(c, x["id"], w["paths"])
-    prior = tree(w["paths"])
+    source_limit = w.get("source_limit", 96 << 20)
+    prior = workspace_tree(w)
     with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as output:
         paths = {n: str(Path(tmp) / n) for n in w["paths"]}
         for n, path in w["paths"].items():
@@ -408,13 +413,14 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                                            launch_budget=spec["budget"], assignment=digest(spec)))
         c.unlock()
         try:
-            raw, failure = worker_io.exchange(cmd, name, env, tmp, canonical(spec).encode(), spec["budget"])
+            raw, failure = worker_io.exchange(cmd, name, env, tmp, canonical(spec).encode(), spec["budget"],
+                                               source_limit=source_limit)
             if name:
                 tmp = output
                 paths = {n: str(Path(tmp) / n) for n in w["paths"]}
                 for path in paths.values():
                     Path(path).mkdir()
-                raw = worker_io.receive(raw, paths, limit)
+                raw = worker_io.receive(raw, paths, limit, source_limit=source_limit)
             reason = reported_error(provider, raw) or failure
             exhausted = reason == "quota"
             if reason and not exhausted:
@@ -432,13 +438,13 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             require(
                 all(not t.get(k) or t[k] == r.get(k) for k in ("model", "effort")), "unconfirmed_settings"
             )
-        files = tree(paths)
+        files = tree(paths, limit=source_limit)
         if returned is not None:
             require(digest(files) == expected_tree, "returned_tree_mismatch")
         changed = set(k for k in set(prior) | set(files) if prior.get(k) != files.get(k))
         require(all(scopes.matches(k, t["scope"]) for k in changed), "scope")
         economy.check_storage(c, x["id"], paths)
-        sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior)
+        sync_files(w["paths"], files, lambda n, h: (Path(tmp) / n).read_bytes(), prior, source_limit)
         require(not exhausted, "quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
@@ -614,7 +620,7 @@ def remote(c, op, a):
         ws = c.call("git.prepare", dict(ticket=t["id"], attempt=x["id"]))
         if t.get("checkpoint"):
             restore(c, t, ws)
-        tree(ws["paths"])
+        workspace_tree(ws)
         files = {
             n + "/" + str(f.relative_to(path)): base64.b64encode(f.read_bytes()).decode()
             for n, path in ws["paths"].items()
@@ -623,7 +629,7 @@ def remote(c, op, a):
         }
         require(len(canonical(files)) < 12 << 20, "transfer_limit")
         work.transition(c, c.need("ticket", t["id"]), "implementing", "remote worker acquired")
-        modes = {name: v[1] for name, v in tree(ws["paths"]).items()}
+        modes = {name: v[1] for name, v in workspace_tree(ws).items()}
         economy.check_storage(c, x["id"], ws["paths"])
         brief = json.loads(c.read(x["context"]))
         brief["budget"] = launch_budget(c, x, brief)
@@ -815,7 +821,7 @@ def handle(c, op, a):
         return dict(attempt=c.need("attempt", w["id"]), proof=c.get("proof", w.get("candidate")))
     require(not w.get("removed"), "removed")
     root = c.home / "diagnostics" / uid()
-    tree(w["paths"])
+    workspace_tree(w)
     for name, path in w["paths"].items():
         shutil.copytree(path, root / name, ignore=shutil.ignore_patterns(".git"))
     c.event("diagnostic", w["id"], dict(path=str(root)))

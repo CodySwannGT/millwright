@@ -5,6 +5,16 @@ import delivery_checks as checks
 from core import canonical, digest, require
 
 
+def selected_files(check, plan, files):
+    components = check.get("components")
+    if components is None:
+        return files
+    require(isinstance(components, list) and components and all(
+        isinstance(name, str) and name in plan["pins"] for name in components
+    ) and (check.get("cwd", ".") in (".", *components)), "invalid_components")
+    return {k: v for k, v in files.items() if k.partition("/")[0] in components}
+
+
 def authorize(c, run, files, policy, fresh):
     """Prepare a separate archive per explicit input boundary. Everything else gets the full tree."""
     planned = []
@@ -14,10 +24,7 @@ def authorize(c, run, files, policy, fresh):
         if components is None:
             planned.append((check, run["manifest"]["artifact"], None, None))
             continue
-        require(isinstance(components, list) and components and all(
-            isinstance(name, str) and name in plan["pins"] for name in components
-        ) and (check.get("cwd", ".") in (".", *components)), "invalid_components")
-        subset = {k: v for k, v in files.items() if k.partition("/")[0] in components}
+        subset = selected_files(check, plan, files)
         artifact = c.blob(checks.tar(subset))
         run["evidence"].append(artifact)
         # No ambient workspace, controller credentials, outside dependencies or

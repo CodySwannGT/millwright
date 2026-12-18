@@ -29,7 +29,7 @@ exit "$rc"
 """
 
 
-def exchange(cmd, name, env, cwd, payload, budget):
+def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20):
     """Drain both pipes while writing stdin. Bound logs even if the worker never exits."""
     deadline = budget["expires"]
     end = time.monotonic() + budget["remaining_seconds"]
@@ -58,7 +58,8 @@ def exchange(cmd, name, env, cwd, payload, budget):
                         if chunk:
                             if f is p.stdout:
                                 out.extend(chunk)
-                                require(len(out) < (128 if name else 4) << 20, "invalid_output")
+                                require(len(out) < (source_limit + (32 << 20) if name else 4 << 20),
+                                        "invalid_output")
                             elif len(err) < 12000:
                                 err.extend(chunk[:12000-len(err)])
                             continue
@@ -91,7 +92,7 @@ def exchange(cmd, name, env, cwd, payload, budget):
     return bytes(out), None
 
 
-def receive(payload, paths, limit):
+def receive(payload, paths, limit, *, source_limit=96 << 20):
     """Copy only plain files to a new private tree. Never unpack archive metadata."""
     answer = None
     total = 0
@@ -113,7 +114,7 @@ def receive(payload, paths, limit):
                         and not checks.PRIVATE.search("/".join(parts[2:])), "unsafe_file")
                 total += entry.size
                 require(total <= limit, "storage_budget")
-                require(total <= 96 << 20, "workspace_limit")
+                require(total <= source_limit, "workspace_limit")
                 dst = Path(paths[parts[1]]).joinpath(*parts[2:])
                 dst.parent.mkdir(parents=True, exist_ok=True)
                 with dst.open("xb") as f:

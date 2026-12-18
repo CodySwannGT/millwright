@@ -253,7 +253,16 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     require(
         isinstance(command, list) and command and all(isinstance(a, str) for a in command), "missing_executor"
     )
-    args = ["docker", "run", "--name", name, "--label", "millwright=" + runtime_id, *RUNTIME]
+    runtime = RUNTIME
+    if not persistent and {"check_memory_mib", "check_scratch_mib", "check_scratch_exec"} & policy.keys():
+        from delivery_inputs import limits
+
+        _, memory, scratch = limits(policy)
+        runtime = [arg for arg in RUNTIME if not arg.startswith(("--memory=", "--tmpfs=/tmp:"))]
+        access = "exec" if policy.get("check_scratch_exec") else "noexec"
+        runtime += [f"--memory={memory}m", f"--memory-swap={memory}m",
+                    f"--tmpfs=/tmp:size={scratch}m,mode=1777,nosuid,nodev,{access}"]
+    args = ["docker", "run", "--name", name, "--label", "millwright=" + runtime_id, *runtime]
     args += ["--entrypoint", "/bin/sh"]
     if stdin:
         args.append("-i")

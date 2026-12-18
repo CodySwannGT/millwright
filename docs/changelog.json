@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.20.0", "date":"2026-12-18",
+      "audience":"operators",
+      "changes":[
+        {"id":"project-baseline","title":"Run local checks before assigning work","body":"Owners can run check baseline against the enrolled Git heads and inspect the exact inputs, cases, timings and findings without creating a ticket."},
+        {"id":"project-inputs","title":"Fit local verification to the project","body":"Millwright reads Git objects in batches. Owners can adjust source and check limits, opt into executable scratch space and omit specific versions of tracked private files."}
+      ],
+      "limitations":["A baseline covers local checks only. Delivery still needs candidate evidence. Omitted files remain in Git history. Worker transfer limits are unchanged."]
+    },
+    {
       "version":"1.19.1", "date":"2026-12-17",
       "audience":"operators",
       "changes":[
