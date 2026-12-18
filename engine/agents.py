@@ -15,13 +15,14 @@ import delivery_checks as checks
 import economy
 import guidance_delivery
 import worker_io
+import response_edits
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
     "profile.probe": "Check native login status in authorized Docker account {id}",
     "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
-    "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?}",
+    "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
     "workspace.list": "Inspect attempt locations {ticket?}",
     "logs": "Read scoped journal {attempt}",
     "shell.clone": "Copy a diagnostic tree {attempt}",
@@ -184,6 +185,8 @@ def native(c, p, spec, tmp, limit=None):
     args = []
     if provider == "codex":
         args = ["codex", "exec", "--json", "--skip-git-repo-check", "--sandbox", "workspace-write"]
+        if p.get("response_edits"):
+            args[-1] = "read-only"
         if p.get("effort"):
             args.extend(["-c", "model_reasoning_effort=" + json.dumps(p["effort"])])
     elif provider == "claude":
@@ -195,7 +198,7 @@ def native(c, p, spec, tmp, limit=None):
             "--permission-mode",
             "acceptEdits",
             "--tools",
-            "Read,Write,Edit,Glob,Grep",
+            "" if p.get("response_edits") else "Read,Write,Edit,Glob,Grep",
             "--setting-sources",
             "user",
         ]
@@ -399,6 +402,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         else:
             require(p["authorized"] and p["expires"] > now(), "reauthenticate")
             limit = route["limits"]["storage"]
+            if p.get("response_edits"):
+                spec["response"] = response_edits.offer(t["scope"], paths, prior)
             cmd, name = native(c, p, spec, tmp, limit)
             env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
@@ -438,6 +443,9 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             require(
                 all(not t.get(k) or t[k] == r.get(k) for k in ("model", "effort")), "unconfirmed_settings"
             )
+        if not exhausted and p.get("response_edits"):
+            require(tree(paths, limit=source_limit) == prior, "unexpected_workspace_edits")
+            response_edits.apply(provider, raw, spec["response"], paths)
         files = tree(paths, limit=source_limit)
         if returned is not None:
             require(digest(files) == expected_tree, "returned_tree_mismatch")
@@ -714,6 +722,8 @@ def handle(c, op, a):
                 isinstance(arg, str) and "\0" not in arg for arg in a["argv"]) and a["argv"][0], "argv")
         import math
 
+        if "response_edits" in a:
+            require(type(a["response_edits"]) is bool and a["provider"] in ("codex", "claude"), "invalid_profile")
         if "concurrency" in a:
             require(type(a["concurrency"]) is int and 0 < a["concurrency"] <= 128, "invalid_profile")
         if a.get("resume"):
@@ -757,6 +767,7 @@ def handle(c, op, a):
                 "resume",
                 "resume_attempt",
                 "concurrency",
+                "response_edits",
                 "timeout",
                 "quota",
                 "quality",

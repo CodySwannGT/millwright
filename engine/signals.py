@@ -70,6 +70,7 @@ def plan(c, a):
     target = a.get("target", "")
     if provider == "github":
         require(re.fullmatch(r"[\w.-]+/[\w.-]+", target) and ".." not in target, "repository")
+    require(a.get("auth") != "github-app" and not c.get("github_app", id), "github_binding_conflict")
     if a.get("auth") == "public":
         require(
             provider == "github" and origin == "https://api.github.com"
@@ -144,6 +145,9 @@ def plan(c, a):
 def http(c, r, path, body=None, key=None, method=None):
     require(r["enabled"] and r["origin"] and path.startswith("/"), "disabled")
     headers = {"Accept": "application/json", "Content-Type": "application/json", "User-Agent": "Millwright/1"}
+    if r.get("github_app"):
+        import github_app
+        return github_app.tracker(c, r, path, body, method)
     if r.get("auth") == "public":
         require(r["provider"] == "github" and r["origin"] == "https://api.github.com"
                 and body is None and method in (None, "GET")
@@ -469,6 +473,11 @@ def send(c, r, action, key, b):
         require(fp == old["fingerprint"], "effect_conflict")
         if old["state"] != "retry" or now() < old.get("after", 0):
             return old
+    if r.get("github_app") and action == "pr":
+        applied = c.need("git_effect", safe(key))
+        require(applied.get("remote") == r["id"] and applied["state"] == "confirmed"
+                and applied["ref"] == "refs/heads/" + b["head"]
+                and b["base"] == c.need("github_app", r["id"])["branch"], "verified_publication_required")
     path, body = outbound(r, action, b, eid)
     intent = c.put(
         "effect",

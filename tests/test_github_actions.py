@@ -1,0 +1,263 @@
+"""Exercise real controller admission, verification and effect recovery against offline GitHub transcripts."""
+
+import copy
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from helper import ROOT
+from test_control import repo
+
+sys.path.insert(0, str(ROOT / "engine"))
+import github_actions as actions
+from core import Context, Error, canonical, digest
+
+PRIVATE = "private issue or review text"
+
+
+class GitHubActions(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        self.c = c = Context(self.root / "home", "orders", True)
+        self.addCleanup(c.db.close)
+        self.addCleanup(c._writer_lock.close)
+        self.app = c.put("github_app", "website", dict(enabled=True, project="shop", repo="web",
+                         repository="team/web", branch="main", repository_id=17,
+                         actions=["issues", "checks", "publish", "merge"]))
+        self.issue = dict(number=42, id=812, title="Title", body=PRIVATE, state="open",
+                          repository_url="https://api.github.com/repos/team/web", updated_at="2026-06-04T17:18:09Z")
+        self.head, self.base = "1" * 40, "2" * 40
+        self.pr = dict(number=42, id=813, title="Change", body=PRIVATE, state="open", draft=False, merged=False,
+                       mergeable=True, mergeable_state="clean",
+                       head=dict(repo=dict(id=17), ref="agent/BUG", sha=self.head),
+                       base=dict(repo=dict(id=17), ref="main", sha=self.base))
+        self.branch = dict(protected=True, name="main", commit=dict(sha=self.base))
+        self.runs = [dict(id=1, name="tests", head_sha=self.head, status="completed", conclusion="success")]
+        self.statuses = []
+        self.reviews = [dict(id=8, state="APPROVED", user=dict(id=47), body=PRIVATE)]
+        self.rules = [dict(type="required_status_checks", parameters=dict(required_status_checks=[dict(context="tests")]))]
+        self.writes, self.lose, self.drop = [], False, False
+        fixture = patch.object(actions.github_app, "api", side_effect=self.provider)
+        fixture.start()
+        self.addCleanup(fixture.stop)
+
+    def provider(self, c, app, method, path, permissions, body=None):
+        self.assertEqual(app, self.app)
+        if method == "GET":
+            self.assertEqual(list(permissions.values()), ["read"])
+            if path == "/issues/42":
+                self.assertEqual(permissions, {"issues": "read"})
+                return copy.deepcopy(self.issue)
+            if path == "/pulls/42":
+                return copy.deepcopy(self.pr)
+            if path == "/branches/main":
+                return self.branch
+            for suffix, data, field in [
+                ("/pulls/42/reviews?", self.reviews, None),
+                ("/rules/branches/main?", self.rules, None),
+                (f"/commits/{self.pr['head']['sha']}/check-runs?filter=latest&", self.runs, "check_runs"),
+                (f"/commits/{self.pr['head']['sha']}/status?", self.statuses, "statuses"),
+            ]:
+                if path.startswith(suffix + "per_page=100&page="):
+                    page = int(path.split("=")[-1])
+                    rows = data[(page - 1)*100:page*100]
+                    return {field: rows, "total_count": len(data), "sha": self.pr["head"]["sha"]} if field else rows
+            self.fail("Unexpected GitHub read")
+        self.assertEqual(sum(e["state"] == "uncertain" for e in c.all("github_effect")), 1)
+        self.writes.append(body)
+        if method == "PATCH":
+            self.assertEqual((path, permissions), ("/issues/42", {"issues": "write"}))
+            if not self.drop:
+                self.issue.update(body)
+        else:
+            self.assertEqual((method, path, permissions), ("PUT", "/pulls/42/merge", {"contents": "write"}))
+            self.assertEqual(body, dict(sha=self.head, merge_method="merge"))
+            if not self.drop:
+                self.pr.update(merged=True, state="closed", merge_commit_sha="f"*40)
+        if self.lose:
+            raise Error("transport_lost")
+        return {}
+
+    def invoke(self, op="issue", **kw):
+        args = dict({"id": "website", "number": 42}, **kw)
+        result = self.c.call("github." + op, args)
+        self.assertNotIn(PRIVATE, canonical(result))
+        return result
+
+    def verified(self):
+        # The publication record points to a real source commit and protected check.run evidence.
+        c = self.c
+        root = self.root / "checkout"
+        repo(root, {"guide.md": "before\n"})
+        c.call("project.adopt", dict(id="shop", repos={"web": str(root)}, policy=dict(static_only=True)))
+        c.call("ticket.submit", dict(id="BUG", project="shop", title="Edit guide", acceptance=["Readable"],
+                                     scope=["web/guide.md"], authorized=True))
+        args = dict(ticket="BUG", attempt=c.call("claim", dict(ticket="BUG"))["id"])
+        path = Path(c.call("git.prepare", args)["paths"]["web"])
+        (path / "guide.md").write_text("after\n")
+        candidate = c.call("git.commit", args)
+        proof = c.call("check.run", dict(candidate=candidate["id"]))
+        self.assertTrue(proof["passed"], (proof.get("reason"), proof.get("message")))
+        self.head = self.runs[0]["head_sha"] = self.pr["head"]["sha"] = candidate["pins"]["web"]
+        self.branch["commit"]["sha"] = self.pr["base"]["sha"] = candidate["bases"]["web"]
+        remote = c.put("git_remote", "website", dict(project="shop", repo="web", actions=["publish"],
+                       github_app="website", enabled=True,
+                       url="https://github.com/team/web.git"))
+        ref = "refs/heads/agent/BUG"
+        key = digest([c.instance, remote["id"], remote["rev"], ref, self.head])
+        self.effect = c.put("git_effect", key, dict(remote=remote["id"], state="confirmed", ref=ref,
+                            ticket="BUG", sha=self.head, receipt=self.head, proof=proof["run"],
+                            candidate=candidate["id"]))
+
+    def test_issue_reconciliation_and_edited_source(self):
+        changes = dict(title="Copy update", body="two\nlines", state="closed")
+        proposal = self.invoke(changes=changes)
+        args = dict(changes=changes, approve=proposal["plan_sha256"])
+        self.issue["body"] = "changed concurrently"
+        with self.assertRaisesRegex(Error, "approval"):
+            self.invoke(**args)
+        self.assertEqual(self.writes, [])
+        args["approve"] = self.invoke(changes=changes)["plan_sha256"]
+        self.lose = True
+        with self.assertRaisesRegex(Error, "transport_lost"):
+            self.invoke(**args)
+        receipt = self.invoke(**args)
+        self.assertEqual(receipt["receipt"]["issue_state"], "closed")
+        self.assertEqual(self.invoke(**args), receipt)
+        self.assertEqual(self.writes, [changes])
+        self.assertEqual(self.c.all("ticket"), [])
+        self.lose = False
+        desired = dict(state="open")
+        self.invoke(changes=desired, approve=self.invoke(changes=desired)["plan_sha256"])
+        self.assertEqual(self.issue["state"], "open")
+        self.assertEqual(self.issue["body"], "two\nlines")
+
+    def test_refuse_foreign_items_and_untrusted_arguments(self):
+        for changes in ({"state": "deleted"}, {"assignees": []}, {}, {"title": " "}, {"body": "password=example"}):
+            with self.assertRaises(Error):
+                self.invoke(changes=changes)
+        self.issue["pull_request"] = {}
+        with self.assertRaisesRegex(Error, "github_target"):
+            self.invoke(changes=dict(state="closed"))
+        for number in (-1, True, "42", "42/merge"):
+            with self.assertRaises(Error):
+                self.invoke("checks", number=number)
+        self.c.role = "worker"
+        with self.assertRaisesRegex(Error, "denied"):
+            self.invoke("checks")
+        self.assertEqual(self.writes, [])
+
+    def test_pagination_protection_and_reviews(self):
+        self.runs += [dict(self.runs[0], id=i) for i in range(2, 101)]
+        self.runs.append(dict(self.runs[0], id=101, name="more", status="queued", conclusion=None))
+        self.assertEqual(self.invoke("checks")["blocked"], ["more"])
+        self.runs[-1].update(id=1)
+        with self.assertRaisesRegex(Error, "github_incomplete"):
+            self.invoke("checks")
+        self.runs[-1].update(id=101, status="completed", conclusion="failure")
+        with self.assertRaisesRegex(Error, "not_ready"):
+            self.invoke("merge")
+        self.runs.pop()
+        self.reviews.append(dict(self.reviews[0], id=12, state="CHANGES_REQUESTED"))
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.reviews.append(dict(self.reviews[0], id=13))
+        self.assertTrue(self.invoke("checks")["ready"])
+        self.statuses.append(dict(id=8, context="security", state="pending"))
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.statuses[0]["state"] = "failure"
+        self.assertEqual(self.invoke("checks")["blocked"], ["security"])
+        self.statuses[0]["state"] = "success"
+        self.rules[0]["parameters"]["required_status_checks"].append(dict(context="security"))
+        self.assertTrue(self.invoke("checks")["ready"])
+        self.rules[0]["parameters"]["required_status_checks"][-1]["integration_id"] = 88
+        self.assertEqual(self.invoke("checks")["missing"], ["security"])
+        self.statuses.clear()
+        self.assertEqual(self.invoke("checks")["missing"], ["security"])
+        self.rules.clear()
+        self.branch["protected"] = False
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.assertEqual(self.writes, [])
+
+    def test_label_and_source_restrictions(self):
+        self.app = self.c.put("github_app", "website", dict(self.app, label="selected"))
+        self.issue["labels"] = [dict(name="operations")]
+        with self.assertRaisesRegex(Error, "label"):
+            self.invoke(changes={"state": "closed"})
+        self.issue["labels"].append(dict(name="Selected"))
+        self.assertTrue(self.invoke(changes={"state": "closed"})["plan_sha256"])
+        self.rules[0]["parameters"]["required_status_checks"][0]["integration_id"] = 44
+        self.runs[0].update(app={"id": 45})
+        self.assertEqual(self.invoke("checks")["missing"], ["tests"])
+        self.runs[0].update(app={"id": 44})
+        self.assertTrue(self.invoke("checks")["ready"])
+        self.rules.append(dict(type="pull_request", parameters=dict(required_approving_review_count=2)))
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.assertFalse(self.writes)
+
+    def test_merge_rechecks_head_authority_and_recovers_lost_reply_once(self):
+        self.verified()
+        approved = self.invoke("merge")["plan_sha256"]
+        self.pr["body"] = "close #3"
+        with self.assertRaisesRegex(Error, "approval"):
+            self.invoke("merge", approve=approved)
+        self.pr["body"] = PRIVATE
+        self.pr["draft"] = True
+        with self.assertRaisesRegex(Error, "not_ready"):
+            self.invoke("merge", approve=approved)
+        self.pr["draft"] = False
+        self.pr["head"]["repo"]["id"] = 999
+        with self.assertRaisesRegex(Error, "target"):
+            self.invoke("merge", approve=approved)
+        self.pr["head"]["repo"]["id"] = 17
+        self.runs[0]["id"] += 1
+        with self.assertRaisesRegex(Error, "approval"):
+            self.invoke("merge", approve=approved)
+        self.runs[0]["id"] -= 1
+        self.assertFalse(self.writes)
+        self.lose = True
+        with self.assertRaisesRegex(Error, "transport_lost"):
+            self.invoke("merge", approve=approved)
+        receipt = self.invoke("merge", approve=approved)
+        self.assertEqual(receipt["receipt"]["commit"], "f" * 40)
+        self.assertEqual(receipt, self.invoke("merge", approve=approved))
+        self.assertEqual(len(self.writes), 1)
+
+    def test_held_ticket_unverified_or_manually_replaced_source_cannot_merge(self):
+        self.verified()
+        plan = self.invoke("merge")
+        ticket = self.c.need("ticket", "BUG")
+        self.c.put("ticket", "BUG", dict(ticket, hold=True))
+        with self.assertRaisesRegex(Error, "ineligible"):
+            self.invoke("merge", approve=plan["plan_sha256"])
+        self.c.put("ticket", "BUG", ticket)
+        self.runs[0]["head_sha"] = self.pr["head"]["sha"] = "3"*40
+        with self.assertRaises(Error):
+            self.invoke("merge")
+        self.runs[0]["head_sha"] = self.pr["head"]["sha"] = self.head
+        self.c.put("git_effect", self.effect["id"], dict(self.effect, proof="other"))
+        with self.assertRaisesRegex(Error, "proof_required"):
+            self.invoke("merge")
+        self.assertEqual(self.writes, [])
+
+    def test_disabled_merge_and_untrusted_input(self):
+        self.app = self.c.put("github_app", "website", dict(self.app, actions=["checks"]))
+        self.assertTrue(self.invoke("checks")["ready"])
+        with self.assertRaisesRegex(Error, "denied"):
+            self.invoke("merge")
+        self.app = self.c.put("github_app", "website", dict(self.app, enabled=False))
+        with self.assertRaisesRegex(Error, "denied"):
+            self.invoke("checks")
+        self.assertFalse(self.writes)
+
+    def test_uncertain_write_is_never_repeated(self):
+        changes = dict(state="closed")
+        self.drop = True
+        approval = self.invoke(changes=changes)["plan_sha256"]
+        for _ in range(2):
+            with self.assertRaisesRegex(Error, "uncertain"):
+                self.invoke(changes=changes, approve=approval)
+        self.assertEqual(self.writes, [changes])

@@ -79,6 +79,9 @@ def mission_view(report, project, selected=None):
 class Quality:
     tools = {
         "mission_status": mission_tool(),
+        "github_inventory": tool(
+            "github_inventory", "Read the selected project's GitHub App actions and last identity probe offline.", {}, True
+        ),
         "intent_inspect": tool(
             "intent_inspect",
             "Read observations, unresolved fields, affected tickets, pending question and effective decision "
@@ -134,6 +137,10 @@ class Quality:
             raise ToolError("controller_unavailable") from exc
 
     def invoke(self, name, arguments):
+        if name == "github_inventory":
+            if arguments:
+                raise ToolError("invalid_scope")
+            return result(self.rpc("github.inventory", project=self.project))
         if name == "mission_status":
             if set(arguments) not in ({"project"}, {"project", "id"}) or not all(map(valid_id, arguments.values())):
                 raise ToolError("invalid_mission_scope")

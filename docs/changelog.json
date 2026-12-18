@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.22.0", "date":"2026-12-18",
+      "audience":"operators",
+      "changes":[
+        {"id":"github-app","title":"Connect a factory to GitHub through its own App","body":"Preview an optional repository binding with factory github. A dedicated credential gateway can issue short-lived installation tokens to the controller for Git, issues, pull requests and check readback. Merging requires separate authority and a reviewed head."},
+        {"id":"response-edits","title":"Return edits from restricted native workers","body":"An optional profile setting lets a worker return bounded text changes for the controller to apply and verify when its nested sandbox cannot write files."}
+      ],
+      "limitations":["Requires an installed GitHub.com App, an enrolled repository and a private mTLS gateway client. Registration, organization approval and merge authority stay with the owner."]
+    },
+    {
       "version":"1.21.0", "date":"2026-12-18",
       "audience":"operators",
       "changes":[

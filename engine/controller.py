@@ -109,6 +109,7 @@ def invoke(q):
                     "mission.status",
                     "objective.result",
                     "capability.inventory",
+                    "github.inventory",
                     "mission.portfolio",
                     "list",
                     "record",

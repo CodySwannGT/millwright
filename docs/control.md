@@ -123,3 +123,7 @@ Run `millwright ontology rebuild --project NAME` after losing a derived index or
 Use a fresh connector ID for a different project, provider, destination, channel or authority. This keeps receipts and cursors bound to their origin. Tracker snapshots commit only after every page and revision passes validation. Disabling a hosted route immediately suspends admission through it. A signed relay can redeliver a committed sequence with the same fingerprint. A sequence conflict, a gap or bad signature stops progress at the previous receipt. Inspect `list --kind relay_receipt` for quarantined authenticated events. Correct rejected payloads at the source using a fresh ID and sequence. Receipts retain the reason and fingerprint without copying message content.
 
 See [independent checkout replay](replay.md) for portable verification and cohort follow-up.
+
+## Returning edits from a restricted worker
+
+If a native client cannot create its nested sandbox, set `response_edits: true` on a Codex or Claude profile. Keep the existing container and network restrictions. Millwright supplies the existing UTF-8 files in ticket scope, up to 128 KiB in total. The worker returns a JSON list of exact replacements. Millwright rejects direct workspace changes, ambiguous matches, unknown paths and empty edits. Staging, scope, budget, private-input checks and independent verification still apply. This mode cannot add, rename or delete files. Limit the ticket to the text the worker needs. The normal checkout remains mounted as for ordinary native clients.

@@ -1,0 +1,255 @@
+"""Bind one GitHub App installation to an enrolled repository. Owner operations only."""
+
+import http.client
+import json
+from pathlib import Path
+import re
+import sys
+
+from core import ROOT, Error, canonical, digest, now, require, safe
+
+OPS = {
+    "github.inventory": "Read local App binding health and actions {project}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,label?,approve?}",
+    "github.status": "Request a fresh GitHub App repository identity check {id}",
+    "github.disable": "Plan or disable one binding and its routes {id,approve?}",
+}
+ORIGIN = "https://api.github.com"
+ACTIONS = {"sync", "issues", "fetch", "publish", "checks", "merge"}
+
+
+def permissions(actions):
+    require(isinstance(actions, list) and actions and all(isinstance(x, str) for x in actions)
+            and len(actions) == len(set(actions)) and set(actions) <= ACTIONS
+            and ("issues" not in actions or "sync" in actions)
+            and ("publish" not in actions or "fetch" in actions)
+            and ("merge" not in actions or {"publish", "checks"} <= set(actions)), "invalid_github_actions")
+    result = {}
+    if "checks" in actions:
+        result.update(contents="read", pull_requests="read", checks="read", statuses="read")
+    if "sync" in actions:
+        result["issues"] = "write" if "issues" in actions else "read"
+    if "fetch" in actions:
+        result["contents"] = "read"
+    if "publish" in actions:
+        result.update(contents="write", pull_requests="write")
+    return result
+
+
+def repository(p, repo):
+    source = p.get("dependencies", {}).get("sources", {}).get(repo, {})
+    name = source.get("repo")
+    require(repo in p["mirrors"] and isinstance(name, str) and
+            re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,38}/[a-zA-Z0-9_.-]{1,100}", name)
+            and ".." not in name and not name.endswith(("/.", ".git"))
+            and source.get("url") == f"https://github.com/{name}.git"
+            and source.get("branch") == p["branch"]
+            and type(source.get("id")) is int and source["id"] > 0, "enrolled_github_repository_required")
+    return source
+
+
+def gateway(path, request=None):
+    # The trust anchor and subject belong to the controller operator. No project lookup.
+    directory = str(ROOT / "scripts")
+    if directory not in sys.path:
+        sys.path.append(directory)
+    import gateway_host
+    import gateway_remote
+    from factory_common import Invalid, private, unique
+
+    try:
+        private(path.parent)
+        config = json.loads(gateway_host.protected(path), object_pairs_hook=unique)
+        require(config.get("kind") == "mtls" and set(config) == {
+            "kind", "address", "port", "certificate", "subject"}, "dedicated_mtls_client_required")
+        gateway_remote.endpoint(config)
+        peer = gateway_host.protected(path.parent / "client.pem")
+        identity = digest([config, digest(peer)])
+        if request is None:
+            return identity
+        require(identity == request.pop("identity"), "gateway_identity_changed")
+        reply = gateway_remote.exchange(path, request)
+        require(reply.get("ok") is True, "github_credential_unavailable")
+        result = reply["result"]
+        require(type(result["expires"]) is int and now() + 5 < result["expires"] <= now() + 3700
+                and isinstance(result["token"], str) and re.fullmatch("[!-~]{1,8192}", result["token"]),
+                "github_credential_unavailable")
+        return result
+    except (OSError, KeyError, TypeError, ValueError, AttributeError, RecursionError, Invalid):
+        raise Error("github_credential_unavailable") from None
+
+
+def token(c, app, wanted):
+    require(c.role == c.actor == "owner" and app["enabled"], "github_denied")
+    source = repository(c.need("project", app["project"]), app["repo"])
+    require((source["repo"], source["id"], source["branch"]) ==
+            (app["repository"], app["repository_id"], app["branch"]), "github_target_changed")
+    granted = app["github"]["permissions"]
+    require(wanted and all(value in ("read", "write") and key in granted
+                           and (value == "read" or granted[key] == "write")
+                           for key, value in wanted.items()), "github_permissions")
+    # Context lifetime is one RPC. Do not persist tokens in grants, events, receipts or Git config.
+    cache = vars(c).setdefault("_github_tokens", {})
+    key = digest([app, wanted])
+    if cache.get(key, {}).get("expires", 0) < now() + 65:
+        cache[key] = gateway(Path(app["gateway"]), dict(
+            op="github-token", operation=app["operation"], github=app["github"], permissions=wanted,
+            project=app["project"], instance=c.instance, identity=app["identity"]))
+        c.event("github.access", app["id"], dict(project=app["project"], repository=source["id"],
+                                                  permissions=wanted, expires=cache[key]["expires"]))
+    return cache[key]["token"]
+
+
+def api(c, app, method, path, permissions, body=None):
+    require(method in ("GET", "POST", "PUT", "PATCH") and
+            (path == "" or path.startswith("/") and not path.startswith("//"))
+            and ".." not in path and "#" not in path and "\\" not in path, "github_path")
+    auth = token(c, app, permissions)
+    conn = http.client.HTTPSConnection("api.github.com", timeout=20)
+    try:
+        headers = {"Authorization": "Bearer " + auth, "Accept": "application/vnd.github+json",
+                   "User-Agent": "Millwright", "Content-Type": "application/json"}
+        data = canonical(body).encode() if body is not None else None
+        conn.request(method, "/repos/" + app["repository"] + path, body=data, headers=headers)
+        response = conn.getresponse()
+        require(200 <= response.status < 300, "http_" + str(response.status))
+        raw = response.read((4 << 20) + 1)
+        require(len(raw) <= 4 << 20, "oversize")
+        return json.loads(raw)
+    except (OSError, ValueError, RecursionError, http.client.HTTPException):
+        raise Error("github_unavailable") from None
+    finally:
+        conn.close()
+
+
+def probe(c, app):
+    key = next(iter(sorted(app["github"]["permissions"])))
+    result = api(c, app, "GET", "", {key: "read"})
+    require(isinstance(result, dict) and result.get("id") == app["repository_id"]
+            and result.get("full_name") == app["repository"] and not result.get("archived")
+            and not result.get("disabled") and result.get("default_branch") == app["branch"]
+            and ("sync" not in app["actions"] or result.get("has_issues") is True), "github_target_changed")
+    return dict(available=True, repository=app["repository"], repository_id=app["repository_id"])
+
+
+def plan(c, a):
+    keys = {"id", "project", "repo", "app_id", "installation_id", "gateway", "operation", "actions"}
+    require(keys <= set(a) <= keys | {"approve", "label"}, "invalid_github_config")
+    p = c.need("project", safe(a["project"]))
+    source = repository(p, safe(a["repo"]))
+    for key in ("app_id", "installation_id"):
+        require(type(a[key]) is int and 0 < a[key] < 2**63, "invalid_github_id")
+    grants = permissions(a["actions"])
+    label = a.get("label")
+    if "label" in a:
+        require("sync" in a["actions"] and isinstance(label, str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_ .:-]{0,49}", label), "invalid_github_label")
+    path = Path(a["gateway"])
+    require(path.is_absolute() and path.resolve() == path and
+            not any(path.is_relative_to(Path(d).resolve()) for d in
+                    [*p["repos"].values(), *p["mirrors"].values(), c.home / "workspaces"]),
+            "private_gateway_path_required")
+    ident = safe(a["id"])
+    old = c.get("github_app", ident, {})
+    if old:
+        require((p["id"], source["id"], a["repo"], label) ==
+                (old["project"], old["repository_id"], old["repo"], old.get("label")), "github_binding_conflict")
+    require(all(not item or item.get("github_app") == ident and old for item in
+                [c.get("route", ident), c.get("git_remote", ident)]), "github_binding_conflict")
+    spec = dict(app_id=a["app_id"], installation_id=a["installation_id"], repository_id=source["id"],
+                repository=source["repo"], permissions=grants)
+    app = dict(id=ident, project=p["id"], repo=a["repo"], branch=p["branch"], github=spec,
+               repository=source["repo"], repository_id=source["id"], operation=safe(a["operation"]),
+               actions=sorted(a["actions"]), gateway=str(path), label=label, enabled=True,
+               identity=gateway(path) if path.is_file() else None)
+    proposal = dict(app, instance=c.instance, project_revision=p["rev"], expected=old.get("rev", 0))
+    return app, dict(proposal, plan_sha256=digest(proposal))
+
+
+def bind(c, app):
+    ident, actions = app["id"], app["actions"]
+    base = dict(project=app["project"], github_app=ident, enabled=app["enabled"])
+    git = sorted(set(actions) & {"fetch", "publish"}) if app["enabled"] else []
+    if git or c.get("git_remote", ident):
+        c.put("git_remote", ident, dict(base, repo=app["repo"], actions=git,
+              url="https://github.com/" + app["repository"] + ".git"))
+    names = {"issues": "issue", "publish": "pr", "sync": "sync"}
+    enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
+    if enabled or c.get("route", ident):
+        c.put("route", ident, dict(base, provider="github", actions=enabled, auth="github-app",
+              enabled=bool(enabled), origin=ORIGIN, target=app["repository"], label=app.get("label"),
+              creator="tracker", owned=True, delay="manual", cost="unknown", hosted=False,
+              disclosure="Only approved repository operations"))
+
+
+def handle(c, op, a):
+    require(c.role == c.actor == "owner", "github_denied")
+    if op == "github.inventory":
+        project = c.need("project", safe(a["project"]))["id"]
+        bindings = []
+        for app in c.all("github_app"):
+            if app["project"] == project:
+                status = c.get("github_status", app["id"], {})
+                bindings.append(dict(id=app["id"], repo=app["repo"], actions=app["actions"], enabled=app["enabled"],
+                                     observed=status.get("updated"), last_probe=status.get("available"),
+                                     fresh=0 <= now() - status.get("updated", 0) <= 3600
+                                     and status.get("binding_revision") == app["rev"]))
+        return dict(project=project, bindings=bindings)
+    ident = safe(a["id"])
+    if op == "github.setup":
+        app, proposal = plan(c, a)
+        if "approve" not in a:
+            return proposal
+        require(app["identity"] and a["approve"] == proposal["plan_sha256"], "github_plan_changed")
+        status = probe(c, app)
+        saved = c.put("github_app", ident, app, proposal["expected"])
+        bind(c, saved)
+    else:
+        saved = c.need("github_app", ident)
+        require(saved["enabled"], "github_disabled")
+        if op == "github.disable":
+            removal = dict(instance=c.instance, id=ident, binding_revision=saved["rev"], disable=True,
+                           repository=saved["repository"], actions=saved["actions"])
+            if "approve" not in a:
+                return dict(removal, plan_sha256=digest(removal))
+            require(a["approve"] == digest(removal), "github_plan_changed")
+            saved = c.put("github_app", ident, dict(saved, enabled=False), saved["rev"])
+            bind(c, saved)
+            status = dict(available=False, reason="disabled")
+        else:
+            require(op == "github.status" and set(a) == {"id"}, "github_status")
+            try:
+                status = probe(c, saved)
+            except Error as exc:
+                status = dict(available=False, reason=exc.code)
+    return c.put("github_status", ident, dict(status, binding_revision=saved["rev"], actions=saved["actions"]))
+
+
+def binding(c, record):
+    app = c.need("github_app", record["id"])
+    require(record["github_app"] == app["id"] and app["enabled"] and record["enabled"]
+            and record["project"] == app["project"], "github_disabled")
+    return app
+
+
+def tracker(c, route, path, body, method):
+    from urllib.parse import quote
+    app = binding(c, route)
+    base = "/repos/" + app["repository"]
+    require(route["target"] == app["repository"] and route["origin"] == ORIGIN
+            and path.startswith(base + "/"), "github_target_changed")
+    suffix = path[len(base):]
+    label = app.get("label")
+    if body is None:
+        require(method in (None, "GET") and "sync" in app["actions"] and suffix.startswith("/issues?"),
+                "github_denied")
+        if label:
+            suffix += "&labels=" + quote(label, safe="")
+        return api(c, app, "GET", suffix, {"issues": "read"})
+    require(method in (None, "POST"), "github_denied")
+    if suffix == "/issues" and "issues" in app["actions"]:
+        if label:
+            body = dict(body, labels=[label])
+        return api(c, app, "POST", suffix, {"issues": "write"}, body)
+    require(suffix == "/pulls" and "publish" in app["actions"], "github_denied")
+    return api(c, app, "POST", suffix, {"pull_requests": "write"}, body)
