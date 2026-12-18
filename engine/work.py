@@ -43,15 +43,18 @@ def transition(c, t, state, why, **fields):
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
 
-def submit(c, a, *, monitor=None):
+def submit(c, a, *, monitor=None, release=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
     # Source connectors have their own stable delivery IDs. Free-form requests
     # must agree on the whole instruction, authority and dependencies.
     identity = a.get("dedup") or digest([c.actor, c.role, dict(a, title=a["title"].strip().lower())])
+    if release:
+        identity = digest(["release.request", identity, release])
     for prior in c.all("ticket"):
-        if prior.get("dedup") == identity and prior["project"] == a["project"]:
+        if (prior.get("dedup") == identity and prior["project"] == a["project"]
+                and prior.get("release_request") == release):
             c.event("duplicate", prior["id"], dict(source=a.get("source", "local")))
             return prior
     id = safe(a.get("id", "MW-" + uid()[:10]))
@@ -90,6 +93,8 @@ def submit(c, a, *, monitor=None):
     ).split():
         if key in a:
             t[key] = a[key]
+    if release:
+        t["release_request"] = release
     if parent and p.get("prd"):
         require(t.get("prd", p["prd"]) == p["prd"], "parent_prd")
         t["prd"] = p["prd"]
@@ -152,6 +157,11 @@ def blockers(c, t, admit=True, worker="local"):
     reasons = []
     p = c.need("project", t["project"])
     s = c.need("system", "instance")
+    if request := t.get("release_request"):
+        if request["revision"] != p["rev"]:
+            reasons.append("stale_policy")
+        if worker != "local":
+            reasons.append("controller_release")
     if t.get("hold"):
         reasons.append("held")
     if not t.get("authorized"):
@@ -501,6 +511,7 @@ def consult(c, a):
 
 def run(c, a):
     import agents
+    import delivery
 
     if a.get("continue"):
         slot = current(c, a["ticket"])
@@ -518,7 +529,15 @@ def run(c, a):
     try:
         if t["role"] == "foreman":
             return advise(c, t, slot)
-        if t["state"] == "planning":
+        if t["state"] == "planning" and t.get("release_request"):
+            if a.get("until") == "planning":
+                return t
+            candidate = delivery.pin_current(c, t, slot)
+            t = transition(c, t, "verifying", "release pins confirmed", candidate=candidate["id"])
+            c.commit()
+            if a.get("until") == "commit":
+                return t
+        elif t["state"] == "planning":
             ws = c.call("git.prepare", params)
             if t.get("checkpoint"):
                 agents.restore(c, t, ws)
@@ -704,6 +723,8 @@ def handle(c, op, a):
         changes = a["changes"]
         worker_policy.validate(changes)
         allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
+        if t.get("release_request"):
+            allowed = "acceptance dependencies rules authorized risk value recovery priority budget".split()
         if t.get("external"):
             allowed.remove("priority")
         if t.get("prd"):
