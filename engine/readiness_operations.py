@@ -104,7 +104,16 @@ def route_action(c, p, r, action):
         if not r.get("origin"):
             return result("blocked", "integration_origin_missing", "human",
                           "Confirm the endpoint and configure its origin.", **info)
-        if r.get("auth") != "public":
+        if r.get("github_app"):
+            app = c.get("github_app", key)
+            status = c.get("github_status", key, {})
+            if not app or not app["enabled"] or not status.get("available") or status.get("binding_revision") != app["rev"]:
+                return result("blocked", "github_unavailable", "agent",
+                              "Inspect github.status and verify the gateway policy.", **info)
+            if not fresh(status["updated"], 3600):
+                return result("partial", "github_probe_stale", "agent",
+                              "Check the current installation with github.status.", **info)
+        elif r.get("auth") != "public":
             required.append(("credential", "integration:"))
     baseline = max(order(c, "project", p["id"]), order(c, "route", key))
     for name, prefix in required:

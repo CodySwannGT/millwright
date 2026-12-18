@@ -20,16 +20,24 @@ OPS = {
 
 def invoke(c, r, *args):
     path = c.need("project", r["project"])["mirrors"][r["repo"]]
+    app = r.get("github_app")
     env = dict(
         PATH=os.environ["PATH"],
         HOME="/nonexistent",
         GIT_CONFIG_NOSYSTEM="1",
         GIT_CONFIG_GLOBAL="/dev/null",
         GIT_TERMINAL_PROMPT="0",
-        GIT_ALLOW_PROTOCOL="https" if r.get("credential") else "file",
+        GIT_ALLOW_PROTOCOL="https" if app or r.get("credential") else "file",
     )
-    if r.get("credential"):
-        token = ops.secret(c, r["credential"], "git:" + r["id"], r["project"])
+    if app or r.get("credential"):
+        if app:
+            import github_app
+            binding = github_app.binding(c, r)
+            require(r["url"] == "https://github.com/" + binding["repository"] + ".git"
+                    and r["repo"] == binding["repo"], "github_target_changed")
+            token = github_app.token(c, binding, {"contents": "write" if args[0] == "push" else "read"})
+        else:
+            token = ops.secret(c, r["credential"], "git:" + r["id"], r["project"])
         auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
         env.update(
             GIT_CONFIG_COUNT="1",
@@ -69,6 +77,7 @@ def head(c, r, ref):
 def handle(c, op, a):
     ident = safe(a["id"])
     if op == "git.connect":
+        require(not c.get("github_app", ident), "github_binding_conflict")
         p = c.need("project", a["project"])
         require(a["repo"] in p["mirrors"] and set(a["actions"]) <= set(["fetch", "publish"]), "repository")
         if a.get("credential"):
@@ -117,7 +126,8 @@ def handle(c, op, a):
     if a.get("route"):
         from signals import clean
         route = c.need("route", a["route"])
-        require(route["project"] == p["id"] and route["provider"] == "github"
+        require(route.get("github_app") == r.get("github_app")
+                and route["project"] == p["id"] and route["provider"] == "github"
                 and route["enabled"] and "pr" in route["actions"]
                 and r["url"].removesuffix(".git").endswith("/" + route["target"]), "route")
         detail = canonical(delivery.disclosure(t, p, cand, proof))
@@ -137,6 +147,7 @@ def handle(c, op, a):
             eid,
             dict(
                 prior=prior,
+                remote=ident,
                 ref=target,
                 sha=expected,
                 candidate=cand["id"],

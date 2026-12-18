@@ -73,9 +73,10 @@ def token():
     return value
 
 
-def enroll(send, value, digest):
+def enroll(send, value, digest, *, github=False):
     # The unencrypted token never enters AWS API arguments, shell commands or output.
     require(re.fullmatch("[a-f0-9]{64}", digest), "approval_required")
+    slot = "github-access-token" if github else "access-token"
     key = "/run/mw-install-" + secrets.token_hex(16)
     material = send(PREFIX + f"""
 age-keygen -o {key} 2>/dev/null
@@ -98,7 +99,7 @@ runuser -u mwgateway -- sh -ec '
     cd /srv/mw-gateway
     file=$(mktemp .access.XXXXXXXX)
     cat > "$file"
-    mv -Tf "$file" access-token
+    mv -Tf "$file" {slot}
 ' <{key}.out
 printf '{{"stored":true}}'
 """)
@@ -123,6 +124,10 @@ def operate(a, path, config, receipt, state):
         return cloud.remote(config, receipt, command)
 
     if a.op == "enroll":
+        if getattr(a, "github", False):
+            require(plan["policy"].get("github_provider", {}).get("kind") == "bitwarden",
+                    "github_provider_required")
+            return enroll(send, token(), a.approve, github=True)
         require(plan["policy"]["provider"]["kind"] == "bitwarden", "bitwarden_policy_required")
         return enroll(send, token(), a.approve)
     result = send(activate(plan))

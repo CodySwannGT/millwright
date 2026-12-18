@@ -224,6 +224,8 @@ def main():
             cmd.add_argument("--signer")
         elif op in ("deploy", "enroll", "activate"):
             cmd.add_argument("--approve", required=True)
+            if op == "enroll":
+                cmd.add_argument("--github", action="store_true", help="Enroll the separate App signing vault")
     a = parser.parse_args()
     if a.op == "example":
         return example()

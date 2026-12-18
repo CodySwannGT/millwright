@@ -49,11 +49,13 @@ class QualityTools(unittest.TestCase):
             ("tools/call", dict(name="quality.retire")),
             ("tools/call", dict(name="guidance_audit")),
             ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
+            ("tools/call", dict(name="github_inventory")),
+            ("tools/call", dict(name="github_inventory", arguments=dict(project="other"))),
         ]
         replies = self.exchange(f, messages)
         self.assertCountEqual([item["name"] for item in replies[2]["result"]["tools"]], [
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
-            "quality_catalog", "evaluate_rule", "mission_status",
+            "quality_catalog", "evaluate_rule", "mission_status", "github_inventory",
         ])
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
@@ -61,6 +63,8 @@ class QualityTools(unittest.TestCase):
         self.assertEqual(replies[6]["error"]["code"], -32602)
         self.assertEqual(replies[7]["result"]["structuredContent"], f("guidance.audit", project="garden"))
         self.assertTrue(replies[8]["result"]["isError"])
+        self.assertEqual(replies[9]["result"]["structuredContent"], dict(project="garden", bindings=[]))
+        self.assertTrue(replies[10]["result"]["isError"])
         self.assertEqual(f("record", kind="project", id="garden"), before)
         self.assertTrue((ROOT / "skills/millwright-quality/SKILL.md").is_file())
 

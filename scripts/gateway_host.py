@@ -19,6 +19,7 @@ import time
 from urllib.parse import urlsplit
 
 import bitwarden
+import gateway_github
 from core import Error, safe
 from factory_common import Invalid, encode, private, require, run, sha, unique
 
@@ -69,7 +70,7 @@ def validate(policy):
             "invalid_policy")
     remote = policy["schema"] == 2
     required = {"schema", "provider", "remote" if remote else "socket", "expires", "operations"}
-    optional = {"ticket"} if remote else {"ticket", "client_gid"}
+    optional = {"ticket", "github_provider"} if remote else {"ticket", "client_gid"}
     require(required <= set(policy) <= required | optional, "invalid_policy")
     require(type(policy["expires"]) is int and time.time() < policy["expires"] < 2**63, "expired")
     if "ticket" in policy:
@@ -81,15 +82,30 @@ def validate(policy):
         endpoint(provider["server"], server=True)
     ops = policy["operations"]
     require(isinstance(ops, list) and 1 <= len(ops) <= 64, "invalid_operations")
+    separate = "github_provider" in policy
+    if separate:
+        signer = policy["github_provider"]
+        require(isinstance(signer, dict) and signer.get("kind") in PROVIDERS
+                and signer.get("project") != provider.get("project")
+                and any(isinstance(op, dict) and op.get("auth") == "github-app" for op in ops),
+                "invalid_github_provider")
+        if "server" in signer:
+            endpoint(signer["server"], server=True)
     subjects, names = set(), set()
     for op in ops:
-        require(isinstance(op, dict) and op.get("auth") in (*HEADERS, "none", "verify"), "invalid_operation")
+        require(isinstance(op, dict) and op.get("auth") in (*HEADERS, "none", "verify", "github-app"),
+                "invalid_operation")
         expected = {"scope", "auth", "fields"}
         if op["auth"] != "none":
-            require(not public_only, "provider_required")
+            vault = signer if separate and op["auth"] == "github-app" else provider
+            require(vault["kind"] in PROVIDERS, "provider_required")
             expected.add("secret")
-            PROVIDERS[provider["kind"]].validate(provider, op["secret"])
-        if op["auth"] != "verify":
+            PROVIDERS[vault["kind"]].validate(vault, op["secret"])
+        if op["auth"] == "github-app":
+            require(remote and op["fields"] == {}, "private_github_controller_required")
+            expected.add("github")
+            gateway_github.validate(op.get("github"))
+        elif op["auth"] != "verify":
             expected.add("url")
             endpoint(op["url"])
         else:
@@ -108,10 +124,19 @@ def validate(policy):
                 (type(part) is int and 0 <= part < 65536) or (isinstance(part, str) and 0 < len(part) <= 100)
                 for part in path), "invalid_projection")
     require(len(names) == len(ops), "ambiguous_scope")
-    require(public_only == all(op["auth"] == "none" for op in ops), "unused_provider")
+    require(public_only == all(op["auth"] == "none" or (separate and op["auth"] == "github-app") for op in ops), "unused_provider")
     if remote:
         clients = policy["remote"]["clients"]
         require(isinstance(clients, dict) and set(clients) == {s[2] for s in subjects}, "ambiguous_scope")
+        # A signing key must never double as a header credential. A controller
+        # identity for issuance must never be shared with a workload or CI.
+        others = [op for op in ops if op["auth"] != "github-app"]
+        for op in ops:
+            if op["auth"] == "github-app":
+                subject = op["scope"]["subject"]
+                require(clients[subject]["kind"] == "mtls" and all(
+                    o["scope"]["subject"] != subject and o.get("secret") != op["secret"] for o in others),
+                    "private_github_controller_required")
         return
     require(len(subjects) == 1, "ambiguous_scope")
     sock = Path(policy["socket"])
@@ -224,7 +249,7 @@ class Workload:
         self.subject = None if "remote" in self.policy else self.policy["operations"][0]["scope"]["subject"]
         self.actor = None
 
-    def current(self, token=None):
+    def current(self, token=None, slot="access-token"):
         private(self.home)
         require(time.time() < self.policy["expires"], "expired")
         raw = protected(self.home / "policy.json")
@@ -242,7 +267,7 @@ class Workload:
                     and (gid is None or info.st_gid == gid)
                     and stat.S_IMODE(info.st_mode) == (0o600 if gid is None else 0o660), "unsafe_socket")
         if token is not None:
-            require(protected(self.home / "access-token").decode().strip() == token, "token_changed")
+            require(protected(self.home / slot).decode().strip() == token, "token_changed")
 
     def begin(self, operation, outcome):
         with self.db:
@@ -259,29 +284,44 @@ class Workload:
         self.current()
         ops = {name: op for name, op in self.ops.items() if op["scope"]["subject"] == self.subject}
         if request == {"op": "list"}:
-            return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in ops.items()])
-        if not (isinstance(request, dict) and set(request) == {"op", "operation"} and request["op"] == "call"
-                and isinstance(request["operation"], str) and request["operation"] in ops):
+            return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in ops.items()
+                                         if v["auth"] != "github-app"])
+        if not (isinstance(request, dict) and isinstance(request.get("operation"), str)
+                and request["operation"] in ops):
             return self.deny()
         operation = request["operation"]
         op = ops[operation]
+        github = op["auth"] == "github-app"
+        if github:
+            if not gateway_github.allowed(request, op, self.actor):
+                return self.deny()
+        elif request != dict(op="call", operation=operation):
+            return self.deny()
         seq = self.begin(operation, "pending")
-        provider = self.policy["provider"]
+        separate = github and "github_provider" in self.policy
+        provider = self.policy["github_provider" if separate else "provider"]
+        slot = "github-access-token" if separate else "access-token"
         try:
             token = secret = None
             if op["auth"] != "none":
-                token = protected(self.home / "access-token").decode().strip()
+                token = protected(self.home / slot).decode().strip()
                 require(re.fullmatch(r"[!-~]+", token), "invalid_token")
                 secret = PROVIDERS[provider["kind"]].resolve(provider, op["secret"], token)
-                self.current(token)
-            outcome, fields = ("succeeded", {}) if op["auth"] == "verify" else fetch(op, secret, token)
-            self.current(token)
+                self.current(token, slot)
+            if github:
+                result = gateway_github.issue(op["github"], request["permissions"], secret, self.policy["expires"])
+                require(result["token"] != token, "invalid_key")
+                outcome = "succeeded"
+            else:
+                outcome, fields = ("succeeded", {}) if op["auth"] == "verify" else fetch(op, secret, token)
+                result = dict(operation=operation, fields=fields)
+            self.current(token, slot)
         except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
                 http.client.HTTPException, Error, Invalid):
-            outcome, fields = "unavailable", {}
+            outcome = "unavailable"
         try:
             signature = sign(self.home, op["scope"], seq, self.policy["expires"], outcome)
-            self.current(token if outcome == "succeeded" else None)
+            self.current(token if outcome == "succeeded" else None, slot)
             receipt = encode(signature)
         except (OSError, ValueError, Invalid, Error, RecursionError):
             outcome, receipt = "unavailable", None
@@ -289,7 +329,7 @@ class Workload:
             self.db.execute("UPDATE calls SET result=?, receipt=? WHERE seq=?", (outcome, receipt, seq))
         if outcome != "succeeded":
             return dict(ok=False, reason="gateway_" + outcome)
-        return dict(ok=True, result=dict(operation=operation, fields=fields))
+        return dict(ok=True, result=result)
 
 
 def deadline(*_):

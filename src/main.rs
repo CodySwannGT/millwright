@@ -235,7 +235,11 @@ fn run() -> Result<bool> {
             .arg(root()?.join("scripts").join(script))
             .args(&words[skip..]);
         if !matches!(script, "enroll.py" | "ci_outcomes.py")
-            && (script != "factory.py" || words.get(skip).map(String::as_str) != Some("login"))
+            && (script != "factory.py"
+                || !matches!(
+                    words.get(skip).map(String::as_str),
+                    Some("login" | "github")
+                ))
         {
             cmd.env_remove("MW_HOME");
         }

@@ -43,6 +43,8 @@ def parse():
     destination.add_argument("--local", action="store_true", help="Use this machine's existing MW_HOME controller")
     login.add_argument("--ssh-config", type=Path, help="Use a trusted OpenSSH config instead of the factory login.ssh")
     login.add_argument("--check", action="store_true", help="Check the selected login or all configured agents offline")
+    import factory_github
+    factory_github.options(cmds)
     recovery = cmds.add_parser("recovery", help="Preview or enable independent encrypted AWS factory backups")
     recovery.add_argument("name")
     mode = recovery.add_mutually_exclusive_group(required=True)
@@ -75,6 +77,9 @@ def parse():
 
 
 def handle(a):
+    if a.op == "github":
+        import factory_github
+        return factory_github.handle(a)
     if a.op == "example":
         if a.provider == "access":
             return dict(sshKey="", rex=False, tailscaleLogin="", tailnet="")

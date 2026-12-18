@@ -14,6 +14,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Design for agents first](docs/agent-first.md).** Deliver meaningful tasks through a shared API, scoped MCP tools and portable skills. Verify that an agent can complete the journey without driving the UI. See the [appointment example](docs/product-mcp.md) and [quality review skill](skills/millwright-quality/SKILL.md).
 
+**[Connect a GitHub App](docs/factory-github.md).** A factory can read issues, publish verified changes and check PRs without borrowing a workstation login. Select the repositories and operations to authorize. Keep GitHub Actions, self-hosted runners and merge approval independent.
+
 **[Set up a remote factory](docs/operator.md).** Install the operator CLI on your workstation and ask Codex or Claude Code to prepare a plan. Choose an existing SSH host or an optional AWS CDK stack. Review the target, costs and permissions before authorizing deployment. No local controller is required.
 
 **[Sign in to coding agents](docs/operator.md#sign-in-to-coding-agents).** Run `millwright login --openai` and `millwright login --anthropic` in a private terminal. Both logins can coexist. Check them with `millwright login --check`. Use `--local` or `--factory NAME` to choose an installation.

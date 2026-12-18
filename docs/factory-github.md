@@ -1,0 +1,136 @@
+# Connect an enrolled repository to GitHub
+
+Use this optional setup when the factory should work with GitHub independently of a workstation. The controller can fetch source, synchronize issues, publish verified changes and check a PR. You can grant issue editing and merging separately. Skip this step for local work or an existing connector. An agent needs no GitHub login to make a local commit.
+
+Use one private GitHub App for this trust boundary. Keep the runner registration App separate. The credential gateway holds access to the signing key in Bitwarden Secrets Manager. Only a dedicated controller identity can request a short-lived [installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app). Keep that identity out of workers, CI, project checkouts, and backup exports. Anyone with the client key and access to the private gateway could request the approved permissions.
+
+## Choose the work
+
+Use the same Millwright version on the operator machine, controller and gateway. [Enroll the GitHub repository](operator.md) on its default branch first. For a remote factory, verify `factory status` and the pinned operator SSH connection. For an existing local controller, replace `--factory forge` with `--local`. Run operator commands from a private directory outside the checkout.
+
+```sh
+umask 077
+millwright factory github --example | jq -e .result > github.json
+```
+
+Set `project` and `repo` to the enrolled project and repository alias. Pick a fresh `id` for the connection, Git remote and integration route. The example selects read-only access and limits intake to issues with the `millwright` label. Omit `label` to synchronize all issues. Omit both `sync` and `label` if another tracker owns the queue.
+
+| Action in `actions` | What it enables | Additional requirements |
+| --- | --- | --- |
+| `fetch` | Read source into the private mirror | Contents read |
+| `sync` | Read GitHub issues | Issues read |
+| `issues` | Create, edit, close and reopen issues | `sync` and Issues write |
+| `publish` | Push a verified branch and open a PR | `fetch`, Contents write and Pull requests write |
+| `checks` | Inspect PR and check results | Contents, Pull requests, Checks and Commit statuses read |
+| `merge` | Request a protected merge after separate review | `publish` and `checks` |
+
+GitHub uses [Contents write for merging](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request). Even with that permission, Millwright requires explicit merge authority. Keep branch and ruleset protections in force. Leave the App off bypass lists. Check for workflows that spend money or deploy before authorizing publication or a merge.
+
+## Register and install the App
+
+After editing `actions`, use the [GitHub registration form](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-using-url-parameters). This offline command builds a link. It sends no request to GitHub. For a personal account, omit `--organization`.
+
+```sh
+millwright factory github --manifest github.json --organization Orchard |
+  jq -e '.result | {registration_url, permissions}'
+```
+
+Open the link as the repository owner. Choose a unique name, confirm private visibility and the exact permissions, and leave webhooks and user authorization off. [Install on only the selected repository](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app). The gateway checks the installation permissions against the plan, allowing GitHub's implicit read-only metadata access. Enter the numeric App ID and installation ID in `github.json`. The client ID serves a different purpose.
+
+[Generate the App's private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps) on a trusted administrative machine. Store the complete PEM as a single line of standard base64 in a dedicated Bitwarden secret. Treat the encoded value as the private key. Use an approved private import channel, remove temporary copies, and keep all credentials out of commands, chat and configuration JSON.
+
+## Bind the gateway
+
+Use the [private TLS gateway](gateway-remote.md) on an approved private route. On the factory as the controller owner, create a fresh mTLS identity in a dedicated 0700 directory. Use an absolute path you own. Keep `client.key`, `client.pem` and `client.json` there with mode 0600. The example assumes `gateway-public.json` contains the verified gateway signing public key and `server.pem` contains its independently verified TLS certificate.
+
+```sh
+umask 077
+client=/srv/github-client
+millwright gateway identity --home "$client" > client-public.json
+jq -n --rawfile cert server.pem --arg ip "$PRIVATE_IP" \
+  '{kind:"mtls",address:$ip,port:8443,subject:"garden-owner",certificate:$cert}' > "$client/client.json"
+jq -c '{project:"garden",id:"garden-web-installation",environment:"prod",
+        source:{kind:"gateway",subject:"garden-owner",public:.result.public}}' gateway-public.json |
+  millwright capability.bind - > binding.json
+```
+
+Transfer only `client-public.json` and `binding.json` to the gateway operator. This evidence binding provides the operation scope. It grants no access and cannot prove GitHub availability. Keep the subject and Bitwarden secret separate from generic gateway operations and GitHub Actions identities.
+
+On the operator machine, set `gateway` in `github.json` to the **controller's** absolute path to `client.json`. Set `operation` to the binding's operation ID. Review the preview, including the controller instance, repository name and ID, branch, project revision, actions, label, and gateway identity.
+
+```sh
+millwright factory github --factory forge --config github.json > app-plan.json
+jq -e '.ok and .result.identity != null' app-plan.json
+jq .result app-plan.json
+```
+
+A preview before the client files exist can show the GitHub configuration. Its identity is null. Repeat the preview with the identity in place before approval.
+
+Give the gateway operator the reviewed `result.github`. The following builds a **new** schema 2 policy with a dedicated Bitwarden project and read-only machine account. Set the three UUIDs, gateway private address and authorized Unix expiry. The gateway requires more than one hour of policy lifetime remaining to issue a token. For an existing service, preserve unrelated operations and identities. A separate vault project requires its own gateway service.
+
+```sh
+umask 077
+jq -n --slurpfile client client-public.json --slurpfile binding binding.json \
+  --slurpfile plan app-plan.json --arg ip "$PRIVATE_IP" --arg org "$ORG_ID" \
+  --arg project "$PROJECT_ID" --arg item "$SECRET_ID" --argjson expires "$EXPIRES" '
+  {schema:2, expires:$expires, provider:{kind:"bitwarden",organization:$org,project:$project},
+   remote:{address:$ip,port:8443,clients:{"garden-owner":$client[0].result}},
+   operations:[{scope:$binding[0].result.scope,auth:"github-app",fields:{},
+                secret:$item,github:$plan[0].result.github}]}' > policy.json
+```
+
+Review the exact policy, including the mTLS certificate, controller scope and App installation. Use [gateway plan and activation](credential-gateway.md#4-start-and-operate) or [AWS activation](gateway-aws.md#configure-the-service). Gateway approval is separate from controller approval. Generic gateway calls and MCP tools cannot retrieve tokens.
+
+## Enable, check and withdraw
+
+After scope and cost authorization, supply the controller preview's reviewed digest. The owner command probes GitHub before enabling a binding. The App connects to the selected repository without turning on dispatch.
+
+```sh
+millwright factory github --factory forge --config github.json --approve "$APP_PLAN_SHA256"
+millwright factory github --factory forge --check garden-web | jq -e '.ok and .result.available'
+```
+
+Check `result.available` even when the request succeeds. This live read checks identity and repository access. It leaves write permissions unexercised. If an acknowledgment is lost, inspect status and audit history. Repeating an identical approved request can return a historical receipt.
+
+To withdraw access, review the removal plan and supply its digest separately.
+
+```sh
+millwright factory github --factory forge --disable garden-web
+millwright factory github --factory forge --disable garden-web --approve "$REMOVAL_SHA256"
+```
+
+Disablement stops controller use. Also remove the gateway authorization and revoke access at GitHub for a compromise or permanent retirement. Already issued tokens can remain valid until expiry. For rotation, review any changed policy and repeat setup after a client identity or permission change.
+
+## Use the connection
+
+The App is independent of the runner. Leave GitHub-hosted Actions in place or configure a separate CI service. Give the factory no runner administration, workflow editing or bypass permission. A Git commit is local. Remote access happens in the trusted controller. The project MCP tool `github_inventory` reports the last observation without contacting GitHub. Run `github status` for a fresh check.
+
+For a second repository in the same organization, add just that repository to the installation after approval. Enroll it, choose a new binding ID and operation, and review its own plan and policy. The same App, installation and Bitwarden key can serve many bindings. The reviewed App permissions must match the installation. Each token request further restricts permissions to the operation and repository ID. Separate Apps suit repositories that need different permission ceilings. Check the size of the reviewed gateway policy as the installation grows.
+
+A shared gateway can keep the signing project separate from its ordinary read vault. Set an additional top-level `github_provider` with the same Bitwarden configuration shape and its own project UUID. In this mode only App operations use the protected `github-access-token` file. The default provider still serves ordinary reads. Use a dedicated read-only machine account. On managed AWS use `millwright gateway aws enroll vault --github --approve "$POLICY_SHA256"` for that slot. Never substitute the ordinary vault token. Leave at least an hour on the policy because the issuer rejects tokens that would outlive it.
+
+Run the following on the controller or through a trusted owner session. Choose only authorized steps. A manual sync creates unapproved tickets and leaves other trackers alone. Refresh before selecting work. Removing the selected label makes an existing ticket disputed.
+
+```sh
+millwright github inventory --project garden
+millwright integrations sync --id garden-web
+millwright git fetch --id garden-web --expected REMOTE_REVISION
+```
+
+Read the revision with `millwright record --kind git_remote --id garden-web`. To publish, use an explicitly authorized ticket with `run --ticket TICKET --until verify`. Confirm that independent verification passed and the attempt is still current. The following call pushes only the verified agent branch and opens its PR. Review the result of both operations. Check the PR number on GitHub.
+
+```sh
+millwright git publish --id garden-web --candidate CANDIDATE --expected REMOTE_REVISION --route garden-web
+millwright github checks --id garden-web --number 42
+```
+
+Create a new issue with an explicit delivery key. Reuse that key on retries. Ask for an edit preview with the numeric issue number. Updates support `title`, `body`, and `state` set to `open` or `closed`.
+
+```sh
+millwright integrations send '{"route":"garden-web","action":"issue","key":"garden-17","body":{"title":"Keep a saved reservation visible"}}'
+millwright github issue '{"id":"garden-web","number":17,"changes":{"state":"closed"}}'
+```
+
+Review the revision and digest. Add `approve` with the exact `plan_sha256` to the edit request only within that authority. Sync again after the change. Check the external result after an uncertain write. To reconcile, supply the same approved operation with a fresh RPC request ID. Never invent another delivery key to resolve uncertainty.
+
+Merge is a separate action. Use `millwright github merge --id garden-web --number 42 --method merge` for a preview while the verified attempt is still valid. Only an authorized owner can apply that plan with `--approve DIGEST`. Confirm current green checks, reviews, the protected base and both revisions. A merge can trigger deployment. The controller requires a matching publication and proof, then asks GitHub to merge the exact head. GitHub enforces the head SHA atomically. Issue revisions and the base branch can still change between readback and the write. Keep GitHub’s own merge protections in force.

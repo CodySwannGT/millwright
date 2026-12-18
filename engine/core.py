@@ -56,6 +56,8 @@ def registry():
         op: (m, desc)
         for name in (
             "publication",
+            "github_app",
+            "github_actions",
             "access",
             "work",
             "friction",
