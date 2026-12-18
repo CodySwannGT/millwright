@@ -43,6 +43,37 @@ class DeliveryRepairs(unittest.TestCase):
         self.assertIn("unregistered control Jenkinsfile", plan["conflicts"])
         self.assertEqual(proof["reason"], "control_conflict")
 
+    def test_project_hook_manifests(self):
+        known = ".agents/hooks.json"
+        root = self.prepare(dict(static_only=True, strict_controls=True, known_controls=[known]))
+        paths = [known, ".claude/settings.json", ".codex/hooks.json", ".cursor/hooks.json",
+                 ".github/hooks/project.json"]
+        for name in paths + [".github/hooks/README.md", ".github/hooks/examples/sample.json",
+                             "examples/.agents/hooks.json", "hooks.json"]:
+            path = root / name
+            path.parent.mkdir(exist_ok=True, parents=True)
+            path.write_text('{"hooks":{}}\n')
+        cid = self.f("git.commit", **self.args)["id"]
+        (root / known).unlink()  # Planning must still report the committed manifest.
+        plan = self.f("check.plan", ticket="TASK-7", candidate=cid)
+        self.assertCountEqual(plan["controls"], [["app", name, "pinned", "not invoked"] for name in paths])
+        self.assertCountEqual(plan["conflicts"], ["unregistered control " + p for p in paths if p != known])
+        git(root, "restore", "--", known)
+        proof = self.f("check.run", candidate=cid)
+        self.assertEqual(proof["plan"], plan)
+        self.assertEqual(proof["reason"], "control_conflict")
+
+    def test_project_hook_inventory_is_passive(self):
+        root = self.prepare()
+        path = root / ".codex/hooks.json"
+        path.parent.mkdir()
+        path.write_text("unparseable by the harness")
+        cid = self.f("git.commit", **self.args)["id"]
+        proof = self.f("check.run", candidate=cid)
+        self.assertEqual(proof["plan"]["controls"], [["app", ".codex/hooks.json", "pinned", "not invoked"]])
+        self.assertEqual(proof["plan"]["conflicts"], [])
+        self.assertTrue(proof["passed"])
+
     def test_unsafe_claim(self):
         self.prepare(note=dict(title="Exports", body="All data exports now finish in a second."))
         cid = self.f("git.commit", **self.args)["id"]
