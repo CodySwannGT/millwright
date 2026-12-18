@@ -38,6 +38,33 @@ For a tracked private file that must stay outside the inputs, an owner may set `
 
 Omissions apply to newly prepared worktrees and packaged source, including candidate checks. They do not erase Git history, protect a mirror from someone with Git access or clean up an existing worktree. Keep mirrors private. Rotate exposed credentials and remove them from version control at the source. A check that needs omitted inputs requires a separate, authorized way to test that behavior.
 
+## Release the current revision
+
+Use `release.request` when the desired code is already in the private mirrors. An owner can queue the exact set of current commits without creating a worktree, starting a coding agent, or advancing any Git refs. Each delivery still goes through the regular ticket, admission, verification, integration, signing, and target checks. Ordinary implementation tickets still require a change.
+
+First inspect the enrolled policy and the pins from the baseline above. Compare each commit with its intended source. Review the checks, private file exclusions, and delivery target. A configured remote verifier or deployment target can have external effects. The generic local target installs a signed source archive on the controller. It does not publish a website. A receipt for that archive proves only the local delivery.
+
+```sh
+millwright record '{"kind":"project","id":"site"}' | jq '.result | {rev,branch,policy}'
+jq '.result | {project,revision,pins,passed,omitted}' baseline.json
+```
+
+After approval, use the reviewed project revision and complete pin map. This example assumes manual dispatch. On an autonomous controller an eligible ticket may run as soon as it is submitted.
+
+```sh
+set -eu
+jq -e '.ok and .result.passed and .result.project == "site"' baseline.json >/dev/null
+request=$(jq -ce '.result | {project,expected:.revision,pins,id:"SHIP-1",authorized:true}' baseline.json)
+millwright release request "$request" | jq -e '.ok and .result.id == "SHIP-1"'
+millwright explain --ticket SHIP-1
+millwright run --ticket SHIP-1 > delivery.json
+jq '.result | {state,cause,candidate,release}' delivery.json
+release=$(jq -er 'select(.ok and .result.state == "completed") | .result.release' delivery.json) &&
+  millwright release readback --release "$release"
+```
+
+The baseline is optional and supplies no release proof. The request requires the owner, explicit authorization, current project revision and exact full commit IDs for all repositories. If a head or the policy changes, inspect the new inputs and submit a new request with a new ID. Holds and ordinary budget, dependency and evidence checks apply. To recover after a lost response, inspect the ticket and `release list` before retrying. Keep the request ID stable. Release metadata does not invent a customer-facing change for unmodified source.
+
 ## Ordinary operation
 
 Use `project.create` for the synthetic appointments service. Adoption clones committed state to private bare mirrors. Only these mirrors receive ref updates. Use `run` for unattended work. For interactive inspection, `claim` returns an attempt ID. Supply it with the ticket ID to `git.prepare`, edit only authorized paths in the returned worktrees, then use `check.edit` and `git.commit`. Each candidate binds the complete set of repo heads. Pass its ID as `candidate` to `check.run`, `git.land`, `git.pr` and `release.run` in that order. The ordinary orchestrator owns ticket transitions and lease settlement. Lower-level operations leave the claim under caller control. A failure preserves the worktree. A new candidate supersedes the old one. Repeated safe landing resumes an interrupted multi-repo advancement. A changed base requires replanning. `git.prune` refuses unique, ignored or stashed work.

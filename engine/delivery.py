@@ -33,6 +33,7 @@ OPS = {
     "check.run": "candidate[,fresh] • independently package and verify",
     "check.exception": "candidate,reason,expires • record an exception without granting promotion",
     "check.show": "candidate • protected report and check history",
+    "release.request": "project,expected,pins,authorized • queue a release of the exact current heads without edits",
     "release.run": "candidate • promote verified artifact",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
@@ -115,6 +116,7 @@ def guard(c, ticket, attempt):
 def prepare(c, a):
     attempt = safe(a["attempt"])
     t = guard(c, a["ticket"], attempt)
+    require(not t.get("release_request"), "pinned_release")
     p = c.need("project", t["project"])
     existing = c.get("workspace", attempt)
     if existing:
@@ -691,7 +693,38 @@ def recipe(c, candidate, p, t):
     return spec, manifest, [record, *history]
 
 
-def preflight(c, cand):
+def request_release(c, a):
+    """Only the owner can request promotion without a source edit."""
+    import work
+
+    require(c.role == "owner" and a.get("authorized") is True, "denied")
+    require(set(a) <= set("project expected pins authorized id title acceptance budget rules dependencies "
+                          "risk max_attempts".split()), "invalid_release_request")
+    p = c.need("project", a["project"])
+    require(type(a.get("expected")) is int and p["rev"] == a["expected"], "stale_revision")
+    require(not p["gaps"] and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
+    fields = {k: v for k, v in a.items() if k not in ("expected", "pins")}
+    fields.setdefault("title", "Release current verified sources")
+    fields.setdefault("acceptance", ["Verify the pinned sources and read back the signed release"])
+    fields["scope"] = [name + "/**" for name in sorted(p["mirrors"])]
+    return work.submit(c, fields, release=dict(pins=a["pins"], revision=p["rev"]))
+
+
+def pin_current(c, t, slot):
+    """Use the mirrors directly. No worktree, generated patch or branch is needed."""
+    guard(c, t["id"], slot["id"])
+    pins = t["release_request"]["pins"]
+    require(pins == heads(c.need("project", t["project"])), "stale_base")
+    return c.put("candidate", digest([slot["id"], pins])[:32], dict(
+        project=t["project"], ticket=t["id"], attempt=slot["id"],
+        bases=pins, pins=pins, changed={}, created=now()), 0)
+
+
+def validate_source(c, cand, t, p):
+    if request := t.get("release_request"):
+        require(t.get("candidate") == cand["id"] and not cand["changed"] and
+                cand["bases"] == cand["pins"] == request["pins"] == heads(p), "stale_base")
+        return
     w = c.need("workspace", cand["attempt"])
     require(w.get("candidate") == cand["id"] and not w.get("removed"), "superseded")
     validate(w)
@@ -701,8 +734,12 @@ def preflight(c, cand):
             "uncommitted_changes",
             n,
         )
+
+
+def preflight(c, cand):
     t = guard(c, cand["ticket"], cand["attempt"])
     p = c.need("project", t["project"])
+    validate_source(c, cand, t, p)
     spec, manifest, history = recipe(c, cand, p, t)
     key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
     return t, p, spec, manifest, history, key
@@ -1564,6 +1601,8 @@ def evolve(c, a):
 
 
 def handle(c, op, a):
+    if op == "release.request":
+        return request_release(c, a)
     if op == "git.prepare":
         return prepare(c, a)
     if op == "git.commit":

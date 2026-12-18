@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.21.0", "date":"2026-12-18",
+      "audience":"operators",
+      "changes":[
+        {"id":"pinned-release","title":"Release the current revision without a code change","body":"Owners can queue a release of an exact set of mirror heads with release request. Millwright verifies the candidate, signs the artifact and checks the configured target without creating a worktree or moving a branch."}
+      ],
+      "limitations":["The request needs an approved project revision and a complete pin map. The generic local target verifies an archive on the controller. It does not publish a site."]
+    },
+    {
       "version":"1.20.0", "date":"2026-12-18",
       "audience":"operators",
       "changes":[
