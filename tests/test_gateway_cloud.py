@@ -4,14 +4,17 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from helper import BIN, ROOT
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import gateway_cloud as gateway
+import release
 from factory_common import Invalid, encode, read, save, sha
 
 
@@ -152,3 +155,134 @@ class GatewayCloud(unittest.TestCase):
         save(feed / "stable.json", dict(meta, sha256="0" * 64))
         self.cli(*args, "--signer", signer, error="bad_linux_signature")
         self.assertFalse((self.path / "prepared.json").exists())
+
+    def upgraded(self, original="0.5.0"):
+        c = self.cli("init", "vault", "--config", self.config)["target"]
+        self.enterContext(patch.dict(os.environ, MW_OPERATOR_HOME=str(self.registry)))
+        # A real signed feed, staged executable and separate installation record.
+        feed = self.home / "feed"
+        feed.mkdir()
+        key = self.home / "key"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", key], check=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", key, "-pubout"])
+        save(feed / "trust.pem", public)
+        signer = sha(public)
+        prefix = self.home / "opt/mw-gateway"
+        stage = self.home / "tree"
+        (stage / "bin").mkdir(parents=True)
+        (stage / "bin/millwright").write_bytes(b"staged binary")
+        (stage / "bin/millwright").chmod(0o555)
+        with tarfile.open(feed / "archive", "w:gz") as archive:
+            archive.add(stage / "bin/millwright", "bin/millwright")
+        package = sha((feed / "archive").read_bytes())
+        self.archive = feed / (package + ".tar.gz")
+        (feed / "archive").rename(self.archive)
+        tree = prefix / "versions" / package
+        tree.parent.mkdir(parents=True)
+        stage.rename(tree)
+        self.executable = tree / "bin/millwright"
+        self.link = self.home / "usr/local/bin/millwright"
+        self.link.parent.mkdir(parents=True)
+        self.link.symlink_to(self.executable)
+        version = "millwright " + gateway.VERSION
+        meta = dict(signer=signer, host="Linux-x86_64", schema=1, channel="stable", dirty=False,
+                    version=version, expires=int(time.time()) + 86400, sha256=package, sequence=17,
+                    files=release.inventory(tree))
+        save(feed / "stable.json", meta)
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", key, "-in", feed / "stable.json",
+                        "-out", feed / "stable.sig"], check=True)
+        save(prefix / "install.json", dict(keys={signer: public.decode()}, revoked=[], channel="stable",
+                                          desired=package, installed=package, sequence=17))
+        host = self.home / "etc/mw-gateway/host.json"
+        host.parent.mkdir(parents=True)
+        save(host, dict(version=version, package=package, signer=signer, privateIp=c["privateIp"]))
+        systemctl = self.home / "systemctl"
+        systemctl.write_text("#!/bin/sh\necho 0\n")
+        systemctl.chmod(0o700)
+
+        caller = "arn:aws:sts::012345678901:assumed-role/Owner/"
+        p = dict(name="vault", kind="gateway", target=c, config=sha(encode(c)), signer=signer, version=original,
+                 inspection=dict(caller=caller + "setup"))
+        digest = sha(encode(p))
+        save(self.path / "plan.json", dict(p, plan_sha256=digest))
+        save(self.path / "deployment.json", dict(plan_sha256=digest, version=p["version"], instance="i-12345678",
+                                                 private_ip=c["privateIp"], config=p["config"]))
+        self.state = dict(host_ready=True, active=False, enabled=False, privateIp=c["privateIp"], version=version,
+                          public="MCowBQYDK2VwAyEA" + "a"*43 + "=", bws="bws 2.1.0",
+                          certificate="-----BEGIN CERTIFICATE-----\n" + "A"*160 + "\n-----END CERTIFICATE-----\n")
+        save(self.path / "status.json", dict(self.state, version="millwright " + original, instance="i-12345678"))
+
+        def observe(config, receipt, command):
+            if command != gateway.probe(None):
+                # Run the entire read-only SSM verifier against the isolated fixture.
+                code = command.removesuffix("exec " + gateway.probe(None)).replace("/usr/bin/python3", sys.executable)
+                for part in ("/etc/mw-gateway", "/opt/mw-gateway", "/usr/local/bin/millwright"):
+                    code = code.replace(part, str(self.home) + part)
+                if subprocess.run(["/bin/sh", "-c", code], env={"PATH": str(self.home)}, capture_output=True).returncode:
+                    raise Invalid("ssm_operation_failed")
+            return self.state
+
+        self.enterContext(patch.object(gateway.cloud, "remote", side_effect=observe))
+        self.enterContext(patch.object(gateway.cloud, "confirm"))
+        self.enterContext(patch.object(gateway, "verify_host"))
+        self.enterContext(patch.object(gateway.cloud, "aws", return_value=dict(SecurityGroups=[{}],
+            Reservations=[dict(OwnerId=c["account"], Instances=[dict(InstanceId="i-12345678",
+                                                                     SecurityGroups=[dict(GroupId="group")])])])))
+        self.who = dict(caller=caller + "renewed")
+        self.enterContext(patch.object(gateway.cloud, "identity", return_value=self.who))
+        return ("reconcile", "vault", "--feed", str(feed))
+
+    def command(self, *args):
+        with patch.object(sys, "argv", ["gateway", *args]):
+            return gateway.main()
+
+    def test_reconcile_signed_upgrade(self):
+        args = self.upgraded()
+        immutable = {x: x.read_bytes() for x in (self.path / "deployment.json", self.path / "plan.json")}
+        with self.assertRaisesRegex(Invalid, "host_config_mismatch"):
+            self.command("status", "vault")
+        preview = self.command(*args)
+        self.assertFalse((self.path / "reconciliation.json").exists())
+        with self.assertRaisesRegex(Invalid, "approval_mismatch"):
+            self.command(*args, "--approve", "bad")
+        approval = preview["plan_sha256"]
+        for _ in range(2):
+            result = self.command(*args, "--approve", approval)
+            self.assertEqual(result["reconciliation"], approval)
+        self.assertEqual(read(self.path / "reconciliation.json"), preview)
+        self.assertEqual(self.command("status", "vault")["package"], preview["package"])
+        self.assertEqual({x: x.read_bytes() for x in immutable}, immutable)
+        self.executable.chmod(0o444)
+        with self.assertRaisesRegex(Invalid, "ssm_operation_failed"):
+            self.command("policy", "vault", "--config", str(self.config))
+        self.executable.chmod(0o555)
+        save(self.executable, b"changed binary")
+        self.executable.chmod(0o555)
+        with self.assertRaisesRegex(Invalid, "ssm_operation_failed"):
+            self.command("status", "vault")
+        save(self.path / "reconciliation.json", dict(preview, instance="other"))
+        with self.assertRaisesRegex(Invalid, "invalid_gateway_receipt"):
+            self.command("status", "vault")
+
+    def test_reconcile_denies_drift(self):
+        args = self.upgraded()
+        approval = self.command(*args)["plan_sha256"]
+        self.state["public"] = "MCowBQYDK2VwAyEA" + "b"*43 + "="
+        with self.assertRaisesRegex(Invalid, "gateway_identity_changed"):
+            self.command(*args, "--approve", approval)
+        self.link.unlink()
+        self.link.symlink_to(self.archive)
+        with self.assertRaisesRegex(Invalid, "ssm_operation_failed"):
+            self.command(*args)
+        self.who["caller"] = "arn:aws:sts::012345678901:assumed-role/Other/renewed"
+        with self.assertRaisesRegex(Invalid, "gateway_operator_changed"):
+            self.command(*args)
+        self.archive.write_bytes(b"wrong package")
+        with self.assertRaisesRegex(Invalid, "linux_package_mismatch"):
+            self.command(*args)
+        self.assertFalse((self.path / "reconciliation.json").exists())
+
+    def test_reconcile_rejects_initial_downgrade(self):
+        args = self.upgraded("999.0.0")
+        with self.assertRaisesRegex(Invalid, "gateway_rollback"):
+            self.command(*args)

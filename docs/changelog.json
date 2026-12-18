@@ -6,9 +6,11 @@
       "audience":"operators",
       "changes":[
         {"id":"github-app","title":"Connect a factory to GitHub through its own App","body":"Preview an optional repository binding with factory github. A dedicated credential gateway can issue short-lived installation tokens to the controller for Git, issues, pull requests and check readback. Merging requires separate authority and a reviewed head."},
+        {"id":"gateway-reconcile","title":"Verify a signed update on an existing AWS gateway","body":"Use gateway aws reconcile to verify a replacement against the original signer, the installed files and the gateway identity. Review the digest before recording the update. The original deployment receipt remains intact."},
+        {"id":"archive-compression","title":"Keep signed packages reproducible across Python upgrades","body":"Release archives and AWS installation bundles now use an explicit compression level so a change in the Python default leaves the archive bytes stable."},
         {"id":"response-edits","title":"Return edits from restricted native workers","body":"An optional profile setting lets a worker return bounded text changes for the controller to apply and verify when its nested sandbox cannot write files."}
       ],
-      "limitations":["Requires an installed GitHub.com App, an enrolled repository and a private mTLS gateway client. Registration, organization approval and merge authority stay with the owner."]
+      "limitations":["The GitHub connection requires an installed GitHub.com App, an enrolled repository and a private mTLS gateway client. Registration, organization approval and merge authority stay with the owner."]
     },
     {
       "version":"1.21.0", "date":"2026-12-18",

@@ -58,6 +58,20 @@ The host installs a root-owned signed Millwright tree with `/usr/local/bin/millw
 
 Establish [private routes](gateway-link.md) separately. Do not put a Bitwarden token into the host plan, user data, arguments, SSM command text, logs or a client project. The host has no parameter-reading grant. An authorized administrator must independently provision the service's protected token and reviewed policy and enroll approved clients. Configure remote TLS on the assigned private address and TCP 8443.
 
+## Recognize an independently installed upgrade
+
+Before an authorized upgrade, run `millwright gateway aws status vault` and retain the operator registry. The saved status pins the gateway signing identity and TLS certificate. Keep the original deployment, plan and signer. With host administration access, stage a newer signed Linux release with the existing installer and `--stage-only` under `/opt/mw-gateway`. Preserve root ownership, readable files, execute bits and traversable directories. Update the package and version in `/etc/mw-gateway/host.json`, point `/usr/local/bin/millwright` to the new tree's `bin/millwright` and restart any running gateway service on that tree. Preserve the identities, service account, policy and secrets.
+
+Use the operator release that matches the installed version and the original AWS role. Supply the verified Linux feed for that version. Review the preview's deployment, instance, signer, identity hash, version and package before approving.
+
+```sh
+millwright gateway aws reconcile vault --feed /absolute/feed
+millwright gateway aws reconcile vault --feed /absolute/feed --approve REVIEWED_SHA256
+millwright gateway aws status vault
+```
+
+The preview and approval use read-only SSM checks. Approval saves a separate local `reconciliation.json`. An identical retry verifies the live installation again. Status and policy operations reject an unreviewed version change and recheck the approved installation, file inventory and identities on every use. Reconciliation never installs software, changes access or replaces the deployment receipt.
+
 ## Configure the service
 
 Prepare a [remote access policy](gateway-remote.md) for this host. Review the clients, workflow revisions, exact routes, server fingerprint, signing identity and expiry. Policies are nonsecret metadata visible to administrative SSM readers. Keep passwords, keys and secret values out of them. The AWS path limits encoded policies to 12,000 bytes.
