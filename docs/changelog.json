@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.19.1", "date":"2026-12-17",
+      "audience":"operators",
+      "changes":[
+        {"id":"project-hook-inventory","title":"Review project hooks in the verification plan","body":"The existing scan now lists project hook manifests for Codex, Antigravity, Cursor and GitHub Copilot alongside Claude settings. It never runs those hooks."}
+      ],
+      "limitations":["Projects using strict_controls must review newly detected paths before verification can pass. The inventory cannot establish which hooks a local agent loads."]
+    },
+    {
       "version":"1.19.0", "date":"2026-12-17",
       "audience":"operators",
       "changes":[

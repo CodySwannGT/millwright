@@ -595,14 +595,20 @@ def resolved_plan(c, p, t, candidate=None):
     for repo, pin in candidate["pins"].items():
         files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-r", pin, binary=True).decode().splitlines()
         for name in files:
-            if name.startswith((".github/workflows/", ".husky/", ".githooks/", ".claude/hooks/",
-                                ".circleci/", ".codex/hooks/", ".buildkite/")) or name in (
+            copilot_hook = name.startswith(".github/hooks/") and name.endswith(".json") and name.count("/") == 2
+            if copilot_hook or name.startswith((
+                ".github/workflows/", ".husky/", ".githooks/", ".claude/hooks/",
+                ".circleci/", ".codex/hooks/", ".buildkite/",
+            )) or name in (
                 ".pre-commit-config.yaml",
                 "lefthook.yml",
                 "Jenkinsfile",
                 ".gitlab-ci.yml",
+                ".agents/hooks.json",
                 ".claude/settings.json",
                 ".codex/config.toml",
+                ".codex/hooks.json",
+                ".cursor/hooks.json",
                 ".pre-commit-config.yml",
                 "lefthook.yaml",
             ):
