@@ -14,6 +14,7 @@ from pathlib import Path
 
 import delivery_checks as checks
 import delivery_environment
+import delivery_inputs
 import delivery_review
 import delivery_scope
 import quality
@@ -26,6 +27,7 @@ OPS = {
     "git.land": "candidate[,defer_release|exception=waiver.run] • advance each trunk with compare-and-swap",
     "git.pr": "candidate • inspect review package",
     "git.prune": "attempt • remove clean, merged worktrees only",
+    "check.baseline": "project • run registered local checks on current heads without a ticket or release",
     "check.plan": "ticket • resolve executor plan and controls",
     "check.edit": "attempt[,stage=edit|staged|push] • fast feedback without remote execution",
     "check.run": "candidate[,fresh] • independently package and verify",
@@ -73,7 +75,7 @@ def safe(s):
     return s
 
 
-def git(repo, *args, binary=False):
+def git(repo, *args, binary=False, data=None):
     env = dict(
         PATH=os.environ["PATH"],
         GIT_CONFIG_NOSYSTEM="1",
@@ -81,7 +83,8 @@ def git(repo, *args, binary=False):
         GIT_TERMINAL_PROMPT="0",
         LC_ALL="C",
     )
-    r = subprocess.run([*GIT, "-C", repo, *args], env=env, capture_output=True, timeout=45)
+    r = subprocess.run([*GIT, "--no-replace-objects", "-C", repo, *args], env=env, input=data,
+                       capture_output=True, timeout=45)
     require(not r.returncode, "git_failed", r.stderr.decode(errors="replace")[-500:])
     return r.stdout if binary else r.stdout.decode().strip()
 
@@ -97,17 +100,7 @@ def heads(project):
 
 
 def source(project, pins):
-    files, total = {}, 0
-    for key, path in mirrors(project).items():
-        tree = git(path, "ls-tree", "-rzl", pins[key], binary=True)
-        for line in tree.split(b"\0")[:-1]:
-            fields, p = line.split(b"\t", 1)
-            mode, kind, sha, size = fields.split()
-            require(mode in (b"100644", b"100755") and kind == b"blob", "unsupported_file", p.decode())
-            total += int(size)
-            require(total < 96 * 1024 * 1024 and len(files) < 20_000, "source_budget")
-            files[key + "/" + p.decode()] = int(mode[-3:], 8), git(path, "cat-file", "blob", sha, binary=True)
-    return files
+    return delivery_inputs.source(project, pins, git)
 
 
 def guard(c, ticket, attempt):
@@ -132,10 +125,12 @@ def prepare(c, a):
     bases = heads(p)
     paths, metadata = {}, {}
     branch = "agent/" + safe(t["id"]) + "-" + attempt
-    for name, path in mirrors(p).items():
-        folder = root / safe(name)
+    limit = delivery_inputs.limits(p["policy"])[0]
+    folders = {name: root / safe(name) for name in mirrors(p)}
+    for folder in folders.values():
         require(not folder.exists(), "recover_workspace", str(folder))
-        git(path, "worktree", "add", "-b", branch, str(folder), bases[name])
+    delivery_inputs.checkout(p, bases, branch, folders, git)
+    for name, folder in folders.items():
         paths[name] = str(folder)
         metadata[name] = digest((folder / ".git").read_bytes())
     import economy
@@ -145,6 +140,7 @@ def prepare(c, a):
         attempt,
         dict(
             paths=paths,
+            source_limit=limit,
             ticket=t["id"],
             project=p["id"],
             branch=branch,
@@ -260,7 +256,7 @@ def commit(c, a):
     return candidate
 
 
-def plan(p, t):
+def plan(p, t=None):
     policy = p.get("policy", {})
     tests = list(policy.get("checks", []))
     if policy.get("product"):
@@ -300,7 +296,7 @@ def plan(p, t):
         browser=policy.get("product", False),
         image=checks.image(policy),
         authority="controller",
-        ticket=t["id"],
+        ticket=t["id"] if t else None,
         edit="static",
         stages={
             "edit": "check.edit • current worktree",
@@ -311,8 +307,8 @@ def plan(p, t):
         },
         push="local only",
         scope="all pinned components",
-        claims=t["acceptance"],
-        exclusions=t.get("exclusions", []),
+        claims=t["acceptance"] if t else [],
+        exclusions=t.get("exclusions", []) if t else [],
         inputs={
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
@@ -592,7 +588,11 @@ def resolved_plan(c, p, t, candidate=None):
         delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
-    for repo, pin in candidate["pins"].items():
+    return inventory_controls(p, spec)
+
+
+def inventory_controls(p, spec):
+    for repo, pin in spec["pins"].items():
         files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-r", pin, binary=True).decode().splitlines()
         for name in files:
             copilot_hook = name.startswith(".github/hooks/") and name.endswith(".json") and name.count("/") == 2
@@ -1589,6 +1589,9 @@ def handle(c, op, a):
             git(mirrors(p)[n], "worktree", "remove", path)
             git(mirrors(p)[n], "branch", "-d", w["branch"])
         return c.put("workspace", w["id"], dict(w, removed=True))
+    if op == "check.baseline":
+        import delivery_baseline
+        return delivery_baseline.measure(c, a)
     if op == "check.plan":
         t = c.need("ticket", a["ticket"])
         return inspection_plan(c, t, a.get("candidate"))
@@ -1598,16 +1601,17 @@ def handle(c, op, a):
         validate(w)
         stage = a.get("stage", "edit")
         require(stage in ("edit", "staged", "push"), "invalid_stage")
-        files = {}
-        for n, path in w["paths"].items():
-            if stage != "edit":
-                pin = git(path, "write-tree") if stage == "staged" else git(path, "rev-parse", "HEAD")
-                files.update(source({"mirrors": {n: path}}, {n: pin}))
-                continue
-            for item in Path(path).rglob("*"):
-                if item.is_file() and not item.is_symlink() and item.name != ".git":
-                    files[n + "/" + str(item.relative_to(path))] = (0o644, item.read_bytes())
         p = c.need("project", w["project"])
+        if stage == "edit":
+            files = {}
+            for n, path in w["paths"].items():
+                for item in Path(path).rglob("*"):
+                    if item.is_file() and not item.is_symlink() and item.name != ".git":
+                        files[n + "/" + str(item.relative_to(path))] = (0o644, item.read_bytes())
+        else:
+            pins = {n: git(path, "write-tree") if stage == "staged" else git(path, "rev-parse", "HEAD")
+                    for n, path in w["paths"].items()}
+            files = source(dict(p, mirrors=w["paths"]), pins)
         result = checks.scan(files, p["policy"])
         if quality.plan(p)["packs"]:
             result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)

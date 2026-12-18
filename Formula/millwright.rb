@@ -1,8 +1,8 @@
 class Millwright < Formula
   desc "Operate independent software factories and inspect mission readiness"
   homepage "https://github.com/CodySwannGT/millwright"
-  url "https://github.com/CodySwannGT/millwright.git", tag: "v1.19.1"
-  version "1.19.1"
+  url "https://github.com/CodySwannGT/millwright.git", tag: "v1.20.0"
+  version "1.20.0"
   license "Apache-2.0"
 
   depends_on "rust" => :build

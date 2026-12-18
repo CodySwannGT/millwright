@@ -438,7 +438,7 @@ def capture_workspaces(c, staging):
         if w.get("removed"):
             continue
         delivery.validate(w)
-        files = agents.tree(w["paths"])
+        files = agents.workspace_tree(w)
         for repo, path in w["paths"].items():
             src = Path(path)
             require(src.resolve() == c.home / "workspaces" / w["id"] / repo, "UNSAFE_WORKSPACE")
@@ -458,7 +458,7 @@ def capture_workspaces(c, staging):
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             dest.chmod(0o700 if executable else 0o600)
-        require(agents.tree(w["paths"]) == files, "WORKSPACE_DRIFT")
+        require(agents.workspace_tree(w) == files, "WORKSPACE_DRIFT")
         hashes[w["id"]] = digest(files)
     return hashes
 
@@ -493,7 +493,7 @@ def relocate_workspaces(c, meta):
             checksums[repo] = digest(gitfile.read_bytes())
         w = c.put("workspace", w["id"], dict(w, metadata=checksums))
         delivery.validate(w)
-        require(digest(agents.tree(w["paths"])) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
+        require(digest(agents.workspace_tree(w)) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
 
 
 def backup(c, a, retire=False):
