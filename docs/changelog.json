@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.23.2", "date":"2026-12-19",
+      "audience":"operators",
+      "changes":[
+        {"id":"upstream-review","title":"Verify a pull request after upstream changes","body":"Fetch the default branch before starting a ticket. Millwright can verify a change on top of the observed upstream commits and publish it for review. The resulting proof cannot authorize landing, merging or releasing unaccounted commits."}
+      ]
+    },
+    {
       "version":"1.23.1", "date":"2026-12-19",
       "audience":"operators",
       "changes":[

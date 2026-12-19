@@ -493,7 +493,7 @@ def surviving_paths(project, prior, material, contributions):
     return result
 
 
-def reconcile(c, p, candidate, previous):
+def reconcile(c, p, candidate, previous, *, review=False):
     """Account for commits since the serving release, including intervening landings."""
     import knowledge
 
@@ -564,12 +564,25 @@ def reconcile(c, p, candidate, previous):
                 grouped[identity][field] = sorted(set(grouped[identity][field] + entry[field]))
             grouped[identity]["tickets"].append(task["id"])
             grouped[identity]["after"].extend(task["acceptance"])
-    require(
-        not any(unlinked.values()),
-        "untracked_commit",
-        str({k: sorted(v)[:2] for k, v in unlinked.items() if v}),
-    )
-    return list(grouped.values()), dict(material=sorted(material), cancelled=cancelled, companions=records)
+    result = dict(material=sorted(material), cancelled=cancelled, companions=records)
+    if any(unlinked.values()):
+        # A verified PR can start on someone else's upstream work. It cannot
+        # attest those commits for a subsequent landing, merge or deployment.
+        from publication import observed_base
+
+        require(review and candidate["changed"], "untracked_commit",
+                str({k: sorted(v)[:2] for k, v in unlinked.items() if v}))
+        upstream = {}
+        for repo, unknown in unlinked.items():
+            if not unknown:
+                continue
+            base = candidate["bases"][repo]
+            seen = observed_base(c, p, repo, base)
+            ancestors = git(mirrors(p)[repo], "rev-list", prior[repo] + ".." + base).splitlines()
+            require(unknown.issubset(ancestors), "untracked_commit")
+            upstream[repo] = dict(seen, commits=len(unknown), digest=digest(sorted(unknown)))
+        result["upstream"] = upstream
+    return list(grouped.values()), result
 
 
 def resolved_plan(c, p, t, candidate=None):
@@ -635,14 +648,14 @@ def inspection_plan(c, t, cid=None):
     workspace = c.get("workspace", t.get("attempt") or "", {})
     cid = cid or workspace.get("candidate") or t.get("candidate")
     if cid:
-        return recipe(c, c.need("candidate", cid), p, t)[0]
+        return recipe(c, c.need("candidate", cid), p, t, review=True)[0]
     plan = resolved_plan(c, p, t)
     plan["prd_checks"] = delivery_review.resolve(
         c, p, t, None, {"companions": {}}, c.get("deployment", p["id"], {}).get("active"))
     return plan
 
 
-def recipe(c, candidate, p, t):
+def recipe(c, candidate, p, t, *, review=False):
     ttl = p["policy"].get("canary_seconds", 86400)
     require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "invalid_canary_period")
     require(not (t.get("canary") and p["policy"].get("remote_target")), "unsupported_remote_canary")
@@ -650,7 +663,9 @@ def recipe(c, candidate, p, t):
     d = c.get("deployment", p["id"], {})
     previous = d.get("active")
     history = feed(c, p["id"])
-    entries, reconciliation = reconcile(c, p, candidate, previous)
+    entries, reconciliation = reconcile(c, p, candidate, previous, review=review)
+    if "upstream" in reconciliation:
+        spec["review_only"] = True
     groups = delivery_review.resolve(c, p, t, candidate, reconciliation, previous)
     spec["prd_checks"] = groups
     record = dict(
@@ -736,11 +751,11 @@ def validate_source(c, cand, t, p):
         )
 
 
-def preflight(c, cand):
+def preflight(c, cand, *, review=False):
     t = guard(c, cand["ticket"], cand["attempt"])
     p = c.need("project", t["project"])
     validate_source(c, cand, t, p)
-    spec, manifest, history = recipe(c, cand, p, t)
+    spec, manifest, history = recipe(c, cand, p, t, review=review)
     key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
     return t, p, spec, manifest, history, key
 
@@ -825,7 +840,7 @@ def verify_batch(c, p, candidate, run):
 def verify(c, a):
     cid = a["candidate"]
     cand = c.need("candidate", cid)
-    t, p, spec, manifest, history, key = preflight(c, cand)
+    t, p, spec, manifest, history, key = preflight(c, cand, review=True)
     policy = p["policy"]
     old = c.get("proof", cid, {})
     if not a.get("fresh") and old.get("key") == key and old["passed"]:
@@ -899,7 +914,7 @@ def verify(c, a):
                 delivery_review.evaluate(c, path, p, run, spec["prd_checks"])
         finally:
             c.lock()
-        require(preflight(c, cand)[-1] == key, "superseded")
+        require(preflight(c, cand, review=True)[-1] == key, "superseded")
         delivery_review.record(c, p, t, run)
         for remote in spec["remote"]:
             if all(x["state"] == "passed" for x in run["tests"]):
@@ -961,10 +976,14 @@ def verify(c, a):
 
 
 def disclosure(t, p, cand, proof):
+    result = dict(ticket=t["id"], claims=t["acceptance"], scope=t["scope"], risk=t["risk"],
+                  dependencies=t["dependencies"], rollback=t["recovery"], evidence=proof["run"],
+                  pins=cand["pins"])
+    if proof.get("plan", {}).get("review_only"):
+        pins = {k: v["pin"] for k, v in proof["manifest"]["reconciliation"]["upstream"].items()}
+        return dict(result, review_only=True, upstream=pins)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
-    return dict(ticket=t["id"], claims=t["acceptance"], scope=t["scope"], risk=t["risk"],
-                dependencies=t["dependencies"], rollback=t["recovery"], evidence=proof["run"],
-                pins=cand["pins"], rollout=dict(canary=bool(t.get("canary")), order=order,
+    return dict(result, rollout=dict(canary=bool(t.get("canary")), order=order,
                     requires=["verified combination", "signed staging", "target readback"]))
 
 
