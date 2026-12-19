@@ -43,6 +43,10 @@ def transition(c, t, state, why, **fields):
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
 
+def check_attempt_limit(limit, used=0):
+    require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
+
+
 def submit(c, a, *, monitor=None, release=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
@@ -105,7 +109,8 @@ def submit(c, a, *, monitor=None, release=None):
             t["monitor"] = monitor
     for key in ("dependencies", "rules", "scope", "acceptance"):
         require(isinstance(t[key], list) and all(isinstance(v, str) and v for v in t[key]), "invalid_" + key)
-    require(0 < t["max_attempts"] <= 12 and type(t["priority"]) == int, "bounds")
+    check_attempt_limit(t["max_attempts"])
+    require(type(t["priority"]) is int, "bounds")
     if t.get("prd"):
         require(isinstance(t.get("requirements", []), list) and
                 all(isinstance(v, str) and v for v in t.get("requirements", [])), "invalid_requirements")
@@ -725,6 +730,8 @@ def handle(c, op, a):
         allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
         if t.get("release_request"):
             allowed = "acceptance dependencies rules authorized risk value recovery priority budget".split()
+        elif t["role"] == "implementation" and c.actor == c.role == "owner":
+            allowed.append("max_attempts")
         if t.get("external"):
             allowed.remove("priority")
         if t.get("prd"):
@@ -741,6 +748,8 @@ def handle(c, op, a):
                 require(a.get("prd_revision") == prd["rev"], "stale_prd")
                 t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
+        if "max_attempts" in changes:
+            check_attempt_limit(changes["max_attempts"], t["tries"])
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
         for key in ("scope", "dependencies", "rules", "acceptance", "profiles"):

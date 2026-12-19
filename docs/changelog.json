@@ -5,6 +5,7 @@
       "version":"1.23.4", "date":"2026-12-19",
       "audience":"operators",
       "changes":[
+        {"id":"review-attempt","title":"Resume review on the same ticket","body":"A controller owner can revise the total attempt limit on an inactive implementation ticket. The change preserves attempts already used, budget charges and holds. The default stays at four."},
         {"id":"github-private-pr","title":"Open pull requests on private branches","body":"Millwright now includes Contents read on the GitHub App token that opens the pull request. This lets GitHub resolve both branches after a verified push. Existing publishing installations need no new permissions."}
       ]
     },
