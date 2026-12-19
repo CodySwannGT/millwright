@@ -14,8 +14,8 @@ import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
-    "project.create": "Seed private main from shipped example {id,policy?,missions?}",
-    "project.adopt": "Inventory local Git without checkout {id,repos:{name:path},branch?,policy?,missions?}",
+    "project.create": "Seed private main from shipped example {id,policy?,missions?,issue_ownership?}",
+    "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?}",
     "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
@@ -249,6 +249,8 @@ def mandate(c):
 def adopt(c, op, a):
     id = safe(a["id"])
     require(not c.get("project", id), "exists")
+    ownership = a.get("issue_ownership", "factory")
+    require(ownership in ("factory", "shared"), "invalid_issue_ownership")
     branch = safe(a.get("branch", "main"))
     policy = a.get("policy", {})
     import quality
@@ -315,6 +317,7 @@ def adopt(c, op, a):
             inventory=inventory,
             gaps=gaps,
             managed=managed,
+            issue_ownership=ownership,
             dependencies=a.get("dependencies", {}),
         ),
         0,

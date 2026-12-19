@@ -44,7 +44,7 @@ OPS = {
     "update": "Pull platform feed {prefix,feed,channel?,stage_only?}",
     "platform.rollback": "Switch to previous healthy platform {prefix}",
     "platform.status": "Read installed platform state {prefix}",
-    "project.migrate": "Inspect Lisa roots {from:lisa,roots:[path]} or {apply|resume|status|rollback:plan-id}",
+    "project.migrate": "Inspect Lisa roots {from:lisa,roots:[path],issue_ownership?} or {apply|resume|status|rollback:plan-id}",
     "migration.callback": "Gate writer callback {id,generation,source,key}",
 }
 

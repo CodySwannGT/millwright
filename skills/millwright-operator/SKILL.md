@@ -46,6 +46,8 @@ For provider sign-in, identify the intended installation. Check the selected hos
 
 For workload enrollment, preview `millwright enroll OWNER/REPO --factory forge` or an explicit local Git root. Use `--workspace` only for an authorized group of repositories. Confirm the installation, project, source identity, history and commit scope. Within delegated authority, apply with `--approve SHA` and read back with `--check`. Require state `enrolled`, matching source pins and a committed manifest. Preserve conflicting data. Never infer authority to create a repository, embed files, change upstream, enable dispatch or run a model. See docs/operator.md for separate private creation and recovery.
 
+New projects default to factory triage. When importing an existing project without a recorded choice, ask once whether the factory should triage every GitHub issue or only issues with a selected label. Pass `--issue-ownership factory` or `--issue-ownership shared` to enrollment. Verify the choice in the plan and receipt. Connect GitHub separately. Shared queues default to the `millwright` label. Preserve existing selections unless a change is authorized. Intake never authorizes execution.
+
 When asked to adopt an existing checkout, preview the exact target with `millwright factory adopt forge --config ./adopt.json`. Changing an existing project needs separate explicit authorization. Only then run `millwright factory adopt forge --config ./adopt.json --approve SHA` with the reviewed adoption digest and verify the result.
 
 

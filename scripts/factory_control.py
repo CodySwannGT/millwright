@@ -9,7 +9,7 @@ import tempfile
 import time
 
 import factory_cloud as cloud
-from factory_common import ID, SCRIPTS, VERSION, encode, read, require, run, save, sha, valid
+from factory_common import ID, SCRIPTS, VERSION, Invalid, encode, issue_choices, read, require, run, save, sha, valid
 
 
 def plan(path, c):
@@ -181,17 +181,22 @@ def observe(path, c):
 
 
 def adopt(path, c, cfg, approval):
-    require(isinstance(cfg, dict) and set(cfg) <= {"id", "repos", "branch", "missions"}
+    require(isinstance(cfg, dict) and set(cfg) <= {"id", "repos", "branch", "missions", "issue_ownership"}
+            and cfg.get("issue_ownership", "factory") in ("factory", "shared")
             and valid(ID, cfg.get("id")) and valid(ID, cfg.get("branch", "main"))
             and isinstance(cfg.get("repos"), dict) and cfg["repos"], "invalid_adoption")
     for key, target in cfg["repos"].items():
         require(valid(ID, key) and valid(r"/[A-Za-z0-9._/-]+", target), "remote_local_paths_only")
     receipt = read(path / "deployment.json")
     require("controller" in receipt, "run_factory_status")
-    proposal = dict(name=path.name, target=receipt["controller"], project=cfg,
-                    effect="Inventory and mirror local Git sources on the target. No client checkout writes.")
-    expected = sha(encode(proposal))
-    if approval is None:
-        return dict(proposal, plan_sha256=expected)
-    require(approval == expected, "approval_mismatch")
-    return remote(c, receipt, dict(op="adopt", project=cfg, instance=receipt["controller"], approval=approval))
+    for choice in issue_choices(cfg["id"], cfg.get("issue_ownership"), approval):
+        project = dict(cfg, issue_ownership=choice)
+        proposal = dict(name=path.name, target=receipt["controller"], project=project,
+                        effect="Inventory and mirror local Git sources on the target. No client checkout writes.")
+        expected = sha(encode(proposal))
+        if approval is None:
+            return dict(proposal, plan_sha256=expected)
+        if approval == expected:
+            # Older hosts ignore unknown project fields. Require an ownership-aware host.
+            return remote(c, receipt, dict(op="adopt-v2", project=project, instance=receipt["controller"], approval=approval))
+    raise Invalid("approval_mismatch")

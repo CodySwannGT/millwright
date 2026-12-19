@@ -13,7 +13,18 @@ umask 077
 millwright factory github --example | jq -e .result > github.json
 ```
 
-Set `project` and `repo` to the enrolled project and repository alias. Pick a fresh `id` for the connection, Git remote and integration route. The example selects read-only access and limits intake to issues with the `millwright` label. Omit `label` to synchronize all issues. Omit both `sync` and `label` if another tracker owns the queue.
+Set `project` and `repo` to the enrolled project and repository alias. Pick a fresh `id` for the connection, Git remote and integration route. The example uses read-only access and inherits the project's [issue ownership](operator.md#who-owns-issue-triage) on first setup.
+
+| Desired selection | Fields to add to the example |
+| --- | --- |
+| Project default, initially all issues | Leave both fields out |
+| Factory triages every issue | `"issue_ownership":"factory"` |
+| People and the factory share triage | `"issue_ownership":"shared"` |
+| Shared queue with a specific label | `"issue_ownership":"shared", "label":"agent ready"` |
+
+Shared intake uses `millwright` unless you select a different label. An existing `label` alone still selects shared intake. Choose a label that exists on the repository. The factory does not create it during setup. A sync reads open and closed issues and skips pull requests. With issue writes enabled, the factory also applies the selected label to issues it opens and checks it before editing. To keep the queue disconnected, omit `sync`, `issues`, `issue_ownership` and `label`. Intake by itself enables no scheduling, execution, publishing or merging.
+
+Existing connections keep their selection on upgrade and when both fields are omitted. To change it, keep the same connection ID and set the desired fields explicitly. Remove `label` when switching to factory. Review `previous_intake`, the proposed selection and permissions before approving. Then sync again. Existing tickets keep their IDs and wait for reconciliation. Tickets outside the new selection remain disputed. Confirm the result with `github inventory` or `factory github --check`.
 
 | Action in `actions` | What it enables | Additional requirements |
 | --- | --- | --- |

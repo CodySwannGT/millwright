@@ -2,7 +2,7 @@
 use serde_json::{Value, json};
 use std::{
     env, fs,
-    io::{self, Read, Write},
+    io::{self, IsTerminal, Read, Write},
     os::unix::{
         fs::{DirBuilderExt, PermissionsExt},
         net::{UnixListener, UnixStream},
@@ -203,7 +203,32 @@ fn parse(mut words: Vec<String>) -> Result<Value> {
             op.push(x)
         }
     }
-    req["op"] = json!(op.join("."));
+    let op = op.join(".");
+    let ingest = op == "project.adopt"
+        || (op == "project.migrate"
+            && a["from"] == "lisa"
+            && ["apply", "resume", "rollback", "status"]
+                .iter()
+                .all(|key| a.get(key).is_none()));
+    if ingest
+        && a.get("issue_ownership").is_none()
+        && io::stdin().is_terminal()
+        && io::stderr().is_terminal()
+    {
+        eprint!(
+            "Should the factory own issue triage? Yes includes all GitHub issues. No uses a label (default: millwright). [Y/n] "
+        );
+        let mut answer = String::new();
+        if io::stdin().read_line(&mut answer)? == 0 {
+            return Err("answer_yes_or_no".into());
+        }
+        a["issue_ownership"] = match answer.trim().to_ascii_lowercase().as_str() {
+            "" | "y" | "yes" => json!("factory"),
+            "n" | "no" => json!("shared"),
+            _ => return Err("answer_yes_or_no".into()),
+        };
+    }
+    req["op"] = json!(op);
     req["args"] = a;
     Ok(req)
 }

@@ -627,6 +627,8 @@ def handle(c, op, a):
     if not actions:
         paths = a.get("paths", a.get("roots"))
         require(a.get("from") == "lisa" and paths, "MISSING_ROOTS")
+        ownership = a.get("issue_ownership", "factory")
+        require(ownership in ("factory", "shared"), "invalid_issue_ownership")
         result = []
         for path in paths:
             p = Path(path).resolve()
@@ -644,13 +646,15 @@ def handle(c, op, a):
             observed = observe(p, Authority(c, spec) if spec else None, sources)
             if any(r["observed"]["common"] == observed["common"] for r in result):
                 continue
-            mid = digest([c.instance, observed])
+            # Preserve IDs for existing factory-owned migration plans.
+            mid = digest([c.instance, observed] if ownership == "factory" else [c.instance, observed, ownership])
             result.append(
                 c.get("migration", mid)
                 or c.put(
                     "migration",
                     mid,
-                    dict(root=str(p), control=observed["control"], observed=observed, phase="planned"),
+                    dict(root=str(p), control=observed["control"], observed=observed, phase="planned",
+                         issue_ownership=ownership),
                 )
             )
         return result
@@ -658,6 +662,8 @@ def handle(c, op, a):
     action = actions[0]
     mid = a[action]
     m = c.need("migration", mid)
+    ownership = m.get("issue_ownership", "factory")
+    require(a.get("issue_ownership", ownership) == ownership, "ownership_mismatch")
     if action == "status" or m["phase"] == "rolled_back" or (action != "rollback" and m["phase"] == "active"):
         return m
     require(not m["observed"]["unknown"], "UNRESOLVED_CONTROLS")
@@ -665,7 +671,7 @@ def handle(c, op, a):
         require(action == "apply", "APPLY_FIRST")
         project = "lisa-" + mid[:10]
         if not c.get("project", project):
-            c.call("project.adopt", dict(id=project, repos={"app": m["root"]}, policy={}))
+            c.call("project.adopt", dict(id=project, repos={"app": m["root"]}, policy={}, issue_ownership=ownership))
         for record in m["observed"]["records"]:
             key = digest([mid, record])
             c.put(

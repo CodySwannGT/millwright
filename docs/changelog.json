@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.23.0", "date":"2026-12-19",
+      "audience":"operators",
+      "changes":[
+        {"id":"issue-ownership","title":"Choose who triages GitHub issues","body":"New projects default to factory triage of every issue. When importing an existing project, choose all issues or a shared queue filtered by label. GitHub connections retain their existing selection on upgrade. Review a change on the same connection to preserve ticket links. Intake grants no execution rights."}
+      ]
+    },
+    {
       "version":"1.22.1", "date":"2026-12-19",
       "audience":"operators",
       "changes":[

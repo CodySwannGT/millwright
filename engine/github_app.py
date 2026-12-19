@@ -10,7 +10,7 @@ from core import ROOT, Error, canonical, digest, now, require, safe
 
 OPS = {
     "github.inventory": "Read local App binding health and actions {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,label?,approve?}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,approve?}",
     "github.status": "Request a fresh GitHub App repository identity check {id}",
     "github.disable": "Plan or disable one binding and its routes {id,approve?}",
 }
@@ -132,18 +132,43 @@ def probe(c, app):
     return dict(available=True, repository=app["repository"], repository_id=app["repository_id"])
 
 
+def issue_scope(project, args, old):
+    """Resolve the project default once. Upgrades and unrelated edits retain the binding's scope."""
+    syncing = "sync" in args["actions"]
+    previous = old.get("label")
+    if "label" in args:
+        label = args["label"]
+        require(syncing and isinstance(label, str)
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_ .:-]{0,49}", label), "invalid_github_label")
+    if not syncing:
+        require("issue_ownership" not in args, "invalid_issue_ownership")
+        # Remember the last selection when sync is temporarily turned off.
+        if not previous and "issue_ownership" not in old:
+            return {}
+    if previous or "sync" in old.get("actions", ()) or "issue_ownership" in old:
+        default = "shared" if previous else "factory"
+    else:
+        default = project.get("issue_ownership", "factory")
+    choice = args.get("issue_ownership", "shared" if "label" in args else default)
+    require(choice in ("factory", "shared") and (choice == "shared" or "label" not in args),
+            "invalid_issue_ownership")
+    return dict(issue_ownership=choice, label=args.get("label", previous or "millwright") if choice == "shared" else None)
+
+
+def intake(app):
+    if "sync" not in app["actions"]:
+        return {}
+    return dict(issue_ownership="shared" if app.get("label") else "factory", label=app.get("label"))
+
+
 def plan(c, a):
     keys = {"id", "project", "repo", "app_id", "installation_id", "gateway", "operation", "actions"}
-    require(keys <= set(a) <= keys | {"approve", "label"}, "invalid_github_config")
+    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership"}, "invalid_github_config")
     p = c.need("project", safe(a["project"]))
     source = repository(p, safe(a["repo"]))
     for key in ("app_id", "installation_id"):
         require(type(a[key]) is int and 0 < a[key] < 2**63, "invalid_github_id")
     grants = permissions(a["actions"])
-    label = a.get("label")
-    if "label" in a:
-        require("sync" in a["actions"] and isinstance(label, str)
-                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_ .:-]{0,49}", label), "invalid_github_label")
     path = Path(a["gateway"])
     require(path.is_absolute() and path.resolve() == path and
             not any(path.is_relative_to(Path(d).resolve()) for d in
@@ -151,18 +176,21 @@ def plan(c, a):
             "private_gateway_path_required")
     ident = safe(a["id"])
     old = c.get("github_app", ident, {})
+    scope = issue_scope(p, a, old)
     if old:
-        require((p["id"], source["id"], a["repo"], label) ==
-                (old["project"], old["repository_id"], old["repo"], old.get("label")), "github_binding_conflict")
+        require((p["id"], source["id"], a["repo"]) ==
+                (old["project"], old["repository_id"], old["repo"]), "github_binding_conflict")
     require(all(not item or item.get("github_app") == ident and old for item in
                 [c.get("route", ident), c.get("git_remote", ident)]), "github_binding_conflict")
     spec = dict(app_id=a["app_id"], installation_id=a["installation_id"], repository_id=source["id"],
                 repository=source["repo"], permissions=grants)
     app = dict(id=ident, project=p["id"], repo=a["repo"], branch=p["branch"], github=spec,
                repository=source["repo"], repository_id=source["id"], operation=safe(a["operation"]),
-               actions=sorted(a["actions"]), gateway=str(path), label=label, enabled=True,
-               identity=gateway(path) if path.is_file() else None)
+               actions=sorted(a["actions"]), gateway=str(path), enabled=True,
+               identity=gateway(path) if path.is_file() else None, **scope)
     proposal = dict(app, instance=c.instance, project_revision=p["rev"], expected=old.get("rev", 0))
+    if old and intake(old) != intake(app):
+        proposal["previous_intake"] = intake(old)
     return app, dict(proposal, plan_sha256=digest(proposal))
 
 
@@ -176,10 +204,11 @@ def bind(c, app):
     names = {"issues": "issue", "publish": "pr", "sync": "sync"}
     enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
     if enabled or c.get("route", ident):
-        c.put("route", ident, dict(base, provider="github", actions=enabled, auth="github-app",
-              enabled=bool(enabled), origin=ORIGIN, target=app["repository"], label=app.get("label"),
-              creator="tracker", owned=True, delay="manual", cost="unknown", hosted=False,
-              disclosure="Only approved repository operations"))
+        from signals import save_route
+        save_route(c, dict(base, id=ident, provider="github", actions=enabled, auth="github-app",
+                  enabled=bool(enabled), origin=ORIGIN, target=app["repository"], **intake(app),
+                  creator="tracker", owned=True, delay="manual", cost="unknown", hosted=False,
+                  disclosure="Only approved repository operations"))
 
 
 def handle(c, op, a):
@@ -191,7 +220,7 @@ def handle(c, op, a):
             if app["project"] == project:
                 status = c.get("github_status", app["id"], {})
                 bindings.append(dict(id=app["id"], repo=app["repo"], actions=app["actions"], enabled=app["enabled"],
-                                     observed=status.get("updated"), last_probe=status.get("available"),
+                                     observed=status.get("updated"), last_probe=status.get("available"), **intake(app),
                                      fresh=0 <= now() - status.get("updated", 0) <= 3600
                                      and status.get("binding_revision") == app["rev"]))
         return dict(project=project, bindings=bindings)
@@ -222,7 +251,8 @@ def handle(c, op, a):
                 status = probe(c, saved)
             except Error as exc:
                 status = dict(available=False, reason=exc.code)
-    return c.put("github_status", ident, dict(status, binding_revision=saved["rev"], actions=saved["actions"]))
+    return c.put("github_status", ident, dict(status, binding_revision=saved["rev"], actions=saved["actions"],
+                                             **intake(saved)))
 
 
 def binding(c, record):

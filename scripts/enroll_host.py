@@ -72,7 +72,7 @@ def receive(folder, repos, branch, missing):
     return header["graph"]
 
 
-def enroll(target, mode, project, repos):
+def enroll(target, mode, project, repos, issue_ownership=None):
     home = Path(target["home"])
     require(home.is_absolute() and home == home.resolve(), "unsafe_factory_home")
     os.environ["MW_HOME"] = str(home)
@@ -117,6 +117,7 @@ def enroll(target, mode, project, repos):
     require(not apply or ctl == instance["uuid"] or fresh, "changed_controller")
     ctl = instance["uuid"]
     record = rpc("record", kind="project", id=project)
+    saved = record.get("issue_ownership", "factory") if record else None
     root = home / "projects" / project
     refs = {k: str(root / k) for k in repos}
     mirrors = {k: str(home / "repos" / project / (k + ".git")) for k in repos}
@@ -138,7 +139,17 @@ def enroll(target, mode, project, repos):
     require(not pending.is_symlink(), "unsafe_enrollment_path")
     intent = dict(controller=ctl, project=project, sources=repos)
     if pending.exists():
-        require(pending.is_file() and json.loads(pending.read_bytes()) == intent, "pending_enrollment_conflict")
+        require(pending.is_file(), "pending_enrollment_conflict")
+        prior = json.loads(pending.read_bytes())
+        choice = prior.pop("issue_ownership", "factory")
+        require(prior == intent and (not record or saved == choice), "pending_enrollment_conflict")
+        saved = choice
+    if apply:
+        require(issue_ownership in ("factory", "shared") and (saved is None or issue_ownership == saved),
+                "ownership_mismatch")
+        if not record:
+            require(issue_ownership in rpc("help").get("issue_ownership", {}), "update_controller")
+        intent["issue_ownership"] = issue_ownership
     interrupted = []
     for key, head in pins.items():
         ref = safe(root / key)
@@ -181,12 +192,15 @@ def enroll(target, mode, project, repos):
                 for mirror in interrupted:
                     mirror.rename(previous / mirror.name)
             record = rpc("project.adopt", id=project, repos=refs, branch=branch,
+                         issue_ownership=issue_ownership,
                          dependencies=dict(schema=1, sources=repos, relationships=graph))
+            require(record.get("issue_ownership") == issue_ownership, "ownership_mismatch")
         result = enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
         pending.unlink(missing_ok=True)
         return result
     if not record or missing or missing_dirs:
         return dict(state="incomplete" if record else "new", controller=ctl, project=project, branch=branch,
+                    issue_ownership=saved,
                     missing=missing, directories=missing_dirs, references=refs, autonomous=instance["autonomous"])
     return enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
 
@@ -203,6 +217,7 @@ def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors):
     for k, path in mirrors.items():
         require(git(path, "rev-parse", "refs/heads/" + record["branch"]) == pins[k], "mirror_changed")
     return dict(state="enrolled", controller=ctl, project=project, branch=record["branch"],
+                issue_ownership=record.get("issue_ownership", "factory"),
                 sources=pins, references=record["repos"], mirrors=mirrors,
                 manifest=rel, manifest_commit=git(intel, "log", "-1", "--format=%H", "--", rel),
                 relationships=record["dependencies"]["relationships"], index_rows=index["rows"],
