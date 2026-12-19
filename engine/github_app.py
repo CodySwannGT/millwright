@@ -305,4 +305,5 @@ def tracker(c, route, path, body, method):
             body = dict(body, labels=[label])
         return api(c, app, "POST", suffix, {"issues": "write"}, body)
     require(suffix == "/pulls" and "publish" in app["actions"], "github_denied")
-    return api(c, app, "POST", suffix, {"pull_requests": "write"}, body)
+    # A separate token pushed the branch. This one needs to resolve both private refs.
+    return api(c, app, "POST", suffix, {"contents": "read", "pull_requests": "write"}, body)
