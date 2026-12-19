@@ -584,15 +584,21 @@ def send(c, r, action, key, b):
         require(fp == old["fingerprint"], "effect_conflict")
         if old["state"] != "retry" or now() < old.get("after", 0):
             return old
+    trailer = ""
     if r.get("github_app") and action == "pr":
+        from github_app import work_item
         from publication import check_pull_request
 
         applied = c.need("git_effect", safe(key))
         require(applied.get("remote") == r["id"] and applied["state"] == "confirmed"
                 and applied["ref"] == "refs/heads/" + b["head"]
                 and b["base"] == c.need("github_app", r["id"])["branch"], "verified_publication_required")
-        check_pull_request(c, applied)
+        ticket, repo = check_pull_request(c, applied)
+        trailer = work_item(c, ticket, repo)
     path, body = outbound(r, action, b, eid)
+    if trailer:
+        # Append the controller's trailer after normalizing user text and adding the retry marker.
+        body["body"] += "\n\n" + trailer
     intent = c.put(
         "effect",
         eid,

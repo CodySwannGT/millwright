@@ -149,6 +149,8 @@ millwright git publish --id garden-web --candidate CANDIDATE --expected REMOTE_R
 millwright github checks --id garden-web --number 42
 ```
 
+For an issue synced through the GitHub App, Millwright adds a line such as `Work-Item: orchard/garden#42` to its commits and to the end of the pull request body in that repository. This lets repository checks trace the change to its issue. The subject retains the Millwright ticket ID. The first line of the PR body retains the evidence and retry marker. The reference comes from the saved issue link and enrolled repository identity. A title or a manually entered issue number cannot create that link. The line does not close the issue or grant additional permissions.
+
 When upstream work has landed outside the factory, run `git fetch` through Millwright before starting a ticket. Repeat the fetch after upgrading or changing the connection, even if the local mirror is current. The controller records the exact default branch, remote revision and commit it observed. A candidate based on that observation can run its normal checks and open a pull request. If upstream changes during review, fetch again and verify a new candidate against the new base.
 
 Look for `review_only` in the check plan and PR disclosure. It means the upstream history includes work outside the factory’s release record. The proof covers the tested candidate and permits publication for review on the observed remote. Factory landing, GitHub merge and release still require the full history of verified changes. A missing observation or a changed binding leaves unaccounted history blocked with `untracked_commit`.

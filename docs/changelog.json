@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.23.3", "date":"2026-12-19",
+      "audience":"operators",
+      "changes":[
+        {"id":"github-work-item","title":"Trace GitHub changes to the originating issue","body":"For issues synced by a GitHub App, Millwright adds the same Work-Item reference to its commits and pull request description in the source repository. The reference comes from the verified issue link. The internal ticket ID and review evidence stay in place."}
+      ]
+    },
+    {
       "version":"1.23.2", "date":"2026-12-19",
       "audience":"operators",
       "changes":[

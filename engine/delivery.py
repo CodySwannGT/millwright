@@ -175,6 +175,7 @@ def validate(w):
 
 def commit(c, a):
     import economy
+    import github_app
     import scopes
 
     w = c.need("workspace", a["attempt"])
@@ -237,7 +238,9 @@ def commit(c, a):
                             "private_history", n)
         require(not checks.SECRET.search(t["title"].encode()), "private_history", n)
         if git(path, "diff", "--cached", "--name-only", "HEAD"):
-            git(path, "commit", "-m", t["id"] + " " + t["title"][:120])
+            trailer = github_app.work_item(c, t, n)
+            subject = t["id"] + " " + " ".join(t["title"].split())[:120]
+            git(path, "commit", "-m", subject, *(["-m", trailer] if trailer else []))
         pins[n] = git(path, "rev-parse", "HEAD")
     cid = digest([w["id"], pins])[:32]
     candidate = c.put(

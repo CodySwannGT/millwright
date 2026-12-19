@@ -48,6 +48,29 @@ def repository(p, repo):
     return source
 
 
+def work_item(c, ticket, repo):
+    """Only a synchronized issue on this enrolled repository can supply a trailer."""
+    if ticket.get("source") != "github" or not isinstance(ticket.get("external"), str):
+        return ""
+    project, external = ticket["project"], ticket["external"]
+    ident, _, number = external.partition("/")
+    key = digest([project, external])
+    link = c.get("source", key)
+    if not (link and key == ticket.get("dedup") and link["ticket"] == ticket["id"]
+            and link["external"] == external and link["route"] == ident
+            and link["revision"] == ticket.get("tracker_revision") and re.fullmatch("[1-9][0-9]*", number)):
+        return ""
+    route = c.get("route", ident, {})
+    app = c.get("github_app", ident)
+    if not (app and route.get("github_app") == ident and route["provider"] == "github"
+            and route["project"] == app["project"] == project and app["repo"] == repo
+            and route["target"] == app["repository"] and route["origin"] == ORIGIN):
+        return ""
+    source = repository(c.need("project", project), repo)
+    require((source["id"], source["repo"]) == (app["repository_id"], app["repository"]), "github_target_changed")
+    return f"Work-Item: {source['repo']}#{number}"
+
+
 def gateway(path, request=None):
     # The trust anchor and subject belong to the controller operator. No project lookup.
     directory = str(ROOT / "scripts")
