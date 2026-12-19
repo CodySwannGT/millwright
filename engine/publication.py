@@ -74,6 +74,41 @@ def head(c, r, ref):
     return sha
 
 
+def observed_base(c, project, repo, base):
+    """A mirror alone cannot attest which remote supplied its current tip."""
+    seen = c.get("git_observation", digest([project["id"], repo]), {})
+    remote = c.get("git_remote", seen.get("remote", ""), {})
+    require(remote and "fetch" in remote["actions"] and remote.get("enabled", True)
+            and (remote["project"], remote["repo"]) == (project["id"], repo)
+            and seen["remote_revision"] == remote["rev"] and seen["project_revision"] == project["rev"]
+            and seen["ref"] == "refs/heads/" + project["branch"]
+            and seen["pin"] == base == delivery.heads(project)[repo], "untracked_commit")
+    return {k: seen[k] for k in ("remote", "remote_revision", "project_revision", "ref", "pin")}
+
+
+def check_bases(c, remote, branch, candidate, upstream):
+    repo = remote["repo"]
+    require(head(c, remote, "refs/heads/" + branch) == candidate["bases"][repo], "stale_base")
+    for other, seen in upstream.items():
+        if other != repo:
+            source = c.need("git_remote", seen["remote"])
+            require(head(c, source, seen["ref"]) == seen["pin"], "stale_base")
+
+
+def check_pull_request(c, effect):
+    """A confirmed push can precede the first PR send by an arbitrary interval."""
+    remote = c.need("git_remote", effect["remote"])
+    ident = digest([c.instance, remote["id"], remote["rev"], effect["ref"], effect["sha"]])
+    require(ident == effect["id"] and "publish" in remote["actions"], "verified_publication_required")
+    candidate = c.need("candidate", effect["candidate"])
+    _, project, _, manifest, _, key = delivery.preflight(c, candidate, review=True)
+    proof = c.need("proof", candidate["id"])
+    require(proof["passed"] and proof["key"] == key and proof["run"] == effect["proof"]
+            and proof["verifier"] == c.instance, "proof_required")
+    require(head(c, remote, effect["ref"]) == effect["sha"], "stale_remote")
+    check_bases(c, remote, project["branch"], candidate, manifest["reconciliation"].get("upstream", {}))
+
+
 def handle(c, op, a):
     ident = safe(a["id"])
     if op == "git.connect":
@@ -114,13 +149,21 @@ def handle(c, op, a):
         observed = head(c, r, ref)
         require(observed, "missing_remote")
         invoke(c, r, "fetch", "--no-tags", "--no-recurse-submodules", r["url"], ref)
+        require(invoke(c, r, "rev-parse", "FETCH_HEAD") == observed, "stale_remote")
         invoke(c, r, "merge-base", "--is-ancestor", base, observed)
         invoke(c, r, "update-ref", ref, observed, base)
         c.event("source.refresh", ident, dict(project=p["id"], repo=repo, prior=base, current=observed))
-        return c.call("ontology.index", dict(project=p["id"]))
+        result = c.call("ontology.index", dict(project=p["id"]))
+        c.put("git_observation", digest([p["id"], repo]),
+              dict(project=p["id"], repo=repo, project_revision=p["rev"], remote=ident,
+                   remote_revision=r["rev"], ref=ref, pin=observed))
+        return result
     cand = c.need("candidate", a["candidate"])
-    t, p2, _, _, _, key = delivery.preflight(c, cand)
+    t, p2, _, manifest, _, key = delivery.preflight(c, cand, review=True)
     require(p2["id"] == p["id"] and repo in cand["changed"], "repository")
+    upstream = manifest["reconciliation"].get("upstream", {})
+    if repo in upstream:
+        require(upstream[repo]["remote"] == ident, "wrong_upstream")
     proof = delivery.report(c, cand["id"], key)
     # Check the disclosure and destination before exposing even a mature branch.
     if a.get("route"):
@@ -160,7 +203,7 @@ def handle(c, op, a):
     current = head(c, r, target)
     if current != expected:
         require(current == prior and effect["state"] == "pending", "stale_remote")
-        require(head(c, r, "refs/heads/" + p["branch"]) == cand["bases"][repo], "stale_base")
+        check_bases(c, r, p["branch"], cand, upstream)
         delivery.guard(c, t["id"], cand["attempt"])
         if prior:
             invoke(c, r, "merge-base", "--is-ancestor", prior, expected)
