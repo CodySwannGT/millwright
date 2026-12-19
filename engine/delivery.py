@@ -1192,6 +1192,35 @@ def production(c, r, install=False):
     return dict(container=name, instance=instance, artifact=r["manifest"]["artifact"])
 
 
+def readback(c, r):
+    """Observe the active target without advancing the release or deployment revision."""
+    import readiness_operations as readiness
+
+    require(c.role == c.actor == "owner", "denied")
+    d = c.get("deployment", r["project"], {})
+    if r["state"] != "active" or d.get("active") != r["id"] or d.get("pending"):
+        return production(c, r)
+
+    p = c.need("project", r["project"])
+    scope = readiness.readback_scope(c, p, d, r)
+    verified = False
+    try:
+        receipt = production(c, r)
+        require(receipt == r.get("receipt"), "target_mismatch")
+        verified = True
+    finally:
+        if not verified:
+            # Keep the failure even when the RPC rolls back. It supersedes a recent success.
+            c.put("release_readback", r["id"], dict(project=p["id"], scope=scope, verified=False))
+            c.commit()
+    # A historic artifact can still be intact after a project or authority change.
+    # Such a check returns its receipt but cannot refresh current delivery evidence.
+    basis = readiness.delivery(c, p, include_readback=False)
+    if basis["reason"] in ("delivery_observed", "delivery_stale"):
+        c.put("release_readback", r["id"], dict(project=p["id"], scope=scope, verified=True))
+    return receipt
+
+
 def activate(c, r):
     d = c.need("deployment", r["project"])
     require(d.get("pending") == r["id"] and d.get("active") == r["manifest"]["previous"], "stale_activation")
@@ -1692,7 +1721,7 @@ def handle(c, op, a):
     if op == "release.list":
         return [r for r in c.all("release") if r["project"] == a["project"]]
     if op == "release.readback":
-        return production(c, c.need("release", a["release"]))
+        return readback(c, c.need("release", a["release"]))
     if op == "release.preview":
         r = c.need("release", a["release"])
         require(r["state"] in ("active", "canary", "paused") and r["container"], "not_serving")
