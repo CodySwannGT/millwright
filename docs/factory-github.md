@@ -35,6 +35,8 @@ Existing connections keep their selection on upgrade and when both fields are om
 | `checks` | Inspect PR and check results | Contents, Pull requests, Checks and Commit statuses read |
 | `merge` | Request a protected merge after separate review | `publish` and `checks` |
 
+Millwright uses separate tokens to push the verified commit and open the PR. The push token gets Contents write. The PR token gets Contents read to resolve the two branches and Pull requests write to create the PR. Both tokens use the same repository and existing installation grants.
+
 GitHub uses [Contents write for merging](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request). Even with that permission, Millwright requires explicit merge authority. Keep branch and ruleset protections in force. Leave the App off bypass lists. Check for workflows that spend money or deploy before authorizing publication or a merge.
 
 ### Replace an earlier issue reader
