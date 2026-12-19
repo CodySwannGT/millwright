@@ -101,12 +101,13 @@ def check_pull_request(c, effect):
     ident = digest([c.instance, remote["id"], remote["rev"], effect["ref"], effect["sha"]])
     require(ident == effect["id"] and "publish" in remote["actions"], "verified_publication_required")
     candidate = c.need("candidate", effect["candidate"])
-    _, project, _, manifest, _, key = delivery.preflight(c, candidate, review=True)
+    ticket, project, _, manifest, _, key = delivery.preflight(c, candidate, review=True)
     proof = c.need("proof", candidate["id"])
     require(proof["passed"] and proof["key"] == key and proof["run"] == effect["proof"]
             and proof["verifier"] == c.instance, "proof_required")
     require(head(c, remote, effect["ref"]) == effect["sha"], "stale_remote")
     check_bases(c, remote, project["branch"], candidate, manifest["reconciliation"].get("upstream", {}))
+    return ticket, remote["repo"]
 
 
 def handle(c, op, a):
