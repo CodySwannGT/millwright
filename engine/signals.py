@@ -17,7 +17,8 @@ OPS = {
     "integrations.status": "Inspect connectors and their last sync",
     "integrations.discover": "List configured routes, tracker and observed source files {project}",
     "integrations.remove": "Disable owned route {id,expected}",
-    "integrations.sync": "Poll all pages {id}",
+    "integrations.sync": "Poll all pages {id,open_only?} and reconcile previously imported issues",
+    "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
     "integrations.test": "Check connection and authentication {id}",
     "integrations.send": "Request scoped outbound effect {route,key,action,body}",
     "effects.reconcile": "Read back uncertain delivery {effect}",
@@ -123,6 +124,7 @@ def plan(c, a):
         cost=a.get("cost", "unknown"),
     )
     old = c.get("route", id)
+    require(not old or not old.get("replaced_by"), "route_retired")
     if provider == "github":
         from github_app import issue_scope
         route.update(issue_scope(p, a, old or {}))
@@ -309,7 +311,77 @@ def clean(text, *, limit=500):
     return " ".join(text.split())[:limit]
 
 
-def sync(c, r):
+def github_links(c, route):
+    """Detect overlapping issue numbers, including a bridge to the same named repository.
+
+    A match is a reason to stop, never permission to trust another connector.
+    """
+    routes = {r["id"] for r in c.all("route") if r["provider"] == "github"
+              and r["project"] == route["project"] and r["target"].casefold() == route["target"].casefold()
+              and (r["origin"] == route["origin"] or
+                   "127.0.0.1" in (urllib.parse.urlsplit(x["origin"]).hostname for x in (route, r)))}
+    return [s for s in c.all("source") if s["route"] in routes]
+
+
+def handoff(c, r, a):
+    """Retire a dedicated reader without granting authority or importing unrelated issues."""
+    require(c.actor == c.role == "owner" and set(a) <= {"from_route", "id", "approve"}, "denied")
+    prior = c.need("route", safe(a["from_route"]))
+    require(prior["id"] != r["id"] and prior["provider"] == r["provider"] == "github"
+            and prior["project"] == r["project"] and prior["target"].casefold() == r["target"].casefold()
+            and prior.get("owned") and not prior.get("github_app") and not prior.get("hosted")
+            and not prior.get("replaced_by") and prior["actions"] == ["sync"]
+            and r["enabled"] and "sync" in r["actions"] and "relay" not in r["actions"]
+            and (prior["origin"] == r["origin"] or
+                 urllib.parse.urlsplit(prior["origin"]).hostname == "127.0.0.1" and r.get("github_app")),
+            "incompatible_handoff")
+    links = github_links(c, r)
+    moving = [s for s in links if s["route"] == prior["id"]]
+    occupied = {s["external"].split("/", 1)[1] for s in links if s["route"] != prior["id"]}
+    require(moving, "no_issue_links")
+    rows = tracked(c, r)
+    current = {row[0]: row for row in rows}
+    require(len(current) == len(rows), "overlap")
+    changes = []
+    project = r["project"]
+    for link in sorted(moving, key=lambda s: s["external"]):
+        number = link["external"].split("/", 1)[1]
+        require(number in current and number not in occupied, "handoff_membership")
+        _, revision, title, closed, priority, body = current[number]
+        ticket = c.need("ticket", link["ticket"])
+        require(not ticket.get("attempt") and ticket["project"] == project
+                and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
+                and ticket["external"] == link["external"] == prior["id"] + "/" + number
+                and revision == link["revision"] == ticket["tracker_revision"]
+                and clean(title) == ticket["title"] and closed == ticket["external_closed"]
+                and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
+                "handoff_mismatch")
+        changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
+                            source=link["id"], source_rev=link["rev"], revision=revision))
+    proposal = dict(instance=c.instance, project=project, repository=r["target"], from_route=prior["id"],
+                    from_rev=prior["rev"], destination=r["id"], destination_rev=r["rev"], transfers=changes,
+                    effect="Retire the previous reader, preserve tickets and require a fresh sync.")
+    approval = digest(proposal)
+    if "approve" not in a:
+        return dict(proposal, plan_sha256=approval)
+    require(a["approve"] == approval, "handoff_plan_changed")
+    for item in changes:
+        link = c.need("source", item["source"])
+        ticket = c.need("ticket", item["ticket"])
+        external = r["id"] + "/" + item["number"]
+        key = digest([project, external])
+        c.put("source", key, dict(link, route=r["id"], external=external), 0)
+        c.put("ticket", ticket["id"], dict(ticket, external=external, dedup=key), item["ticket_rev"])
+        # Signed alerts may still carry the historic external ID.
+        c.put("source_alias", link["id"], dict(ticket=ticket["id"], replacement=external), 0)
+        c.delete("source", link["id"])
+    c.put("route", prior["id"], dict(prior, enabled=False, replaced_by=r["id"]), prior["rev"])
+    c.put("sync", prior["id"], dict(complete=False, reason="route_retired"))
+    c.put("sync", r["id"], dict(complete=False, reason="sync_required"))
+    return c.put("tracker_handoff", approval, proposal, 0)
+
+
+def sync(c, r, *, open_only=False):
     require("sync" in r["actions"] and r["enabled"], "denied")
     snapshot = False
     try:
@@ -317,6 +389,16 @@ def sync(c, r):
         c.db.execute("SAVEPOINT tracker_snapshot")
         snapshot = True
         require(len(rows) == len({x[0] for x in rows}), "overlap")
+        options = {}
+        if open_only:
+            # Keep closing and reopening known issues. Filtering on the server loses closure evidence.
+            known = {s["external"] for s in c.all("source") if s["route"] == r["id"]}
+            count = len(rows)
+            rows = [x for x in rows if not x[3] or r["id"] + "/" + x[0] in known]
+            options.update(open_only=True, excluded_closed=count - len(rows))
+        if r["provider"] == "github":
+            taken = {s["external"].split("/", 1)[1] for s in github_links(c, r) if s["route"] != r["id"]}
+            require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
         for key, rev, title, closed, priority, body in rows:
             title = clean(title)
@@ -392,7 +474,7 @@ def sync(c, r):
                     c.put("signal", signal["id"], dict(signal, ticket=link["ticket"],
                           disposition="linked", pending_source=None))
         c.db.execute("RELEASE tracker_snapshot")
-        return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0))
+        return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))
     except (Error, KeyError, ValueError, TypeError) as e:
         if snapshot:
             c.db.execute("ROLLBACK TO tracker_snapshot")
@@ -663,7 +745,7 @@ def ingest(c, r, id, x, at):
     if r.get("creator") == "tracker":
         external = x.get("external")
         source_key = digest([project, external]) if isinstance(external, str) and external else None
-        link = c.get("source", source_key) if source_key else None
+        link = (c.get("source", source_key) or c.get("source_alias", source_key)) if source_key else None
         return c.put(
             "signal",
             key,
@@ -1025,6 +1107,8 @@ def handle(c, op, a):
             c.put("sync", r["id"], dict(complete=False, reason="disabled"))
         return c.put("route", r["id"], dict(r, enabled=False), a["expected"])
     require(r["enabled"], "disabled")
+    if op == "integrations.handoff":
+        return handoff(c, r, a)
     if op == "integrations.test":
         if r["provider"] in TRACKERS:
             return dict(count=len(tracked(c, r)))
@@ -1037,7 +1121,10 @@ def handle(c, op, a):
             return dict(verified=digest(http(c, r, path)))
         return dict(configured=True, observed=any(k["route"] == r["id"] for k in c.all("signal")))
     if op == "integrations.sync":
-        return relay(c, r) if "relay" in r["actions"] else sync(c, r)
+        open_only = a.get("open_only", False)
+        require(type(open_only) is bool and (not open_only or r["provider"] == "github" and "relay" not in r["actions"]),
+                "invalid_open_only")
+        return relay(c, r) if "relay" in r["actions"] else sync(c, r, open_only=open_only)
     if op == "integrations.send":
         return send(c, r, a["action"], a["key"], a["body"])
     if op == "chat.notify":

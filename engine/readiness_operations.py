@@ -260,7 +260,12 @@ def signed_record(c, r):
         return False
 
 
-def delivery(c, p):
+def readback_scope(c, p, d, r):
+    # Include the signed manifest, signer, receipt and exact deployment generation.
+    return digest([c.instance, p["id"], p["rev"], d, r])
+
+
+def delivery(c, p, *, include_readback=True):
     import delivery as releases
     import knowledge
 
@@ -330,7 +335,18 @@ def delivery(c, p):
     if not current or m["policy"] != digest(policy) or order(c, "release", r["id"]) <= baseline:
         return result("partial", "delivery_changed", "agent",
                       "Revalidate the deployment against the current project and grants.", **info)
-    if not fresh(r["updated"], 86400):
+    # Activation remains the initial observation, including on older installations.
+    # Reactivating a previous release during rollback supersedes its old readbacks.
+    if include_readback and order(c, "release_readback", r["id"]) > order(c, "release", r["id"]):
+        read = c.need("release_readback", r["id"])
+        if read.get("scope") != readback_scope(c, p, d, r):
+            return result("partial", "delivery_changed", "agent",
+                          "Inspect the current deployment with release.readback.", **info)
+        if read.get("verified") is not True:
+            return result("blocked", "delivery_readback_failed", "agent",
+                          "Repair the target or verification failure and repeat release.readback.", **info)
+        info["observed"] = read["updated"]
+    if not fresh(info["observed"], info["max_age"]):
         return result("partial", "delivery_stale", "agent", "Inspect the target with release.readback.", **info)
     return result("ready", "delivery_observed", "none",
                   "Use release.readback for live verification of the recorded signed deployment.", **info)

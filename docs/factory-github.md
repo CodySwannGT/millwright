@@ -37,6 +37,20 @@ Existing connections keep their selection on upgrade and when both fields are om
 
 GitHub uses [Contents write for merging](https://docs.github.com/en/rest/pulls/pulls#merge-a-pull-request). Even with that permission, Millwright requires explicit merge authority. Keep branch and ruleset protections in force. Leave the App off bypass lists. Check for workflows that spend money or deploy before authorizing publication or a merge.
 
+### Replace an earlier issue reader
+
+When a project changes connectors, the same GitHub issue can appear under two route IDs. A sync that encounters this overlap stops with `github_handoff_required` before importing anything. If the original connection is a dedicated, non-hosted GitHub reader with only `sync` access, the owner can transfer its ticket links. To change a filter on a single connection, keep its ID and use the setup preview above.
+
+```sh
+millwright integrations handoff --from-route old-reader --id garden-web
+millwright integrations handoff --from-route old-reader --id garden-web --approve REVIEWED_SHA256 --request handoff-garden-1
+millwright integrations sync --id garden-web
+```
+
+Review the controller, project, repository, routes, issue numbers and ticket revisions. The destination must return every linked issue with the same revision, title, body digest and state. Only the same origin or a local bridge handing over to a verified GitHub App is supported. Reconcile mismatches and finish any active attempts before trying again. The approved operation moves the links together, preserves ticket IDs, history, holds and authority, retires the old reader and invalidates previous sync results. Old signed alerts can still identify their tickets. Revoke any obsolete credentials separately. Reuse the request ID on a lost acknowledgement. Check that the new sync completed before assigning work.
+
+For a backlog of open work, use `millwright integrations sync --id garden-web --open-only`. This option skips previously unseen closed issues and reports `excluded_closed`. It still checks the full selection to reconcile closures and reopenings. Repeat the flag on later manual syncs to keep excluding closed history. A regular sync includes historical issues.
+
 ## Register and install the App
 
 After editing `actions`, use the [GitHub registration form](https://docs.github.com/en/apps/sharing-github-apps/registering-a-github-app-using-url-parameters). This offline command builds a link. It sends no request to GitHub. For a personal account, omit `--organization`.

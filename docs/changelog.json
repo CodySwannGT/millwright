@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.23.1", "date":"2026-12-19",
+      "audience":"operators",
+      "changes":[
+        {"id":"tracker-handoff","title":"Keep ticket identities when replacing a GitHub reader","body":"Sync stops when another connection already owns an issue. Preview integrations handoff to verify and move the original ticket links, preserve holds and retire a dedicated reader. Resync to import the rest of the queue."},
+        {"id":"delivery-freshness","title":"Use verified delivery readbacks in readiness","body":"A successful release readback refreshes the evidence for the active delivery. Changing the release or its governing inputs still requires verification."}
+      ]
+    },
+    {
       "version":"1.23.0", "date":"2026-12-19",
       "audience":"operators",
       "changes":[
