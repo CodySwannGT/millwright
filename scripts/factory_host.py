@@ -77,11 +77,14 @@ def observe(config):
 def main(payload):
     if payload["op"] == "status":
         return observe(payload)
-    if payload["op"] == "adopt":
+    if payload["op"] in ("adopt", "adopt-v2"):
         if rpc("status")["instance"]["uuid"] != payload["instance"]:
             raise ValueError("changed instance")
         project = rpc("project.adopt", request="adopt-" + payload["approval"], **payload["project"])
-        return dict(project=project["id"], mirrors=len(project["mirrors"]), gaps=len(project["gaps"]))
+        result = dict(project=project["id"], mirrors=len(project["mirrors"]), gaps=len(project["gaps"]))
+        if payload["op"] == "adopt-v2":
+            result["issue_ownership"] = project["issue_ownership"]
+        return result
     raise ValueError("unsupported operation")
 
 

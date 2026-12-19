@@ -47,8 +47,11 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(self.f.fail("project.migrate",apply=plan["id"]), "UNRESOLVED_CONTROLS")
 
     def test_unrelated(self):
-        mid = self.plan("typescript")["id"]
-        self.f("project.migrate",apply=mid,stop_after_fence=True)
+        self.plan("typescript")
+        mid = self.f("project.migrate", paths=[str(self.repo)], controls={str(self.repo):str(self.file)},
+                     issue_ownership="shared", **{"from":"lisa"})[0]["id"]
+        fenced = self.f("project.migrate",apply=mid,stop_after_fence=True)
+        self.assertEqual(self.f("record", kind="project", id=fenced["project"])["issue_ownership"], "shared")
         read = lambda: json.loads(self.file.read_bytes())
         fence = read()
         self.assertEqual(fence["checks"],["privacy","lisa","millwright","lint"])

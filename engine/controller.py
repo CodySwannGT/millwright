@@ -29,6 +29,7 @@ def invoke(q):
             r,
             result=dict(
                 usage="millwright [--host SSH_ALIAS] <operation> [JSON object or - for stdin] [--request ID] [--pretty]",
+                issue_ownership=dict(default="factory", factory="All GitHub issues", shared="Only labeled issues"),
                 operations={
                     "setup": "Initialize private MW_HOME [--guided | --config FILE]",
                     "embed plan": "Preview native checkout guidance locally {root?,remove?}",

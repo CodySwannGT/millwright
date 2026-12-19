@@ -96,6 +96,8 @@ For consented chat routes with notify permission set preference to decisions, di
 
 ## Public GitHub and private Beads
 
+GitHub routes with `sync` use the same [issue ownership settings](factory-github.md#choose-the-work) as the GitHub App. New connections inherit the project's default. Add `"issue_ownership":"shared"` to filter by the `millwright` label or supply a custom `label`. Preview and apply changes using the existing route ID and its current `expected` revision. Sync again after a change.
+
 A project with a public GitHub tracker can use an anonymous read-only connection. Start with a private installation and an adopted project. Replace the project and target below for other repositories. Inspect the proposed route before applying it. Never reuse a route ID for another target.
 
 ```sh

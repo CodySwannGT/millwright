@@ -163,6 +163,16 @@ millwright enroll github.com/example/store --factory forge --check
 
 Check the destination controller, repository ID, privacy, URL, branch and commit in the preview. Use the returned `result.plan_sha256` after authorization. A changed source or controller requires a fresh preview. The approval covers this snapshot only. Keep the plan and receipts private. A completed verification has `result.state` equal to `enrolled`.
 
+### Who owns issue triage?
+
+New projects default to **factory**. When you import an existing project, the terminal asks once whether the factory should own issue triage. Press Enter for all GitHub issues or answer **no** for a shared queue. Shared queues take issues labeled `millwright` by default. A label can be chosen per repository when you [connect GitHub](factory-github.md#choose-the-work). This choice concerns intake only. Enrollment leaves the tracker disconnected.
+
+For automation, pass `--issue-ownership factory` or `--issue-ownership shared`. A noninteractive preview defaults to factory. Inspect `result.plan.issue_ownership` before applying. The digest includes the choice. Applying it, checking the result and repairing a checkout reuse the saved answer. The private manifest and `--check` report the project default. Check the connection itself for the effective selection.
+
+The lower-level `factory adopt` command accepts `"issue_ownership":"shared"` in its configuration. The `project.create`, `project.adopt` and Lisa migration plan APIs accept the same field. Interactive adoption and migration planning ask when the choice is missing. RPC calls never prompt.
+
+### Source selection
+
 * **One repository or monorepo** uses its repository name as the project ID by default. Use `--project NAME` to choose another. The default branch comes from GitHub or the current local branch. Use `--branch NAME` to pin a different branch.
 * **Several repositories** can form one project. For example, preview `millwright enroll web=example/shop api=./backend --project store --factory forge`. To discover the immediate, nonhidden Git directories under a local directory, use `millwright enroll --workspace ./store --local`. Review every repository before applying. Direct selection never searches siblings.
 * **Local installations** use `--local` and the current `MW_HOME`. An empty or absent home can be initialized on approval. Use a dedicated private directory outside any source checkout.

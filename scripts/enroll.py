@@ -11,7 +11,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, private, read, require,
+from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, issue_choices, private, read, require,
                             run, sha, valid, validate)
 from factory_login import connection, local_home
 import enroll_github
@@ -28,6 +28,8 @@ def parse():
     p.add_argument("--workspace", type=Path, help="Discover immediate Git roots in this operator directory")
     p.add_argument("--project", help="Stable project ID. Defaults to first repository or workspace name")
     p.add_argument("--branch", help="Explicit source branch for all selected repositories")
+    p.add_argument("--issue-ownership", choices=("factory", "shared"),
+                   help="Default GitHub intake for this project. Factory takes all issues (default), shared uses a label")
     target = p.add_mutually_exclusive_group()
     target.add_argument("--factory", help="Registered remote factory")
     target.add_argument("--local", action="store_true", help="Use MW_HOME, setting up an empty home on approval")
@@ -158,8 +160,8 @@ def packet(folder, repos):
     return stream
 
 
-def host(target, transport, mode, project, repos, stream=None):
-    payload = encode(dict(target=target, project=project, repos=repos, mode=mode)).decode()
+def host(target, transport, mode, project, repos, stream=None, issue_ownership=None):
+    payload = encode(dict(target=target, project=project, repos=repos, mode=mode, issue_ownership=issue_ownership)).decode()
     if transport:
         args = [*transport, shlex.join(["python3", "-IB", "-c", HOST.read_text(), payload])]
     else:
@@ -175,27 +177,32 @@ def enroll(a):
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
     if a.create_private:
         require(len(a.sources) == 1 and not (a.workspace or a.branch or a.project or a.factory or a.local or
-                a.ssh_config) and not a.sources[0].startswith((".", "/", "~")), "creation_requires_one_github_repo")
+                a.ssh_config or a.issue_ownership) and not a.sources[0].startswith((".", "/", "~")),
+                "creation_requires_one_github_repo")
         return enroll_github.create(base, github_name(a.sources[0]), requested=True, approve=a.approve_create)
     target, transport = destination(a, base)
     project, repos = sources(a)
     observed = host(target, transport, "inspect", project, repos)
+    saved = observed.get("issue_ownership")
+    require(not saved or not a.issue_ownership or saved == a.issue_ownership, "ownership_mismatch")
     if a.check:
         return observed
     target["controller"] = observed["controller"]
     plan = dict(schema=1, target=target, project=project, repositories=repos, host_sha256=sha(HOST.read_bytes()),
                 effect="Prepare private checkouts, Git mirrors, intelligence and inventory. No job or publishing grants.")
-    digest = sha(encode(plan))
-    if a.approve is None:
-        return dict(plan=plan, observed=observed, plan_sha256=digest)
-    # The initial local preview has no controller UUID. Only allow its replay as an exact readback.
-    if a.local and observed["state"] == "enrolled" and a.approve != digest:
-        digest = sha(encode(dict(plan, target=dict(target, controller=None))))
-    require(a.approve == digest, "approval_mismatch")
-    if observed["state"] == "enrolled":
-        return dict(observed, replayed=True)
-    with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos) as stream:
-        return host(target, transport, "apply", project, repos, stream)
+    for ownership in issue_choices(project, saved or a.issue_ownership, a.approve):
+        plan["issue_ownership"] = ownership
+        digest = sha(encode(plan))
+        if a.approve is None:
+            return dict(plan=plan, observed=observed, plan_sha256=digest)
+        if observed["state"] == "enrolled":
+            # A local bootstrap preview has no controller UUID. Permit only an exact readback.
+            if a.approve == digest or a.local and a.approve == sha(encode(dict(plan, target=dict(target, controller=None)))):
+                return dict(observed, replayed=True)
+        elif a.approve == digest:
+            with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos) as stream:
+                return host(target, transport, "apply", project, repos, stream, ownership)
+    raise Invalid("approval_mismatch")
 
 
 if __name__ == "__main__":

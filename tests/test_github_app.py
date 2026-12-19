@@ -68,7 +68,7 @@ class AppBinding(unittest.TestCase):
         self.assertNotIn("tracker", c.need("project", "shop"))
         self.assertEqual(c.all("grant"), [])
         self.response.read.return_value = json.dumps([
-            dict(number=42, title="Product feedback", state="open", body="Some private details",
+            dict(number=42, title="Product feedback", state="open", body="Some private details", labels=[{"name":"agent work"}],
                  updated_at="2026-02-01T00:00:00Z"), dict(pull_request={})]).encode()
         for _ in range(2):
             self.assertEqual(c.call("integrations.sync", dict(id="source"))["count"], 1)

@@ -20,7 +20,7 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Sign in to coding agents](docs/operator.md#sign-in-to-coding-agents).** Run `millwright login --openai` and `millwright login --anthropic` in a private terminal. Both logins can coexist. Check them with `millwright login --check`. Use `--local` or `--factory NAME` to choose an installation.
 
-**[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. Local Git sources and multi-repository projects are supported.
+**[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. Choose who triages GitHub issues for an existing project. The factory takes all by default, or you can share triage using a label. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. [Connect GitHub](docs/factory-github.md) separately.
 
 **[Deploy independent AWS components](docs/aws-deployment.md).** Choose existing infrastructure or provision a Control Tower member, private network, factory or Linux CI host separately. Use `millwright ci baseline OWNER/REPO` to compare GitHub Actions performance before changing runners. Hosted CI remains supported. Add [private factory access](docs/factory-access.md) with optional Rex and Tailscale independently of CI.
 

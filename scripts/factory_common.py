@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import stat
 import subprocess
+import sys
 import tempfile
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -36,6 +37,24 @@ def encode(v):
 
 def sha(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def issue_choices(project, selected, approval):
+    """An approval can replay either reviewed answer without a second prompt or saved workstation state."""
+    if selected is not None:
+        require(selected in ("factory", "shared"), "invalid_issue_ownership")
+        return (selected,)
+    if approval is not None:
+        return ("factory", "shared")
+    if sys.stdin.isatty() and sys.stderr.isatty():
+        print(f"Should the factory own issue triage for {project}?\n"
+              "Yes includes all GitHub issues. No shares triage using a label (default: millwright).\n"
+              "This only sets a preference for a future connection. [Y/n] ", end="", file=sys.stderr, flush=True)
+        answer = sys.stdin.readline()
+        require(answer and answer.strip().lower() in ("", "yes", "y", "no", "n"), "answer_yes_or_no")
+        if answer.strip().lower() in ("no", "n"):
+            return ("shared",)
+    return ("factory",)
 
 
 def unique(pairs):

@@ -12,7 +12,7 @@ import ops
 from core import Error, canonical, digest, now, require, safe
 
 OPS = {
-    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?}",
+    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,issue_ownership?,label?}",
     "integrations.configure": "Apply route with consent, expected revision and project allowlist",
     "integrations.status": "Inspect connectors and their last sync",
     "integrations.discover": "List configured routes, tracker and observed source files {project}",
@@ -123,6 +123,11 @@ def plan(c, a):
         cost=a.get("cost", "unknown"),
     )
     old = c.get("route", id)
+    if provider == "github":
+        from github_app import issue_scope
+        route.update(issue_scope(p, a, old or {}))
+    else:
+        require("issue_ownership" not in a and "label" not in a, "github_issues_only")
     if old:
         require(all(old.get(k) == route.get(k) for k in
                     ("project", "provider", "origin", "target", "source", "channel", "hosted")),
@@ -140,6 +145,21 @@ def plan(c, a):
     if a.get("interval"):
         require(a["interval"] >= 10, "rate")
     return route
+
+
+def save_route(c, route, expected=None):
+    ident = route["id"]
+    old = c.get("route", ident)
+    saved = c.put("route", ident, route, expected)
+    if old and old["provider"] == "github" and "sync" in old["actions"] and (
+            "sync" not in route["actions"] or old.get("label") != route.get("label")):
+        # Keep stable source IDs. No prior snapshot can prove membership in the new selection.
+        c.put("sync", ident, dict(complete=False, reason="issue_scope_changed"))
+        for link in c.all("source"):
+            if link["route"] == ident:
+                ticket = c.need("ticket", link["ticket"])
+                c.put("ticket", ticket["id"], dict(ticket, dispute=True))
+    return saved
 
 
 def http(c, r, path, body=None, key=None, method=None):
@@ -202,10 +222,16 @@ def tracked(c, r):
     for page in range(1, 101):
         if provider == "github":
             path = f"/repos/{target}/issues?state=all&sort=created&direction=asc&per_page=100&page={page}"
+            label = r.get("label")
+            if label and not r.get("github_app"):
+                path += "&labels=" + quote(label)
             data = http(c, r, path)
             require(isinstance(data, list), "invalid_page")
             for x in data:
                 if "pull_request" in x:
+                    continue
+                if label and not any(isinstance(item, dict) and isinstance(item.get("name"), str)
+                                     and item["name"].casefold() == label.casefold() for item in x["labels"]):
                     continue
                 rows.append(
                     (
@@ -410,7 +436,10 @@ def outbound(r, action, b, key):
         title = clean(b["title"])
         detail = clean(b.get("body", "")) + " " + marker
         if p == "github":
-            return "/repos/" + target + "/issues", dict(title=title, body=detail)
+            data = dict(title=title, body=detail)
+            if r.get("label"):
+                data["labels"] = [r["label"]]
+            return "/repos/" + target + "/issues", data
         if p == "linear":
             return "/graphql", dict(
                 query="mutation($input:IssueCreateInput!){issueCreate(input:$input){success issue{id}}}",
@@ -967,7 +996,7 @@ def handle(c, op, a):
         if r.get("hosted"):
             p = c.need("project", r["project"])
             c.put("project", p["id"], dict(p, tracker=r["id"]))
-        return c.put("route", r["id"], r, a.get("expected", 0))
+        return save_route(c, r, a.get("expected", 0))
     if op == "integrations.status":
         return [dict(route=r, sync=c.get("sync", r["id"]), health=health(c, r)) for r in c.all("route")]
     if op == "integrations.discover":
