@@ -19,6 +19,7 @@ MODES = {
     "recovery": [
         "-v",
         "test_ops",
+        "test_backup_concurrency",
         "test_ops_controls",
         "test_ops_retirement",
         "test_ops_boundary",

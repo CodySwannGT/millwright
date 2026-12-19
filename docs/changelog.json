@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.22.1", "date":"2026-12-19",
+      "audience":"operators",
+      "changes":[
+        {"id":"backup-concurrency","title":"Keep controllers responsive during encrypted backups","body":"The controller can now process work and health checks while it compresses and encrypts a frozen snapshot. A failed export leaves the destination untouched. Offboarding still holds exclusive authority."}
+      ]
+    },
+    {
       "version":"1.22.0", "date":"2026-12-18",
       "audience":"operators",
       "changes":[

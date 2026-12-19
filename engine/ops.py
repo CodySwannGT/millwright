@@ -2,6 +2,8 @@
 
 import contextlib
 import fcntl
+import gzip
+import hashlib
 import http.client
 import json
 import os
@@ -496,6 +498,25 @@ def relocate_workspaces(c, meta):
         require(digest(agents.workspace_tree(w)) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
 
 
+def seal_snapshot(snapshot, dest, recipient):
+    """Stream gzip into age. Publish only a complete, synced file, without replacing a prior export."""
+    with tempfile.NamedTemporaryFile(dir=dest.parent) as out:
+        with snapshot.open("rb") as src, subprocess.Popen(
+            ["age", "-r", recipient], stdin=subprocess.PIPE, stdout=out
+        ) as age:
+            with age.stdin, gzip.GzipFile(fileobj=age.stdin, mode="wb", compresslevel=1) as stream:
+                shutil.copyfileobj(src, stream, 256 * 1024)
+            require(age.wait() == 0, "ENCRYPTION_FAILED")
+        os.fsync(out.fileno())
+        size = os.fstat(out.fileno()).st_size
+        out.seek(0)
+        require(out.read(22) == b"age-encryption.org/v1\n", "ENCRYPTION_FAILED")
+        out.seek(0)
+        checksum = hashlib.file_digest(out, "sha256").hexdigest()
+        os.link(out.name, dest)
+        return dict(output=str(dest), bytes=size, sha256=checksum, recipient=recipient)
+
+
 def backup(c, a, retire=False):
     import ops_retirement
     policy = None
@@ -507,6 +528,7 @@ def backup(c, a, retire=False):
         fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     dest = Path(a["output"]).resolve()
     require(not dest.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
+    require(not dest.exists(), "EXPORT_OCCUPIED")
     if retire:
         require(not Path(str(dest) + ".retirement.json").exists() and not Path(str(dest) + ".removed.json").exists(),
                 "EXPORT_OCCUPIED")
@@ -534,7 +556,8 @@ def backup(c, a, retire=False):
                 )
             )
         )
-        with tarfile.open(p / "backup.tgz", "w:gz") as tf:
+        snapshot = p / "backup.tar"
+        with tarfile.open(snapshot, "w") as tf:
             for n in ("restore.json", "state.db"):
                 tf.add(p / n, n)
             for n in BACKUP_DIRS:
@@ -552,20 +575,13 @@ def backup(c, a, retire=False):
                         if retire:
                             exported[str(rel)] = ops_retirement.sha(f)
                         tf.add(f, str(rel), recursive=False)
-        with dest.open("xb") as f:
-            subprocess.run(["age", "-r", a["recipient"], p / "backup.tgz"], stdout=f, check=True)
-            f.flush()
-            os.fsync(f.fileno())
-    rec = c.put(
-        "backup",
-        uid(),
-        dict(
-            output=str(dest),
-            bytes=dest.stat().st_size,
-            sha256=digest(dest.read_bytes()),
-            recipient=a["recipient"],
-        ),
-    )
+        # No live files are read beyond this point. Keep the shared writer fence
+        # through publication so restore and retirement cannot replace the authority.
+        if not retire:
+            c.unlock()
+        receipt = seal_snapshot(snapshot, dest, a["recipient"])
+    c.lock()
+    rec = c.put("backup", uid(), receipt)
     if retire:
         invalidate(c)
         c.put("retirement", policy["id"], dict(policy, archive=rec["sha256"]))
