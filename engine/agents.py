@@ -107,6 +107,7 @@ def sync_files(dst, files, reader, prior, limit=96 << 20):
 
 
 def restore(c, t, w):
+    started = time.monotonic()
     cp = c.need("checkpoint", t["checkpoint"])
     require(cp["ticket"] == t["id"] and cp["digest"] == digest(cp["files"]), "invalid_checkpoint")
     current = workspace_tree(w)
@@ -129,6 +130,7 @@ def restore(c, t, w):
             else:
                 target[k] = value
     sync_files(w["paths"], target, lambda n, h: c.read(h), current, w.get("source_limit", 96 << 20))
+    c.event("checkpoint_restored", w["id"], dict(project=t["project"], seconds=time.monotonic() - started))
 
 
 def patches(c, t, w):
@@ -414,11 +416,13 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 )
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
+        payload = canonical(spec).encode()
         x = c.put("attempt", x["id"], dict(x, launching=True, container=name, guidance_selection=selection,
-                                           launch_budget=spec["budget"], assignment=digest(spec)))
+                                           launch_budget=spec["budget"], assignment=digest(payload)))
         c.unlock()
+        started = time.monotonic()
         try:
-            raw, failure = worker_io.exchange(cmd, name, env, tmp, canonical(spec).encode(), spec["budget"],
+            raw, failure = worker_io.exchange(cmd, name, env, tmp, payload, spec["budget"],
                                                source_limit=source_limit)
             if name:
                 tmp = output
@@ -432,7 +436,11 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 raise Error("agent_failed" if reason == "failed" else reason)
             r = dict(outcome="quota", usage={}) if exhausted else parse(provider, raw)
         finally:
+            elapsed = time.monotonic() - started
             c.lock()
+            # Includes failed and rejected launches. Never capture the payload or the response.
+            c.event("worker_span", x["id"], dict(project=t["project"], ticket=t["id"], seconds=elapsed,
+                                                  assignment_bytes=len(payload), replay=returned is not None))
         active = current(c, t["id"])
         require(active["id"] == x["id"] and active["fence"] == x["fence"], "stale_attempt")
         require(c.need("profile", p["id"])["rev"] == p["rev"], "profile_changed")

@@ -271,7 +271,7 @@ def award(c, s, rows):
     return economy_learn.compare(c, "learning.compare", args, s["batch"])
 
 
-def run(c, s, judge_only=False):
+def run(c, s, judge_only=False, before_launch=None):
     import work
 
     require(
@@ -323,7 +323,9 @@ def run(c, s, judge_only=False):
                 row["order"] = [0, 1] if (ordering[row["case"]] + n) % 2 == 0 else [1, 0]
                 for i in row["order"]:
                     check(c, s, target_record["rev"], lease)
-                    require(lease["expires"] > now() + 5, "trial_budget")
+                    require(min(lease["expires"], s["until"]) > now() + 5, "trial_budget")
+                    if before_launch is not None:
+                        before_launch()
                     c.unlock()
                     try:
                         obs = execute(

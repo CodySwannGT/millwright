@@ -87,7 +87,7 @@ def pressure(c, policy, apply=False, detailed=False):
     hold = c.get("health_hold", "storage", {})
     if apply:
         if alerts and not state["paused"]:
-            state = c.call("pause", dict(expected=state["rev"]))
+            state = c.call("pause", dict(expected=state["rev"], reason="storage"))
             hold = c.put("health_hold", "storage", dict(pause_rev=state["rev"], causes=alerts))
         elif not alerts and hold.get("pause_rev"):
             # Never clear an operator hold placed during pressure, even if already paused.
@@ -133,7 +133,14 @@ def sample(c, policy, job):
         write(ring, data)
         # This is a rebuildable cache. Its checksum belongs to the same transaction
         # as the canonical schedule sample, so interruption becomes visible.
-        c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=now(), last=digest(job)))
+        from metric_events import host_sample
+
+        stamp = now()
+        sampled = (previous or {}).get("sampled", 0)
+        capture = stamp - sampled >= 300 or sampled > stamp
+        c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=stamp, last=digest(job),
+                                             sampled=stamp if capture else sampled,
+                                             host=host_sample(c.home) if capture else None))
     except OSError:
         # A full or read-only log filesystem cannot suppress the terminal ledger event.
         return

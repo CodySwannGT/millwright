@@ -54,6 +54,8 @@ class QualityTools(unittest.TestCase):
         ]
         replies = self.exchange(f, messages)
         self.assertCountEqual([item["name"] for item in replies[2]["result"]["tools"]], [
+            "metrics_timeline", "metrics_score", "metrics_reconcile",
+            "metrics_catalog", "metrics_query", "metrics_compare", "metrics_explain", "improvement_next",
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
             "quality_catalog", "evaluate_rule", "mission_status", "github_inventory",
         ])

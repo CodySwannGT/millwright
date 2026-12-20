@@ -13,6 +13,8 @@ import standing
 import worker_policy
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 
+CLAIMABLE = ("submitted", "ready", "repair", "refined")
+
 OPS = {
     "ticket.submit": "Capture {project,title,scope,acceptance,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
@@ -23,7 +25,7 @@ OPS = {
     "status": "Read queue or {ticket}",
     "explain": "Eligibility snapshot {ticket}",
     "history": "Events {ticket?,after?,limit?}",
-    "pause": "Pause admissions",
+    "pause": "Pause admissions {reason?:maintenance|emergency|review|storage|unknown}",
     "resume": "Resume admissions",
     "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
     "claim": "Reserve {ticket,expected?,worker?}",
@@ -229,7 +231,7 @@ def blockers(c, t, admit=True, worker="local"):
         return reasons
     if s["paused"]:
         reasons.append("paused")
-    if t["state"] not in ("submitted", "ready", "repair", "refined"):
+    if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
     if t.get("tries", 0) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
@@ -813,6 +815,13 @@ def handle(c, op, a):
 
                 agents.qualified(c, "local")
         else:
+            if op == "pause" and not s.get("paused"):
+                reason = a.get("reason", "unknown")
+                require(reason in ("maintenance", "emergency", "review", "storage", "unknown"),
+                        "invalid_pause_reason")
+                s["pause_reason"] = reason
+            elif op == "resume":
+                s.pop("pause_reason", None)
             s.update(paused=op == "pause")
         return c.put("system", "instance", s, a.get("expected", s["rev"]))
     if op == "claim":
@@ -921,6 +930,12 @@ def handle(c, op, a):
                         c.lock()
                         c.event("maintenance.deferred", job, dict(reason=e.code))
                 return result
-            economy.maintain(c)
+        # Project observations only after dispatch has first use of the slot.
+        import metrics
+        metrics.advance(c)
+        if s["autonomous"] and not s["paused"]:
+            import improvement
+            if not improvement.due(c):
+                economy.maintain(c)
         c.call("schedule.record", dict(id=job, stage="empty"))
         return {"state": "idle"}

@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.24.0", "date":"2026-12-20",
+      "audience":"operators",
+      "changes":[
+        {"id":"observations","title":"Measure factory work from local evidence","body":"Inspect delays, repeated verification, cost coverage and verified outcomes through the CLI or project-scoped MCP tools. Mission readiness can require recent measurements. Independent controllers can share selected observations through signed files."},
+        {"id":"ci-timing","title":"Separate CI effort, elapsed feedback and review delay","body":"Collect GitHub Actions timing with a bounded resumable reader. Inspect job overlap and review decisions separately. These optional reads never trigger a workflow or satisfy a merge gate."},
+        {"id":"improvement","title":"Compare methods under protected checks","body":"Use improvement next to inspect losses and earlier trials. An authorized owner can bind a bounded offline comparison, resume it between cases and withdraw a local routing preference. Measurement grants no execution or spending authority."}
+      ]
+    },
+    {
       "version":"1.23.4", "date":"2026-12-19",
       "audience":"operators",
       "changes":[

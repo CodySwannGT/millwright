@@ -251,6 +251,7 @@ fn run() -> Result<bool> {
             ("enroll", _) => ("enroll.py", 1),
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
+            ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
             _ => ("infrastructure.py", 0),
@@ -259,7 +260,7 @@ fn run() -> Result<bool> {
         cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
             .args(&words[skip..]);
-        if !matches!(script, "enroll.py" | "ci_outcomes.py")
+        if !matches!(script, "enroll.py" | "ci_outcomes.py" | "ci_collect.py")
             && (script != "factory.py"
                 || !matches!(
                     words.get(skip).map(String::as_str),

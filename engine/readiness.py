@@ -13,7 +13,7 @@ OPS = {
 }
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"capability", "worker", "integration", "objective", "experiment", "decision", "check"}
+NAMED = {"capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
 
 
 def validate(a):
@@ -37,6 +37,39 @@ def validate(a):
             if "expect" in item:
                 require(item["expect"] in ("required", "restricted"), "invalid_need")
                 keys.add("expect")
+        if kind == "measurement":
+            import metrics
+            import metric_events
+
+            require(
+                item["id"] in metrics.catalog()
+                and item["id"] not in metric_events.INSTALLATION
+                and item.get("scope", "local") in ("local", "client"),
+                "invalid_measure",
+            )
+            for field in ("freshness", "min_sample"):
+                require(type(item.get(field, 1)) is int and item.get(field, 1) > 0, "invalid_measure")
+            if "producers" in item:
+                producers = item["producers"]
+                require(
+                    item.get("scope") == "client"
+                    and isinstance(producers, list)
+                    and 1 <= len(producers) <= 32
+                    and all(safe(value) for value in producers)
+                    and len(set(producers)) == len(producers),
+                    "invalid_measure",
+                )
+            if "unit" in item:
+                require(item["unit"] == metrics.catalog()[item["id"]][0], "invalid_measure")
+            if "filters" in item:
+                filters = item["filters"]
+                require(
+                    isinstance(filters, dict)
+                    and len(filters) <= 10
+                    and all(safe(k) and safe(v) for k, v in filters.items()),
+                    "invalid_measure",
+                )
+            keys.update(item.keys() & {"scope","freshness","min_sample","unit","producers","filters"})
         if kind == "integration" and "action" in item:
             safe(item["action"])
             keys.add("action")
@@ -76,6 +109,9 @@ def row(state, reason, owner, action, **evidence):
 
 def assess(c, p, n, observations):
     kind = n["kind"]
+    if kind == "measurement":
+        import metrics
+        return [metrics.check(c,p,n)]
     if kind == "embedded":
         import readiness_inventory
         return readiness_inventory.embedded(c, p)

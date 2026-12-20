@@ -122,6 +122,7 @@ def prepare(c, a):
     if existing:
         require(existing["ticket"] == t["id"] and not existing.get("removed"), "wrong_workspace")
         return existing
+    started = time.monotonic()
     root = c.home / "workspaces" / attempt
     root.mkdir(parents=True, exist_ok=True)
     bases = heads(p)
@@ -143,6 +144,7 @@ def prepare(c, a):
         dict(
             paths=paths,
             source_limit=limit,
+            prepare_seconds=time.monotonic() - started,
             ticket=t["id"],
             project=p["id"],
             branch=branch,
@@ -182,12 +184,13 @@ def commit(c, a):
     require(w["ticket"] == a["ticket"], "wrong_workspace")
     t = guard(c, w["ticket"], w["id"])
     validate(w)
-    changed, pins = {}, dict(w["bases"])
+    changed, pins, trees = {}, dict(w["bases"]), {}
     for n, path in w["paths"].items():
         git(path, "add", "-A", "--", ".")
         base = w["bases"][n]
         names = set(changed_paths(base, path))
-        if git(path, "rev-parse", "HEAD") != base:
+        current_head, trees[n] = git(path, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
+        if current_head != base:
             # Net tree differences alone lose a staged revert of an earlier checkpoint.
             # Keep its ancestry and check scope across all intermediate changes.
             history = git(path, "log", "--format=", "--name-only", "--no-renames", "-z",
@@ -241,7 +244,7 @@ def commit(c, a):
             trailer = github_app.work_item(c, t, n)
             subject = t["id"] + " " + " ".join(t["title"].split())[:120]
             git(path, "commit", "-m", subject, *(["-m", trailer] if trailer else []))
-        pins[n] = git(path, "rev-parse", "HEAD")
+        pins[n], trees[n] = git(path, "rev-parse", "HEAD", "HEAD^{tree}").splitlines()
     cid = digest([w["id"], pins])[:32]
     candidate = c.put(
         "candidate",
@@ -253,6 +256,8 @@ def commit(c, a):
             bases=w["bases"],
             pins=pins,
             changed=changed,
+            # A diagnostic for repeated trees. Never substitute it for a signed proof.
+            source_tree=digest(trees),
             created=now(),
         ),
     )
