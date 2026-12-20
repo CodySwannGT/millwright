@@ -1,6 +1,10 @@
 """Optional hermetic component checks. Only an exact protected input can be reused."""
 import time
+import tempfile
+from contextlib import ExitStack
+from pathlib import Path
 
+import delivery_cases
 import delivery_checks as checks
 from core import canonical, digest, require
 
@@ -15,18 +19,20 @@ def selected_files(check, plan, files):
     return {k: v for k, v in files.items() if k.partition("/")[0] in components}
 
 
-def authorize(c, run, files, policy, fresh):
+def authorize(c, run, files, policy, fresh, sources):
     """Prepare a separate archive per explicit input boundary. Everything else gets the full tree."""
     planned = []
     plan = run["plan"]
     for check in plan["commands"]:
         components = check.get("components")
+        compare = "compare_paths" in check
         if components is None:
-            planned.append((check, run["manifest"]["artifact"], None, None))
+            planned.append((check, None if compare else run["manifest"]["artifact"], None, None))
             continue
-        subset = selected_files(check, plan, files)
+        subset = selected_files(check, plan, sources if compare else files)
         artifact = c.blob(checks.tar(subset))
         run["evidence"].append(artifact)
+        run.setdefault("private_evidence", []).append(artifact)
         # No ambient workspace, controller credentials, outside dependencies or
         # network. A worker cannot submit its own cache record.
         signature = digest([c.instance, run["project"], artifact, check, policy, plan["image"],
@@ -48,15 +54,25 @@ def authorize(c, run, files, policy, fresh):
     return planned
 
 
-def execute(c, run, policy, planned):
-    for check, archive, signature, hit in planned:
-        if hit is not None:
-            run["tests"].append(hit)
-            continue
-        result = checks.test_command(c.home / "artifacts" / archive, policy, check)
-        if signature:
-            result.update(input=signature, cached=False, artifact=archive)
-        run["tests"].append(result)
+def execute(c, run, policy, planned, sources):
+    # Share one disposable source-only input across opt-in full-tree checks.
+    raw = None
+    with ExitStack() as stack:
+        for check, archive, signature, hit in planned:
+            if hit is not None:
+                run["tests"].append(hit)
+                continue
+            if archive is None and raw is None:
+                directory = stack.enter_context(tempfile.TemporaryDirectory(prefix=".cases-"))
+                raw = Path(directory) / "input.tar"
+                raw.write_bytes(checks.tar(sources))
+            path = raw if archive is None else c.home / "artifacts" / archive
+            result = checks.test_command(path, policy, check)
+            if "compare_paths" in check:
+                delivery_cases.pin(result, check, run["plan"], policy, selected_files(check, run["plan"], sources))
+            if signature:
+                result.update(input=signature, cached=False, artifact=archive)
+            run["tests"].append(result)
 
 
 def retain(c, run):
@@ -66,6 +82,7 @@ def retain(c, run):
         if record.get("input") and not record.get("cached"):
             proof = c.blob(canonical(record).encode())
             run["evidence"].append(proof)
+            run.setdefault("private_evidence", []).append(proof)
             c.put("check_result", record["input"], dict(run=run["run"], project=run["project"],
                                                         proof=proof, at=int(time.time())))
 

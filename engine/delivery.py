@@ -818,6 +818,7 @@ def verify_batch(c, p, candidate, run):
             components = command.get("components", pins)
             artifact = c.blob(checks.tar({k:v for k,v in files.items() if k.partition("/")[0] in components}))
             run["evidence"].append(artifact)
+            run.setdefault("private_evidence", []).append(artifact)
             check = checks.test_command(c.home / "artifacts" / artifact, policy, command)
             check["artifact"] = artifact
             check["log_ref"] = c.blob(check.pop("log").encode())
@@ -879,6 +880,7 @@ def verify(c, a):
         candidate=cid,
         project=p["id"],
         ticket=t["id"],
+        ticket_version=t.get("version", 0),
         start=now(),
         run=uid(),
         cached=False,
@@ -903,6 +905,9 @@ def verify(c, a):
             baseline = checks.scan(source(p, cand["bases"]), policy)
             run["inherited"] = [f for f in scan["findings"] if f in baseline["findings"]][:40]
             raise Error("static_failure", str(run["findings"][0]))
+        # Source comparisons must never see candidate-only release history or generated assets.
+        compare = any("compare_paths" in cmd for cmd in spec["commands"])
+        sources = files.copy() if compare else None
         if spec["browser"]:
             script = (
                 (checks.ROOT / "delivery_history.js")
@@ -916,7 +921,7 @@ def verify(c, a):
         artifact = c.blob(checks.tar(files))
         manifest.update(artifact=artifact, inventory=scan["inventory"])
         run.update(manifest=manifest, evidence=[*run["evidence"], artifact], tests=[])
-        planned = delivery_scope.authorize(c, run, files, policy, a.get("fresh"))
+        planned = delivery_scope.authorize(c, run, files, policy, a.get("fresh"), sources)
         require(
             spec["commands"] or spec["remote"] or policy.get("static_only") is True
             or any(not group["pending"] for group in spec["prd_checks"].values()),
@@ -926,7 +931,7 @@ def verify(c, a):
         c.unlock()
         try:
             path = c.home / "artifacts" / artifact
-            delivery_scope.execute(c, run, policy, planned)
+            delivery_scope.execute(c, run, policy, planned, sources)
             verify_batch(c, p, cand, run)
             if spec["browser"] and all(r["state"] == "passed" for r in run["tests"]):
                 run["integrated"] = checks.integrated(path, policy, t, history, manifest["script"])
@@ -949,10 +954,6 @@ def verify(c, a):
         observed = [r["rule"] for r in run["tests"] if r["state"] == "passed"]
         if run.get("integrated"):
             observed += ["browser", run["integrated"]["scenario"]]
-        for change in manifest["changes"]:
-            require(set(change["checks"]) <= set(observed)
-                    and (not change["journey"] or run.get("integrated", {}).get("scenario") == change["journey"]),
-                    "unverified_note", change["id"])
         changed = [repo + "/" + path for repo, names in cand["changed"].items() for path in names]
         excluded = [
             path
@@ -968,9 +969,13 @@ def verify(c, a):
             scope=t["scope"],
             claims=claims,
         )
+        ticket_refinement.review(c, run, files, t, observed)
+        for change in manifest["changes"]:
+            require(set(change["checks"]) <= set(observed)
+                    and (not change["journey"] or run.get("integrated", {}).get("scenario") == change["journey"]),
+                    "unverified_note", change["id"])
         require(not excluded, "protected_change", str(excluded))
         require(not run["review"]["unverified"], "incomplete_coverage", str(run["review"]["unverified"]))
-        ticket_refinement.review(c, run, files, t, observed)
         run["state"] = next((r["state"] for r in run["tests"] if r["state"] != "passed"), "passed")
         run["passed"] = run["state"] == "passed"
     except (Error, OSError, ValueError) as e:

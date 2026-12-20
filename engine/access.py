@@ -47,6 +47,15 @@ def handle(c, op, a):
     return c.put("access", digest(secret), meta, 0)
 
 
+def evidence(proof):
+    """Inspection excludes source archives and cached command records."""
+    private = {proof.get("manifest", {}).get("artifact"), *proof.get("private_evidence", [])}
+    for section in (proof, *proof.get("intermediate", [])):
+        for test in section.get("tests", section.get("checks", [])):
+            private.add(test.get("artifact"))
+    return [ref for ref in proof.get("evidence", []) if ref not in private]
+
+
 def authorize(c, token, op, a):
     grant = c.need("access", digest(token))
     require(grant["enabled"] and now() < grant["expires"] and op in grant["actions"], "denied")
@@ -71,10 +80,7 @@ def authorize(c, token, op, a):
     if op == "evidence":
         workspace = c.need("workspace", grant["attempt"])
         proof = c.get("proof", workspace.get("candidate"), {})
-        require(
-            a["hash"] in proof.get("evidence", []) and a["hash"] != proof.get("manifest", {}).get("artifact"),
-            "denied",
-        )
+        require(a["hash"] in evidence(proof), "denied")
     if op == "context":
         a["role"] = "diagnostic"
     c.event("inspection", grant["id"], dict(op=op, ticket=grant["ticket"], attempt=slot["id"]))
@@ -99,8 +105,11 @@ def filter_result(c, op, r):
     if op == "logs":
         x = r["attempt"]
         p = r["proof"] or {}
+        tests = [{k: v for k, v in test.items() if k not in ("argv", "artifact", "comparison")}
+                 for test in p.get("tests", [])]
         return dict(
             attempt={k: x[k] for k in ("id", "state", "worker", "started", "generation")},
-            verification={k: p.get(k) for k in ("state", "tests", "evidence", "reason", "message")},
+            verification=dict({k: p.get(k) for k in ("state", "reason", "message")},
+                              tests=tests, evidence=evidence(p)),
         )
     return r

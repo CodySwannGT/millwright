@@ -146,6 +146,26 @@ checks, include rare high-impact cases, and compare coverage, resource use and
 subsequent escapes separately. Start with `pilot` set to `false` for offline
 evidence. The same scorer is available as `metric` in `learning.register`.
 
+## What did case evidence change?
+
+We compared check summaries and [named case observations](ticket-refinement.md#which-example-ran) in two small, blinded trials on local programs. Before scoring, we froze the cases, independent behavioral oracles, decision rules and reviewers' answers. Two reviewers per trial saw opposite views of the same executions, with the assignments balanced. Each could recommend proceeding, stopping or investigating. A useful approval signal had to catch more defects without extra incorrect stops or default CI jobs.
+
+| Decision | Trial 1 summary | Trial 1 cases | Trial 2 summary | Trial 2 cases |
+|---|---:|---:|---:|---:|
+| Stopped a defective change | 4/16 | 4/16 | 10/15 | 10/15 |
+| Recommended proceeding despite a defect | 0/16 | 4/16 | 0/15 | 0/15 |
+| Stopped a good change | 0/8 | 0/8 | 0/5 | 0/5 |
+| Recommended proceeding on a good change | 0/8 | 4/8 | 0/5 | 0/5 |
+| Asked to investigate | 20/24 | 12/24 | 10/20 | 10/20 |
+
+The first trial used 12 changes from four families, each with two probe choices. Several partial fixes passed the selected example. More detail encouraged reviewers to proceed on four of these. That development build included generated metadata on one side. The checks never read it. The second build excluded generated inputs on both sides and stated the limited scope of the examples.
+
+The follow-up used 20 new changes in five families. In both views, the original probe caught five defects and an independently chosen neighboring example caught five more in the same command. The remaining five passed both examples. Given three possible next probes, reviewers chose one exposing the defect in 7/15 cases with the summary and 15/15 with details. Among the five defects that still passed, the gain was one choice, from four to five. The two trials used different samples and cannot isolate the effect of the wording change.
+
+The trials ran 48 and 40 local checks, with no retries, manual interventions or additional CI jobs for either view. Reusing the same base across isolated controllers repeated 16 and 15 baseline inputs respectively. Host CLI process CPU totaled 42.63 and 36.30 seconds, including 3.33 and 2.82 seconds reading the candidates' evidence. These figures exclude model inference and most container overhead.
+
+Neither trial earned broader use for approval. The comparisons remain optional diagnostic evidence. The samples are clustered, the diagnostic choices were curated and neither trial measured production outcomes. Reproduce the boundary failure, repair, stale evidence and mutation controls with `test_case_evidence` and `test_case_observation` in the installed suite. These executable examples test the mechanism. Independent reviewers may make different decisions.
+
 ## Verify locally
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_improvement` with the

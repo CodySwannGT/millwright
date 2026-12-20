@@ -1,8 +1,9 @@
 """Resolve what would disprove a ticket's claims. Never execute ticket-supplied commands."""
 
 import re
+from collections import Counter
 
-import intent
+import delivery_cases
 import scopes
 from core import canonical, digest, require
 
@@ -19,6 +20,12 @@ def validate(t):
             require(binding and all(isinstance(v, str) and v.strip() for v in binding)
                     and len(set(binding)) == len(binding), "invalid_verification")
             continue
+        if isinstance(binding, dict) and set(binding) == {"check", "cases"}:
+            names = binding["cases"]
+            require(isinstance(binding["check"], str) and binding["check"].strip()
+                    and isinstance(names, list) and names and all(isinstance(name, str) and name.strip()
+                    for name in names) and len(set(names)) == len(names), "invalid_verification")
+            continue
         require(isinstance(binding, dict) and len(binding) == 2 and isinstance(binding.get("path"), str),
                 "invalid_verification")
         path = binding["path"]
@@ -31,9 +38,9 @@ def validate(t):
                     or (op == "sha256" and re.fullmatch("[0-9a-f]{64}", v)))), "invalid_verification")
 
 
-def checks(p, t):
+def checks(p, t, inventory):
     policy = p["policy"]
-    ids = [row["id"] for row in policy.get("checks", []) if intent.applicable(policy, t, row)]
+    ids = list(inventory)
     ids.extend(row["id"] for row in policy.get("remote_checks", []))
     if policy.get("product"):
         ids.extend(["product", "browser"])
@@ -42,11 +49,14 @@ def checks(p, t):
     return set(ids)
 
 
-def plan(c, p, t):
+def plan(c, p, t, inventory=None):
     """One resolution for admission, agent context, proof cache and final verification."""
     review = p["policy"].get("review", {})
     required = review.get("bindings", {})
-    ids = checks(p, t)
+    if inventory is None:
+        inventory = delivery_cases.inventory(p, t)
+    ids = checks(p, t, inventory)
+    names = {}
     unresolved, rows = [], []
     if p["policy"].get("product") and t.get("scenario", "basic") not in ("basic", "checkout", "waitlist"):
         unresolved.append(dict(field="scenario", reason="unknown_scenario"))
@@ -70,6 +80,11 @@ def plan(c, p, t):
             row["checks"].extend(policy)
         if isinstance(explicit, list):
             row["checks"].extend(explicit)
+        elif isinstance(explicit, dict) and "cases" in explicit:
+            row["checks"].append(explicit["check"])
+            row["link"] = explicit
+            if explicit["check"] not in names:
+                names[explicit["check"]] = Counter(inventory.get(explicit["check"], []))
         elif isinstance(explicit, dict):
             row.update(path=explicit["path"], assertion=digest(explicit),
                        operator=next(k for k in explicit if k != "path"))
@@ -89,6 +104,8 @@ def plan(c, p, t):
                         and any(claim in case.get("acceptance", []) for journey in suite.get("journeys", [])
                                 for case in journey.get("cases", []))):
                     row["prd"] = t["prd"]
+        if row["checks"]:
+            row["coverage"] = "case" if "link" in row else "check"
         if not claim.strip():
             problem = "empty_criterion"
         elif review.get("require_bindings") and not policy:
@@ -97,6 +114,8 @@ def plan(c, p, t):
             problem = "invalid_policy_binding"
         elif any(not isinstance(rule, str) or rule not in ids for rule in row["checks"]):
             problem = "check_unavailable"
+        elif "link" in row and any(names[explicit["check"]][name] != 1 for name in explicit["cases"]):
+            problem = "case_unavailable"
         elif "path" in row and row["path"] in p["policy"].get("omit_private", {}):
             problem = "private_input"
         elif "path" in row and (row["path"].partition("/")[0] not in p["mirrors"]
@@ -125,6 +144,12 @@ def receipts(run, files, ticket, binding, observed):
         item = dict(index=idx, checks=row["checks"])
         if not set(item["checks"]) <= set(observed):
             item["missing"] = sorted(set(item["checks"]) - set(observed))
+        if "coverage" in row:
+            item["coverage"] = row["coverage"]
+        if "link" in row:
+            item["cases"] = delivery_cases.observe(run, row["link"])
+            if any(observation["state"] != "passed" for observation in item["cases"]):
+                item["missing"] = sorted(set(item.get("missing", [])) | {row["link"]["check"]})
         if "path" in row:
             spec = ticket["verification"][ticket["acceptance"][idx]]
             require(digest(spec) == row["assertion"], "stale_acceptance")
@@ -190,7 +215,7 @@ def inspect(c, a):
     import knowledge
     import work
 
-    require(set(a) <= {"ticket", "project", "changes"}, "invalid_refinement")
+    require(set(a) <= {"ticket", "project", "changes", "baseline"}, "invalid_refinement")
     t = c.need("ticket", a["ticket"])
     require(a.get("project", t["project"]) == t["project"], "scope")
     p = c.need("project", t["project"])
@@ -200,7 +225,9 @@ def inspect(c, a):
     if changes:
         t = dict(t)
         amend(c, t, changes)
-    result = plan(c, p, t)
+    inventory = delivery_cases.inventory(p, t)
+    result = plan(c, p, t, inventory)
+    pins = knowledge.pins(c, t)
     reasons = work.blockers(c, t, False)
     sources = knowledge.search(c, dict(project=p["id"], query=t["title"], limit=5))
     history = [dict(id=r["id"], revision=r["rev"], prd=r["prd"], state=r["state"])
@@ -210,7 +237,9 @@ def inspect(c, a):
                 external=t.get("external"), tracker_revision=t.get("tracker_revision"),
                 title=t["title"], acceptance=t["acceptance"], scope=t["scope"], **result, blockers=reasons,
                 prior_failure=feedback(c, t), requirements=t.get("requirements", []), exclusions=t.get("exclusions", []),
-                applicable_checks=sorted(checks(p, t)), decision_revisions=knowledge.pins(c, t),
+                applicable_checks=sorted(checks(p, t, inventory)), decision_revisions=pins,
+                available_cases=inventory,
+                evidence=None if changes else delivery_cases.evidence(c, p, t, a.get("baseline"), fingerprint(t), pins),
                 references=[{k: s.get(k) for k in ("repo", "path", "line")} for s in sources["sources"]],
                 counterexamples=history, grants_execution=False,
                 next="ticket.revise" if changes else "refine" if result["unresolved"] or

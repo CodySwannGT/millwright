@@ -3,6 +3,7 @@
 import ast
 import builtins
 import dis
+import hashlib
 import importlib.machinery
 import json
 import os
@@ -40,6 +41,11 @@ def alternate(value, field, offset):
             return dict(zip(value, changed)) if type(value) is dict else type(value)(changed)
         return value
     return perturb(value)
+
+
+def oracle(path):
+    return (path.name.startswith("test") or path.name.endswith("_test.py")
+            or any(part in {"test", "tests"} for part in path.parts[:-1]))
 
 
 def install_faults(root, bindings):
@@ -89,8 +95,7 @@ def install_faults(root, bindings):
         relative = path.relative_to(root)
         # Leave the test oracle, its local helpers and fixture data untouched.
         # Discover uses the default unittest pattern (test*.py).
-        if (path.name.startswith("test") or path.name.endswith("_test.py")
-                or any(part in {"test", "tests"} for part in relative.parts[:-1])):
+        if oracle(relative):
             return original(loader, fullname)
         code = ast.parse(loader.get_data(str(path)), filename=str(path))
         transformer = Returns()
@@ -164,29 +169,80 @@ def challenge(root, bindings):
     return reports
 
 
+def normal(marker, compare):
+    # Fingerprint the oracle before importing candidate code. Include helpers
+    # under tests/ even if a different branch of the test never imports them.
+    root = Path("/tmp/app")
+    sources = {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+               for p in root.rglob("*.py") if oracle(p.relative_to(root)) and p.is_file()} if compare else {}
+    rows = []
+
+    class Cases(unittest.TextTestResult):
+        identified = True
+
+        def startTest(self, test):
+            super().startTest(test)
+            source = getattr(sys.modules.get(type(test).__module__), "__file__", None)
+            if not source or os.path.relpath(source, root) not in sources:
+                self.identified = False
+
+        def addSuccess(self, test):
+            super().addSuccess(test)
+            rows.append([test.id(), "passed"])
+
+        def rejected(self, test, err):
+            # Ignore fixture failures and application assertions. Only count
+            # assertions reached in the test body and raised from its oracle.
+            method = getattr(test, getattr(test, "_testMethodName", ""), None)
+            body, origin = False, None
+            tb = err[2]
+            while tb:
+                frame = tb.tb_frame
+                body |= frame.f_code is getattr(method, "__code__", None)
+                if "__unittest" not in frame.f_globals:
+                    origin = os.path.relpath(frame.f_code.co_filename, root)
+                tb = tb.tb_next
+            failed = (body and isinstance(err[1], AssertionError) and origin is not None
+                      and (origin in sources if compare else oracle(Path(origin))))
+            rows.append([test.id(), "failed" if failed else "error"])
+
+        def addFailure(self, test, err):
+            self.rejected(test, err)
+            super().addFailure(test, err)
+
+        def addSubTest(self, test, subtest, err):
+            if err:
+                self.rejected(test, err)
+            super().addSubTest(test, subtest, err)
+
+    sys.path.insert(0, os.getcwd())
+    suite = unittest.defaultTestLoader.discover(".")
+    result = unittest.TextTestRunner(resultclass=Cases, verbosity=2).run(suite)
+    rows.extend([t.id(), "skipped"] for t, _ in result.skipped + result.expectedFailures)
+    rows.extend([t.id(), "error"] for t, _ in result.errors)
+    # Reject partial observations, including multiple failures in a single
+    # method or failures in class setup which have no individual case ID.
+    if len(rows) != result.testsRun or result.unexpectedSuccesses:
+        rows = []
+    fingerprint = None
+    if compare and result.identified:
+        fingerprint = hashlib.sha256(json.dumps(sources, sort_keys=True).encode()).hexdigest()
+    print("\n" + marker + json.dumps(dict(rows=rows, digest=fingerprint)), flush=True)
+    if not result.wasSuccessful():
+        sys.exit(1)
+    if result.skipped or result.expectedFailures or not rows:
+        sys.exit(3)
+
+
 def main():
-    marker, settings = sys.argv[1:3]
+    marker, settings, compare = sys.argv[1:4]
     sys.argv[:] = ["-c"]
     cwd = Path.cwd().relative_to("/tmp/app")
     # Fork before discovery. No application code or imported test state from the
     # original arm survives into the challenge. Both read the same immutable tar.
     child = os.fork()
     if child == 0:
-        passed = []
-
-        class Cases(unittest.TextTestResult):
-            def addSuccess(self, test):
-                super().addSuccess(test)
-                passed.append(test.id())
-
-        sys.path.insert(0, os.getcwd())
-        suite = unittest.defaultTestLoader.discover(".")
-        result = unittest.TextTestRunner(resultclass=Cases, verbosity=2).run(suite)
-        if not result.wasSuccessful():
-            sys.exit(1)
-        if result.skipped or result.expectedFailures or len(passed) != result.testsRun:
-            sys.exit(3)
-        print("\n" + marker + json.dumps(passed), flush=True)
+        normal(marker, compare == "1")
         sys.exit(0)
     status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
     if status:
