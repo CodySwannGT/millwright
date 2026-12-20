@@ -279,18 +279,23 @@ def record(c, a, origin="", stamp=None):
     )
 
 
-def recent(c, project, names, limit=500, progress=None):
-    require(0 < len(names) <= 64 and 0 < limit <= 1000, "invalid_metric_window")
+def recent_by_metric(c, project, names, since, limit=50):
+    """Sample each series independently so noisy telemetry cannot evict rare outcomes."""
+    require(0 < len(names) <= 64 and 0 < limit <= 500, "invalid_metric_window")
+    groups, truncated = {}, set()
     with store.opened(c, definition()) as (db, state):
-        if progress is not None:
-            progress.update(state)
-        return [
-            store.decode(r)
-            for r in db.execute(
-                "SELECT * FROM facts WHERE project=? AND origin='' AND at>=? AND json_extract(tags,'$.state') IS NOT 'withdrawn' AND metric IN (SELECT value FROM json_each(?)) ORDER BY at DESC,seq DESC,ref LIMIT ?",
-                (project, state["detail_since"], canonical(names), limit),
-            )
-        ]
+        for name in names:
+            rows = db.execute(
+                """SELECT * FROM facts WHERE project=? AND origin='' AND metric=? AND at>=?
+                AND json_extract(tags,'$.state') IS NOT 'withdrawn'
+                ORDER BY at DESC,seq DESC,ref LIMIT ?""",
+                (project, name, max(since, state["detail_since"]), limit + 1),
+            ).fetchall()
+            if rows:
+                groups[name] = [store.decode(r) for r in rows[:limit]]
+            if len(rows) > limit:
+                truncated.add(name)
+        return groups, truncated, state["complete"]
 
 
 def aggregate(rows):

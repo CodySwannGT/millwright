@@ -26,7 +26,9 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.
 
-**[Improve the factory](docs/metrics.md).** Start with `millwright improvement next --project NAME`. Inspect queue delays, repeat checks, review timing, CI overlap and cost coverage. [Compare methods](docs/improvement.md) in a protected local trial. Local measurement needs no external service.
+**[Run continuous delivery](docs/continuous-delivery.md).** Use `millwright cd` with a trusted operator driver to verify a main-branch candidate, reconcile a lost publication receipt and roll back unhealthy deployments.
+
+**[Improve the factory](docs/metrics.md).** Start with `millwright improvement next --project NAME`. Inspect missed defects, human rescues, verified deliveries, delays and cost coverage. Test how many checks it takes to uncover distinct failures. [Compare methods](docs/improvement.md) in a protected local trial. Local measurement needs no external service.
 
 **[Maintain a standing outcome](docs/standing-outcomes.md).** Track a rolling target across releases. Investigate a sustained miss once, verify recovery, then keep watching. Try [CI duration](docs/ci-baseline.md#observe-a-standing-job-duration-objective) with existing GitHub Actions data. No new hook is required.
 

@@ -87,6 +87,7 @@ class Embedded(unittest.TestCase):
             if not key.startswith("AGENTS"):
                 self.assertEqual(current, value)
         self.assertIn("Bitter Lesson", (self.path / "AGENTS.override.md").read_text())
+        self.assertIn("Shared ownership", (self.path / "AGENTS.override.md").read_text())
         git(self.path, "add", "-f", ".")
         git(self.path, "commit", "-m", "Native agent support")
         f("project.refresh", project="brown", expected=p["rev"])

@@ -66,6 +66,49 @@ class Improvement(unittest.TestCase):
     def step(self, p):
         return self.f("improvement.run", id=p["id"], expected=p["rev"])
 
+    def discovery(self):
+        self.profile("original", "print(json.dumps(list(range(len(work)))))")
+        self.profile("changed", "print(json.dumps(sorted(range(len(work)), key=lambda i:-work[i])))")
+        return dict(
+            project="local",
+            ticket=self.ticket["id"],
+            metric="ticket.created",
+            ref=self.ref,
+            hypothesis="Check recently changed components first",
+            baseline="original",
+            candidate="changed",
+            score="discovery",
+            grant=dict(until=self.until, automatic=False, pilot=False, seconds=180),
+            cases=[dict(input=[0, n, n + 3, n + 6], expected=[[1, 3], [2]]) for n in range(1, 5)],
+        )
+
+    def test_discovery(self):
+        args = self.discovery()
+        p = self.plan(args)
+        for _ in args["cases"]:
+            p = self.step(p)
+        self.assertEqual(p["state"], "accepted", p)
+        # A second hit on the same finding earns no credit. First hits
+        # move from ranks 2 and 3 to ranks 1 and 2 in each held-out case.
+        self.assertEqual(p["result"]["cost_per_acceptance"], [2.5, 1.5])
+        self.assertAlmostEqual(p["result"]["relative_gain"], 0.4)
+        self.assertEqual(p["result"]["independent_cases"], 4)
+        self.assertFalse(self.f("list", kind="choice"))
+        self.assertGreater(p["seconds"], 0)
+        reordered = [dict(case, expected=[[2], [3, 1]]) for case in args["cases"]]
+        self.assertTrue(self.f("improvement.plan", **dict(args, cases=reordered))["duplicate"])
+
+    def test_discovery_invalid_oracle_and_shortcut(self):
+        args = self.discovery()
+        for invalid in ([], [[]], [[True]], [[4]], [[-1]], [[1, 1]], [[1, 2], [2, 1]]):
+            cases = [dict(args["cases"][0], expected=invalid), *args["cases"][1:]]
+            self.assertEqual(self.f.fail("improvement.plan", **dict(args, cases=cases)), "invalid_discovery")
+        # This ranking would reveal both findings but skips a required probe.
+        self.profile("shortcut", "print(json.dumps([3, 2, 1, 1]))")
+        p = self.step(self.plan(dict(args, candidate="shortcut")))
+        self.assertEqual((p["state"], p["reason"]), ("regression", "protected_case"))
+        self.assertFalse(self.f("list", kind="choice"))
+
     def test_resume_and_withdraw(self):
         f = self.f
         args = self.route()

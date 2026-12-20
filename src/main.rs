@@ -241,7 +241,7 @@ fn run() -> Result<bool> {
     // Direct operator commands. Explicit operator actions can target a local controller. No RPC or project plugins.
     if matches!(
         words.first().map(String::as_str),
-        Some("factory" | "login" | "enroll" | "ci" | "foundation" | "account" | "gateway")
+        Some("factory" | "login" | "enroll" | "ci" | "cd" | "foundation" | "account" | "gateway")
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
             ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
@@ -251,6 +251,7 @@ fn run() -> Result<bool> {
             ("enroll", _) => ("enroll.py", 1),
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
+            ("cd", _) => ("promotion.py", 1),
             ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
