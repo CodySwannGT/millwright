@@ -72,6 +72,7 @@ class Transfer(unittest.TestCase):
                 scope=["app/**"],
                 authorized=True,
                 acceptance=["count 2"],
+                verification={"count 2": {"path": "app/count.py", "equals": "n=2\n"}},
             )
             b = f(
                 "ticket.submit",
@@ -80,6 +81,7 @@ class Transfer(unittest.TestCase):
                 scope=["app/**"],
                 authorized=True,
                 acceptance=["Two"],
+                verification={"Two": {"path": "app/label.txt", "equals": "Two\n"}},
                 edits=[patch("label.txt", "One\n", "Two\n")],
             )
             dest = root / "external"

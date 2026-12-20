@@ -117,6 +117,7 @@ class Outcomes(unittest.TestCase):
             scope=["site/note"],
             authorized=True,
             acceptance=["changed"],
+            verification={"changed": {"path": "site/note", "equals": "last\n"}},
             edits=[patch("note", "first\n", "last\n")],
         )
         finished = f("run", ticket=task["id"])
@@ -256,6 +257,7 @@ class Outcomes(unittest.TestCase):
                 scope=["site/note"],
                 authorized=True,
                 acceptance=["changed"],
+                verification={"changed": {"path": "site/note", "equals": "last\n"}},
                 edits=[patch("note", "first\n", "last\n")],
             )
             self.assertEqual(f("run", ticket="SAME")["state"], "completed")

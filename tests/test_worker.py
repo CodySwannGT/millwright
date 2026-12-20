@@ -52,6 +52,8 @@ class Enrolled(unittest.TestCase):
                 title="Improve appointment wording",
                 scope=["app/index.html"],
                 acceptance=["correct title"],
+                verification={"correct title": {"path": "app/index.html",
+                                                "contains": "<h1>Home comfort appointment</h1>"}},
                 authorized=True,
             )
             cmd = [

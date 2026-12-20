@@ -54,6 +54,7 @@ class GitHubWorkItem(unittest.TestCase):
         c.call("git.fetch", dict(id="source", expected=1))
         tid = ticket["id"]
         changes = dict(authorized=True, scope=["web/readme"], acceptance=["Clarify the guide"],
+                       verification={"Clarify the guide": {"path": "web/readme", "equals": "clarified\n"}},
                        edits=[{"web": patch("readme", "baseline\n", "clarified\n")}])
         t = c.call("ticket.revise", dict(ticket=tid, expected=ticket["rev"], changes=changes))
         result = c.call("run", dict(ticket=tid, until="verify"))

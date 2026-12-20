@@ -34,6 +34,7 @@ class UpstreamReview(unittest.TestCase):
     def candidate(f):
         f("ticket.submit", project="shop", id="BUG", title="Edit guide", authorized=True,
           scope=["web/guide.md"], acceptance=["Update guide"],
+          verification={"Update guide": {"path": "web/guide.md", "equals": "after\n"}},
           edits=[{"web": patch("guide.md", "before\n", "after\n")}])
         return f("run", ticket="BUG", until="commit")["candidate"]
 

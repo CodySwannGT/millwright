@@ -10,6 +10,11 @@
   "budget":{"cash":0,"seconds":600},
   "profile":"offline",
   "acceptance":["Join once", "Send one simulated message after retries", "Keep the original booking on decline"],
+  "verification":{
+    "Join once":["waitlist"],
+    "Send one simulated message after retries":["waitlist"],
+    "Keep the original booking on decline":["waitlist"]
+  },
   "recovery":"Roll back the serving release and retain accepted bookings",
   "scenario":"waitlist",
   "edits":["waitlist-broken.patch","waitlist.patch"]

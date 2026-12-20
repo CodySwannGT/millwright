@@ -65,6 +65,7 @@ class QueueFriction(unittest.TestCase):
         f("project.create", id="sibling")
         ticket = f("ticket.submit", project="garden", id="private-ticket", title="Private request",
                    scope=["app/**"], acceptance=["Private criterion"], authorized=False,
+                   verification={"Private criterion": ["product"]},
                    dependencies=["sibling-identifier"], rules=["private-obligation"])
 
         def audit(project="garden"):

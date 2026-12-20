@@ -261,7 +261,8 @@ class Boundary(unittest.TestCase):
                     provider="slack", credential="chat", target="room", members={"alice": "owner"},
                     channel=name, origin=addresses[name])
             ticket = factory("ticket.submit", project="site", id="SAME", title=name, scope=["app/common"],
-                             acceptance=["subject"], authorized=True)
+                             acceptance=["subject"], authorized=True,
+                             verification={"subject": {"path": "app/common", "equals": name}})
             self.assertEqual("scope_denied" in factory("explain", ticket=ticket["id"])["reasons"],
                              name != "orchid")
             question = factory("decision.ask", project="site", rule="timing", scope=name, tickets=["SAME"],
@@ -327,7 +328,8 @@ class Boundary(unittest.TestCase):
         f = self.f
         f("project.create", id="site")
         ticket = f("ticket.submit", project="site", title="Check isolation", profile="observer",
-                   acceptance=["no credentials"], scope=["app/**"], authorized=True)
+                   acceptance=["no credentials"], scope=["app/**"], authorized=True,
+                   verification={"no credentials": {"path": "app/isolation.txt", "contains": "checked "}})
         token = secrets.token_hex(32)
         calls = []
 
@@ -386,6 +388,7 @@ print(json.dumps(dict(outcome="edited", model="local", usage=dict(input=0,output
         f = self.f
         f("project.create", id="site")
         ticket = f("ticket.submit", project="site", title="Reset access", acceptance=["preview"],
+                   verification={"preview": ["browser"]},
                    scope=["app/**"], authorized=True, edits=["copy.patch"])
         verified = f("run", ticket=ticket["id"], until="verify")
         item = f("environment.prepare", candidate=verified["candidate"])

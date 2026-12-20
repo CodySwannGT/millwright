@@ -79,6 +79,8 @@ class Quality(unittest.TestCase):
             scope=["app/**"],
             authorized=True,
             acceptance=["Copies should be independent"],
+            verification={"Copies should be independent": {"path": "app/sample.py",
+                                                           "contains": "def add(x, items=()): return [*items, x]"}},
         )
         attempt = f("claim", ticket=task["id"])["id"]
         folder = f("git.prepare", attempt=attempt, ticket=task["id"])["paths"]["app"]
@@ -164,6 +166,8 @@ class Quality(unittest.TestCase):
             authorized=True,
             edits=[dict(app=patch)],
             acceptance=["Independent defaults"],
+            verification={"Independent defaults": {"path": "app/sample.py",
+                                                   "equals": "# shift\ndef add(x, items=()): return [*items, x]\n"}},
         )
         done = f("run", ticket=task["id"])
         self.assertEqual(done["state"], "completed", done)

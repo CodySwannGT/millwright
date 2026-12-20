@@ -524,6 +524,8 @@ def commission(c, a):
             title="Commission disposable worker",
             scope=["app/**"],
             acceptance=["reject invalid syntax", "detect failing assertion", "pass repaired suite"],
+            verification={k: ["product"] for k in
+                          ("reject invalid syntax", "detect failing assertion", "pass repaired suite")},
             authorized=True,
         ),
     )

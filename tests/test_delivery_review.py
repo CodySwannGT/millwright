@@ -43,7 +43,8 @@ class ProductConformance(unittest.TestCase):
                requirements=["total","checkout"], acceptance=["guest purchase"], exclusions=["no private data"])
         for key, claim in [("service", "total"), ("store", "checkout")]:
             self.f("ticket.submit", id=key, project="shop", title=claim, authorized=True,
-                   scope=[key+"/**"], prd="sales", requirements=[claim], acceptance=["available"])
+                   scope=[key+"/**"], prd="sales", requirements=[claim], acceptance=["available"],
+                   verification={"available": ["parts"]})
 
     def workspace(self, key):
         a = self.f("claim", ticket=key)

@@ -19,6 +19,8 @@ class Notes(unittest.TestCase):
         return self.f(
             "ticket.submit", id="COPY-7", project="clinic", title="Refresh wording",
             acceptance=["Use appointment wording"], authorized=True, scope=["app/**"],
+            verification={"Use appointment wording": {"path": "app/index.html",
+                                                        "contains": "<h1>Home comfort appointment</h1>"}},
             edits=["copy.patch"], **params,
         )["id"]
 
@@ -106,6 +108,7 @@ class Notes(unittest.TestCase):
         f("project.adopt", id="clinic", repos=dict(app=str(root)), policy=dict(static_only=True))
         ticket = f("ticket.submit", project="clinic", title="Rename a file label", authorized=True,
                    acceptance=["label"], scope=["app/**"], edits=[patch("visit.txt","A\n","B\n")],
+                   verification={"label": {"path": "app/visit.txt", "equals": "B\n"}},
                    scenario="waitlist")
         x = f("run", ticket=ticket["id"], until="commit")
         proof = f("check.run", candidate=x["candidate"])

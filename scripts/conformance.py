@@ -63,7 +63,7 @@ def main():
             title="Create app/NOTICE.txt containing only Ready. Do not modify anything else.",
             project="synthetic",
             scope=["app/NOTICE.txt"],
-            acceptance=["Ready"],
+            acceptance=["Ready"], verification={"Ready": ["presence"]},
             profile=p["id"],
             authorized=True,
             budget=dict(cash=0, seconds=300),

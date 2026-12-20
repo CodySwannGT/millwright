@@ -173,6 +173,8 @@ def report(c, a):
                 scope=[binding["path"]],
                 source=key,
                 design=design,
+                verification={"Rendered " + theme + " " + surface + " " + binding["property"] + " " + value:
+                              ["browser"] for theme, value in values.items()} if design else {},
                 title="Apply " + surface + " design " + a["expected"],
                 authorized=False,
                 acceptance=["Rendered " + theme + " " + surface + " " + binding["property"] + " " + value

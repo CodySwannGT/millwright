@@ -38,6 +38,7 @@ class Delivery(unittest.TestCase):
             title=filename,
             scope=["app/**"],
             acceptance=["serve"],
+            verification={"serve": {"path": "app/" + filename, "equals": content}},
             authorized=True,
         )
         attempt = f("claim", ticket=t["id"])["id"]
@@ -122,6 +123,7 @@ class Delivery(unittest.TestCase):
             authorized=True,
             edits=["red.patch"],
             acceptance=["match both modes"],
+            verification={"match both modes": ["browser"]},
             design=[
                 dict(
                     selector=".sign-in",
@@ -521,6 +523,7 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
                     scope=[name + "/**"],
                     authorized=True,
                     acceptance=["Content " + str(i)],
+                    verification={"Content " + str(i): ["guide"]},
                     note={"title": title, "body": "Help text revised"},
                 )
                 a = f("claim", ticket=t["id"])

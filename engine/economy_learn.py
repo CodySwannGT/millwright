@@ -370,8 +370,9 @@ def propose(c, o, parameter, value):
         require(gain(o, current["estimate"], o["target"]) < 0, "objective_met")
     plans = [x for x in g.get("plans", []) if x["parameter"] == parameter and x["value"] == value]
     require(len(plans) <= 1, "ambiguous_plan")
-    t = c.call(
-        "ticket.submit",
+    import work
+    t = work.submit(
+        c,
         dict(
             project=o["project"],
             title=f"Evaluate {parameter} at {value} for {o['id']}",
@@ -384,6 +385,7 @@ def propose(c, o, parameter, value):
             authorized=False,
             budget={"cash": 0, "experiments": 1},
         ),
+        instrument="objective_observation",
     )
     return c.put(
         "experiment",
@@ -436,15 +438,24 @@ def proof(c, e, t):
         c.read(obj)
 
 
-def bind_canary(c, r, t):
+def authorize_change(c, t):
+    """Check the delegation before a lease or a write, as well as when exposing."""
     e = c.need("experiment", t["experiment"])
     o, g = grant(c, e)
     blocker = standing.experiment_blocker(c, o)
     require(not blocker, blocker)
     proof(c, e, t)
-    require(e["state"] == "accepted" and g.get("change") and g.get("expose") and t["scope"] == g["scope"]
-            and r["manifest"]["ticket"] == e["ticket"] and e["project"] == t["project"]
-            and r["manifest"].get("previous"), "exposure_denied")
+    observing = (t["state"] == "observing" and e["state"] == "canary" and e.get("release")
+                 and e["release"] == t.get("release"))
+    require((e["state"] == "accepted" or observing) and g.get("change") and g.get("expose") and t["scope"] == g["scope"]
+            and t.get("canary") and e["project"] == t["project"]
+            and c.get("deployment", t["project"], {}).get("active"), "exposure_denied")
+    return e, g
+
+
+def bind_canary(c, r, t):
+    e, g = authorize_change(c, t)
+    require(r["manifest"]["ticket"] == e["ticket"] and r["manifest"].get("previous"), "exposure_denied")
     percent = min(r["exposure"], g["max_percent"])
     r["flag"]["expires"] = min(r["flag"]["expires"], e["until"])
     c.put("experiment", e["id"], dict(e, state="canary", started=now(), percent=percent, release=r["id"]))

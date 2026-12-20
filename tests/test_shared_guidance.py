@@ -14,8 +14,9 @@ class SharedGuidance(unittest.TestCase):
         f = self.f = Factory()
         self.addCleanup(f.close)
         f("project.create", id="factory")
-        self.task = f("ticket.submit", project="factory", title="Inventory public operations",
-                      scope=["app/**"], acceptance=["Accurate count"], authorized=True)
+        self.task = f("ticket.submit", project="factory", title="Inventory the four waitlist operations",
+                      scope=["app/**"], acceptance=["Accurate count"], authorized=True,
+                      verification={"Accurate count": {"path": "app/result.txt", "equals": "4\n"}})
         self.source = dict(id="sources", shared="source-links", profile="offline",
                            ticket=self.task["id"], case="named sources", due=1)
 
@@ -57,7 +58,8 @@ else:
                        argv=["python3", "-ISc", program])
         f("profile.put", **profile, model="first")
         task = f("ticket.submit", project="factory", title="Inventory", profile="inventory",
-                 scope=["app/result.txt"], authorized=True, acceptance=["Count"])
+                 scope=["app/result.txt"], authorized=True, acceptance=["Inventory report"],
+                 verification={"Inventory report": {"path": "app/result.txt", "equals": "inventory"}})
         f("learning.add", **dict(self.source, profile="inventory", ticket=task["id"]))
         result = f("run", ticket=task["id"], until="commit")
         f("ticket.cancel", ticket=task["id"], expected=result["rev"], reason="receipt retained")

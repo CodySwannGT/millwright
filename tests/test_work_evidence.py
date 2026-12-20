@@ -24,7 +24,8 @@ class WorkEvidence(unittest.TestCase):
                     scope=["app/**"], requirements=["calendar","time"], exclusions=["guest"],
                     acceptance=["cutoff"], recovery="revert")
         p = f("prd.put", **spec)
-        fields = dict(project="lab", scope=["app/**"], acceptance=["cutoff"], authorized=True)
+        fields = dict(project="lab", scope=["app/**"], acceptance=["cutoff"], authorized=True,
+                      verification={"cutoff": {"path": "app/index.html", "contains": "Refund cutoff"}})
         lead = f("ticket.submit", title="Customer day", prd=p["id"], **fields)
         branch = f("ticket.submit", title="Zone", parent=lead["id"], requirements=["calendar"], **fields)
         fields["parent"] = branch["id"]
@@ -38,7 +39,9 @@ class WorkEvidence(unittest.TestCase):
         f("prd.put", **dict(spec, expected=1, exclusions=["guest","bulk"]))
         self.assertIn("prd_revision", f("explain", ticket=leaf["id"])["reasons"])
         leaf = f("ticket.revise", ticket=leaf["id"], expected=leaf["rev"], prd_revision=2,
-                 changes=dict(acceptance=["normal accounts only"]))
+                 changes=dict(acceptance=["normal accounts only"],
+                              verification={"normal accounts only": {"path": "app/index.html",
+                                                                     "contains": "Normal accounts only"}}))
         self.assertFalse(leaf["authorized"])
         reason = "Obsolete after repricing"
         f("ticket.reject", ticket=leaf["id"], expected=leaf["rev"], reason=reason)
@@ -56,7 +59,8 @@ class WorkEvidence(unittest.TestCase):
         f("project.create", id="lab")
         def submit(title):
             return f("ticket.submit", project="lab", title=title, acceptance=["verified"],
-                     authorized=True, scope=["app/" + title])
+                     authorized=True, scope=["app/" + title],
+                     verification={"verified": {"path": "app/" + title, "exists": True}})
         first, other = submit("terms"), submit("colors")
         q = f("decision.ask", project="lab", tickets=[first["id"]], rule="notice", fields=["hours"],
               question="Lead time?", recommendation="24", options=[24,36], audience=["owner"],

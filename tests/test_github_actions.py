@@ -95,6 +95,7 @@ class GitHubActions(unittest.TestCase):
         repo(root, {"guide.md": "before\n"})
         c.call("project.adopt", dict(id="shop", repos={"web": str(root)}, policy=dict(static_only=True)))
         c.call("ticket.submit", dict(id="BUG", project="shop", title="Edit guide", acceptance=["Readable"],
+                                     verification={"Readable": {"path": "web/guide.md", "equals": "after\n"}},
                                      scope=["web/guide.md"], authorized=True))
         args = dict(ticket="BUG", attempt=c.call("claim", dict(ticket="BUG"))["id"])
         path = Path(c.call("git.prepare", args)["paths"]["web"])

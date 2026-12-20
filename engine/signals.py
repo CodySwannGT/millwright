@@ -451,6 +451,7 @@ def sync(c, r, *, open_only=False):
                         tracker_revision=rev,
                         dispute=False,
                         tracker_body_hash=body_hash,
+                        source_changed=bool(t.get("source_changed") or (old and changed)),
                         version=t.get("version", 0) + int(changed),
                         authorized=False if changed else t["authorized"],
                     ),

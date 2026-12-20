@@ -49,6 +49,7 @@ print("both consumers checked")
                 title="Protocol evolution",
                 authorized=True,
                 acceptance=["no regression"],
+                verification={"no regression": ["combination"]},
                 scope=["api/schema.py", "web/schema.py"],
             )
             slot = f("claim", ticket=t["id"])

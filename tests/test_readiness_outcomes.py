@@ -102,7 +102,7 @@ class ReadinessOutcomes(unittest.TestCase):
         self.rev = 1
         self.assertEqual(self.checks("objective")[0]["reason"], "objective_missing")
         t = self.f("ticket.submit", project="elsewhere", title="Elsewhere", scope=["app/**"],
-                   acceptance=["verify"], authorized=True)
+                   acceptance=["verify"], authorized=True, verification={"verify": ["product"]})
         self.f("claim", ticket=t["id"])
         self.assertEqual(self.checks("factory")[0]["evidence"]["attempts"], 0)
 
@@ -130,7 +130,8 @@ class ReadinessOutcomes(unittest.TestCase):
         self.assertIsNone(stats()["lead_seconds_median"])
         f("cost.policy", id="garden", prices={"patch": dict(input=5, output=10, source="test", date="2026-01-01")})
         t = f("ticket.submit", project="garden", title="Calibrate level", authorized=True,
-              acceptance=["Record level"], scope=["probe/level"], edits=[patch("level", "1\n", "2\n")])
+              acceptance=["Record level"], scope=["probe/level"], edits=[patch("level", "1\n", "2\n")],
+              verification={"Record level": {"path": "probe/level", "equals": "2\n"}})
         finished = f("run", ticket=t["id"])
         self.assertEqual(finished["state"], "completed", finished)
         self.assertEqual(stats()["verified_outcomes"], 1)
@@ -144,7 +145,8 @@ class ReadinessOutcomes(unittest.TestCase):
         self.assertEqual(s["human_interventions"]["count"], 0)
         self.assertEqual(s["compute"]["input_tokens_subtotal"], 100000)
         intake = f("ticket.submit", project="garden", title="Recheck level", authorized=True,
-                   acceptance=["Check level"], scope=["probe/level"])
+                   acceptance=["Check level"], scope=["probe/level"],
+                   verification={"Check level": {"path": "probe/level", "equals": "2\n"}})
         f("claim", ticket=intake["id"])
         self.assertEqual(stats()["cost"]["unknown_attempts"], 1)
         self.assertIsNone(stats()["cost"]["outcomes_per_usd"])

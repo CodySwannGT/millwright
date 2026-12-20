@@ -35,20 +35,22 @@ class Economy(unittest.TestCase):
         self.addCleanup(f.close)
         self.p = f("project.create", id="lab", policy={"themes": ["light", "dark"]})
 
-    def intent(self, title, **kw):
+    def intent(self, title, *, claim="Slot and checkout tests pass", evidence=None, **kw):
         return self.f(
             "ticket.submit",
             project="lab",
             title=title,
             scope=["app/**"],
-            acceptance=[title],
+            acceptance=[claim],
+            verification={claim: evidence or ["product"]},
             authorized=True,
             **kw,
         )
 
     def run_change(self, title, patch, **kw):
         f = self.f
-        t = self.intent(title, edits=[patch + ".patch"], **kw)
+        evidence = {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"} if patch == "copy" else ["browser"]
+        t = self.intent(title, claim=title, evidence=evidence, edits=[patch + ".patch"], **kw)
         t = f("run", ticket=t["id"])
         if t["state"] not in ("completed", "observing"):
             self.fail(f("check.show", candidate=t["candidate"]))
@@ -262,6 +264,7 @@ class Economy(unittest.TestCase):
                     project="series",
                     scope=["work/**"],
                     acceptance=["increment"],
+                    verification={"increment": {"path": "work/series.txt", "equals": f"{i + 1}\n"}},
                     edits=[patch],
                     authorized=True,
                 )
@@ -317,7 +320,9 @@ class Economy(unittest.TestCase):
         f("cost.policy",id="factory",estimator=False,prices={"patch":dict(input=2, output=10, date="2026-01-01",source="synthetic")})
         parent = self.intent("parent", kind="feature")
         child = self.intent("child", parent=parent["id"], edits=["copy.patch"])
-        f("ticket.revise",ticket=child["id"],expected=1,changes=dict(acceptance=["a","b","c"]))
+        criteria = {"Appointment heading": {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"},
+                    "Slot available": ["product"], "Checkout total": ["browser"]}
+        f("ticket.revise", ticket=child["id"], expected=1, changes=dict(acceptance=list(criteria), verification=criteria))
         self.assertAlmostEqual(f("cost.results",ticket=parent["id"],family=True)["remaining_usd"],.075)
         changed = f("run",ticket=child["id"],until="commit")
         f("ticket.cancel",ticket=child["id"],expected=changed["rev"],reason="delayed billing")
@@ -357,6 +362,12 @@ class Economy(unittest.TestCase):
         )
         self.assertEqual(f("learning.scan")["experiments"], 2)
         x, y = f("list", kind="experiment")
+        draft = f("status", ticket=x["ticket"])
+        self.assertEqual(f.fail("ticket.revise", ticket=draft["id"], expected=draft["rev"],
+                                changes={"edits": []}), "protected")
+        f("ticket.revise", ticket=draft["id"], expected=draft["rev"], changes={"authorized": True})
+        self.assertIn("protected_evaluation", f("explain", ticket=draft["id"])["reasons"])
+        self.assertEqual(f.fail("claim", ticket=draft["id"]), "ineligible")
         self.assertEqual(
             f("experiment.evaluate", id=x["id"], pairs=pairs(broken=True))["state"], "regression"
         )
@@ -451,8 +462,10 @@ class Economy(unittest.TestCase):
         self.addCleanup(f, "release.stop", project="lab")
         red = "rgb(179, 38, 30)"
         first = self.intent("Red sign-in button in both themes", edits=["copy.patch"])
+        # Reproduce a historical gap. The browser ran, but its design assertions missed the colors.
+        colors = [f"Rendered {theme} sign-in background-color {red}" for theme in ("light", "dark")]
         f("ticket.revise", ticket=first["id"], expected=1, changes=dict(
-            acceptance=[f"Rendered {theme} sign-in background-color {red}" for theme in ("light","dark")]))
+            acceptance=colors, verification={color: ["browser"] for color in colors}))
         first = f("run", ticket=first["id"])
         unsupported = f("learning.report", project="lab", first=first["release"], surface="login",
                         theme="dark", expected="rgb(1, 2, 3)")
@@ -525,6 +538,7 @@ class Economy(unittest.TestCase):
         self.assertEqual(f("record", kind="episode", id=signals[0]["episode"])["count"], 800)
         t = self.intent(
             "Batch stock lookups",
+            claim="Batch stock lookups", evidence=["checkout"],
             edits=["checkout.patch"],
             scenario="checkout",
             canary=True,
@@ -697,6 +711,7 @@ print(json.dumps(ids))"""
         self.assertEqual(job["pairs"], 8)
         self.assertEqual(f("record", kind="experiment", id=exp["id"])["state"], "accepted")
         self.assertEqual(f.fail("learning.run", id="dispatch"), "closed")
+        # The claim reserves a future tour artifact. The paired trials separately score each returned route.
         t = f(
             "ticket.submit",
             project="trial",
@@ -704,6 +719,7 @@ print(json.dumps(ids))"""
             profiles=["dispatch", "sorted"],
             scope=["app/**"],
             acceptance=["all stops"],
+            verification={"all stops": {"path": "app/tour.json", "equals": "[0, 2, 1, 3]"}},
             authorized=True,
         )
         for contender, verdict in (("drops", "regression"), ("sorted", "accepted")):
@@ -779,8 +795,10 @@ else:
     print(json.dumps(sorted(range(len(work)),key=lambda i:work[i][0])))""")
         f("cost.policy", id="trial", prices={"python":dict(input=2,output=10,date="2026-01-01",source="synthetic")})
         def task(title):
+            # Exercise a delayed correction when the browser suite missed the stated dark-mode requirement.
+            claim = "Rendered dark sign-in background-color rgb(179, 38, 30)"
             return f("ticket.submit", project="trial", title=title, scope=["app/**"],
-                     acceptance=["Rendered dark sign-in background-color rgb(179, 38, 30)"],
+                     acceptance=[claim], verification={claim: ["browser"]},
                      profiles=["baseline", "faster"], authorized=True)
         t = task("Change heading and fix sign-in")
         f("learning.register", id="paired", kind="route", baseline="baseline", candidate="faster",
@@ -832,6 +850,7 @@ else:
             profile="local",
             scope=["app/**"],
             acceptance=["save title"],
+            verification={"save title": {"path": "app/summary.txt", "contains": "Write summary"}},
             authorized=True,
         )
         f(
@@ -871,7 +890,8 @@ else:
         self.assertEqual(f("record",kind="suite",id="trim")["remaining"], 0)
         self.assertIsNone(f("learning.scan")["evaluation"])
         t = f("ticket.submit", project="trial", title="Legacy request", profile="local",
-              scope=["app/**"], acceptance=["save title"], authorized=True)
+              scope=["app/**"], acceptance=["save title"], authorized=True,
+              verification={"save title": {"path": "app/summary.txt", "contains": "Legacy request"}})
         t = f("run", ticket=t["id"], until="commit")
         f("ticket.cancel", ticket=t["id"], expected=t["rev"], reason="new task mix")
         next_review = f("learning.scan")["evaluation"]
@@ -912,7 +932,8 @@ else:
         self.assertNotIn("sorted", str(envelope))
         def task(title):
             return local("ticket.submit", project="downstream", scope=["app/**"], profiles=["simple","sorted"],
-                         title=title, acceptance=["visit all stops"], authorized=True)
+                         title=title, acceptance=["visit all stops"], authorized=True,
+                         verification={"visit all stops": {"path": "app/tour.json", "equals": "[0, 2, 1, 3]"}})
         t = task("Choose a tour")
         cases = [{"input":[[n,1],[180+n,1],[2*n,1],[181+n,1]]} for n in (5,6,7,8)]
         args = dict(ticket=t["id"], baseline="simple", candidate="sorted", cases=cases)

@@ -452,6 +452,7 @@ def pins(c, t, at=None):
 
 
 def brief(c, t, role):
+    import ticket_refinement
     at = now()
     ctx = search(c, dict(project=t["project"], query=t["title"], limit=6), at=at)
     if t.get("prd"):
@@ -461,6 +462,8 @@ def brief(c, t, role):
         ctx["outcome"]["requirements"] = t.get("requirements", [])
     return dict(
         agent_mandate=mandate(c),
+        prior_failure=ticket_refinement.feedback(c, t),
+        verification=ticket_refinement.plan(c, c.need("project", t["project"]), t)["criteria"],
         role=role,
         work={
             k: t.get(k)

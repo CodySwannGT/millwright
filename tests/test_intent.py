@@ -27,7 +27,8 @@ class Intent(unittest.TestCase):
 
     def submit(self, title="Expire reservations"):
         return self.f("ticket.submit", project="library", title=title, rules=["hold"],
-                      scope=["app/**"], acceptance=["Check boundary"], authorized=True)
+                      scope=["app/**"], acceptance=["Publish the hold period"], authorized=True,
+                      verification={"Publish the hold period": {"path": "app/manual", "contains": "Hold for "}})
 
     def read(self):
         return self.f("intent.inspect", **self.args)
@@ -43,8 +44,10 @@ class Intent(unittest.TestCase):
         self.policy["checks"] = [bound]
         self.change()
         def submit(name):
-            return self.f("ticket.submit",project="library",title=name,scope=[name],
-                          authorized=True,acceptance=["independent check"])["id"]
+            path = name.replace("**", "receipt")
+            return self.f("ticket.submit", project="library", title=name, scope=[name],
+                          authorized=True, acceptance=["independent check"],
+                          verification={"independent check": {"path": path, "exists": True}})["id"]
         def reasons(ticket):
             return self.f("explain",ticket=ticket)["reasons"]
         change = submit("app/billing.py")

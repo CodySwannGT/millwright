@@ -286,8 +286,8 @@ def run(c, s, judge_only=False, before_launch=None):
     cases = json.loads(c.read(s["casebook"]))
     batch = uid()
     calls = 2 * len(cases) * s["repeats"]
-    t = c.call(
-        "ticket.submit",
+    t = work.submit(
+        c,
         dict(
             project=s["project"],
             title="Qualify " + s["id"],
@@ -300,8 +300,9 @@ def run(c, s, judge_only=False, before_launch=None):
             role="evaluation",
             budget=dict(cash=0, seconds=calls * 6 + 10, experiments=1),
         ),
+        instrument="protected_comparison",
     )
-    lease = work.claim(c, dict(ticket=t["id"]))
+    lease = work.claim(c, dict(ticket=t["id"]), comparison=True)
     s = c.put(
         "suite",
         s["id"],

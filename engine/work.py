@@ -11,12 +11,14 @@ import knowledge
 import scopes
 import standing
 import worker_policy
+import ticket_refinement
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 
 CLAIMABLE = ("submitted", "ready", "repair", "refined")
 
 OPS = {
-    "ticket.submit": "Capture {project,title,scope,acceptance,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
+    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
+    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
     "ticket.reject": "Decline a proposal {ticket,expected,reason}",
@@ -49,13 +51,15 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
-def submit(c, a, *, monitor=None, release=None):
+def submit(c, a, *, monitor=None, release=None, instrument=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
     # Source connectors have their own stable delivery IDs. Free-form requests
     # must agree on the whole instruction, authority and dependencies.
     identity = a.get("dedup") or digest([c.actor, c.role, dict(a, title=a["title"].strip().lower())])
+    if instrument:
+        identity = digest(["internal", instrument, identity])
     if release:
         identity = digest(["release.request", identity, release])
     for prior in c.all("ticket"):
@@ -94,11 +98,13 @@ def submit(c, a, *, monitor=None, release=None):
         role="implementation",
     )
     for key in (
-        "priority dependencies rules acceptance scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions "
+        "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions "
         "edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions"
     ).split():
         if key in a:
             t[key] = a[key]
+    if instrument:
+        t["instrument"] = instrument
     if release:
         t["release_request"] = release
     if parent and p.get("prd"):
@@ -111,6 +117,7 @@ def submit(c, a, *, monitor=None, release=None):
             t["monitor"] = monitor
     for key in ("dependencies", "rules", "scope", "acceptance"):
         require(isinstance(t[key], list) and all(isinstance(v, str) and v for v in t[key]), "invalid_" + key)
+    ticket_refinement.validate(t)
     check_attempt_limit(t["max_attempts"])
     require(type(t["priority"]) is int, "bounds")
     if t.get("prd"):
@@ -160,10 +167,14 @@ def dependency(c, t, key):
     return None
 
 
-def blockers(c, t, admit=True, worker="local"):
+def blockers(c, t, admit=True, worker="local", *, comparison=False):
     reasons = []
     p = c.need("project", t["project"])
     s = c.need("system", "instance")
+    if t["role"] == "evaluation" and (t.get("instrument") != "protected_comparison" or (admit and not comparison)):
+        reasons.append("protected_evaluation")
+    if t.get("instrument") == "migration_readback":
+        reasons.append("managed_migration")
     if request := t.get("release_request"):
         if request["revision"] != p["rev"]:
             reasons.append("stale_policy")
@@ -177,12 +188,12 @@ def blockers(c, t, admit=True, worker="local"):
         reasons.append("outcome_advice_inactive")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
-        if trial and trial["ticket"] == t["id"]:
-            objective = c.need("objective", trial["objective"])
-            if trial["revision"] != objective["rev"]:
-                reasons.append("stale_objective")
-            elif reason := standing.experiment_blocker(c, objective):
-                reasons.append(reason)
+        if t.get("instrument") == "objective_observation" or (trial and trial["ticket"] == t["id"]):
+            import economy_learn
+            try:
+                economy_learn.authorize_change(c, t)
+            except Error as error:
+                reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
     if p.get("tracker"):
@@ -194,8 +205,14 @@ def blockers(c, t, admit=True, worker="local"):
     if t.get("dispute") or t.get("signal_hold"):
         reasons.append("reconciliation")
     for field in ("value", "scope", "acceptance", "risk", "recovery", "budget"):
-        if not t.get(field):
+        if not t.get(field) or (isinstance(t[field], str) and not t[field].strip()):
             reasons.append("missing_" + field)
+    if t.get("source_changed"):
+        reasons.append("source_changed")
+    if any(not name.strip() or name.startswith("/") or ".." in name.split("/") for name in t["scope"]):
+        reasons.append("invalid_scope")
+    if ticket_refinement.plan(c, p, t)["unresolved"]:
+        reasons.append("unverified_acceptance")
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
         if not knowledge.conforms(t, prd):
@@ -351,6 +368,8 @@ def explain(c, t, preview=False):
             wake.append("governing answer")
         elif reason.startswith("unbound_intent:"):
             wake.append("link governing rule or narrow scope")
+        elif reason in ("unverified_acceptance", "missing_acceptance", "missing_scope", "source_changed", "invalid_scope"):
+            wake.append("use ticket.refine to inspect the request and bind each outcome, then ticket.revise")
         elif reason == "missing_check":
             wake.append("register an independent check covering this scope")
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
@@ -378,7 +397,7 @@ def explain(c, t, preview=False):
     )
 
 
-def claim(c, a):
+def claim(c, a, *, comparison=False):
     worker = a.get("worker", "local")
     w = c.need("worker", worker)
     if a.get("ticket"):
@@ -387,7 +406,7 @@ def claim(c, a):
         t = next((x for x in order(c) if not blockers(c, x, worker=worker)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
-    reasons = blockers(c, t, worker=worker)
+    reasons = blockers(c, t, worker=worker, comparison=comparison)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
     route = economy.reserve(c, t, id)
@@ -527,6 +546,7 @@ def run(c, a):
         slot = claim(c, a)
     tid = slot["ticket"]
     t = c.need("ticket", tid)
+    require(t["role"] != "evaluation", "protected_evaluation")
     params = dict(ticket=tid, attempt=slot["id"])
     require(not slot.get("launching"), "launch_reconcile")
     if slot.get("driver") and slot["driver"] != os.getpid():
@@ -692,6 +712,8 @@ def recover(c):
 def handle(c, op, a):
     if op == "ticket.submit":
         return submit(c, a)
+    if op == "ticket.refine":
+        return ticket_refinement.inspect(c, a)
     if op == "ticket.timeline":
         t = c.need("ticket", a["ticket"])
         after, limit = a.get("after", 0), a.get("limit", 50)
@@ -729,9 +751,9 @@ def handle(c, op, a):
         require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected"), "active_or_complete")
         changes = a["changes"]
         worker_policy.validate(changes)
-        allowed = "scope acceptance dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
+        allowed = "scope acceptance verification dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
         if t.get("release_request"):
-            allowed = "acceptance dependencies rules authorized risk value recovery priority budget".split()
+            allowed = "acceptance verification dependencies rules authorized risk value recovery priority budget".split()
         elif t["role"] == "implementation" and c.actor == c.role == "owner":
             allowed.append("max_attempts")
         if t.get("external"):
@@ -754,15 +776,9 @@ def handle(c, op, a):
             check_attempt_limit(changes["max_attempts"], t["tries"])
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
-        for key in ("scope", "dependencies", "rules", "acceptance", "profiles"):
-            if key in changes:
-                require(
-                    isinstance(changes[key], list) and all(isinstance(z, str) and z for z in changes[key]),
-                    "invalid_" + key,
-                )
-        t.update(changes)
+        ticket_refinement.amend(c, t, changes)
         result = transition(
-            c, t, "refined", "revised", version=t.get("version", 0) + 1, reforecast=economy.forecast(c, t)
+            c, t, "integrated" if t["state"] == "integrated" else "refined", "revised", version=t.get("version", 0) + 1, reforecast=economy.forecast(c, t)
         )
         intent.reconcile(c, project, (rules | set(t["rules"])).intersection(project["policy"].get("intent", {})))
         return result

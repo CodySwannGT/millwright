@@ -234,6 +234,7 @@ class ObservedWork(unittest.TestCase):
             scope=["site/note"],
             authorized=True,
             acceptance=["A restored workspace"],
+            verification={"A restored workspace": {"path": "site/note", "equals": "first\n"}},
         )
         attempt = f("run", ticket=t["id"], until="planning")["attempt"]
         workspace = f("record", kind="workspace", id=attempt)
@@ -270,6 +271,7 @@ class ObservedWork(unittest.TestCase):
             scope=["site/note"],
             authorized=True,
             acceptance=["Private acceptance"],
+            verification={"Private acceptance": {"path": "site/note", "equals": "last\n"}},
             edits=[patch("note", "first\n", "last\n")],
         )
         finished = f("run", ticket=task["id"])

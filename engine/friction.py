@@ -20,7 +20,7 @@ CATEGORIES = {
     "inventory": {"incomplete_inventory"},
     "tracker": {"tracker_incomplete", "reconciliation"},
     "requirements": {"missing_value", "missing_scope", "missing_acceptance", "missing_risk",
-                     "missing_recovery", "missing_budget", "prd_revision", "prd_coverage"},
+                     "unverified_acceptance", "source_changed", "invalid_scope", "missing_recovery", "missing_budget", "prd_revision", "prd_coverage"},
     "attempt_limit": {"attempt_limit"},
     "worker": {"revoked", "commission_required"},
     "capacity": {"capacity", "worker_busy"},

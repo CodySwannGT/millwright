@@ -77,7 +77,8 @@ class ReadinessTools(unittest.TestCase):
         f("mission.set", project="other", id="launch", title="PRIVATE other",
           needs=[dict(kind="objective", id="PRIVATE-foreign")])
         f("ticket.submit", project="garden", title="Explain notice", scope=["app/**"],
-          acceptance=["State the notice period"], authorized=True, rules=["notice"])
+          acceptance=["State the notice period"], authorized=True, rules=["notice"],
+          verification={"State the notice period": {"path": "app/index.html", "contains": "24 hours"}})
         question = f("intent.inspect", project="garden", rule="notice")["question"]
         self.assertEqual(f("mission.portfolio")[0]["question"], question["id"])
         outcome = dict(kind="objective", id="conversion")
