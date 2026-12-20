@@ -2,10 +2,21 @@
 
 Use `millwright improvement next --project garden` or the project-scoped MCP tool
 `improvement_next` at work selection. This read returns a bounded sample of observed
-costs and delays, the local projection's completeness, prior decisions, remaining
+outcomes, costs and delays, the local projection's completeness, prior decisions, remaining
 capacity and resumable trials. Supply an inclusive UTC second in `since` to narrow
 the signals. An empty sample cannot establish zero overhead. One unusually slow
 case can be worth investigating even if the objective currently holds.
+
+The controller samples up to 50 recent records **per metric** within the retained
+window. Frequent CI updates cannot push a rare safety miss out of another
+series. Each signal reports its unit and whether older matching records were
+omitted (`bounded_sample`). The top-level flag means at least one series was
+truncated. Use `metrics query` for a larger window. Signals with observed misses,
+escapes, rescues, uncovered defects, incidents, deployment failures, rework or
+failed verification or acceptance appear first. Within each group, the latest
+observation determines the order. Decide what deserves investigation using the
+project objective and evidence. A count, a dollar and a second have no common
+scale.
 
 Use `millwright metrics explain --project garden --ref "$REF"` to inspect a
 signal's evidence. Compare equivalent work with `metrics query` and
@@ -106,6 +117,34 @@ A grant to test a method never overrides the separate [standing objective](stand
 permissions to change a project or expose users. Verify any product impact
 on new eligible work. Include human effort, total capacity and unpriced work.
 Do not report autonomous improvement from a replay alone.
+
+## How many checks reveal a problem?
+
+For check ordering, try `score` set to `discovery`. Prepare held-out changes
+with independently verified findings. For each finding, record which checks
+would expose it. Use zero-based indices into the list of visible probes. Here
+is one case from a hypothetical comparison.
+
+```json
+{"input":["format","integration","access","schema"],"expected":[[1,3],[2]]}
+```
+
+The program sees only the four probe descriptions in `work`. It must return all
+indices exactly once. The controller keeps `expected` private. Integration and
+schema detect the same fault. Access detects a second fault. In order
+`[0,1,2,3]`, the first hits occur at positions 2 and 3, for a mean of 2.5 checks.
+In order `[3,2,1,0]`, they occur at 1 and 2, for a mean of 1.5. Lower is better.
+The second hit on the same fault earns no extra credit. Omitting even a check
+that detects nothing fails the case.
+
+Supply 2–128 probes and 1–128 distinct, nonempty detection sets per case.
+Collapse identical detection sets before comparing. Use at least four distinct
+cases. The score assumes equal weight per set within a case and a fixed
+relationship between probes and findings. It cannot measure missed faults that
+no probe detects, the cost of each check or production impact. Keep mandatory
+checks, include rare high-impact cases, and compare coverage, resource use and
+subsequent escapes separately. Start with `pilot` set to `false` for offline
+evidence. The same scorer is available as `metric` in `learning.register`.
 
 ## Verify locally
 

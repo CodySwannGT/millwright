@@ -36,6 +36,29 @@ class Observations(unittest.TestCase):
     def query(self, target=None, **opts):
         return (target or self.f)("metrics.query", project="garden", metric=self.fact["metric"], **opts)
 
+    def test_improvement_preserves_rare_outcomes(self):
+        f = self.f
+        miss = dict(project="garden", metric="intervention.missed", id="miss", amount=1, at=self.at, tags={})
+        f("metrics.record", project="garden", source="operator", events=[miss])
+        self.record(*(dict(self.fact, id=f"job-{i}", at=self.at + 1, amount=9000) for i in range(500)))
+        result = f("improvement.next", project="garden")
+        self.assertTrue(result["bounded_sample"])
+        first = result["signals"][0]
+        self.assertEqual(first["metric"], "intervention.missed")
+        self.assertEqual(first["unit"], "count")
+        self.assertFalse(first["bounded_sample"])
+        proof = f("metrics.explain", project="garden", ref=first["ref"])["observation"]
+        self.assertEqual(proof["amount"], 1)
+        jobs = next(g for g in result["signals"] if g["metric"] == "ci.job_seconds")
+        self.assertEqual((jobs["observed"], jobs["unit"], jobs["bounded_sample"]), (50, "seconds", True))
+        recent = f("improvement.next", project="garden", since=self.at + 1)
+        self.assertNotIn("intervention.missed", {s["metric"] for s in recent["signals"]})
+        correction = dict(miss, revision=2, supersedes=proof["hash"], amount=None)
+        f("metrics.record", project="garden", source="operator", events=[correction])
+        updated = f("improvement.next", project="garden")["signals"]
+        self.assertNotEqual(updated[0]["metric"], "intervention.missed")
+        self.assertIsNone(next(s["extreme"] for s in updated if s["metric"] == "intervention.missed"))
+
     def test_replay_correction_and_invalid_scope(self):
         f = self.f
         self.assertEqual(self.record(self.fact)["accepted"], 1)

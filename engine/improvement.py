@@ -12,7 +12,7 @@ import economy_trials as trials
 from core import Error, canonical, digest, now, require, safe
 
 OPS = {
-    "improvement.next": "Inspect recent losses, uncertainty and resumable trials {project,since?}",
+    "improvement.next": "Inspect outcomes, costs, uncertainty and resumable trials {project,since?}",
     "improvement.plan": "Preview or bind protected route comparison {project,ticket,metric,ref,hypothesis,"
     "baseline,candidate,score,cases,grant,repeats?,minimum?,approve?}",
     "improvement.run": "Evaluate the next held-out case {id,expected}",
@@ -45,11 +45,29 @@ SIGNALS = (
     "worker.checkout_seconds",
     "billing.unassigned_usd",
     "intervention.rescue",
+    "intervention.missed",
+    "service.failed",
+    "service.rework",
+    "quality.uncovered",
+    "delivery.verified",
+    "outcome.accepted",
     "incident.opened",
     "delivery.escape",
     "control.detected",
     "intervention.answer",
 )
+
+
+FAIL_ON_ZERO = {"control.detected", "verification.passed", "outcome.accepted"}
+FAIL_ON_POSITIVE = {
+    "intervention.missed",
+    "intervention.rescue",
+    "delivery.escape",
+    "incident.opened",
+    "service.failed",
+    "service.rework",
+    "quality.uncovered",
+}
 
 
 def _brief(c, p):
@@ -109,12 +127,8 @@ def _next(c, a):
     since = a.get("since", 0)
     require(set(a) <= {"project", "since"} and type(since) is int and 0 <= since <= now(), "invalid_range")
     system = c.need("system", "instance")
-    progress = {}
-    rows = metrics.recent(c, project, SIGNALS, progress=progress)
-    groups = defaultdict(list)
-    for row in rows:
-        if row["at"] >= since:
-            groups[row["metric"]].append(row)
+    groups, truncated, complete = metrics.recent_by_metric(c, project, SIGNALS, since)
+    catalog = metrics.catalog()
     # Correlation only. Repeating a check on an identical tree may be required,
     # even on the same ticket. Keep pointers for independent diagnosis.
     repeated = defaultdict(list)
@@ -133,11 +147,13 @@ def _next(c, a):
     signals = []
     for name, group in groups.items():
         known = [x for x in group if x["amount"] is not None]
-        invert = name in ("verification.passed", "control.detected")
+        invert = name in FAIL_ON_ZERO
         worst = (min if invert else max)(known, key=lambda r: r["amount"], default=None)
         signals.append(
             dict(
                 metric=name,
+                unit=catalog[name][0],
+                bounded_sample=name in truncated,
                 observed=len(known),
                 missing=len(group) - len(known),
                 sum=sum(x["amount"] for x in known) if known else None,
@@ -146,7 +162,16 @@ def _next(c, a):
                 ref=(worst or group[0])["ref"],
             )
         )
-    signals.sort(key=lambda x: (not x["metric"].endswith("seconds"), -(x["sum"] or 0), x["metric"]))
+
+    def priority(signal):
+        # Totals in seconds, dollars and counts are incomparable.
+        name, value = signal["metric"], signal["extreme"]
+        adverse = value is not None and (
+            (value > 0 and name in FAIL_ON_POSITIVE) or (value == 0 and name in FAIL_ON_ZERO)
+        )
+        return not adverse, -signal["latest"], name
+
+    signals.sort(key=priority)
     history = [
         _brief(c, json.loads(row[0]))
         for row in c.db.execute(
@@ -183,8 +208,8 @@ def _next(c, a):
         since=since,
         as_of=now(),
         signals=signals,
-        bounded_sample=len(rows) >= 500,
-        projection_complete=progress["complete"],
+        bounded_sample=bool(truncated),
+        projection_complete=complete,
         repeated_tree_checks=recurring,
         objectives=objectives,
         interventions=history,
@@ -257,7 +282,7 @@ def _plan(c, a):
         and g["seconds"] > 0,
         "invalid_grant",
     )
-    require(a["score"] in ("elapsed", "distance") and a["baseline"] != a["candidate"], "invalid_trial")
+    require(a["score"] in ("elapsed", "distance", "discovery") and a["baseline"] != a["candidate"], "invalid_trial")
     require(
         isinstance(a["hypothesis"], str) and a["hypothesis"].strip() and len(a["hypothesis"].encode()) <= 512,
         "invalid_hypothesis",
@@ -281,6 +306,8 @@ def _plan(c, a):
             and (a["score"] == "distance" or "expected" in case),
             "invalid_case",
         )
+        if a["score"] == "discovery":
+            trials.validate_discovery(case)
         if "max_extra_seconds" in case:
             limit = case["max_extra_seconds"]
             require(
@@ -300,6 +327,9 @@ def _plan(c, a):
     comparable = economy._class(ticket)
     route = digest([comparable, ticket["role"]])
     # Changing the hypothesis text, order, time limit or grant does not buy another run.
+    if a["score"] == "discovery":
+        # The order of findings or their detecting probes is immaterial.
+        cases = [dict(case, expected=sorted(sorted(hits) for hits in case["expected"])) for case in cases]
     cases = sorted(cases, key=digest)
     ident = digest(
         [

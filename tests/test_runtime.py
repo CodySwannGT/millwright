@@ -42,6 +42,8 @@ class Runtime(unittest.TestCase):
         charter = (ROOT / "AGENTS.md").read_text().split("\n## ", 1)[0].strip()
         self.assertTrue(charter.startswith("# Rule 1. Don't fight the Bitter Lesson."))
         self.assertIn("product owner, project owner and code owner", charter)
+        self.assertIn("Shared ownership", charter)
+        self.assertIn("Look beyond wall-clock time", charter)
         self.assertIn("Follow through", charter)
         self.assertIn("Turn findings into fixes", charter)
         self.assertIn("Track unresolved findings across releases", charter)

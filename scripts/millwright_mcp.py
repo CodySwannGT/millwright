@@ -139,7 +139,7 @@ def observation_tools():
         ("metrics_explain", "Trace a local receipt to related observations.", dict(ref=ID_SCHEMA), ["ref"]),
         (
             "improvement_next",
-            "Inspect measured costs, trial state and available next steps.",
+            "Inspect outcomes, costs, trial state and available next steps.",
             dict(since=count),
             [],
         ),

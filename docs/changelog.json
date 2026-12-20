@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.26.0", "date":"2026-12-20",
+      "audience":"operators",
+      "changes":[
+        {"id":"continuous-delivery","title":"Run releases without an open agent session","body":"Use millwright cd to approve a specific release plan, check progress, reconcile interruptions and run independent recovery. Store the supervisor and trusted release driver outside the candidate checkout."},
+        {"id":"outcome-evidence","title":"Keep rare failures visible","body":"Improvement reports sample each metric separately. Discovery trials measure how many checks reveal distinct findings. Finish or replan outstanding comparisons before changing evaluators."}
+      ]
+    },
+    {
       "version":"1.25.1", "date":"2026-12-20",
       "audience":"operators",
       "changes":[

@@ -10,6 +10,7 @@ import delivery_checks as checks
 from core import Error, canonical, digest, now, require, safe, uid
 
 READ_LIMIT = 64 * 1024
+DISCOVERY_LIMIT = 128
 
 
 def fingerprint():
@@ -69,6 +70,25 @@ def review_clock(c, s):
     )
 
 
+def validate_discovery(case):
+    """Each protected finding has a nonempty set of probes that reveal it."""
+    probes, findings = case["input"], case.get("expected")
+    require(
+        isinstance(probes, list) and 2 <= len(probes) <= DISCOVERY_LIMIT
+        and isinstance(findings, list) and 1 <= len(findings) <= DISCOVERY_LIMIT,
+        "invalid_discovery",
+    )
+    seen = set()
+    for hits in findings:
+        require(
+            isinstance(hits, list) and 1 <= len(hits) <= len(probes)
+            and all(type(i) is int and 0 <= i < len(probes) for i in hits)
+            and len(set(hits)) == len(hits) and frozenset(hits) not in seen,
+            "invalid_discovery",
+        )
+        seen.add(frozenset(hits))
+
+
 def register(c, a):
     """Only a trusted evaluator provisions cases and defines the comparison."""
     require(
@@ -120,7 +140,7 @@ def register(c, a):
         "trial_bounds",
     )
     require(
-        a["metric"] in ("distance", "elapsed", "context")
+        a["metric"] in ("distance", "elapsed", "context", "discovery")
         and (a["metric"] != "context" or a["kind"] == "guidance"),
         "metric",
     )
@@ -129,7 +149,9 @@ def register(c, a):
     for book in books:
         require(4 <= len(book) <= 10 and len({digest(case["input"]) for case in book}) == len(book), "duplicate_case")
     for case in (x for book in books for x in book):
-        if a["metric"] == "distance":
+        if a["metric"] == "discovery":
+            validate_discovery(case)
+        elif a["metric"] == "distance":
             points = case["input"]
             require(
                 isinstance(points, list)
@@ -177,15 +199,19 @@ def register(c, a):
 
 
 def score(case, metric, answer, length, elapsed):
-    if metric == "distance":
+    if metric in ("distance", "discovery"):
         points = case["input"]
         require(
             isinstance(answer, list)
             and len(answer) == len(points)
             and all(type(i) is int for i in answer)
             and sorted(answer) == list(range(len(points))),
-            "skipped_stop",
+            "skipped_stop" if metric == "distance" else "incomplete_ranking",
         )
+        if metric == "discovery":
+            ranks = {probe: rank for rank, probe in enumerate(answer, 1)}
+            findings = case["expected"]
+            return sum(min(ranks[i] for i in hits) for hits in findings) / len(findings)
         path = [[0, 0]] + [points[i] for i in answer] + [[0, 0]]
         return sum(math.dist(a, b) for a, b in zip(path, path[1:]))
     require(canonical(answer) == canonical(case["expected"]), "wrong_answer")
@@ -196,7 +222,9 @@ def execute(profile, case, metric, guidance, parameter):
     # Do not mount host folders. No sibling cases, targets, verdicts or costs are sent.
     prompt = canonical(dict(work=case["input"], guidance=guidance, parameters=parameter)).encode()
     name = "mw-" + uid()
-    budget = {"context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5}[metric]
+    budget = {
+        "context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5, "discovery": DISCOVERY_LIMIT,
+    }[metric]
     started = time.monotonic()
     try:
         rc, out = checks.cmd(
