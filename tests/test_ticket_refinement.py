@@ -178,3 +178,55 @@ class TicketRefinement(unittest.TestCase):
         self.assertIn(dict(field="scenario", reason="unknown_scenario"), problems)
         self.assertIn(dict(field="exclusions", index=0, reason="policy_binding_required"), problems)
         self.assertEqual(f.fail("claim", ticket=t["id"]), "ineligible")
+
+    def test_scoped_case_links_do_not_let_a_broad_pass_claim_behavior(self):
+        f = self.f
+        def rule(name, cases):
+            return dict(id=name, cases=cases, cwd="site", argv=["python3", "-ISc", "print('private sentinel')"])
+        policy = dict(checks=[rule("build", ["compiles"]), rule("behavior", ["boundary", "ordinary"])],
+                      review=dict(require_bindings=True, bindings={"works": ["build"]}))
+        self.adopt(**policy)
+        t = f("ticket.submit", **self.draft, acceptance=["works"], scope=[self.path])
+        req = dict(ticket=t["id"])
+        basic = f("ticket.refine", **req)
+        self.assertEqual(basic["criteria"][0]["coverage"], "check")
+        self.assertIsNone(basic["evidence"])
+        self.assertNotIn("private sentinel", json.dumps(basic))
+        self.assertEqual(basic["available_cases"]["behavior"], ["boundary", "ordinary"])
+
+        def proposal(rule, cases):
+            return dict(verification={"works": dict(check=rule, cases=cases)})
+
+        for name, cases in [("", ["ordinary"]), ("behavior", []), ("build", ["compiles"]*2),
+                            ("build", "compiles"), ("build", [False])]:
+            self.assertEqual(f.fail("ticket.refine", **req, changes=proposal(name, cases)), "invalid_verification")
+        for name, case, code in [("build", "boundary", "case_unavailable"),
+                                 ("behavior", "bound", "case_unavailable"),
+                                 ("absent", "ordinary", "check_unavailable")]:
+            view = f("ticket.refine", **req, changes=proposal(name, [case]))
+            self.assertEqual(view["unresolved"], [dict(index=0, reason=code)])
+        valid = proposal("behavior", ["boundary"])
+        view = f("ticket.refine", **req, changes=valid)
+        self.assertFalse(view["grants_execution"])
+        self.assertEqual(view["unresolved"], [])
+        self.assertEqual(view["criteria"][0]["coverage"], "case")
+        self.assertEqual(view["criteria"][0]["checks"], ["build", "behavior"])
+        self.assertEqual(view["criteria"][0]["link"], valid["verification"]["works"])
+        self.assertEqual(f("ticket.refine", **req), basic)
+        self.assertEqual(f("list", kind="reservation"), [])
+
+    def test_case_policy_rotation_and_broken_inventory(self):
+        f = self.f
+        rule = dict(id="view", cases=["boundary", "boundary"], argv=["python3", "-m", "unittest"])
+        p = self.adopt(checks=[rule])
+        t = f("ticket.submit", **self.draft, acceptance=["works"], scope=[self.path], authorized=True,
+              verification={"works": dict(check="view", cases=["boundary"])})
+        req = dict(ticket=t["id"])
+        self.assertEqual(f("ticket.refine", **req)["unresolved"][0]["reason"], "case_unavailable")
+        p = f("project.policy", project="garden", expected=p["rev"],
+              policy={"checks": [dict(rule, cases=["boundary"])]})
+        self.assertTrue(f("explain", **req)["eligible"])
+        f("project.policy", project="garden", expected=p["rev"],
+          policy={"checks": [dict(rule, cases=["other"])]})
+        self.assertIn("unverified_acceptance", f("explain", **req)["reasons"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")

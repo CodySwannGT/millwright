@@ -38,7 +38,56 @@ millwright explain --ticket COPY-8
 * A matching case in the current protected PRD suite can cover a PRD criterion. Deferred children stay integrated until the combined journey passes. Project-required bindings and exclusions still apply. A ticket cannot weaken them.
 * Controller-managed work uses its own evidence, such as protected comparison results, signed release readback or migration checks. Changing a ticket's source or role cannot confer that authority.
 
-`ticket.refine` reports zero-based criterion indexes, unresolved reasons, available checks and any prior failure. The project-scoped MCP tool `ticket_refinement` reads the same inspection with just a ticket ID. Use the controller for previews and revisions. A preview cannot grant access.
+`ticket.refine` reports zero-based criterion indexes, unresolved reasons, available checks and any prior failure. The project-scoped MCP tool `ticket_refinement` accepts a ticket ID and an optional baseline. Use the controller for previews and revisions. A preview cannot grant access.
+
+## Which example ran?
+
+`coverage: "check"` records a binding to a check. A successful build alone tells you little about whether a customer received a discount. To require specific observations, pick names from `available_cases` under the relevant check. For example, suppose the protected project policy includes this entry in `checks`.
+
+```json
+{
+  "id": "offer",
+  "cwd": "site",
+  "argv": ["python3", "-c", "from offers import eligible\nreport_case('at-threshold', eligible(10))\nreport_case('above-threshold', eligible(11))"],
+  "cases": ["at-threshold", "above-threshold"],
+  "compare_paths": ["site/offers.py"]
+}
+```
+
+The registered Python program can call `report_case(name, condition)` with an observed Boolean. Each result has a unique name. A false result fails the check and lets the remaining examples run. An exception can make the evidence inconclusive. Ordinary assertion and print checks retain check-level coverage. A printed label alone cannot meet an explicit case requirement. Registered Python unittest checks also supply case results. Prefer a full test ID whenever a short name could match more than one method.
+
+The ticket can now supply this `verification` value.
+
+```json
+{
+  "An order qualifies from ten items onward": {
+    "check": "offer",
+    "cases": ["at-threshold", "above-threshold"]
+  }
+}
+```
+
+`coverage: "case"` describes what the ticket requires. Admission checks the names and scope. Verification requires each linked case to pass on the candidate, along with every applicable policy obligation. A repeated name, two aliases for one result, a skipped example or the same name under a different check cannot fill a gap. Inspect `evidence.criteria` for observations. Missing or stale evidence and revision previews return `evidence: null`.
+
+## Did this example catch the defect?
+
+Use an existing `check.baseline` ID for the candidate's base or an earlier verification run ID for the same ticket, intent and base. To measure an unmeasured base, the owner can run `millwright check baseline --project garden` before changing it. This runs the project's local checks. The comparison itself reads existing receipts and schedules no work.
+
+```sh
+millwright ticket refine --ticket OFFER-8 --baseline "$BASELINE_ID"
+```
+
+| Field | How to use it |
+|---|---|
+| `state` | Read the named example's own outcome alongside the enclosing run and any missing requirements. |
+| `regression: fail_to_pass` | The example rejected the earlier behavior and passed on the verified candidate. |
+| `regression: pass_to_pass` | It passed on both versions. It may still guard against another defect. |
+| `regression: unknown` | Inspect `reason`. Missing observations, mismatched inputs, a still-failing run or a reused result cannot establish a fresh repair. Cached observations identify the original run in `reused_from`. |
+| `mutation` | A separate fault control can show whether the case noticed a deliberate perturbation. `unknown` means there is no usable control result. |
+
+`compare_paths` opts a protected check into source comparisons. List exact repository-prefixed implementation paths that may change. Both arms receive the same source boundary, excluding generated release history and injected assets. Millwright pins the other files, command, policy, verifier, runtime and case inventory. At least one implementation input must differ. Changed unittest sources, skipped tests and infrastructure failures cannot establish a repair. Checks without this option keep their usual inputs.
+
+The scope is the named examples. A fix that accepts only ten items passes the boundary example and fails at eleven. Use the evidence to choose a discriminating follow-up when it matters. A comparison can never authorize execution or delivery. See the [blinded trials](improvement.md#what-did-case-evidence-change).
 
 ## Delivery and upgrades
 

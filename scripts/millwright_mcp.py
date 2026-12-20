@@ -122,7 +122,8 @@ def observation_tools():
             dict(provider=ID_SCHEMA, period=ID_SCHEMA),
             ["provider", "period"],
         ),
-        ("ticket_refinement", "Inspect ticket evidence and missing proof without granting work.", dict(ticket=ID_SCHEMA), ["ticket"]),
+        ("ticket_refinement", "Inspect case evidence and optionally compare with a baseline or earlier run.",
+         dict(ticket=ID_SCHEMA, baseline=ID_SCHEMA), ["ticket"]),
         ("metrics_catalog", "List project measures and units.", {}, []),
         (
             "metrics_query",

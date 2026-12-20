@@ -4,6 +4,7 @@ import tempfile
 from pathlib import Path
 
 import delivery
+import delivery_cases
 import delivery_checks as checks
 from delivery_scope import selected_files
 from core import digest, now, require, uid
@@ -43,6 +44,7 @@ def measure(c, args):
                         del body
                         previous = key
                     test = checks.test_command(artifact, policy, spec)
+                    delivery_cases.pin(test, spec, plan, policy, selection)
                     test.pop("argv")
                     report["tests"].append(dict(test, artifact=identity))
     finally:

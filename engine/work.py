@@ -18,7 +18,7 @@ CLAIMABLE = ("submitted", "ready", "repair", "refined")
 
 OPS = {
     "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
-    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?}",
+    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?,baseline?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
     "ticket.reject": "Decline a proposal {ticket,expected,reason}",

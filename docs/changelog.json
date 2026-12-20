@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.27.0", "date":"2026-12-20",
+      "audience":"operators",
+      "changes":[
+        {"id":"criterion-cases","title":"See which examples support a ticket","body":"Use ticket refine or the ticket_refinement MCP tool to distinguish a registered check from a named observation on the current candidate. Existing check-level bindings still work."},
+        {"id":"case-comparisons","title":"Compare a repair with an earlier observation","body":"Opt protected source checks into compare_paths. Supply a baseline or an earlier verification run to see which examples changed from failing to passing, which passed both times and which remain uncertain. Read mutation evidence separately. No new CI job or automatic approval is added."}
+      ]
+    },
+    {
       "version":"1.26.0", "date":"2026-12-20",
       "audience":"operators",
       "changes":[
