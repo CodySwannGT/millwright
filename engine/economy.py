@@ -5,6 +5,7 @@ scopes and never takes a spending authorization from a forecast.
 """
 
 import math
+import time
 import economy_routes
 import worker_policy
 import os
@@ -351,6 +352,7 @@ def reserve(c, ticket, attempt_id):
             debit=debit,
             limits=debit,
             at=now(),
+            started_ns=time.monotonic_ns(),
             status="reserved",
             forecast=estimate,
             metered=bool(p.get("metered")),
@@ -480,6 +482,12 @@ def _receipt(c, r, source, usage, terminal=False):
                 account[k] = account.get(k, 0) + u[k]
     if terminal:
         r["elapsed"] = max(0, now() - r["at"])
+        # Preserve policy debits in whole seconds. Keep measured subsecond slot
+        # occupancy when the monotonic and ledger clocks still agree.
+        if "started_ns" in r:
+            measured = (time.monotonic_ns() - r["started_ns"]) / 1e9
+            if measured >= 0 and abs(measured - r["elapsed"]) <= 1:
+                r["slot_elapsed"] = measured
         r["observed"] = {k: usage.get(k) for k in ("model", "effort", "version", "outcome")}
         r["settings"] = {}
         for k in ("model", "effort"):

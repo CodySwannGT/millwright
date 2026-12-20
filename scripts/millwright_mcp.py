@@ -48,7 +48,7 @@ def mission_view(report, project, selected=None):
 
     def gap(row, grouped=False):
         item = summary(row, ("kind", "state", "reason", "next"))
-        for key in ("id", "action", "ticket", "owner", "question", "environment", "expect", "via"):
+        for key in ("id", "action", "ticket", "owner", "question", "environment", "expect", "via", "scope"):
             if row.get(key) is not None:
                 require(isinstance(row[key], str))
                 item[key] = row[key]
@@ -76,8 +76,85 @@ def mission_view(report, project, selected=None):
     return result
 
 
+def observation_tools():
+    count = {"type": "integer", "minimum": 0}
+    window = dict(
+        metric=ID_SCHEMA,
+        since=count,
+        until=count,
+        filters={"type": "object", "additionalProperties": ID_SCHEMA},
+        group_by=ID_SCHEMA,
+        limit=dict(count, minimum=1, maximum=10),
+        offset=count,
+        version=ID_SCHEMA,
+    )
+    specs = {}
+    for name, description, fields, required in [
+        (
+            "metrics_timeline",
+            "Read observed CI overlap on one run. IDs are strings.",
+            dict(
+                repository=ID_SCHEMA,
+                run_id=ID_SCHEMA,
+                attempt=ID_SCHEMA,
+                limit=dict(count, minimum=1, maximum=10),
+                offset=count,
+            ),
+            ["repository", "run_id", "attempt"],
+        ),
+        (
+            "metrics_score",
+            "Read per-start verified outcomes after a declared observation window.",
+            dict(
+                window=count,
+                since=count,
+                until=count,
+                risk=ID_SCHEMA,
+                role=ID_SCHEMA,
+                cohort=ID_SCHEMA,
+                basis=ID_SCHEMA,
+            ),
+            ["window"],
+        ),
+        (
+            "metrics_reconcile",
+            "Check whether allocations account for an entire provider billing period.",
+            dict(provider=ID_SCHEMA, period=ID_SCHEMA),
+            ["provider", "period"],
+        ),
+        ("metrics_catalog", "List project measures and units.", {}, []),
+        (
+            "metrics_query",
+            "Read local aggregate evidence and coverage, UTC seconds.",
+            dict(window, samples={"type": "boolean"}),
+            ["metric"],
+        ),
+        (
+            "metrics_compare",
+            "Compare windows either side of split, with no causal claim.",
+            dict(window, split=count),
+            ["metric", "since", "split", "until"],
+        ),
+        ("metrics_explain", "Trace a local receipt to related observations.", dict(ref=ID_SCHEMA), ["ref"]),
+        (
+            "improvement_next",
+            "Inspect measured costs, trial state and available next steps.",
+            dict(since=count),
+            [],
+        ),
+    ]:
+        spec = tool(name, description, fields, True)
+        spec["inputSchema"]["required"] = required
+        specs[name] = spec
+    return specs
+
+
+OBSERVATIONS = observation_tools()
+
+
 class Quality:
     tools = {
+        **OBSERVATIONS,
         "mission_status": mission_tool(),
         "github_inventory": tool(
             "github_inventory", "Read the selected project's GitHub App actions and last identity probe offline.", {}, True
@@ -137,6 +214,25 @@ class Quality:
             raise ToolError("controller_unavailable") from exc
 
     def invoke(self, name, arguments):
+        if name in OBSERVATIONS:
+            schema = OBSERVATIONS[name]["inputSchema"]
+            if (not set(schema["required"]) <= arguments.keys() <= schema["properties"].keys()
+                    or type(arguments.get("limit", 1)) is not int or arguments.get("limit", 1) > 10):
+                raise ToolError("invalid_observation_scope")
+            if name=="metrics_timeline":
+                arguments={"limit":10,**arguments}
+            view = self.rpc(name.replace("_", ".", 1), project=self.project, **arguments)
+            if view.get("project") != self.project:
+                raise ToolError("invalid_observation_scope")
+            if "progress" in view:
+                # Installation size and cursor belong to the operator.
+                view.pop("progress")
+            if name=="metrics_catalog":
+                view["scopes"]=["local"]
+            for key in ("before","after"):
+                if isinstance(view.get(key), dict):
+                    view[key].pop("progress", None)
+            return result(view)
         if name == "github_inventory":
             if arguments:
                 raise ToolError("invalid_scope")

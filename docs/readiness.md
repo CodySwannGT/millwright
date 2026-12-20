@@ -39,6 +39,7 @@ Until a project declares a mission, status shows local or selected tracker intak
 | `check` with check `id` | A passed review of the named protected check on the current project heads, policy and decision pins. Use a real check for a capability specific to the product. |
 | `decision` with rule `id` | Effective governing answer. A pending question points to its authorized answer channel. |
 | `objective` with objective `id` | Current revision, eligibility, exposure, denominator, sample, freshness, attribution window, baseline comparison, guardrails and stop conditions. |
+| `measurement` with metric `id` | A [scoped observation](metrics.md) with `min_sample` (default 1), `freshness` in seconds (default 86400) and `scope` of `local` or `client`. The latter requires enrolled participants with current, complete receipts. |
 | `experiment` with objective `id` | Measurement plus bounded authority, trial limits, stop rules and any current treatment. A measured gain and authorization for wider adoption are separate decisions. |
 | `factory` | Project history in this controller. Inspect verified deliveries, median lead time, escapes, cost coverage, verification controls, compute, retries and measured improvements. Human intervention counts cover self-reported `decision.answer` responses with `respondent_kind` set to `human` or `agent`. Unknown respondents are counted separately. |
 

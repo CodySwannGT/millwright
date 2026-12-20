@@ -12,6 +12,7 @@ from signals import clean
 OPS = {
     "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
     "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",
+    "github.observe": "Read PR timing metadata and optionally record local metrics {id,number,record?}",
     "github.merge": "Preview or merge a verified factory branch {id,number,method?,approve?}",
 }
 
@@ -20,12 +21,12 @@ def get(c, app, path, permission):
     return github_app.api(c, app, "GET", path, {permission: "read"})
 
 
-def pages(c, app, path, permission, field=None):
+def pages(c, app, path, permission, field=None, *, limit=100, timeline=False):
     """Never base a decision on an incomplete or overlapping set of check results."""
     result = []
     total = None
     sep = "&" if "?" in path else "?"
-    for page in range(1, 101):
+    for page in range(1, limit+1):
         data = get(c, app, f"{path}{sep}per_page=100&page={page}", permission)
         if field:
             if total is None:
@@ -38,7 +39,7 @@ def pages(c, app, path, permission, field=None):
         result.extend(items)
         if len(items) < 100:
             require(not field or data["total_count"] == len(result), "github_incomplete")
-            if field or permission == "pull_requests":
+            if field or (permission == "pull_requests" and not timeline):
                 require(len({x["id"] for x in result}) == len(result), "github_incomplete")
             return result
     raise Error("page_budget")
@@ -102,6 +103,37 @@ def checks(c, app, pr):
                 checks=len(runs), statuses=len(statuses), approvals=approvals, required_approvals=minimum,
                 changes_requested="CHANGES_REQUESTED" in decisions.values(), checks_sha256=evidence, ready=ready,
                 missing=[clean(n) for n in missing], blocked=[clean(n) for n in blocked])
+
+
+def observe(c, app, number, record):
+    """An explicit observation cannot alter the PR, its reviews or its merge gate."""
+    import metric_ci
+
+    require(type(record) is bool, "github_arguments")
+    pr = pull(c, app, number)
+    sha = commit(pr["head"]["sha"])
+    # Timeline entries include commits without event IDs. Validate the timing
+    # transitions in the reducer instead of treating commit SHAs as review IDs.
+    timeline = pages(c, app, f"/issues/{number}/timeline", "pull_requests", timeline=True, limit=5)
+    reviews = pages(c, app, f"/pulls/{number}/reviews", "pull_requests", limit=5)
+    jobs = pages(c, app, f"/commits/{sha}/check-runs?filter=latest", "checks", "check_runs", limit=5)
+    again = pull(c, app, number)
+    require(again["head"]["sha"] == sha and again["id"] == pr["id"]
+            and again["updated_at"] == pr["updated_at"], "github_changed")
+    events, info = metric_ci.review(app["project"], app["repository_id"], pr, timeline, reviews, jobs)
+    complete = not info["incomplete"] and all(e["amount"] is not None for e in events)
+    result = dict(info, recorded=False, complete=complete, events=len(events))
+    if record:
+        import metrics
+        events=metrics.review_snapshot(c,app["project"],app["repository_id"],number,events)
+        batches = [events[i:i+500] for i in range(0, len(events), 500)] or [[]]
+        receipts = []
+        for i, batch in enumerate(batches):
+            receipts.append(c.call("metrics.record", dict(project=app["project"], source="github-review",
+                feed="pr-{}-{}".format(app["repository_id"], number), events=batch,
+                complete=complete and i == len(batches)-1)))
+        result.update(recorded=True, receipts=receipts)
+    return result
 
 
 def published(c, app, pr):
@@ -171,12 +203,16 @@ def reconcile(c, app, effect, changes):
 
 def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
-    action = {"github.issue": "issues", "github.checks": "checks", "github.merge": "merge"}[op]
+    action = {"github.issue": "issues", "github.checks": "checks", "github.observe": "checks", "github.merge": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
     extra = {"issues": {"changes", "approve"}, "checks": set(), "merge": {"method", "approve"}}[action]
+    if op == "github.observe":
+        extra = {"record"}
     number = a.get("number")
     require(set(a) <= {"id", "number"} | extra and type(number) is int and number > 0, "github_arguments")
+    if op == "github.observe":
+        return observe(c, app, number, a.get("record", False))
     if action == "checks":
         return checks(c, app, pull(c, app, number))
 
