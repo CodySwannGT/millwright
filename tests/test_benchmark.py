@@ -74,6 +74,7 @@ class Benchmark(unittest.TestCase):
                 scope=["code/**"],
                 authorized=True,
                 acceptance=["preserve count"],
+                verification={"preserve count": ["expensive"]},
             )
             slot = measure("admission", "claim", ticket=t["id"])
             params = dict(ticket=t["id"], attempt=slot["id"])

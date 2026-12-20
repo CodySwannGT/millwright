@@ -40,8 +40,10 @@ class AccountingBoundaries(unittest.TestCase):
                 f("cost.policy", id="split", prices=prices, estimator=False, expected=rev)
 
             def ticket(title, path, **args):
+                source = "api/a" if path == "**" else path
                 return f("ticket.submit", project="split", title=title, authorized=True,
-                         scope=[path], acceptance=["local"], **args)
+                         scope=[path], acceptance=["Local data preserved"],
+                         verification={"Local data preserved": {"path": source, "equals": Path(source).name}}, **args)
 
             rate(2, 0)
             parent = ticket("shared setup", "**", kind="feature")
@@ -55,7 +57,9 @@ class AccountingBoundaries(unittest.TestCase):
             with concurrent.futures.ThreadPoolExecutor(2) as pool:
                 a, b = pool.map(lambda t: f("claim", ticket=t["id"]), tasks[::2])
             rate(90, 2)
-            f("ticket.revise", ticket=parent["id"], expected=1, changes={"acceptance": ["large", "extra"]})
+            criteria = {"API data preserved": {"path": "api/a", "equals": "a"},
+                        "Web data preserved": {"path": "web/a", "equals": "a"}}
+            f("ticket.revise", ticket=parent["id"], expected=1, changes=dict(acceptance=list(criteria), verification=criteria))
             first = dict(model="patch", input=5000, output=100, sequence=1)
             progress = f("cost.usage", attempt=a["id"], source="early", usage=first)
             self.assertEqual(progress["status"], "reserved")
@@ -101,7 +105,8 @@ pathlib.Path("app/summary.txt").write_text("route test")
 print(json.dumps(dict(outcome="edited", model="other", usage=dict(input=31,output=7))))"""
         self.profile("quota", code, model="target", effort="high", quota=1)
         tasks = [f("ticket.submit", project="local", title=label, scope=["app/" + label],
-                   authorized=True, acceptance=["one"], profile="quota") for label in ("one", "two")]
+                   authorized=True, acceptance=["Write label"], profile="quota",
+                   verification={"Write label": {"path": "app/" + label, "equals": label}}) for label in ("one", "two")]
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             rows = list(pool.map(lambda t: f.rpc(dict(op="claim", args={"ticket": t["id"]})), tasks))
         self.assertEqual(sorted(r["reason"] for r in rows), ["no_eligible_profile", "ok"])
@@ -110,6 +115,7 @@ print(json.dumps(dict(outcome="edited", model="other", usage=dict(input=31,outpu
         self.profile("other", code, model="target", effort="high")
         task = f("ticket.submit", project="local", title="strict", scope=["app/**"], authorized=True,
                  acceptance=["summary"], model="target", effort="high", mandatory=True,
+                 verification={"summary": {"path": "app/summary.txt", "equals": "route test"}},
                  profiles=["quota", "other"])
         self.assertEqual(f.fail("run", ticket=task["id"], until="commit"), "unconfirmed_settings")
         result = f("record", kind="ticket", id=task["id"])
@@ -183,7 +189,8 @@ print(json.dumps(dict(outcome="edited", model="other", usage=dict(input=31,outpu
         parent = f("ticket.submit", project="local", title="cap", authorized=False,
                    scope=["app/**"], acceptance=["budget"], budget={"cash": .25})
         tasks = [f("ticket.submit", project="local", title=name, scope=["app/" + name],
-                   acceptance=["budget"], profile="cap", parent=parent["id"], authorized=True,
+                   acceptance=["Record budget cap"], profile="cap", parent=parent["id"], authorized=True,
+                   verification={"Record budget cap": {"path": "app/" + name, "equals": "0.25"}},
                    budget=dict(cash=.25, seconds=30, storage=1 << 20)) for name in ("blue", "red")]
         with concurrent.futures.ThreadPoolExecutor(2) as pool:
             rows = list(pool.map(lambda t: f.rpc(dict(op="claim", args={"ticket": t["id"]})), tasks))
@@ -295,7 +302,8 @@ order=list(range(len(points)))
         self.profile("route", bad, model="same", effort="medium")
         self.profile("broken", bad, model="same")
         task = dict(project="local", title="routes", profile="route", authorized=True,
-                    scope=["app/**"], acceptance=["every stop"])
+                    scope=["app/**"], acceptance=["every stop"],
+                    verification={"every stop": {"path": "app/tour.json", "equals": "[0, 2, 1, 3]"}})
         t = f("ticket.submit", **task)
 
         def run(key, baseline):
@@ -335,6 +343,7 @@ order=list(range(len(points)))
         red = "rgb(179, 38, 30)"
         orange = "rgb(161, 61, 0)"
         task = f("ticket.submit", project="local", title="red", acceptance=["rendered red"],
+                 verification={"rendered red": ["browser"]},
                  design=[dict(selector="button.sign-in", property="background-color", light=red, dark=red)],
                  scope=["app/**"], authorized=True, edits=["red.patch"])
         prior = f("run", ticket=task["id"])
@@ -484,14 +493,16 @@ print(json.dumps(result))"""
             more = {"weights": [1, 0, 0]} if mode == "custom" else {}
             f("cost.policy", id="local", mode=mode, expected=revision, **more)
             task = f("ticket.submit", project="local", title=mode, scope=["app/**"],
-                     acceptance=["verify"], authorized=True)
+                     acceptance=["Slot and checkout tests pass"], authorized=True,
+                     verification={"Slot and checkout tests pass": ["product"]})
             route = f("claim", ticket=task["id"])["route"]
             self.assertEqual(route["policy"], mode)
             self.assertEqual(route["limits"]["cash"], 0)
             f("ticket.cancel", ticket=task["id"], expected=2, reason="archived")
         reserve = int(shutil.disk_usage(f.home).free * .65)
         f("cost.policy", id="local", expected=6, reserve_disk=reserve, limits=dict(compute=14, experiments=0))
-        task = dict(project="local", scope=["app/**"], acceptance=["verify"], authorized=True)
+        task = dict(project="local", scope=["app/**"], acceptance=["Slot and checkout tests pass"], authorized=True,
+                    verification={"Slot and checkout tests pass": ["product"]})
         optional = f("ticket.submit", **task, title="review", role="maintenance")
         self.assertEqual(f.fail("claim", ticket=optional["id"]), "storage_pressure")
         ordinary = f("ticket.submit", **task, title="bounded", budget=dict(seconds=60))

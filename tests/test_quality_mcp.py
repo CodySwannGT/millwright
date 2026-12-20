@@ -54,7 +54,7 @@ class QualityTools(unittest.TestCase):
         ]
         replies = self.exchange(f, messages)
         self.assertCountEqual([item["name"] for item in replies[2]["result"]["tools"]], [
-            "metrics_timeline", "metrics_score", "metrics_reconcile",
+            "ticket_refinement", "metrics_timeline", "metrics_score", "metrics_reconcile",
             "metrics_catalog", "metrics_query", "metrics_compare", "metrics_explain", "improvement_next",
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
             "quality_catalog", "evaluate_rule", "mission_status", "github_inventory",
@@ -112,7 +112,8 @@ class QualityTools(unittest.TestCase):
         policy = {"intent": {"notice": {"scope": "residential", "audience": ["owner"], "fields": fields}}}
         f("project.create", id="garden", policy=policy)
         ticket = f("ticket.submit", project="garden", title="Explain notice", scope=["app/**"],
-                   acceptance=["State the notice period"], authorized=True, rules=["notice"])
+                   acceptance=["State the notice period"], authorized=True, rules=["notice"],
+                   verification={"State the notice period": {"path": "app/index.html", "contains": "24 hours"}})
         scope = dict(project="garden", rule="notice")
         pending = f("intent.inspect", **scope)
         question = pending["question"]

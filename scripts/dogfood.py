@@ -93,7 +93,8 @@ print("controller operations and canonical ordering verified")
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
     ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
                  authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=patch)],
-                 acceptance=["Load controller operations", "Preserve canonical ordering"])
+                 acceptance=["Load controller operations", "Preserve canonical ordering"],
+                 verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"]})
     done = rpc("run", ticket=ticket["id"])
     require(done["state"] == "completed", f"ticket {done['state']}, inspect trace")
     proof = rpc("record", kind="proof", id=done["candidate"])

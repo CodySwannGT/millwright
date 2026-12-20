@@ -31,7 +31,8 @@ class GuidanceDelivery(unittest.TestCase):
             self.assertEqual(f.fail("project.policy", project="garden", expected=self.p["rev"],
                                     policy=dict(guidance=value)), "invalid_guidance")
         t = f("ticket.submit", project="garden", title="Handle leap day", scope=["app/**"],
-              authorized=True, acceptance=["Calendar"], edits=["copy.patch"], profile="offline")
+              authorized=True, acceptance=["Calendar"], edits=["copy.patch"], profile="offline",
+              verification={"Calendar": {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"}})
         self.add(t, "big", "x" * 4096)
         self.add(t, "large", "y" * 4096)
         self.add(t, "rare", "Handle leap day")
@@ -74,7 +75,8 @@ print(json.dumps(dict(outcome="edited",guidance_used=used)))'''
         f("project.policy", project="garden", expected=self.p["rev"],
           policy=dict(guidance=dict(mode="bounded", bytes=limit)))
         fields = dict(title="Leap day", acceptance=["Calendar"], scope=["app/result.txt"],
-                      authorized=True, area="dates", profile="calendar")
+                      authorized=True, area="dates", profile="calendar",
+                      verification={"Calendar": {"path": "app/result.txt", "equals": "checked"}})
         t = f("ticket.submit", project="garden", **fields)
         q = f("decision.ask", project="garden", tickets=[t["id"]], rule="cutoff",
               scope="office", audience=["owner"], fields=["hours"], question="How many hours?",
@@ -104,7 +106,8 @@ print(json.dumps(dict(outcome="edited",guidance_used=used)))'''
     def test_snapshot_and_retries(self):
         f = self.f
         t = f("ticket.submit", project="garden", title="Retry", profile="offline", authorized=True,
-              scope=["app/**"], acceptance=["Same result"], edits=["copy.patch"])
+              scope=["app/**"], acceptance=["Same result"], edits=["copy.patch"],
+              verification={"Same result": {"path": "app/index.html", "contains": "Home comfort appointment"}})
         c = core.Context(f.home, "retry")
         self.addCleanup(c.db.close)
         self.addCleanup(c._writer_lock.close)

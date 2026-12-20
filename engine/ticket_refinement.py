@@ -1,0 +1,241 @@
+"""Resolve what would disprove a ticket's claims. Never execute ticket-supplied commands."""
+
+import re
+
+import intent
+import scopes
+from core import canonical, digest, require
+
+RELEASE = "Verify the pinned sources and read back the signed release"
+
+
+def validate(t):
+    """Reject ambiguous shapes. Leave missing project evidence open for refinement."""
+    bindings = t.get("verification", {})
+    require(isinstance(bindings, dict) and bindings.keys() <= set(t["acceptance"])
+            and len(canonical(bindings)) <= 65536, "invalid_verification")
+    for binding in bindings.values():
+        if isinstance(binding, list):
+            require(binding and all(isinstance(v, str) and v.strip() for v in binding)
+                    and len(set(binding)) == len(binding), "invalid_verification")
+            continue
+        require(isinstance(binding, dict) and len(binding) == 2 and isinstance(binding.get("path"), str),
+                "invalid_verification")
+        path = binding["path"]
+        require("/" in path and not set(path.split("/")).intersection(("", ".", ".."))
+                and "\\" not in path and path.isprintable(), "invalid_verification_path")
+        op = next(k for k in binding if k != "path")
+        v = binding[op]
+        require((op == "exists" and v is True)
+                or (isinstance(v, str) and (op == "equals" or (op == "contains" and v.strip())
+                    or (op == "sha256" and re.fullmatch("[0-9a-f]{64}", v)))), "invalid_verification")
+
+
+def checks(p, t):
+    policy = p["policy"]
+    ids = [row["id"] for row in policy.get("checks", []) if intent.applicable(policy, t, row)]
+    ids.extend(row["id"] for row in policy.get("remote_checks", []))
+    if policy.get("product"):
+        ids.extend(["product", "browser"])
+        if t.get("scenario", "basic") in ("basic", "waitlist", "checkout"):
+            ids.append(t.get("scenario", "basic"))
+    return set(ids)
+
+
+def plan(c, p, t):
+    """One resolution for admission, agent context, proof cache and final verification."""
+    review = p["policy"].get("review", {})
+    required = review.get("bindings", {})
+    ids = checks(p, t)
+    unresolved, rows = [], []
+    if p["policy"].get("product") and t.get("scenario", "basic") not in ("basic", "checkout", "waitlist"):
+        unresolved.append(dict(field="scenario", reason="unknown_scenario"))
+    obligations = []
+    for field in ("requirements", "exclusions"):
+        for index, claim in enumerate(t.get(field, [])):
+            policy = required.get(claim) if isinstance(claim, str) else None
+            if policy is None and not review.get("require_bindings"):
+                continue
+            if not isinstance(policy, list) or not policy:
+                unresolved.append(dict(field=field, index=index, reason="policy_binding_required"))
+            elif any(not isinstance(rule, str) or rule not in ids for rule in policy):
+                unresolved.append(dict(field=field, index=index, reason="check_unavailable"))
+            else:
+                obligations.extend(policy)
+    for index, claim in enumerate(t["acceptance"]):
+        row = dict(index=index, checks=[])
+        explicit = t.get("verification", {}).get(claim)
+        policy = required.get(claim)
+        if isinstance(policy, list):
+            row["checks"].extend(policy)
+        if isinstance(explicit, list):
+            row["checks"].extend(explicit)
+        elif isinstance(explicit, dict):
+            row.update(path=explicit["path"], assertion=digest(explicit),
+                       operator=next(k for k in explicit if k != "path"))
+        if policy is None and explicit is None:
+            if claim in ids:
+                row["checks"].append(claim)
+            elif t.get("release_request") and claim == RELEASE:
+                row["instrument"] = "pinned_release"
+            elif t.get("consultation") and t["role"] == "foreman":
+                row["instrument"] = "scoped_advice"
+            elif t.get("instrument"):
+                row["instrument"] = t["instrument"]
+            elif t.get("prd"):
+                prd = c.need("prd", t["prd"])
+                suite = p["policy"].get("prd_checks", {}).get(t["prd"], {})
+                if (claim in prd["acceptance"] and suite.get("revision") == prd["rev"]
+                        and any(claim in case.get("acceptance", []) for journey in suite.get("journeys", [])
+                                for case in journey.get("cases", []))):
+                    row["prd"] = t["prd"]
+        if not claim.strip():
+            problem = "empty_criterion"
+        elif review.get("require_bindings") and not policy:
+            problem = "policy_binding_required"
+        elif policy is not None and (not isinstance(policy, list) or not policy):
+            problem = "invalid_policy_binding"
+        elif any(not isinstance(rule, str) or rule not in ids for rule in row["checks"]):
+            problem = "check_unavailable"
+        elif "path" in row and row["path"] in p["policy"].get("omit_private", {}):
+            problem = "private_input"
+        elif "path" in row and (row["path"].partition("/")[0] not in p["mirrors"]
+                               or not scopes.matches(row["path"], t["scope"])):
+            problem = "assertion_outside_scope"
+        elif not row["checks"] and not any(k in row for k in ("path", "instrument", "prd")):
+            problem = "no_verifier"
+        else:
+            problem = None
+        if problem:
+            unresolved.append(dict(index=index, reason=problem))
+        rows.append(row)
+    return dict(criteria=rows, unresolved=unresolved, policy_checks=sorted(set(obligations)))
+
+
+def fingerprint(t):
+    return digest({k: t.get(k) for k in ("title", "tracker_body_hash", "scope", "acceptance",
+                   "verification", "requirements", "prd_revision", "rules", "instrument")})
+
+
+def receipts(run, files, ticket, binding, observed):
+    """Check the pinned candidate. Store receipts without duplicating file contents."""
+    evidence = []
+    for row in binding["criteria"]:
+        idx = row["index"]
+        item = dict(index=idx, checks=row["checks"])
+        if not set(item["checks"]) <= set(observed):
+            item["missing"] = sorted(set(item["checks"]) - set(observed))
+        if "path" in row:
+            spec = ticket["verification"][ticket["acceptance"][idx]]
+            require(digest(spec) == row["assertion"], "stale_acceptance")
+            entry = files.get(row["path"])
+            data = entry[1] if entry else None
+            passed = data is not None and (
+                spec.get("exists") is True or ("equals" in spec and data == spec["equals"].encode())
+                or ("contains" in spec and spec["contains"].encode() in data)
+                or ("sha256" in spec and digest(data) == spec["sha256"]))
+            item.update(path=row["path"], operator=row["operator"], assertion=row["assertion"], matched=passed)
+        if "prd" in row:
+            group = run.get("prd_reviews", {}).get(row["prd"])
+            if group and group["passed"]:
+                item["journey"] = group["evidence"]
+            elif row["prd"] in run.get("pending_prd", {}):
+                item["pending_prd"] = row["prd"]
+            else:
+                item["missing"] = ["prd_conformance"]
+        if "instrument" in row:
+            item["instrument"] = row["instrument"]
+        evidence.append(item)
+    return evidence
+
+
+def review(c, run, files, ticket, observed):
+    spec, summary = run["plan"], run["review"]
+    summary["criteria"] = receipts(run, files, ticket, spec["acceptance"], observed)
+    summary["companions"] = {}
+    for tid, binding in spec["companions"].items():
+        summary["companions"][tid] = receipts(run, files, c.need("ticket", tid), binding, observed)
+        summary["unverified"] = sorted(set(summary["unverified"]) | (set(binding["policy_checks"]) - set(observed)))
+    if all(r["state"] == "passed" for r in run["tests"]):
+        require(not summary["unverified"], "incomplete_coverage")
+        for evidence in (summary["criteria"], *summary["companions"].values()):
+            require(not any(item.get("missing") for item in evidence), "incomplete_coverage")
+            require(not any(item.get("matched") is False for item in evidence), "acceptance_mismatch")
+
+
+def feedback(c, t):
+    """Brief the retry with the last failed observation, never the protected values."""
+    if not t.get("candidate"):
+        return None
+    proof = c.get("proof", t["candidate"])
+    if not proof or proof["passed"]:
+        return None
+    run = c.need("verification", proof["run"])
+    review = run.get("review", {})
+    failures = []
+    for tid, rows in [(t["id"], review.get("criteria", [])), *review.get("companions", {}).items()]:
+        for row in rows:
+            if row.get("matched") is False or row.get("missing"):
+                failures.append(dict(ticket=tid, **{k: row[k] for k in
+                                     ("index", "path", "operator", "matched", "missing") if k in row}))
+                if len(failures) == 8:
+                    break
+        if len(failures) == 8:
+            break
+    return dict(candidate=t["candidate"], run=proof["run"], reason=proof.get("reason"), failures=failures)
+
+
+def inspect(c, a):
+    """Spend the lookup work only when an agent requests refinement."""
+    import knowledge
+    import work
+
+    require(set(a) <= {"ticket", "project", "changes"}, "invalid_refinement")
+    t = c.need("ticket", a["ticket"])
+    require(a.get("project", t["project"]) == t["project"], "scope")
+    p = c.need("project", t["project"])
+    changes = a.get("changes", {})
+    require(isinstance(changes, dict) and set(changes) <= {"value", "scope", "rules", "acceptance", "verification"},
+            "invalid_refinement")
+    if changes:
+        t = dict(t)
+        amend(c, t, changes)
+    result = plan(c, p, t)
+    reasons = work.blockers(c, t, False)
+    sources = knowledge.search(c, dict(project=p["id"], query=t["title"], limit=5))
+    history = [dict(id=r["id"], revision=r["rev"], prd=r["prd"], state=r["state"])
+               for r in c.all("counterexample") if r["project"] == p["id"]
+               and (not t.get("prd") or r["prd"] == t["prd"])][-5:]
+    return dict(project=p["id"], ticket=t["id"], revision=t["rev"], source=t["source"],
+                external=t.get("external"), tracker_revision=t.get("tracker_revision"),
+                title=t["title"], acceptance=t["acceptance"], scope=t["scope"], **result, blockers=reasons,
+                prior_failure=feedback(c, t), requirements=t.get("requirements", []), exclusions=t.get("exclusions", []),
+                applicable_checks=sorted(checks(p, t)), decision_revisions=knowledge.pins(c, t),
+                references=[{k: s.get(k) for k in ("repo", "path", "line")} for s in sources["sources"]],
+                counterexamples=history, grants_execution=False,
+                next="ticket.revise" if changes else "refine" if result["unresolved"] or
+                any(b.startswith("missing_") or b == "source_changed" for b in reasons) else "explain")
+
+
+def amend(c, t, changes):
+    require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected"), "active_or_complete")
+    if t.get("instrument") or t.get("consultation"):
+        require(set(changes) <= {"authorized", "priority", "budget"}, "protected")
+    if t["state"] in ("integrated", "observing"):
+        legacy = t["state"] == "integrated" and "acceptance" not in c.need("proof", t["candidate"])["manifest"]
+        require(legacy and set(changes) == {"verification"}, "protected")
+    if t.get("release_request"):
+        require("scope" not in changes, "protected")
+    for key in ("scope", "dependencies", "rules", "acceptance", "profiles"):
+        if key in changes:
+            require(isinstance(changes[key], list) and all(isinstance(v, str) and v for v in changes[key]),
+                    "invalid_" + key)
+    if t.get("prd") and "scope" in changes:
+        require(scopes.within(changes["scope"], c.need("prd", t["prd"])["scope"]), "scope_creep")
+    if "acceptance" in changes:
+        if "verification" in t:
+            t["verification"] = {name: v for name, v in t["verification"].items()
+                                 if name in changes["acceptance"] and not t.get("source_changed")}
+        t.pop("source_changed", None)
+    t.update(changes)
+    validate(t)

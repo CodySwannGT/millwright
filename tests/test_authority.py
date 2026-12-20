@@ -14,7 +14,8 @@ class Authority(unittest.TestCase):
 
     def ticket(self, title, scope="app/index.html", **kw):
         return self.f("ticket.submit", project="orchard", title=title, scope=[scope],
-                      acceptance=["Visible hours"], authorized=True, **kw)
+                      acceptance=["Visible hours"], verification={"Visible hours": ["browser"]},
+                      authorized=True, **kw)
 
     def test_overlap(self):
         f = self.f

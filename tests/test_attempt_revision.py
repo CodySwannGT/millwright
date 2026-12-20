@@ -15,6 +15,7 @@ class AttemptRevision(unittest.TestCase):
         self.project = self.f("project.adopt", id="docs", branch="main", repos={"site": str(root)},
                               policy=dict(static_only=True))
         self.args = dict(project="docs", title="Revise heading", scope=["site/readme"],
+                         verification={"Heading says two": {"path": "site/readme", "equals": "two\n"}},
                          acceptance=["Heading says two"], edits=[{"site": patch("readme", "one\n", "two\n")}])
 
     def test_review_resumes_from_checkpoint_with_prior_usage(self):

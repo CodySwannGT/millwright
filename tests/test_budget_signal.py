@@ -39,8 +39,11 @@ class BudgetSignal(unittest.TestCase):
         self.f("project.create", id="site", policy=dict(workers=["remote"]))
 
     def ticket(self, **extra):
+        probe = ({"path": "app/NOTICE", "contains": '"remaining_seconds"'} if extra.get("profile") == "reader"
+                 else {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"})
         return self.f("ticket.submit", project="site", title="Signal probe", scope=["app/**"],
-                      authorized=True, acceptance=["notice rendered"], **extra)
+                      authorized=True, acceptance=["notice rendered"], verification={"notice rendered": probe},
+                      **extra)
 
     def profile(self, seconds, script=READER):
         expires = int(time.time()) + 90

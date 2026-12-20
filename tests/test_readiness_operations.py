@@ -78,7 +78,8 @@ class Operations(unittest.TestCase):
         self.mission(dict(kind="intake"), dict(kind="delivery"))
         self.assertEqual(self.reasons(), ["local_intake", "delivery_unproven"])
         t = f("ticket.submit", project="tools", title="Update documentation", scope=["app/**"],
-              authorized=True, acceptance=["Update the instructions"])
+              authorized=True, acceptance=["Update the instructions"],
+              verification={"Update the instructions": {"path": "app/instructions.txt", "equals": "updated\n"}})
         a = f("claim", ticket=t["id"])["id"]
         w = f("git.prepare", ticket=t["id"], attempt=a)
         (Path(w["paths"]["app"]) / "instructions.txt").write_text("updated\n")

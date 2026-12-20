@@ -17,6 +17,7 @@ import delivery_environment
 import delivery_inputs
 import delivery_review
 import delivery_scope
+import ticket_refinement
 import quality
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
@@ -108,6 +109,7 @@ def guard(c, ticket, attempt):
     from work import current
 
     t = c.need("ticket", ticket)
+    require(t["role"] != "evaluation", "protected_evaluation")
     require(t.get("attempt") == attempt, "stale_attempt")
     current(c, ticket)
     return t
@@ -323,7 +325,7 @@ def plan(p, t=None):
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
                       checks.ROOT / "core.py", checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
-                      checks.ROOT / "intent.py", checks.ROOT / "scopes.py"]
+                      checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py"]
         },
     )
 
@@ -552,14 +554,20 @@ def reconcile(c, p, candidate, previous, *, review=False):
             task["id"],
         )
         if work["id"] != candidate["id"]:
+            from work import blockers
             proof = c.need("proof", work["id"])
+            require(task["project"] == p["id"] and not blockers(c, task, False), "stale_companion", task["id"])
+            fingerprint = ticket_refinement.fingerprint(task)
+            # A deferred pre-upgrade landing must earn fresh proof on the combined files below.
             require(
-                proof["passed"] and c.need("pr", work["id"])["verified_run"] == proof["run"],
+                proof["passed"] and c.need("pr", work["id"])["verified_run"] == proof["run"]
+                and proof["manifest"].get("acceptance", fingerprint) == fingerprint,
                 "companion_proof",
             )
             for ref in proof["evidence"]:
                 c.read(ref)
-            records[work["id"]] = dict(run=proof["run"], evidence=proof["evidence"], intent=intent)
+            records[work["id"]] = dict(run=proof["run"], evidence=proof["evidence"], intent=intent,
+                                       ticket=task["id"], acceptance=fingerprint)
         entry = changes(task, p["policy"])
         entry["paths"] = sorted(surviving[work["id"]])
         identity = (entry["id"], entry["audience"], digest(entry["note"]))
@@ -606,6 +614,7 @@ def resolved_plan(c, p, t, candidate=None):
     spec.update(pins=candidate["pins"], version_clients=[], python=sys.version,
                 staged="scope and private file checks", release="signed readback",
                 target=p["policy"].get("remote_target", {}).get("origin", "local"))
+    spec["acceptance"] = ticket_refinement.plan(c, p, t)
     knowledge.bind_checks(c, t, spec, p["policy"])
     if spec["outside_scope"]:
         delivery_scope.check_documents(spec, t, candidate)
@@ -676,6 +685,8 @@ def recipe(c, candidate, p, t, *, review=False):
         spec["review_only"] = True
     groups = delivery_review.resolve(c, p, t, candidate, reconciliation, previous)
     spec["prd_checks"] = groups
+    spec["companions"] = {r["ticket"]: ticket_refinement.plan(c, p, c.need("ticket", r["ticket"]))
+                          for r in reconciliation["companions"].values()}
     record = dict(
         version="1." + str(d.get("sequence", 0) + 1) + ".0",
         date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
@@ -691,6 +702,7 @@ def recipe(c, candidate, p, t, *, review=False):
         date=record["date"],
         changes=entries,
         reconciliation=reconciliation,
+        acceptance=ticket_refinement.fingerprint(t),
         conformance={k: dict(revision=v["revision"], digest=v["digest"], children=v["children"],
                              pending=v["pending"], plan=digest(v["suite"])) for k, v in groups.items()},
         previous=previous,
@@ -721,14 +733,14 @@ def request_release(c, a):
     import work
 
     require(c.role == "owner" and a.get("authorized") is True, "denied")
-    require(set(a) <= set("project expected pins authorized id title acceptance budget rules dependencies "
+    require(set(a) <= set("project expected pins authorized id title acceptance verification budget rules dependencies "
                           "risk max_attempts".split()), "invalid_release_request")
     p = c.need("project", a["project"])
     require(type(a.get("expected")) is int and p["rev"] == a["expected"], "stale_revision")
     require(not p["gaps"] and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
     fields = {k: v for k, v in a.items() if k not in ("expected", "pins")}
     fields.setdefault("title", "Release current verified sources")
-    fields.setdefault("acceptance", ["Verify the pinned sources and read back the signed release"])
+    fields.setdefault("acceptance", [ticket_refinement.RELEASE])
     fields["scope"] = [name + "/**" for name in sorted(p["mirrors"])]
     return work.submit(c, fields, release=dict(pins=a["pins"], revision=p["rev"]))
 
@@ -958,6 +970,7 @@ def verify(c, a):
         )
         require(not excluded, "protected_change", str(excluded))
         require(not run["review"]["unverified"], "incomplete_coverage", str(run["review"]["unverified"]))
+        ticket_refinement.review(c, run, files, t, observed)
         run["state"] = next((r["state"] for r in run["tests"] if r["state"] != "passed"), "passed")
         run["passed"] = run["state"] == "passed"
     except (Error, OSError, ValueError) as e:
@@ -998,6 +1011,7 @@ def disclosure(t, p, cand, proof):
 def land(c, a):
     cand = c.need("candidate", a["candidate"])
     t, p, _, _, _, key = preflight(c, cand)
+    require(not (t.get("experiment") and a.get("defer_release")), "exposure_denied")
     waiver = None
     if a.get("exception"):
         waiver = c.need("exception", cand["id"])
@@ -1533,8 +1547,10 @@ def observe(c, a):
     import work
 
     t = c.need("ticket", r["manifest"]["ticket"])
+    require("acceptance" in r["manifest"], "acceptance_reverification_required")
     require(
-        r["manifest"]["intent"] == knowledge.pins(c, t) and not work.blockers(c, t, False), "stale_intent"
+        r["manifest"]["intent"] == knowledge.pins(c, t) and not work.blockers(c, t, False)
+        and r["manifest"]["acceptance"] == ticket_refinement.fingerprint(t), "stale_intent"
     )
     require(r["manifest"]["pins"] == heads(c.need("project", r["project"])), "stale_candidate")
     cand = c.need("candidate", r["manifest"]["candidate"])

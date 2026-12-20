@@ -122,6 +122,7 @@ millwright commission
 millwright project create --id visits
 millwright quote '{"project":"visits","title":"Offer earlier appointments"}'
 millwright ticket submit - < examples/waitlist.json
+millwright ticket refine --ticket VISIT-12
 millwright explain --ticket VISIT-12
 millwright run --ticket VISIT-12
 millwright run --ticket VISIT-12
@@ -130,6 +131,8 @@ millwright release list --project visits
 millwright notes draft --project visits
 millwright release stop --project visits
 ```
+
+See [ticket refinement](docs/ticket-refinement.md) for rough requests. The agent identifies what would prove each outcome before the factory assigns work.
 
 The first change fails the independent decline case. The second preserves the booking and releases. A successful RPC can contain a failed test or a suspended ticket. Read the state. For unattended execution, replace both run commands with `millwright configure --expected 2 --autonomous true` followed by `millwright serve` under supervision. This revision applies to the new example configuration above. Use `millwright status` to find the current revision elsewhere. Stop the service before removing the lab. Use `millwright --help` to discover operations.
 

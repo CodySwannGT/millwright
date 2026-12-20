@@ -12,9 +12,9 @@ class Effectiveness(unittest.TestCase):
         self.f = Factory()
         self.addCleanup(self.f.close)
 
-    def prepare(self):
+    def prepare(self, claim="Two items cost 203 cents", checks=("product", "browser")):
         task = self.f("ticket.submit", project="transit", title="Preserve checkout totals",
-                      scope=["app/**"], acceptance=["Two items cost 203 cents"], authorized=True)
+                      scope=["app/**"], acceptance=[claim], verification={claim: list(checks)}, authorized=True)
         self.args = dict(ticket=task["id"], attempt=self.f("claim", ticket=task["id"])["id"])
         self.root = Path(self.f("git.prepare", **self.args)["paths"]["app"])
 
@@ -101,7 +101,7 @@ def verify_total(db, expected):
         repo(path, {"fare.py": "def quote(units): return 71 * units\n"})
         rule = dict(id="tariff", cases=["test_total"], cwd="app", argv=["python3", "-m", "unittest"])
         self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
-        self.prepare()
+        self.prepare("Eight units cost 568 cents", ["tariff"])
         test = self.root / "test_charge.py"
         header = "import fare, unittest\nclass Review(unittest.TestCase):\n    def test_total(self):\n"
         test.write_text(header + "        self.assertEqual(fixed(), 568)\n\ndef fixed(): return 568\n")
@@ -144,7 +144,7 @@ def verify_total(db, expected):
         rules = [dict(id=str(i), cwd="app", argv=["python3", "-c", c], cases=["probe"])
                  for i, c in enumerate(commands)]
         self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": rules})
-        self.prepare()
+        self.prepare("Prices total 93", ["1"])
         (self.root / "prices.py").write_text("total = 90 + 3\n")
         proof = self.verify()
         self.assertEqual([item["state"] for item in proof["tests"]],
@@ -158,7 +158,7 @@ def verify_total(db, expected):
         repo(path, {"fare.py": "def quote(units): return 71 * units\n"})
         rule = dict(id="tariff", cases=["test_total"], cwd="app", argv=["python3", "-m", "unittest"])
         self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
-        self.prepare()
+        self.prepare("Eight units cost 568 cents", ["tariff"])
         test = self.root / "test_charge.py"
         header = "import fare, unittest\nclass Review(unittest.TestCase):\n    def test_total(self):\n"
         for body, expected in [
@@ -186,7 +186,7 @@ def verify_total(db, expected):
                  "assert p.is_file() and p.read_text() == '203'; print('amount recorded')")
         rule = dict(id="receipt", cases=["amount recorded"], cwd="app", argv=["python3", "-c", probe])
         self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": [rule]})
-        self.prepare()
+        self.prepare("Receipt records 203", ["receipt"])
         code = self.root / "receipt.py"
         code.write_text("def write(path, amount): path.write_text(str(amount + 1))\n")
         wrong = self.verify()

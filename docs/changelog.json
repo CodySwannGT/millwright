@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.25.0", "date":"2026-12-20",
+      "audience":"operators",
+      "changes":[
+        {"id":"ticket-refinement","title":"Turn a rough request into verifiable work","body":"Use ticket refine to inspect missing evidence before assigning work. Bind each outcome to protected checks or a scoped artifact assertion. A draft needs only a project and a title. Outstanding tickets with unbound claims need refinement before a new attempt."},
+        {"id":"acceptance-proof","title":"Review acceptance on the delivered candidate","body":"Inspect check show for per-criterion receipts. Updated tracker requests need renewed refinement. A measurement or a refinement preview cannot authorize execution."}
+      ]
+    },
+    {
       "version":"1.24.0", "date":"2026-12-20",
       "audience":"operators",
       "changes":[

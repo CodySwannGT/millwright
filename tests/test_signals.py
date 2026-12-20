@@ -392,7 +392,11 @@ class Routes(unittest.TestCase):
         self.issues = [dict(number=8, title="Clock", state="open", body="local", updated_at="1")]
         f("integrations.sync", id="github")
         t = f("list", kind="ticket")[0]
-        f("ticket.revise", ticket=t["id"], expected=t["rev"], changes=dict(authorized=True))
+        approved = f("ticket.revise", ticket=t["id"], expected=t["rev"],
+                     changes=dict(authorized=True, scope=["app/**"], acceptance=["Show local time"],
+                                  verification={"Show local time": {"path": "app/index.html",
+                                                                    "contains": "Local time"}}))
+        self.assertTrue(approved["authorized"])
         self.issues[0].update(body=self.secret, updated_at="2")
         self.assertTrue(f("integrations.sync", id="github")["complete"])
         self.assertFalse(f("status", ticket=t["id"])["authorized"])
@@ -514,7 +518,9 @@ class Routes(unittest.TestCase):
         t, = f("list", kind="ticket")
         change = dict(ticket=t["id"], expected=t["rev"])
         self.assertEqual(f.fail("ticket.revise", **change, changes=dict(priority=8)), "protected")
-        f("ticket.revise", **change, changes=dict(authorized=True, scope=["app/**"], acceptance=["ok"]))
+        f("ticket.revise", **change,
+          changes=dict(authorized=True, scope=["app/**"], acceptance=["Product checks pass"],
+                       verification={"Product checks pass": ["product"]}))
         self.issues[0].update(state="closed")
         self.assertEqual(sync()["reason"], "conflicting_revision")
         self.assertIn("tracker_incomplete", f("explain", ticket=t["id"])["reasons"])
@@ -528,13 +534,22 @@ class Routes(unittest.TestCase):
         restored, = f("list", kind="ticket")
         self.assertEqual(restored["id"], t["id"])
         self.assertFalse(restored["dispute"] or restored["authorized"] or restored["external_closed"])
+        again = f("ticket.revise", ticket=t["id"], expected=restored["rev"], changes={"authorized": True})
+        self.assertIn("source_changed", f("ticket.refine", ticket=t["id"])["blockers"])
+        renewed = f("ticket.revise", ticket=t["id"], expected=again["rev"],
+                    changes={"acceptance": again["acceptance"]})
+        self.assertIn("unverified_acceptance", f("explain", ticket=t["id"])["reasons"])
+        f("ticket.revise", ticket=t["id"], expected=renewed["rev"],
+          changes={"verification": {"Product checks pass": ["product"]}})
+        self.assertNotIn("source_changed", f("explain", ticket=t["id"])["reasons"])
 
     def test_deployment_containment(self):
         f = self.f
         self.route("generic", ["intake","contain"])
         self.addCleanup(f, "release.stop", project="east")
         t = f("ticket.submit", project="east", title="Shorter help", scope=["app/**"], edits=["copy.patch"],
-              acceptance=["text"], authorized=True, canary=True)
+              acceptance=["text"], authorized=True, canary=True,
+              verification={"text": {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"}})
         result = f("run", ticket=t["id"])
         self.assertEqual(result["state"], "observing", (result, f("check.show", candidate=result["candidate"])))
         payload = dict(subject="delivery", state="uncertain", release=result["release"], fault="deployment")

@@ -119,6 +119,7 @@ class PinnedRelease(unittest.TestCase):
         f = self.f
         t = f("ticket.submit", id="EDIT-1", project="docs", authorized=True, title="Edit docs",
               acceptance=["Revise text"], scope=["site/readme"],
+              verification={"Revise text": {"path": "site/readme", "equals": "revised\n"}},
               release_request={"pins": self.pins, "revision": self.p["rev"]})
         self.assertNotIn("release_request", t)
         release = f("release.request", **self.args)

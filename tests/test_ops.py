@@ -382,6 +382,7 @@ class Recovery(unittest.TestCase):
             project="portal",
             title="verify update continuity",
             acceptance=["healthy"],
+            verification={"healthy": ["product"]},
             scope=["app.py"],
             authorized=True,
         )

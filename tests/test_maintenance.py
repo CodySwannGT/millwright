@@ -46,7 +46,8 @@ class Maintenance(unittest.TestCase):
             return f("ticket.submit", project="busy", title=f"Summary {i}", kind=kind,
                      area="totals" if kind == "feature" else "recovery", priority=20-i,
                      dependencies=list(dependencies), profile="local", scope=["app/**"],
-                     acceptance=["save title"], authorized=True)["id"]
+                     acceptance=["save title"], authorized=True,
+                     verification={"save title": {"path": "app/summary.txt", "equals": f"Summary {i}\n"}})["id"]
 
         backlog = [enqueue(i) for i in range(5)]
         incident = enqueue(10, "incident")

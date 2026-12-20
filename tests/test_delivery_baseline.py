@@ -30,7 +30,8 @@ class Baseline(unittest.TestCase):
 
     def prepare(self):
         t = self.f("ticket.submit", project="site", title="Revise text", scope=["src/**"],
-                   id="EDIT-41", authorized=True, acceptance=["Revised"])
+                   id="EDIT-41", authorized=True, acceptance=["Revised"],
+                   verification={"Revised": ["content"]})
         self.args = dict(ticket=t["id"], attempt=self.f("claim", ticket=t["id"])["id"])
         return Path(self.f("git.prepare", **self.args)["paths"]["src"])
 

@@ -21,7 +21,8 @@ class WorkerConstraints(unittest.TestCase):
 
     def ticket(self, name, **fields):
         return self.f("ticket.submit", project="orchard", title=name, scope=["app/**"], authorized=True,
-                      acceptance=["Original data retained"], **fields)
+                      acceptance=["Original data retained"], verification={"Original data retained": ["product"]},
+                      **fields)
 
     def test_transient_writes_and_host_isolation(self):
         self.profile("scratch", """import json,sys,os,pathlib,errno
@@ -71,7 +72,8 @@ print('{"outcome":"edited"}')""")
         self.assertEqual(first["route"]["routing"], {"factory":"local-only", "ticket":"fastest"})
         self.assertIn("routing:factory", first["route"]["alternatives"]["login"]["excluded"])
         other = f("ticket.submit", project="orchard", title="second", scope=["other/**"], authorized=True,
-                  acceptance=["yes"], profiles=names, routing="highest-quality")
+                  acceptance=["Product checks pass"], verification={"Product checks pass": ["product"]},
+                  profiles=names, routing="highest-quality")
         second = f("claim", ticket=other["id"])["route"]
         self.assertEqual(second["profile"], "accurate")
         self.assertIn("profile_capacity", second["alternatives"]["fast"]["excluded"])
@@ -93,7 +95,8 @@ print('{"outcome":"edited"}')""")
         first = self.ticket("subscription", routing="subscription-preferred", **opts)
         self.assertEqual(f("claim", ticket=first["id"])["route"]["profile"], "login")
         second = f("ticket.submit", project="orchard", title="api", scope=["other/**"], authorized=True,
-                   acceptance=["yes"], routing="api-only", **opts)
+                   acceptance=["Product checks pass"], verification={"Product checks pass": ["product"]},
+                   routing="api-only", **opts)
         route = f("claim", ticket=second["id"])["route"]
         self.assertEqual(route["profile"], "cap")
         self.assertEqual(route["limits"]["cash"], .25)

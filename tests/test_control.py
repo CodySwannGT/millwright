@@ -261,6 +261,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             title="Align cancellation",
             rules=["notice"],
             acceptance=["use elapsed hours including exact threshold"],
+            verification={"use elapsed hours including exact threshold": ["intent"]},
             scope=["api/rule.py", "web/rule.py"],
             authorized=True,
             profile="policy-worker",
@@ -271,6 +272,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             title="reminder copy",
             scope=["web/**"],
             acceptance=["same policy"],
+            verification={"same policy": ["intent"]},
             rules=["notice"],
         )
         logo = f(
@@ -281,6 +283,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             authorized=True,
             scope=["web/logo.svg"],
             acceptance=["accessible"],
+            verification={"accessible": {"path": "web/logo.svg", "contains": "<title>Calendar</title>"}},
         )
         inspect = dict(project="calendar",rule="notice")
         discovery = f("intent.inspect", **inspect)
@@ -465,6 +468,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         self.assertEqual(git(mirrors["web"],"show","main:logo.svg"),"<svg><title>Calendar</title></svg>")
         more = f("ticket.submit",project="calendar",title="Footer copy",authorized=True,
                  scope=["web/credits.txt"],acceptance=["Include attribution"],
+                 verification={"Include attribution": {"path": "web/credits.txt", "equals": "Design team\n"}},
                  edits=[{"web":patch("credits.txt","","Design team\n")}])
         self.assertEqual(f("run",ticket=more["id"])["state"],"completed")
         self.assertEqual(git(mirrors["web"],"show","main:credits.txt"),"Design team")
@@ -504,6 +508,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
                 authorized=True,
                 scope=["app/**"],
                 acceptance=["counter remains readable"],
+                verification={"counter remains readable": ["real"]},
                 edits=[{"app": patch(file, before, after)}],
             )
 
@@ -578,7 +583,9 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             profile="exhausted",
             scope=["app/**"],
             authorized=True,
-            acceptance=["must not spend"],
+            acceptance=["Counter remains readable without paid inference"],
+            verification={"Counter remains readable without paid inference": ["real"]},
+            budget={"cash": 0, "seconds": 900},
         )
         self.assertEqual(f.fail("claim", ticket=limited["id"]), "no_eligible_profile")
         alerts = f(
@@ -605,7 +612,9 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
     def test_claim_race_hold_and_evidence(self):
         f = self.f
         f("project.create", id="p")
-        args = dict(project="p", title="feature", scope=["app/**"], acceptance=["works"], authorized=True)
+        args = dict(project="p", title="feature", scope=["app/**"], authorized=True,
+                    acceptance=["Slot and checkout tests pass"],
+                    verification={"Slot and checkout tests pass": ["product"]})
         q = dict(op="ticket.submit", request="stable", args=args)
         r = f.rpc(q)
         self.assertEqual(r, f.rpc(q))
@@ -673,6 +682,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             authorized=True,
             scope=["factory/engine/core.py"],
             acceptance=["canonical length for numeric claims"],
+            verification={"canonical length for numeric claims": ["measurement"]},
             edits=[{"factory": patch("engine/core.py", before, before + change)}],
         )
         result = f("run", ticket=t["id"])
@@ -705,6 +715,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             prd="checkout",
             authorized=True,
             acceptance=["persist"],
+            verification={"persist": ["product"]},
             requirements=["persist"],
             conflicts=["schema"],
         )
@@ -735,7 +746,9 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
             title="label",
             project="site",
             scope=["app/**"],
-            acceptance=["correct"],
+            acceptance=["Heading uses appointment wording"],
+            verification={"Heading uses appointment wording": {"path": "app/index.html",
+                                                               "contains": "<h1>Home comfort appointment</h1>"}},
             authorized=True,
             edits=["copy.patch"],
         )
@@ -779,7 +792,8 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         inventory = f("project.adopt", id="site", repos=dict(ui=str(ui), api=str(api), shared=str(shared)))
         self.assertEqual(set(inventory["gaps"]), {"api", "shared"})
         task = f("ticket.submit", project="site", title="wording", authorized=True,
-                 scope=["ui/home.html"], acceptance=["copy"])
+                 scope=["ui/home.html"], acceptance=["copy"],
+                 verification={"copy": {"path": "ui/home.html", "contains": "<h1>Welcome</h1>"}})
         self.assertIn("incomplete_inventory", f("explain", ticket=task["id"])["reasons"])
         repo(api, {"rules.py":"def eligible(): return True"})
         self.assertEqual(f.fail("project.refresh", project="site", expected=1), "source_unavailable")

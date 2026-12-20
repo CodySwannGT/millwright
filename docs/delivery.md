@@ -165,7 +165,7 @@ A ticket can omit the note and let the factory generate it from the contract. Su
 export MW_HOME="$(mktemp -d)/notes"
 millwright setup
 python3 -c 'import json; print(json.dumps(dict(id="clinic",policy=json.load(open("examples/verified-notes.json")))))' | millwright project.create -
-millwright ticket.submit '{"id":"COPY-7","project":"clinic","authorized":true,"title":"Refresh wording","scope":["app/**"],"acceptance":["Use appointment wording"],"edits":["copy.patch"]}'
+millwright ticket.submit '{"id":"COPY-7","project":"clinic","authorized":true,"title":"Refresh wording","scope":["app/**"],"acceptance":["Use appointment wording"],"verification":{"Use appointment wording":["appointment-heading"]},"edits":["copy.patch"]}'
 millwright run '{"ticket":"COPY-7"}'
 millwright notes.feed '{"project":"clinic"}'
 ```

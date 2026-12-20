@@ -120,6 +120,7 @@ def invoke(q):
                     "metrics.history",
                     "metrics.reconcile",
                     "improvement.next",
+                    "ticket.refine",
                     "mission.status",
                     "objective.result",
                     "capability.inventory",

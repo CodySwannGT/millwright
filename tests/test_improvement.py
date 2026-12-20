@@ -116,6 +116,7 @@ class Improvement(unittest.TestCase):
             project="other",
             title="Ordinary priority",
             acceptance=["Do the work"],
+            verification={"Do the work": ["product"]},
             scope=["app/**"],
             authorized=True,
         )

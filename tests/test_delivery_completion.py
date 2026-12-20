@@ -26,7 +26,7 @@ class Completion(unittest.TestCase):
         self.base = Path(tmp.name)
         self.f = Factory(self.base / "home")
 
-    def setup_task(self, policy=None, names=("app",), **extra):
+    def setup_task(self, policy=None, names=("app",), guide=None, **extra):
         repos = {}
         for name in names:
             root = self.base / name
@@ -34,7 +34,8 @@ class Completion(unittest.TestCase):
             repos[name] = str(root)
         self.project = self.f("project.adopt", id="tool", repos=repos, policy=policy or {"static_only": True})
         self.task = self.f("ticket.submit", id="REVISE-42", project="tool", title="Revise guide", authorized=True,
-                           scope=["*/**"], acceptance=["current guide"], **extra)
+                           scope=["*/**"], acceptance=["current guide"],
+                           verification={"current guide": guide or {"path": "app/text.md", "equals": "new\n"}}, **extra)
 
     def workspace(self):
         self.args = dict(ticket=self.task["id"], attempt=self.f("claim", ticket=self.task["id"])["id"])
@@ -58,8 +59,11 @@ class Completion(unittest.TestCase):
         git(self.base, "clone", "--bare", "--no-local", project["mirrors"]["app"], str(origin))
         f("git.connect", id="stage", project="east", actions=["publish"], url=str(origin), repo="app",
           zero_charge=True)
+        guidance = "More guidance. " * 35
         t = f("ticket.submit", project="east", id="ISSUE-314", title="Explain availability",
-              acceptance=["Customers keep confirmed visits", "More guidance. " * 35], scope=["app/**"],
+              acceptance=["Customers keep confirmed visits", guidance], scope=["app/**"],
+              verification={"Customers keep confirmed visits": ["browser"],
+                            guidance: {"path": "app/guide.md", "equals": "Public guide\n"}},
               authorized=True, recovery="Activate previous artifact", canary=True)
         args = dict(ticket=t["id"], attempt=f("claim", ticket=t["id"])["id"])
         root = Path(f("git.prepare", **args)["paths"]["app"])
@@ -249,7 +253,7 @@ print('clean')"""
         f = self.f
         origin = self.receiver("ci")
         remote = dict(id="read", origin=origin, credential="ci", no_charge=True, cases=["current"], verifier="read-1")
-        self.setup_task(dict(remote_checks=[remote]))
+        self.setup_task(dict(remote_checks=[remote]), guide=["read"])
         self.workspace()
         cid = self.commit()
         first = f("check.run", candidate=cid)
@@ -281,7 +285,7 @@ print('clean')"""
         origin = self.receiver("ci")
         self.mode = "outage"
         remote = dict(id="read", origin=origin, credential="ci", no_charge=True, cases=["current"], verifier="read-1")
-        self.setup_task(dict(remote_checks=[remote]))
+        self.setup_task(dict(remote_checks=[remote]), guide=["read"])
         self.workspace()
         for value in ("first", "second"):
             (self.paths["app"]/"text.md").write_text(value+"\n")
@@ -329,7 +333,7 @@ print('clean')"""
                                  "from pathlib import Path; import re; "
                                  "assert re.fullmatch(r'Current slots: [0-9]+ and [0-9]+', Path('text.md').read_text().strip()); "
                                  "print('schedule')"],cases=["schedule"])]),
-                        edits=[patch("text.md", "old\n","Current slots: 8 and 11\n")])
+                        guide=["slots"], edits=[patch("text.md", "old\n","Current slots: 8 and 11\n")])
         base = f("run",ticket=self.task["id"])
         target = f.home/"targets/tool/data.sqlite"
         db=sqlite3.connect(target,isolation_level=None)
@@ -344,6 +348,7 @@ print('clean')"""
         db.execute("UPDATE slots SET prior=10 where id=2")
         step("switch")
         task=f("ticket.submit",id="SLOTS-2",project="tool",title="Revision two",scope=["app/**"],acceptance=["current"],
+               verification={"current": ["slots"]},
                edits=[patch("text.md","Current slots: 8 and 11\n","Current slots: 8 and 10\n")],authorized=True, note=note)
         r=f("run",ticket=task["id"])
         self.assertEqual(r["state"],"completed",r)
@@ -372,6 +377,7 @@ print('clean')"""
         f = self.f
         self.assertTrue(f("commission")["qualified"])
         self.setup_task(dict(static_only=True, canary_seconds=1), canary=True,
+                        guide={"path": "app/text.md", "equals": "changed\n"},
                         edits=[patch("text.md","old\n","changed\n")])
         result = f("run", ticket=self.task["id"])
         self.assertEqual(result["state"],"observing",result)
@@ -398,7 +404,8 @@ print('clean')"""
         project = f("project.create",id="tool",policy={"pilot_subjects":["team"],"audiences":{"team":"beta"},
                                                        "checks":[status]})
         first = f("ticket.submit",project="tool",title="Appointment copy",authorized=True,
-                  acceptance=["Appointment"],scope=["app/**"],edits=["copy.patch"])
+                  acceptance=["Appointment"],scope=["app/**"],edits=["copy.patch"],
+                  verification={"Appointment": {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"}})
         old = f("run",ticket=first["id"])
         prior = f("record",kind="release",id=old["release"])
         source = git(project["mirrors"]["app"],"show","main:server.py")+"\n"
@@ -412,6 +419,7 @@ print('clean')"""
         f("project.policy", project="tool", expected=project["rev"], policy=policy)
         task = f("ticket.submit",id="WINDOW-4",project="tool",title="Window",authorized=True,scope=["app/server.py"],
                  acceptance=["Status includes maintenance window"],edits=[patch("server.py",source,revised)],
+                 verification={"Status includes maintenance window": ["window"]},
                  note=note,canary=True)
         current = f("run",ticket=task["id"])
         self.assertEqual(current["state"],"observing",current)
@@ -615,7 +623,8 @@ if __name__=='__main__':
         f = self.f
         f("project.create",id="tool")
         self.task=f("ticket.submit",project="tool",title="Run isolated checkout",scope=["app/**"],
-                    authorized=True,acceptance=["A retry has one effect"])
+                    authorized=True,acceptance=["A retry has one effect"],
+                    verification={"A retry has one effect": ["product", "browser"]})
         self.workspace()
         cid = self.commit()
         self.assertTrue(f("check.run",candidate=cid)["passed"])

@@ -81,7 +81,9 @@ class Readiness(unittest.TestCase):
         self.assertEqual(f("record", kind="ticket", id=ticket)["scope"], [])
         edit = patch("metric.py", "def count(rows): return 0\n", "def count(rows): return len(rows)\n")
         f("ticket.revise", ticket=ticket, expected=1,
-          changes=dict(authorized=True, scope=["app/metric.py"], edits=[edit]))
+          changes=dict(authorized=True, scope=["app/metric.py"], edits=[edit],
+                       verification={"Verify check instrument through mission.status": ["instrument"],
+                                     "Confirm the original evidence gap is closed": ["instrument"]}))
         done = f("run", ticket=ticket)
         self.assertEqual(done["state"], "completed", done)
         self.assertEqual(status()["state"], "ready", status())

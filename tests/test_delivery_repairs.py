@@ -23,7 +23,8 @@ class DeliveryRepairs(unittest.TestCase):
         self.f("project.adopt", id="demo", repos={"app": str(source)},
                policy=policy or {"static_only": True})
         t = self.f("ticket.submit", id="TASK-7", project="demo", title="Revise text",
-                   scope=["app/**"], acceptance=["new text"], authorized=True, **extra)
+                   scope=["app/**"], acceptance=["new text"], authorized=True,
+                   verification={"new text": {"path": "app/text.md", "equals": "revision\n"}}, **extra)
         self.args = dict(ticket=t["id"], attempt=self.f("claim", ticket=t["id"])["id"])
         root = Path(self.f("git.prepare", **self.args)["paths"]["app"])
         (root / "text.md").write_text("revision\n")
@@ -178,7 +179,7 @@ class DeliveryRepairs(unittest.TestCase):
             landing_order=["api", "ui"], checks=[dict(id="compat", cases=["match"],
                                                      argv=["python3","-c",check])]))
         t = f("ticket.submit", project="pair", title="Incompatible change", authorized=True,
-              scope=["api/**", "ui/**"], acceptance=["match"])
+              scope=["api/**", "ui/**"], acceptance=["match"], verification={"match": ["compat"]})
         args = dict(ticket=t["id"], attempt=f("claim", ticket=t["id"])["id"])
         w = f("git.prepare", **args)
         for path in w["paths"].values():
@@ -257,7 +258,8 @@ class DeliveryRepairs(unittest.TestCase):
             client("git.connect", id="localgit", repo="app", project="demo",
                    actions=["publish"], url=str(bare), zero_charge=True)
             t = client("ticket.submit", id="SHARED-1", project="demo", title="revise", scope=["app/**"],
-                       acceptance=["revision"], authorized=True)
+                       acceptance=["revision"], authorized=True,
+                       verification={"revision": {"path": "app/text.md", "equals": f"revision {index}\n"}})
             a = dict(ticket=t["id"], attempt=client("claim", ticket=t["id"])["id"])
             ws = client("git.prepare", **a)
             (Path(ws["paths"]["app"])/"text.md").write_text("revision " + str(index) + "\n")

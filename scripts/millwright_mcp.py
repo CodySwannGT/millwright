@@ -122,6 +122,7 @@ def observation_tools():
             dict(provider=ID_SCHEMA, period=ID_SCHEMA),
             ["provider", "period"],
         ),
+        ("ticket_refinement", "Inspect ticket evidence and missing proof without granting work.", dict(ticket=ID_SCHEMA), ["ticket"]),
         ("metrics_catalog", "List project measures and units.", {}, []),
         (
             "metrics_query",
@@ -221,7 +222,8 @@ class Quality:
                 raise ToolError("invalid_observation_scope")
             if name=="metrics_timeline":
                 arguments={"limit":10,**arguments}
-            view = self.rpc(name.replace("_", ".", 1), project=self.project, **arguments)
+            op = "ticket.refine" if name == "ticket_refinement" else name.replace("_", ".", 1)
+            view = self.rpc(op, project=self.project, **arguments)
             if view.get("project") != self.project:
                 raise ToolError("invalid_observation_scope")
             if "progress" in view:

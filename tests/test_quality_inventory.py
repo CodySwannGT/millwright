@@ -123,6 +123,11 @@ Style/Case:
                 activated["quality_preservation"]["retained"][config.name],
                 hashlib.sha256(original).hexdigest(),
             )
+            ticket = f("status", ticket=activated["ticket"])
+            self.assertEqual(ticket["state"], "completed")
+            self.assertEqual(len(ticket["evidence"]), 2)
+            self.assertEqual(f("ticket.refine", ticket=ticket["id"])["criteria"][0]["instrument"],
+                             "migration_readback")
             self.assertEqual(config.read_bytes(), original)
             reverted = f("project.migrate", rollback=plan["id"])
             self.assertEqual(

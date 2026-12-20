@@ -74,7 +74,8 @@ class Guidance(unittest.TestCase):
         for project in ("alpha", "beta"):
             f("project.create", id=project)
         t = f("ticket.submit", project="alpha", title="Adjust copy", scope=["app/**"],
-              authorized=True, acceptance=["Wording"], edits=["copy.patch"])
+              authorized=True, acceptance=["Wording"], edits=["copy.patch"],
+              verification={"Wording": {"path": "app/index.html", "contains": "<h1>Home comfort appointment</h1>"}})
         f("learning.add",id="tip",ticket=t["id"],case="title",profile="offline",due=1,
           instruction="Sensitive advice")
         f("run",ticket=t["id"],until="commit")

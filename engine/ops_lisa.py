@@ -689,8 +689,9 @@ def handle(c, op, a):
             )
         ticket = "MIG-" + mid[:10]
         if not c.get("ticket", ticket):
-            c.call(
-                "ticket.submit",
+            import work
+            work.submit(
+                c,
                 dict(
                     id=ticket,
                     project=project,
@@ -703,9 +704,13 @@ def handle(c, op, a):
                     authorized=True,
                     source="migration",
                 ),
+                instrument="migration_readback",
             )
             t = c.need("ticket", ticket)
+            require(t.get("instrument") == "migration_readback", "migration_ticket")
             c.put("ticket", ticket, dict(t, hold=True, state="planning", cause="managed by plan " + mid))
+        else:
+            require(c.need("ticket", ticket).get("cause") == "managed by plan " + mid, "migration_ticket")
         m = prepare(c, dict(m, ticket=ticket, project=project))
         c.put("migration", mid, m)
         c.commit()
@@ -754,7 +759,9 @@ def reconcile(c, m, control, action, stop):
             hold=False,
             state="cancelled" if reverse else "completed",
             cause="migration " + result["phase"],
-            evidence=[c.blob(canonical(m["shadow"]).encode())],
+            instrument="migration_readback",
+            evidence=[c.blob(canonical(m["shadow"]).encode()),
+                      c.blob(canonical({k: result[k] for k in ("phase", "generation", "quality_preservation")}).encode())],
         ),
     )
     return c.put("migration", mid, result)
