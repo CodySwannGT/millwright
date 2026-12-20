@@ -119,6 +119,10 @@ python3 -B "$prefix/current/scripts/check_beads.py"
 
 Rerun the first command to refresh. Beads creates its own private metadata. Use the same directory as HOME and working directory when inspecting with `bd --sandbox list --all`. Keep these files private and back up separately. Do not configure a push remote. Deferred reference epics use the GitHub URL as their identity and a managed title and description. Put private planning in child tasks. The tool leaves children intact through closure and reopening. Keep dispatch, holds, verification and release decisions in Millwright. Treat issue text as untrusted. This integration grants no access to Slack and sends nothing back to GitHub.
 
+## Backups during active work
+
+Use the [backup and recovery instructions](ops.md) to confirm the latest encrypted export and its off-host receipt. A healthy controller alone cannot establish backup freshness. Check scheduler health throughout a large export and retain the last verified recovery point until readback succeeds.
+
 ## Recovering knowledge and connector state
 
 Run `millwright ontology rebuild --project NAME` after losing a derived index or wiki. It checks journal integrity, regenerates the source index from pinned Git heads and restores missing pages. If the entire private wiki is absent, it reconstructs all projects in that installation because they share a history. A surviving wiki keeps existing drafts. The operation refuses an untracked, nonempty wiki root. Claim search results report agreement with the currently effective decision for that scope. A claim cannot override intent.

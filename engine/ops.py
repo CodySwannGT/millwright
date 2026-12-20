@@ -430,13 +430,13 @@ BACKUP_DIRS = (
 )
 
 
-def capture_workspaces(c, staging):
+def capture_workspaces(c, staging, workspaces, copies):
     """Copy permitted drafts, preserving the Git index under repos and validating each link."""
     import agents
     import delivery
 
-    hashes = {}
-    for w in c.all("workspace"):
+    hashes, seen = {}, {}
+    for w in workspaces:
         if w.get("removed"):
             continue
         delivery.validate(w)
@@ -455,6 +455,14 @@ def capture_workspaces(c, staging):
             repo, rel = name.split("/", 1)
             src = Path(w["paths"][repo]) / rel
             dest = staging / "workspaces" / w["id"] / repo / rel
+            # Multiple attempts often contain the same checkout. Preserve distinct files on restore.
+            if copies is not None:
+                content = (expected, executable)
+                relpath = str(dest.relative_to(staging))
+                if content in seen:
+                    copies[relpath] = seen[content]
+                    continue
+                seen[content] = relpath
             data = src.read_bytes()
             require(digest(data) == expected, "WORKSPACE_DRIFT")
             dest.parent.mkdir(parents=True, exist_ok=True)
@@ -501,11 +509,12 @@ def relocate_workspaces(c, meta):
 def seal_snapshot(snapshot, dest, recipient):
     """Stream gzip into age. Publish only a complete, synced file, without replacing a prior export."""
     with tempfile.NamedTemporaryFile(dir=dest.parent) as out:
-        with snapshot.open("rb") as src, subprocess.Popen(
+        snapshot.seek(0)
+        with subprocess.Popen(
             ["age", "-r", recipient], stdin=subprocess.PIPE, stdout=out
         ) as age:
             with age.stdin, gzip.GzipFile(fileobj=age.stdin, mode="wb", compresslevel=1) as stream:
-                shutil.copyfileobj(src, stream, 256 * 1024)
+                shutil.copyfileobj(snapshot, stream, 256 * 1024)
             require(age.wait() == 0, "ENCRYPTION_FAILED")
         os.fsync(out.fileno())
         size = os.fstat(out.fileno()).st_size
@@ -518,6 +527,7 @@ def seal_snapshot(snapshot, dest, recipient):
 
 
 def backup(c, a, retire=False):
+    import backup_snapshot
     import ops_retirement
     policy = None
     exported = {}
@@ -534,21 +544,29 @@ def backup(c, a, retire=False):
                 "EXPORT_OCCUPIED")
     require(re.fullmatch(r"age1[a-z0-9]+", a["recipient"]), "INVALID_RECIPIENT")
     auth = json.loads(private(c.home / "writer.json"))
-    with tempfile.TemporaryDirectory(dir=c.home) as tmp:
+    with tempfile.TemporaryDirectory(dir=c.home) as tmp, tempfile.TemporaryFile(dir=c.home) as snapshot:
         p = Path(tmp)
         with (
             contextlib.closing(sqlite3.connect(c.home / "state.db")) as src,
             contextlib.closing(sqlite3.connect(p / "state.db")) as dst,
         ):
             src.backup(dst)
+            workspaces = c.all("workspace")
+            if not retire:
+                # The shared writer fence still excludes restore and retirement. Keep scheduler
+                # ticks and health probes live during secret scanning, draft copy and archiving.
+                generations = backup_snapshot.inventory(c.home, BACKUP_DIRS)
+                c.unlock()
             require(dst.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
-        hashes = capture_workspaces(c, p)
+        copies = {}
+        hashes = capture_workspaces(c, p, workspaces, None if retire else copies)
         (p / "restore.json").write_text(
             canonical(
                 dict(
-                    schema=1,
+                    schema=2 if copies else 1,
                     instance=c.instance,
                     workspaces=hashes,
+                    **({"copies": copies} if copies else {}),
                     home=str(c.home),
                     authority=auth["path"],
                     retirement=policy,
@@ -556,8 +574,7 @@ def backup(c, a, retire=False):
                 )
             )
         )
-        snapshot = p / "backup.tar"
-        with tarfile.open(snapshot, "w") as tf:
+        with tarfile.open(fileobj=snapshot, mode="w") as tf:
             for n in ("restore.json", "state.db"):
                 tf.add(p / n, n)
             for n in BACKUP_DIRS:
@@ -575,10 +592,10 @@ def backup(c, a, retire=False):
                         if retire:
                             exported[str(rel)] = ops_retirement.sha(f)
                         tf.add(f, str(rel), recursive=False)
-        # No live files are read beyond this point. Keep the shared writer fence
-        # through publication so restore and retirement cannot replace the authority.
+        # The database and the files must describe a single point in time. Never publish
+        # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
-            c.unlock()
+            require(generations == backup_snapshot.inventory(c.home, BACKUP_DIRS), "SNAPSHOT_CHANGED")
         receipt = seal_snapshot(snapshot, dest, a["recipient"])
     c.lock()
     rec = c.put("backup", uid(), receipt)
@@ -673,7 +690,8 @@ def restore(c, a):
                     shutil.copyfileobj(tf.extractfile(ent), out)
                 file.chmod(0o700 if ent.mode & 0o100 else 0o600)
         meta = json.loads((p / "restore.json").read_bytes())
-        require(meta["schema"] == 1, "INCOMPATIBLE")
+        import backup_snapshot
+        backup_snapshot.expand(p, meta)
         auth = Path(meta["authority"])
         require(auth.exists(), "WRITER_AUTHORITY_OFFLINE")
         require(auth.resolve() == auth and auth.parent.name == ".mw-fences"

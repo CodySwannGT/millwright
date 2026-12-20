@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.25.1", "date":"2026-12-20",
+      "audience":"operators",
+      "changes":[
+        {"id":"backup-capture","title":"Keep health checks live during large backups","body":"The database writer is released before draft scanning and archiving. If captured files change, check the destination and retry with a fresh request once writes settle."},
+        {"id":"backup-copies","title":"Store repeated workspace files once","body":"Archives with repeated drafts require Millwright 1.25.1 or later to restore. Existing archives remain readable. Keep a compatible export for rollback."}
+      ]
+    },
+    {
       "version":"1.25.0", "date":"2026-12-20",
       "audience":"operators",
       "changes":[
