@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.32.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"inline-replay","title":"Challenge inline checks with changed application results","body":"A check that ignores a changed return can no longer certify it. Inspect the replay in the verification log. Keep independent side-effect checks for operations that return nothing."},
+        {"id":"decision-scope","title":"Keep runtime configuration under owner decisions","body":"Decision checks apply to all paths unless the owner defines their boundary. Review applies_to before editing unrelated documents. Pending answers survive unrelated commits when the selected source contents stay the same."},
+        {"id":"portable-checks","title":"Use the selected local engine and exact Git revision","body":"Browser verification follows the local Docker context. Adoption reads history from the pinned commit even when a file shares the branch name."},
+        {"id":"adaptive-time","title":"Learn from comparable worker occupancy","body":"Adaptive routing can penalize persistently slower choices when earlier observations predict later tasks better and cost and quality checks hold. Inspect slot_time on the routing alternatives."}
+      ]
+    },
+    {
       "version":"1.31.0", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

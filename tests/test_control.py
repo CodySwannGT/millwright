@@ -193,7 +193,7 @@ def can_cancel(visit,now):
                 )),
                 checks=[
                     dict(
-                        id="intent",
+                        id="intent", applies_to=["api/**", "web/*.py"],
                         argv=[
                             "python3",
                             "-c",
@@ -781,6 +781,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
         f = self.f
         ui, api, shared = [self.base / key for key in ("front", "back", "shared")]
         repo(ui, {
+            "main": "File with the same name as the branch",
             "home.html": "<h1>hello</h1>",
             "package.json": '{"scripts":{"postinstall":"touch EXECUTED"}}',
         })

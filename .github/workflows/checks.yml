@@ -55,7 +55,7 @@ jobs:
             test_quality.Quality.test_greenfield_and_protected \
             test_quality.Quality.test_retirement_and_rollback test_quality_learning test_guidance \
             test_guidance_facts test_guidance_patterns test_friction.Episodes test_quality_portfolio \
-            test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources \
+            test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources test_route_time \
             test_quality_mcp test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
             test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \

@@ -147,10 +147,11 @@ def rebuild(c, project):
 def inspect(path, branch):
     p = Path(path).resolve()
     require(p.is_dir(), "source_unavailable")
+    head = git(p, "rev-parse", "--verify", "refs/heads/" + branch + "^{commit}")
     return dict(
         path=str(p),
-        head=git(p, "rev-parse", "--verify", "refs/heads/" + branch + "^{commit}"),
-        history=git(p, "log", "--format=%H %ct", "-20", branch).splitlines(),
+        head=head,
+        history=git(p, "log", "--format=%H %ct", "-20", head, "--").splitlines(),
         bare=git(p, "rev-parse", "--is-bare-repository") == "true",
         hooks=[x.name for x in (p / ".git/hooks").glob("*") if not x.name.endswith(".sample")],
     )

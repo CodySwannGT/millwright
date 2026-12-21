@@ -140,15 +140,20 @@ def verify_total(db, expected):
             "import prices;assert prices.total == 93;print('probe')",
             "import prices;assert 2 == 2;print('probe')",
             "import prices\nif False: assert prices.total == 0\nprint('probe')",
+            "import prices; errors = [n for n in [prices.quote()] if n != 93]; assert not errors; print('probe')",
+            "import prices; errors = [n for n in [prices.quote()] if n != 93]; errors.clear(); assert not errors; print('probe')",
+            "import prices; report_case('probe', prices.quote() == 93)",
+            "import prices; report_case('probe', prices.quote() > 0)",
         ]
         rules = [dict(id=str(i), cwd="app", argv=["python3", "-c", c], cases=["probe"])
                  for i, c in enumerate(commands)]
         self.f("project.adopt", id="transit", repos={"app": str(path)}, policy={"checks": rules})
         self.prepare("Prices total 93", ["1"])
-        (self.root / "prices.py").write_text("total = 90 + 3\n")
+        (self.root / "prices.py").write_text("total = 90 + 3\ndef quote(): return total\n")
         proof = self.verify()
         self.assertEqual([item["state"] for item in proof["tests"]],
-                         ["passed", "passed", "inconclusive", "inconclusive"])
+                         ["passed", "passed", "inconclusive", "inconclusive",
+                          "passed", "inconclusive", "passed", "inconclusive"])
         self.blocked(proof)
 
     def test_runtime_error_is_not_a_rejection(self):
