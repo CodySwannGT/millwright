@@ -43,6 +43,7 @@ def invoke(q):
                     "ci observe --help": "Inspect GitHub Actions timing or append a bounded observation",
                     "enroll --help": "Preview, enroll or verify a project from GitHub or local Git sources",
                     "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
+                    "session --help": "Measure one selected local session on an existing ticket",
                     "factory --help": "Local operator commands for AWS and SSH, agent skills and MCP",
                     "serve": "Run local controller until stopped",
                     "rpc": "JSON request on stdin",

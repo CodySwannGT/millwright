@@ -91,6 +91,24 @@ def proxy(c, p, need, observe):
                   "Continue checking alignment. This observation cannot establish causation.", **data)
 
 
+def instrumentation(c, p, need, observe):
+    o = c.get("objective", need["id"])
+    if not o or o["project"] != p["id"] or not o.get("standing"):
+        return result("unknown", "instrumentation_missing", "agent",
+                      "Propose a standing outcome for the intended population, denominator and harms.")
+    if (o["source"], o["metric"]) != (need["route"], need["metric"]):
+        return result("partial", "instrumentation_mismatch", "agent",
+                      "Trace the source and metric to this objective before trusting coverage.")
+    check, = outcomes.assess(c, p, dict(kind="objective", id=o["id"]), observe)
+    if check["reason"] == "objective_drift":
+        return result("ready", "instrumentation_observed", "none",
+                      "Investigate the missed target through the objective mission.")
+    if check["state"] != "ready":
+        # The existing objective mission owns the repair and any harm investigation.
+        return dict(check, owner="none")
+    return check
+
+
 def discover(c, p, observe):
     project = p["id"]
     signals = Counter((s["route"], s.get("metric"), s.get("disposition")) for s in c.all("signal")
@@ -104,15 +122,18 @@ def discover(c, p, observe):
         objectives.append(dict(id=o["id"], revision=o["rev"], metric=o["metric"], source=o["source"],
                                denominator=o["denominator"], state=check["state"], reason=check["reason"],
                                next=check["next"], standing=bool(o.get("standing"))))
-    known = {o["metric"] for o in objectives}
+    known = {(o["source"], o["metric"]) for o in objectives if o["standing"]}
     candidates = [
         dict(route=route, metric=metric, events=count,
+             same_metric=[o["id"] for o in objectives if o["metric"] == metric],
              next="Verify who is eligible and compare with an independent product result before adoption.")
         for (route, metric, disposition), count in signals.most_common()
-        if metric and metric not in known and disposition == "observation"
+        if metric and (route, metric) not in known and disposition == "observation"
     ]
     return dict(project=project, tracker=p.get("tracker"), objectives=objectives,
                 candidates=candidates[:50],
+                instrumentation=[dict(n, **instrumentation(c, p, n, observe))
+                                 for n in needs if n["kind"] == "instrumentation"],
                 signals=[dict(route=k, metric=m, disposition=d, events=n) for (k,m,d), n in signals.most_common(50)],
                 truncated=len(signals) > 50, paths=[n for n in needs if n["kind"] == "path"],
                 comparisons=[dict(n, **proxy(c, p, n, observe)) for n in needs if n["kind"] == "proxy"],

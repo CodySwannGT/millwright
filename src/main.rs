@@ -241,7 +241,17 @@ fn run() -> Result<bool> {
     // Direct operator commands. Explicit operator actions can target a local controller. No RPC or project plugins.
     if matches!(
         words.first().map(String::as_str),
-        Some("factory" | "login" | "enroll" | "ci" | "cd" | "foundation" | "account" | "gateway")
+        Some(
+            "session"
+                | "factory"
+                | "login"
+                | "enroll"
+                | "ci"
+                | "cd"
+                | "foundation"
+                | "account"
+                | "gateway"
+        )
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
             ("factory", Some("agent" | "mcp")) => ("operator_agent.py", 1),
@@ -251,6 +261,7 @@ fn run() -> Result<bool> {
             ("enroll", _) => ("enroll.py", 1),
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
+            ("session", _) => ("session.py", 1),
             ("cd", _) => ("promotion.py", 1),
             ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
@@ -261,12 +272,17 @@ fn run() -> Result<bool> {
         cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
             .args(&words[skip..]);
-        if !matches!(script, "enroll.py" | "ci_outcomes.py" | "ci_collect.py")
-            && (script != "factory.py"
-                || !matches!(
-                    words.get(skip).map(String::as_str),
-                    Some("login" | "github")
-                ))
+        if script == "session.py" {
+            cmd.env("MW_SESSION_BIN", env::current_exe()?);
+        }
+        if !matches!(
+            script,
+            "session.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py"
+        ) && (script != "factory.py"
+            || !matches!(
+                words.get(skip).map(String::as_str),
+                Some("login" | "github")
+            ))
         {
             cmd.env_remove("MW_HOME");
         }

@@ -29,12 +29,18 @@ def native_streams(c):
            WHERE kind='attempt' AND json_type(data,'$.session')='text'""")}
 
 
-def usage(c, t, a):
-    require(set(a) == {"ticket", "stream", "stage", "model", "start", "end"}
-            and a["stage"] in ("plan", "implement", "review", "repair")
-            and re.fullmatch("[0-9a-f]{64}", safe(a["stream"])), "invalid_usage")
+def identity(a):
+    require(re.fullmatch("[0-9a-f]{64}", safe(a["stream"])), "invalid_stream")
     require(isinstance(a["model"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}", a["model"]),
             "invalid_model")
+
+
+def usage(c, t, a, *, metered=False):
+    require(set(a) == {"ticket", "stream", "stage", "model", "start", "end"}
+            and a["stage"] in ("plan", "implement", "review", "repair"), "invalid_usage")
+    identity(a)
+    if not metered:
+        require(not c.get("active_meter", a["stream"]) and not c.get("effort", t["id"]), "meter_managed")
     start, end = a["start"], a["end"]
     require(counter(end) > counter(start) and start.keys() == end.keys()
             and all(end[k] >= v for k, v in start.items()), "invalid_interval")
@@ -211,6 +217,8 @@ def packet(c, t):
                     attempts=select("reservation", "id profile model effort status coverage"),
                     checks=select("verification", "id passed run"),
                     incidents=select("incident", "id state"), corrected=bool(c.get("correction", t["id"])))
+    if effort := c.get("effort", t["id"]):
+        snapshot["effort"] = effort
     return dict(snapshot=snapshot, digest=digest(snapshot), grants_execution=False)
 
 
