@@ -82,6 +82,75 @@ class Improvement(unittest.TestCase):
             cases=[dict(input=[0, n, n + 3, n + 6], expected=[[1, 3], [2]]) for n in range(1, 5)],
         )
 
+    def test_selection(self):
+        self.profile("expensive", "print(json.dumps('large'))")
+        self.profile("selective", "print(json.dumps('small'))")
+        def result(costs):
+            return dict(accepted=True, safe=True, costs=costs)
+        args = dict(project="local", ticket=self.ticket["id"], metric="ticket.created", ref=self.ref,
+                    hypothesis="Use smaller models where repairs remain cheap", score="selection",
+                    grant=dict(until=self.until, automatic=False, pilot=False, seconds=180),
+                    baseline="expensive", candidate="selective",
+                    cases=[dict(input=dict(task=n, options=["small", "large"]),
+                                expected=dict(small=result([1, 2]), large=result([6]))) for n in range(4)])
+        self.assertEqual(self.f.fail("improvement.plan", **dict(args, grant=dict(args["grant"], pilot=True))),
+                         "diagnostic_only")
+        p = self.plan(args)
+        for _ in range(4):
+            p = self.step(p)
+        self.assertEqual(p["state"], "accepted", p)
+        self.assertEqual(p["result"]["cost_per_acceptance"], [6, 3])
+        self.assertFalse(self.f("list", kind="choice"))
+        for case in args["cases"]:
+            case["expected"]["small"]["safe"] = False
+        preview = self.f("improvement.plan", **args)
+        second = self.f("improvement.plan", **args, approve=preview["digest"])
+        self.assertEqual(self.step(second)["state"], "regression")
+
+    def test_forecast(self):
+        self.profile("constant", "print(100)")
+        self.profile("adaptive", "print(work['size']*10)")
+        args = dict(project="local", ticket=self.ticket["id"], metric="ticket.created", ref=self.ref,
+                    hypothesis="Check absolute token error on later tasks", score="forecast",
+                    grant=dict(until=self.until, automatic=False, pilot=False, seconds=180),
+                    baseline="constant", candidate="adaptive",
+                    cases=[dict(input=dict(size=n), expected=n*10+1) for n in range(1,5)])
+        bad = [dict(args["cases"][0], expected=True), *args["cases"][1:]]
+        self.assertEqual(self.f.fail("improvement.plan", **dict(args, cases=bad)), "invalid_tokens")
+        p = self.plan(args)
+        for _ in args["cases"]:
+            p = self.step(p)
+        self.assertEqual(p["state"], "accepted", p)
+        self.assertEqual(p["result"]["cost_per_acceptance"], [74, 1])
+        self.assertFalse(self.f("list", kind="choice"))
+
+    def test_handoff(self):
+        self.profile("guess", "print(json.dumps({'retry':'yes', 'check':'local'}))")
+        self.profile("read", "print(json.dumps({'retry':'no', 'check':work['notes'][0]['evidence'][0]}))")
+        f = self.f
+        ticket = self.ticket
+        note = dict(ticket=ticket["id"], revision=ticket["rev"], session="author", kind="failed",
+                    summary="Do not retry an ambiguous write", evidence=["readback"])
+        f("handoff.note", **note)
+        packet = f("handoff.packet", ticket=ticket["id"])
+        self.assertEqual(len(packet["snapshot"]["notes"]), 1)
+        cases = []
+        for n in range(4):
+            t = f("ticket.submit", project="local", title=f"Reconcile {n}")
+            f("handoff.note", **dict(note, ticket=t["id"], evidence=["proof"+str(n)]))
+            snapshot = f("handoff.packet", ticket=t["id"])["snapshot"]
+            cases.append(dict(input=snapshot, expected=dict(retry="no", check="proof"+str(n))))
+        args = dict(project="local", ticket=ticket["id"], metric="ticket.created", ref=self.ref,
+                    hypothesis="Recover the next check and avoid unsafe retries", score="handoff",
+                    grant=dict(until=self.until, automatic=False, pilot=False, seconds=180),
+                    baseline="guess", candidate="read", cases=cases)
+        p = self.plan(args)
+        for _ in cases:
+            p = self.step(p)
+        self.assertEqual(p["state"], "accepted", p)
+        self.assertEqual(p["result"]["cost_per_acceptance"], [1, 0])
+        self.assertFalse(self.f("list", kind="choice"))
+
     def test_discovery(self):
         args = self.discovery()
         p = self.plan(args)

@@ -5,6 +5,7 @@ import standing
 from core import Error, canonical, digest, now, require, safe, uid
 
 OPS = {
+    "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
     "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
     "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
     "mission.status": "Read current evidence and next actions {project,id?}",
@@ -13,7 +14,7 @@ OPS = {
 }
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
+NAMED = {"feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
 
 
 def validate(a):
@@ -31,10 +32,17 @@ def validate(a):
         if kind in NAMED:
             safe(item.get("id"))
             keys.add("id")
-        if kind == "capability":
+        if kind == "feedback":
+            require(item["id"] in ("predicted", "measured", "priced", "handoff", "external", "confirmed")
+                    and type(item.get("sample")) is int and 1 <= item["sample"] <= 500, "invalid_need")
+            keys.add("sample")
+        if kind == "proxy":
+            require(safe(item.get("outcome")) != item["id"], "invalid_need")
+            keys.add("outcome")
+        if kind in ("capability", "path"):
             safe(item.get("environment"))
             keys.add("environment")
-            if "expect" in item:
+            if kind == "capability" and "expect" in item:
                 require(item["expect"] in ("required", "restricted"), "invalid_need")
                 keys.add("expect")
         if kind == "measurement":
@@ -109,6 +117,22 @@ def row(state, reason, owner, action, **evidence):
 
 def assess(c, p, n, observations):
     kind = n["kind"]
+    if kind == "feedback":
+        import feedback
+        record = feedback.coverage(c, p["id"], n["sample"])
+        if record["sample"] < n["sample"]:
+            return [row("unknown", "feedback_sample", "none",
+                        "Wait for more completed work before inferring coverage.", **record)]
+        if record[n["id"]] != record["sample"]:
+            return [row("partial", "feedback_missing", "agent",
+                        "Inspect feedback.report and the original receipts. Repair future collection without guessing.",
+                        **record)]
+        return [row("ready", "feedback_present", "none", "Audit quality on independent cases.", **record)]
+    if kind in ("path", "proxy"):
+        import feedback_readiness
+        if kind == "path":
+            return [feedback_readiness.pathway(c, p, n)]
+        return [feedback_readiness.proxy(c, p, n, observations)]
     if kind == "measurement":
         import metrics
         return [metrics.check(c,p,n)]
@@ -189,7 +213,7 @@ def report(c, p, selected=None, observations=None, only=None):
                 continue
             key = canonical(need)
             if key not in cache:
-                if (need["kind"] == "capability" and need.get("expect") != "restricted"
+                if (need["kind"] in ("capability", "path") and need.get("expect") != "restricted"
                         and (need["id"], need["environment"]) in restricted):
                     cache[key] = [row("blocked", "conflicting_expectations", "human",
                                       "Resolve conflicting mission requirements. Keep the restriction in force.")]
@@ -210,7 +234,7 @@ def report(c, p, selected=None, observations=None, only=None):
                         not monitored or check["evidence"].get("baseline_gap")):
                     # Missing experiment authority is a separate human decision.
                     kind = "objective"
-                scope = need["environment"] if kind == "capability" else check.get("action")
+                scope = need.get("environment") or need.get("outcome") or need.get("sample") or check.get("action")
                 identity = digest([p["id"], kind, name, scope, check["reason"]])
                 if kind == "objective" and monitored:
                     # Keep one investigation while the signal goes stale, until verified recovery.
@@ -275,7 +299,7 @@ def reconcile(c, p, *, create=True, only=None, ingest=False):
         ticket = (prior or {}).get("ticket")
         if not prior and action["owner"] == "agent":
             subject = action["kind"] + (" " + action["id"] if "id" in action else "")
-            if action["kind"] == "capability":
+            if action["kind"] in ("capability", "path"):
                 subject += " in " + action["environment"]
             # No claim rights, write scope, tracker link or execution profile are delegated by a gap.
             title = ("Investigate standing " + subject if watched else
@@ -357,6 +381,11 @@ def workloads(c):
 
 def handle(c, op, a):
     require(c.role == "owner", "denied")
+    if op == "product.discover":
+        import feedback_readiness
+        import readiness_outcomes
+        require(set(a) == {"project"}, "invalid_scope")
+        return feedback_readiness.discover(c, c.need("project", safe(a["project"])), readiness_outcomes.measurements(c))
     if op == "mission.portfolio":
         require(set(a) <= {"owner"} and a.get("owner", "human") in ("human", "agent"), "invalid_owner")
         owner = a.get("owner", "human")

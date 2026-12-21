@@ -131,7 +131,8 @@ class Capabilities(unittest.TestCase):
     def test_real_source_expiry(self):
         f = self.f
         b = self.bind()
-        receipt = self.observation(b, expires=int(time.time())+2)
+        # Signing and two real CLI calls can take over two seconds under emulation.
+        receipt = self.observation(b, expires=int(time.time())+6)
         f("capability.observe", **receipt)
         self.assertEqual(self.row()["state"], "ready")
         time.sleep(max(0,receipt["data"]["expires"] - time.time())+.05)

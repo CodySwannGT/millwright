@@ -121,6 +121,7 @@ def _brief(c, p):
 
 def _next(c, a):
     import metrics
+    import feedback
 
     project = safe(a["project"])
     c.need("project", project)
@@ -212,6 +213,7 @@ def _next(c, a):
         projection_complete=complete,
         repeated_tree_checks=recurring,
         objectives=objectives,
+        recent_implementation=feedback.coverage(c, project, 20),
         interventions=history,
         paused=system["paused"],
         autonomous=system["autonomous"],
@@ -282,7 +284,7 @@ def _plan(c, a):
         and g["seconds"] > 0,
         "invalid_grant",
     )
-    require(a["score"] in ("elapsed", "distance", "discovery") and a["baseline"] != a["candidate"], "invalid_trial")
+    require(a["score"] in ("elapsed", "distance", "discovery", *trials.DIAGNOSTICS) and a["baseline"] != a["candidate"], "invalid_trial")
     require(
         isinstance(a["hypothesis"], str) and a["hypothesis"].strip() and len(a["hypothesis"].encode()) <= 512,
         "invalid_hypothesis",
@@ -297,6 +299,8 @@ def _plan(c, a):
         and 0.05 <= minimum <= 1,
         "trial_bounds",
     )
+    diagnostic = a["score"] in trials.DIAGNOSTICS
+    require(not diagnostic or not g["pilot"], "diagnostic_only")
     controls = {}
     for case in cases:
         require(
@@ -306,6 +310,8 @@ def _plan(c, a):
             and (a["score"] == "distance" or "expected" in case),
             "invalid_case",
         )
+        if diagnostic:
+            trials.validate_diagnostic(case, a["score"])
         if a["score"] == "discovery":
             trials.validate_discovery(case)
         if "max_extra_seconds" in case:
@@ -397,6 +403,7 @@ def _plan(c, a):
             repeats=repeats,
             runs=len(cases),
         ),
+        diagnostic=diagnostic,
     )
     # Prepared suites are deliberately invisible to ordinary learning.scan and learning.run.
     suite = c.put("suite", ident, dict(suite, state="prepared"), suite["rev"])

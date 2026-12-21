@@ -69,7 +69,15 @@ def observe(c, a):
     ref = key(data.get("project"), data.get("operation"), data.get("environment"))
     binding = c.need("capability", ref)
     scope = describe(c, binding).get("scope")
-    require(scope and set(data) == set(scope) | {"sequence", "observed", "expires", "result"}
+    if "delivery" in data:
+        w = data["delivery"]
+        require(isinstance(w, dict) and set(w) == {"tracker", "revision", "source", "event",
+                                                   "matches", "deduplicated", "filtered"}
+                and safe(w["tracker"]) and type(w["revision"]) is int and w["revision"] > 0
+                and all(isinstance(w[k], str) and re.fullmatch("[a-f0-9]{64}", w[k]) for k in ("source", "event"))
+                and type(w["matches"]) is int and w["matches"] >= 0
+                and type(w["deduplicated"]) is type(w["filtered"]) is bool, "invalid_delivery")
+    require(scope and set(data) - {"delivery"} == set(scope) | {"sequence", "observed", "expires", "result"}
             and all(data[k] == v for k, v in scope.items()), "wrong_scope")
     require(data["result"] in ("succeeded", "denied", "unavailable")
             and all(type(data[k]) is int for k in ("observed", "expires", "sequence"))
@@ -161,7 +169,7 @@ def handle(c, op, a):
         uses = [dict(id=n["id"], environment=n["environment"], mission=m["name"],
                      via=modes.get((n["id"], n["environment"]), "none"), expect=n.get("expect", "required"))
                 for m in c.all("mission") if m["active"] and m["project"] == project
-                for n in m["needs"] if n["kind"] == "capability"]
+                for n in m["needs"] if n["kind"] in ("capability", "path")]
         reads = [g for g in c.all("grant") if g["project"] == project and g["action"] == "read"
                  and "owner" in g["actors"] and g.get("ticket") is None]
         checks = [x["id"] for k in ("checks", "remote_checks") for x in (p["policy"].get(k) or [])

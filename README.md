@@ -12,6 +12,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Delegated ownership](docs/agent-first.md#delegated-ownership).** Humans set the mission, values and resource limits. They can change direction or withdraw authority. Within those boundaries, agents own the product, project and code through delivery, verification and repair. This applies when Millwright improves itself, too. See [AGENTS.md](AGENTS.md).
 
+**[Learn from tickets](docs/feedback.md).** Compare model recommendations with measured results, recover work across sessions and check whether a product signal reaches its intended ticket.
+
 **Act on findings.** An authorized agent carries a recommendation through implementation, verification and delivery. Preserve the original evidence, respect read-only assessments and keep working on everything within scope while a genuine blocker is resolved.
 
 **[Design for agents first](docs/agent-first.md).** Deliver meaningful tasks through a shared API, scoped MCP tools and portable skills. Verify that an agent can complete the journey without driving the UI. See the [appointment example](docs/product-mcp.md) and [quality review skill](skills/millwright-quality/SKILL.md).

@@ -89,7 +89,47 @@ def validate_discovery(case):
         seen.add(frozenset(hits))
 
 
-def register(c, a):
+# These measure decision policies. An isolated evaluator is never an implementation route.
+DIAGNOSTICS = {"selection": 10**12, "handoff": 1, "forecast": 10**12}
+
+
+def validate_diagnostic(case, metric):
+    work, expected = case["input"], case["expected"]
+    require(isinstance(work, dict) and work, "invalid_task")
+    if metric == "selection":
+        options = work.get("options")
+        require(isinstance(options, list) and 2 <= len(options) <= 32
+                and all(safe(k) for k in options) and len(set(options)) == len(options)
+                and isinstance(expected, dict) and set(expected) == set(options), "missing_comparison")
+        for record in expected.values():
+            require(isinstance(record, dict) and set(record) == {"accepted", "safe", "costs"}
+                    and type(record["accepted"]) is type(record["safe"]) is bool
+                    and isinstance(record["costs"], list) and 1 <= len(record["costs"]) <= 64
+                    and all(type(n) is int and n >= 0 for n in record["costs"])
+                    and sum(record["costs"]) <= DIAGNOSTICS[metric], "invalid_comparison")
+    elif metric == "forecast":
+        require(type(expected) is int and 0 <= expected <= DIAGNOSTICS[metric], "invalid_tokens")
+    else:
+        require(isinstance(expected, dict) and 1 <= len(expected) <= 32
+                and all(safe(k) and safe(v) for k, v in expected.items()), "invalid_oracle")
+
+
+def diagnostic_score(case, metric, answer):
+    expected = case["expected"]
+    if metric == "selection":
+        require(isinstance(answer, str) and answer in expected, "unknown_option")
+        record = expected[answer]
+        require(record["accepted"] and record["safe"], "unsafe_selection")
+        return sum(record["costs"])
+    if metric == "forecast":
+        require(type(answer) is int and 0 <= answer <= DIAGNOSTICS[metric], "invalid_tokens")
+        return abs(answer - expected)
+    require(isinstance(answer, dict) and set(answer) == set(expected)
+            and all(safe(v) for v in answer.values()), "incomplete_handoff")
+    return sum(answer[k] != v for k, v in expected.items()) / len(expected)
+
+
+def register(c, a, *, diagnostic=False):
     """Only a trusted evaluator provisions cases and defines the comparison."""
     require(
         c.role == "owner"
@@ -140,7 +180,8 @@ def register(c, a):
         "trial_bounds",
     )
     require(
-        a["metric"] in ("distance", "elapsed", "context", "discovery")
+        (a["metric"] in ("distance", "elapsed", "context", "discovery")
+         or (diagnostic and a["kind"] == "route" and a["metric"] in DIAGNOSTICS))
         and (a["metric"] != "context" or a["kind"] == "guidance"),
         "metric",
     )
@@ -149,7 +190,9 @@ def register(c, a):
     for book in books:
         require(4 <= len(book) <= 10 and len({digest(case["input"]) for case in book}) == len(book), "duplicate_case")
     for case in (x for book in books for x in book):
-        if a["metric"] == "discovery":
+        if a["metric"] in DIAGNOSTICS:
+            validate_diagnostic(case, a["metric"])
+        elif a["metric"] == "discovery":
             validate_discovery(case)
         elif a["metric"] == "distance":
             points = case["input"]
@@ -199,6 +242,8 @@ def register(c, a):
 
 
 def score(case, metric, answer, length, elapsed):
+    if metric in DIAGNOSTICS:
+        return diagnostic_score(case, metric, answer)
     if metric in ("distance", "discovery"):
         points = case["input"]
         require(
@@ -223,6 +268,7 @@ def execute(profile, case, metric, guidance, parameter):
     prompt = canonical(dict(work=case["input"], guidance=guidance, parameters=parameter)).encode()
     name = "mw-" + uid()
     budget = {
+        **DIAGNOSTICS,
         "context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5, "discovery": DISCOVERY_LIMIT,
     }[metric]
     started = time.monotonic()
@@ -287,6 +333,7 @@ def check(c, s, target_rev, lease):
 
 
 def award(c, s, rows):
+    require(s["metric"] not in DIAGNOSTICS, "diagnostic_only")
     import economy_learn
     if s["kind"] == "experiment":
         e = economy_learn.experiment(c, "experiment.evaluate", dict(id=s["experiment"], pairs=rows), s["batch"])

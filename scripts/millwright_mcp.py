@@ -48,7 +48,7 @@ def mission_view(report, project, selected=None):
 
     def gap(row, grouped=False):
         item = summary(row, ("kind", "state", "reason", "next"))
-        for key in ("id", "action", "ticket", "owner", "question", "environment", "expect", "via", "scope"):
+        for key in ("id", "action", "ticket", "owner", "question", "environment", "expect", "via", "scope", "outcome"):
             if row.get(key) is not None:
                 require(isinstance(row[key], str))
                 item[key] = row[key]
