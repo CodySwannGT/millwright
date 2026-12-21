@@ -288,96 +288,9 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)), check=persistent)
 
 
-# Run the registered Python check with the system stdlib imported first.
-# The controller owns this driver and supplies the check, case names and mode.
-# Ordinary stdout, including a fabricated "Ran ... OK", never confers credit.
-DRIVER = r"""
-import ast, builtins, json, os, sys
-def run():
-    marker, mode, program, isolated = sys.argv[1:5]
-    sys.argv = ["-c", *sys.argv[5:]]
-    if not int(isolated):
-        sys.path.insert(0, os.getcwd())
-    passed, reported, printed = [], [], set()
-    # Only unbound, direct calls in the registered program are observations.
-    # Python still resolves local, imported and shadowed helpers normally.
-    unbound = object()
-    select_key, read_key = ("_mw_" + os.urandom(12).hex() for _ in range(2))
-    observed = False
-    def registered():
-        caller = sys._getframe(2)
-        return caller.f_globals is namespace and caller.f_code.co_filename == "<registered-check>"
-    def record(name, result):
-        nonlocal observed
-        if not registered() or not observed:
-            raise ValueError("report_case requires an observed condition")
-        observed = False
-        reported.append((name, result))
-    def select(function):
-        nonlocal observed
-        if function is not unbound:
-            return function
-        observed = False
-        return record
-    def read(name, value):
-        nonlocal observed
-        if registered() and value is not vars(builtins).get(name, unbound):
-            observed = True
-        return value
-    class Condition(ast.NodeTransformer):
-        def visit_Name(self, node):
-            if isinstance(node.ctx, ast.Load):
-                return ast.Call(ast.Name(read_key, ast.Load()), [ast.Constant(node.id), node], [])
-            return node
-    # Count only assertions or local import probes actually reached by
-    # the registered inline verifier. Ignore messages from imported code.
-    seen = []
-    def mark(kind):
-        seen.append(kind)
-    def emit(*values, **kwargs):
-        builtins.print(*values, **kwargs)
-        if registered() and values and isinstance(values[0], str):
-            printed.add(values[0])
-            if seen:
-                passed.append(values[0])
-    class Instrument(ast.NodeTransformer):
-        def visit_Call(self, node):
-            self.generic_visit(node)
-            if (isinstance(node.func, ast.Name) and node.func.id == "report_case"
-                    and len(node.args) == 2 and not node.keywords):
-                node.func = ast.Call(ast.Name(select_key, ast.Load()), [node.func], [])
-                node.args[1] = Condition().visit(node.args[1])
-            return node
-        def visit_Assert(self, node):
-            if not any(isinstance(x, ast.Name) for x in ast.walk(node.test)):
-                return node
-            return [node, ast.parse("_verified('assert')").body[0]]
-        def visit_Import(self, node):
-            return [node, *[ast.parse("_local("+repr(alias.name)+")").body[0] for alias in node.names]]
-        def visit_ImportFrom(self, node):
-            return [node, ast.parse("_local("+repr(node.module)+")").body[0]]
-    def local(name):
-        source = getattr(sys.modules.get(name), "__file__", None)
-        if source and os.path.realpath(source).startswith(os.getcwd()+os.sep):
-            mark("import")
-    tree = ast.fix_missing_locations(Instrument().visit(ast.parse(program)))
-    namespace = dict(__name__="__main__", print=emit, _verified=mark, _local=local,
-                     __builtins__=dict(vars(builtins), report_case=unbound))
-    namespace.update({select_key: select, read_key: read})
-    exec(compile(tree,"<registered-check>","exec"), namespace)
-    if reported:
-        if (any(type(k) is not str or not k.strip() or type(v) is not bool or k in printed for k, v in reported)
-                or len(dict(reported)) != len(reported)):
-            raise ValueError("invalid or ambiguous case result")
-        rows = [[k, "passed" if v else "failed"] for k, v in reported]
-    failed = any(not v for _, v in reported)
-    if any(isinstance(n, ast.Assert) for n in ast.walk(tree)) and "assert" not in seen:
-        sys.exit(int(failed))
-    print("\n"+marker+json.dumps(dict(rows=rows, passed=passed) if reported else passed))
-    if failed:
-        sys.exit(1)
-run()
-"""
+def driver_digest():
+    return digest([digest((ROOT / filename).read_bytes()) for filename in
+                   ("delivery_checks.py", "delivery_inline.py", "delivery_unittest.py")])
 
 
 # Registered product cases must detect a changed slot or total respectively.
@@ -394,17 +307,22 @@ def observations(mode, payloads, rc):
     if not payloads or rc not in (0, 1):
         return empty
     first = json.loads(payloads[0])
-    if mode == "inline" and len(payloads) == 1 and isinstance(first, list):
-        # Legacy assert/print checks report successful case names only.
-        return (first, [], {}, None) if not rc and all(isinstance(k, str) for k in first) else empty
     rows = first["rows"]
     results = dict(rows)
     if (len(rows) != len(results) or not all(isinstance(k, str) and k.strip() for k in results)
             or not set(results.values()) <= {"passed", "failed", "skipped", "error"}
             or bool(rc) != any(v in ("failed", "error") for v in results.values())):
         return empty
-    if mode == "inline" and len(payloads) == 1:
+    if mode == "inline" and len(payloads) == 1 + int(first["replay"]):
         passed = first["passed"]
+        if len(payloads) == 2:
+            trial = json.loads(payloads[1])
+            if trial["hits"]:
+                # A command-level assertion cannot stand in for individual named cases.
+                if not trial.get("rejected"):
+                    passed = []
+                if not set(results) <= set(trial.get("failed", [])):
+                    return [], [], results, None
         if isinstance(passed, list) and all(isinstance(k, str) and k not in results for k in passed):
             return passed + [k for k, v in rows if v == "passed"], [], results, None
     if mode == "unittest":
@@ -434,7 +352,8 @@ def test_command(artifact, policy, spec):
         elif len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
             mode = "inline"
             flag = "-ISBc" if "S" in argv[1] else "-IBc"
-            command = [argv[0], flag, DRIVER, marker, mode, argv[2],
+            command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
+                       (ROOT / "delivery_unittest.py").read_text(), argv[2],
                        str(int("I" in argv[1])), *argv[3:]]
     try:
         rc, text = launch(artifact, policy, command, spec.get("cwd", "."), name=name)
@@ -565,6 +484,7 @@ def browser(name, history, design, expected_script, scenario):
     env = {
         k: os.environ[k] for k in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR") if k in os.environ
     }
+    env["DOCKER_HOST"] = private_docker()
     _, result = cmd("node", ROOT / "delivery_ui.js", env=env, stdin=canonical(payload).encode(), timeout=35)
     return json.loads(result)
 

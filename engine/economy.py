@@ -232,6 +232,7 @@ def reserve(c, ticket, attempt_id):
     options = {}
     learned = c.get("choice", digest([_class(t), role]), {})
     learned = economy_routes.monitor(c, learned)
+    independent = not (learned or exp or t.get("mandatory"))
     if learned.get("stage") == "observing" or t["tries"]:
         learned = {}
     if learned.get("publisher"):
@@ -282,12 +283,13 @@ def reserve(c, ticket, attempt_id):
                       sorted(eligible), digest(pricing)])
     priors = {name: p.get("expected_cost", p["enforced_cash"] if p.get("metered") else 0)
               / p.get("acceptance", 1) for name, p in eligible.items()}
-    floors = {}
+    floors, times = {}, {}
     reverted = learned.get("stage") == "reverted" and learned.get("reason") == "cost_regression"
     if (not t["tries"] and weights[0] and len(eligible) > 1 and (mode == "adaptive" or reverted)
             and len({(options[n]["preference"], bool(p.get("metered"))) for n, p in eligible.items()}) == 1):
-        floors = economy_routes.cost_floors(c, t["project"], ledger, stratum, priors,
-                                            None if mode == "adaptive" else learned)
+        floors, times = economy_routes.adjustments(
+            c, t["project"], ledger, stratum, priors, None if mode == "adaptive" else learned,
+            eligible if mode == "adaptive" and independent and weights[1] else None)
     rank = []
     for name, p in eligible.items():
         option = options[name]
@@ -295,9 +297,13 @@ def reserve(c, ticket, attempt_id):
         if name in floors:
             option["acceptance_cost"] = floors[name]
             cost = max(cost, floors[name]["floor"])
+        seconds = p.get("expected_seconds", 60)
+        if name in times:
+            option["slot_time"] = times[name]
+            seconds = max(seconds, times[name]["floor"])
         pressure = option["quota_used"] / p["quota"] if p.get("quota") else 0
         score = weights[0] * cost + (
-            weights[1] * p.get("expected_seconds", 60) + weights[2] * pressure
+            weights[1] * seconds + weights[2] * pressure
         ) / p.get("acceptance", 1)
         if t.get("risk") in ("high", "critical") or mode == "high-assurance":
             score /= p.get("acceptance", 1)
@@ -348,7 +354,8 @@ def reserve(c, ticket, attempt_id):
             routing=routing,
             reason=("funding constraints and routing preference, then " if routing else "")
                    + "eligible paired winner or minimum expected cost through acceptance"
-                   + (" with matched cost floors" if floors else ""),
+                   + (" with matched cost floors" if floors else "")
+                   + (" with validated slot time floors" if times else ""),
             alternatives=options,
             scopes=scopes,
             debit=debit,
@@ -359,7 +366,7 @@ def reserve(c, ticket, attempt_id):
             forecast=estimate,
             metered=bool(p.get("metered")),
             comparable=_class(t),
-            stratum=stratum,
+            stratum=stratum, peers={k: profile["rev"] for k, profile in eligible.items()},
             choice_evaluation=(learned.get("evaluation") if learned.get("profile") == name else None),
         ),
     )

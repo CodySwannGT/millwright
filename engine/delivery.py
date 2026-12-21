@@ -611,7 +611,7 @@ def resolved_plan(c, p, t, candidate=None):
         candidate = c.need("candidate", cid) if cid else {"pins": heads(p)}
     require(candidate.get("ticket", t["id"]) == t["id"], "wrong_candidate")
     spec = plan(p, t)
-    spec.update(pins=candidate["pins"], version_clients=[], python=sys.version,
+    spec.update(drivers=checks.driver_digest(), pins=candidate["pins"], version_clients=[], python=sys.version,
                 staged="scope and private file checks", release="signed readback",
                 target=p["policy"].get("remote_target", {}).get("origin", "local"))
     spec["acceptance"] = ticket_refinement.plan(c, p, t)

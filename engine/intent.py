@@ -25,9 +25,8 @@ def applicable(policy, ticket, command):
                     return True
     if paths := command.get("applies_to"):
         return scopes.overlaps(scope, paths)
-    # Older policies lack an explicit boundary. Only permit a separate,
-    # independently verified document change. Never infer scope from a title.
-    return not document_scope(scope)
+    # Plain text and other document formats can be runtime inputs.
+    return True
 
 
 def document_scope(scope):
@@ -85,6 +84,14 @@ def pending(c, project, rule):
             and q["state"] == "pending"]
 
 
+def consistent(q, spec, report):
+    if q.get("discovery") == report["discovery"]:
+        return True
+    # Pre-content-pin questions can migrate at their original revision.
+    legacy = [{k: v for k, v in row.items() if k != "content"} for row in report["observations"]]
+    return q.get("discovery") == digest([spec, report["base"], legacy])
+
+
 def inspect(c, project, rule):
     import knowledge
 
@@ -99,17 +106,22 @@ def inspect(c, project, rule):
     fields = spec["fields"]
     evidence = intent_sources.observations(project, fields)
     base = latest.get("rev", 0)
-    fingerprint = digest([spec, base, evidence])
+    # Keep the observed commit for audit. Only a successful read can
+    # substitute a more precise content pin for the entire commit.
+    pins = [{k: v for k, v in row.items() if k != "revision" or "content" not in row}
+            for row in evidence]
+    fingerprint = digest([spec, base, pins])
     q = next(iter(pending(c, pid, rule)), None)
     values = known(spec, active)
-    if q and q.get("discovery") == fingerprint:
+    pins_report = dict(discovery=fingerprint, observations=evidence, base=base)
+    if q and consistent(q, spec, pins_report):
         values.update(q["partial"])
     options = {k: sorted({item["value"] for item in evidence if item["field"] == k and "value" in item})
                for k in fields}
     return dict(project=pid, rule=rule, configured=True, scope=spec["scope"], tickets=tickets, decision=active,
-                scheduled=latest.get("effective", 0) > now(), observations=evidence, options=options,
+                scheduled=latest.get("effective", 0) > now(), options=options, **pins_report,
                 conflicting=[k for k, vs in options.items() if len(vs) > 1], known=values,
-                missing=sorted(set(fields) - values.keys()), question=q, base=base, discovery=fingerprint)
+                missing=sorted(set(fields) - values.keys()), question=q)
 
 
 def draft(spec, report, partial):
@@ -162,8 +174,10 @@ def reconcile(c, project, rules=None):
         if q and q["id"] != key:
             c.put("question", q["id"], dict(q, state="superseded"), q["rev"])
             q = None
-        partial = q["partial"] if q and q["discovery"] == report["discovery"] else {}
+        partial = q["partial"] if q and consistent(q, spec, report) else {}
         data = draft(spec, report, partial)
+        if q and q["discovery"] == report["discovery"]:
+            data["evidence"] = q["evidence"]
         if q and all(q[k] == v for k, v in data.items()):
             continue
         save(c, key, dict(project=pid, rule=rule, scope=spec["scope"], audience=spec["audience"],
@@ -186,7 +200,7 @@ def answer(c, project, q, a):
     existing = known(spec, knowledge.governing(c, key, project["id"]))
     if q.get("discovery"):
         report = inspect(c, project, key)
-        require(report["discovery"] == q["discovery"] and report["tickets"] == q["tickets"],
+        require(consistent(q, spec, report) and report["tickets"] == q["tickets"],
                 "stale_evidence")
         partial = {**q["partial"], **values}
         if set(q["fields"]) - values.keys():

@@ -72,7 +72,9 @@ class IntentSources(unittest.TestCase):
         rows = sources.observations(self.project, fields)
         self.assertEqual([r["value"] for r in rows], [24,36,False,"Dark orange"])
         self.assertEqual({r["revision"] for r in rows}, {rev})
-        self.assertEqual(rows[0], dict(field="hours", repo="office", path="policy.json", revision=rev, value=24))
+        original = self.git("show", rev + ":policy.json")
+        self.assertEqual(rows[0], dict(field="hours", repo="office", path="policy.json", revision=rev,
+                                       content=sources.digest(original.encode()), value=24))
         self.assertNotIn("do not emit", json.dumps(rows))
         self.assertEqual(self.git("status", "--porcelain"), prior)
         next_rev = self.commit({"policy.json": '{"hours":48}'})

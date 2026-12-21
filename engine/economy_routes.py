@@ -5,7 +5,7 @@ attempts are costs of that decision even when performed by another provider.
 Observational history can reject a policy. It cannot confer routing authority.
 """
 from collections import defaultdict
-from statistics import mean
+from statistics import mean, median
 import math
 
 from core import digest, now, require
@@ -31,6 +31,10 @@ def episodes(reservations, tickets, corrections, incidents):
         yield dict(
             ticket=tid, profile=first["profile"], revision=first["profile_revision"],
             comparable=first["comparable"], stratum=first.get("stratum"), attempts=len(group),
+            started=first["at"], peers=first.get("peers"),
+            slot=first.get("slot_elapsed"),
+            confirmed=bool(first.get("settings")) and all(
+                s["status"] in ("default", "confirmed") for s in first.get("settings", {}).values()),
             sequence=[x["profile"] for x in group],
             revisions=[(x["profile"], x["profile_revision"]) for x in group],
             unused=len(group) == 1 and first.get("unused_claim", False) and not adverse,
@@ -133,7 +137,61 @@ def _matched(rows, arms):
                 evidence=sorted(evidence), unit="USD API equivalent at frozen rates")
 
 
-def cost_floors(c, project, ledger, stratum, priors, reverted=None):
+def time_floors(rows, profiles):
+    """Charge for repeatable excess occupancy only after an out-of-sample check."""
+    pins = {name: p["rev"] for name, p in profiles.items()}
+    samples = {name: [] for name in profiles}
+    for row in rows:
+        if row["peers"] != pins:
+            continue
+        if (not row["accepted"] or not row["known"] or not row["confirmed"]
+                or row["attempts"] != 1 or not row["slot"] or row["slot"] <= 0):
+            return {}
+        samples[row["profile"]].append(row)
+    if any(len(group) < 4 for group in samples.values()):
+        return {}
+    # Split at a shared time boundary. A later task on one arm must never
+    # supply training data for an earlier holdout on another arm.
+    cutoff = min(max(r["started"] for r in group) for group in samples.values())
+    forecasts = {}
+    for name, group in samples.items():
+        train = [r["slot"] for r in group if r["started"] < cutoff]
+        test = [r["slot"] for r in group if r["started"] >= cutoff]
+        if len(train) < 3 or not test:
+            return {}
+        prior = profiles[name].get("expected_seconds", 60)
+        estimate = median(train)
+        values = train + test
+        forecasts[name] = dict(prior=prior, estimate=estimate, range=[min(values), max(values)],
+                               training=len(train), held_out=len(test), cutoff=cutoff,
+                               error=mean(abs(v-estimate) for v in test),
+                               prior_error=mean(abs(v-prior) for v in test))
+    # Penalize only a dominated profile. Do not reward a faster, more
+    # expensive rival or change ranking among unsupported alternatives.
+    def dominates(fast, slow):
+        a, b = forecasts[fast], forecasts[slow]
+        if a["range"][1] >= b["range"][0] or a["error"] >= a["prior_error"] or b["error"] >= b["prior_error"]:
+            return False
+        return (all(max(r[k] for r in samples[fast]) <= min(r[k] for r in samples[slow])
+                    for k in ("cost", "cash", "quota"))
+                and all(profiles[fast].get(k, 1) >= profiles[slow].get(k, 1)
+                        for k in ("quality", "acceptance")))
+    evidence = digest(sorted((r["ticket"], r["started"], r["slot"], r["cost"], r["cash"], r["quota"])
+                             for group in samples.values() for r in group))
+    floors = {}
+    for name, slow in forecasts.items():
+        better = [k for k in profiles if dominates(k, name)]
+        # A third arm could inherit the lead. Every alternative must
+        # independently dominate before pushing the current arm down.
+        if better and len(better) == len(profiles) - 1:
+            ref = min(better, key=lambda k: (forecasts[k]["estimate"], k))
+            fast = forecasts[ref]
+            floors[name] = dict(reference=ref, baseline=fast, observed=slow, evidence=evidence,
+                                floor=fast["prior"] + slow["estimate"] - fast["estimate"])
+    return floors
+
+
+def adjustments(c, project, ledger, stratum, priors, reverted=None, profiles=None):
     """Only charge for a demonstrated disadvantage. Never confer a new preference."""
     pins = {name: c.need("profile", name)["rev"] for name in priors}
     if reverted:
@@ -141,7 +199,7 @@ def cost_floors(c, project, ledger, stratum, priors, reverted=None):
         evaluation = c.get("evaluation", reverted["evaluation"], {})
         if (reverted["pins"] != pins or reverted["until"] <= now()
                 or evaluation.get("evaluator") != economy_trials.fingerprint()):
-            return {}
+            return {}, {}
     rows = [r for r in history(c, project, ledger) if r["stratum"] == stratum
             and not r["unused"] and pins.get(r["profile"]) == r["revision"]]
     # A repair might have used another authorized profile. Do not silently
@@ -151,13 +209,13 @@ def cost_floors(c, project, ledger, stratum, priors, reverted=None):
             if name not in pins:
                 pins[name] = c.get("profile", name, {}).get("rev")
             if pins[name] != revision:
-                return {}
+                return {}, {}
     result = _matched(rows, priors)
     arms = result["arms"]
     # Require at least as many separate tickets per arm as independent cases
     # in a protected comparison. No unsupported alternative can benefit.
     if result["matched_per_arm"] < 4 or any(not a.get("cost_interval") for a in arms.values()):
-        return {}
+        return {}, {}
     # A rival's own repair reports must not buy it a better ranking outside
     # the costs observed on its independent starts. Keep every actual in the
     # ledger and comparison. Sum by ticket so splitting a repair cannot help.
@@ -166,10 +224,10 @@ def cost_floors(c, project, ledger, stratum, priors, reverted=None):
         name = row["profile"]
         direct[name] = max(direct[name], row["first_cost"])
     if any(cost > direct[name] for row in rows for name, cost in row["repairs"].items() if name in arms):
-        return {}
+        return {}, {}
     reference = min(arms, key=lambda k: (arms[k]["cost_interval"][1], priors[k], k))
     if reverted and reference != reverted["baseline"]:
-        return {}
+        return {}, {}
     upper = arms[reference]["cost_interval"][1]
     floors = {}
     evidence = digest(sorted((r["ticket"], r["accepted"], r["cost"]) for r in rows))
@@ -181,7 +239,7 @@ def cost_floors(c, project, ledger, stratum, priors, reverted=None):
                                 interval=arm["cost_interval"], cost_per_acceptance=arm["cost_per_acceptance"],
                                 matched_per_arm=result["matched_per_arm"], prior=priors[name],
                                 floor=priors[reference] + gap, evidence=evidence)
-    return floors
+    return floors, time_floors(rows, profiles) if profiles else {}
 
 
 def report(c, project, baseline, candidate, comparable=None):

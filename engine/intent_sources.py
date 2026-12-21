@@ -5,7 +5,7 @@ import subprocess
 from pathlib import Path
 from time import monotonic
 
-from core import Error, require
+from core import Error, digest, require
 from guidance_facts import _parse as parse_json, _parts as pointer_parts
 from quality_git import PRIVATE
 
@@ -211,6 +211,7 @@ def observations(project, fields):
         text, gap = files.get(path, (None, default))
         row = dict(field=name, repo=repo, path=path, revision=rev)
         if not gap:
+            row["content"] = digest(text.encode())
             if monotonic() >= deadline:
                 gap = "source_budget"
             else:

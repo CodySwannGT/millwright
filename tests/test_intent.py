@@ -52,11 +52,13 @@ class Intent(unittest.TestCase):
             return self.f("explain",ticket=ticket)["reasons"]
         change = submit("app/billing.py")
         artwork = submit("app/header.svg")
-        self.assertEqual(reasons(artwork), [])
+        self.assertIn("unbound_intent:hold", reasons(artwork))
+        self.assertIn("unbound_intent:hold", reasons(submit("app/limit.txt")))
         self.assertIn("unbound_intent:hold",reasons(change))
         self.assertEqual(self.f.fail("claim",ticket=change),"ineligible")
         bound["applies_to"] = ["app/reservations/**"]
         self.change()
+        self.assertEqual(reasons(artwork), [])
         self.assertIn("missing_check",reasons(change))
         self.assertIn("independent check", self.f("explain", ticket=change)["next"])
         self.policy["checks"].append(dict(id="base",argv=["python3","base.py"]))
@@ -98,6 +100,26 @@ class Intent(unittest.TestCase):
         self.fields["days"]["label"] = "How many hours?"
         self.change()
         self.assertEqual(self.read()["missing"], ["days"])
+
+    def test_partial_tracks_content(self):
+        self.fields.update(calendar=dict(type="boolean", label="Calendar days?"))
+        self.change()
+        self.submit()
+        self.reply(self.read()["question"], days=17)
+        q = self.read()["question"]
+        for name, text in (("wiki.md", "Style"), ("manual", "Hold for 14 days\n")):
+            (self.source / name).write_text(text)
+            git(self.source, "add", name)
+            git(self.source, "commit", "-m", name)
+            self.f("project.refresh", project="library", expected=self.project["rev"])
+            self.project["rev"] += 1
+            report = self.read()
+            if name == "wiki.md":
+                self.assertEqual(report["question"], q)
+                self.assertNotEqual(report["observations"][0]["revision"], q["evidence"][0]["revision"])
+            else:
+                self.assertEqual(report["question"]["partial"], {})
+                self.assertGreater(report["question"]["rev"], q["rev"])
 
     def test_stale_sources(self):
         t = self.submit()
