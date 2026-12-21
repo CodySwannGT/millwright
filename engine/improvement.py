@@ -127,6 +127,7 @@ def _brief(c, p):
 def _next(c, a):
     import metrics
     import feedback
+    import prospective
     import outcome_evidence
 
     project = safe(a["project"])
@@ -210,6 +211,7 @@ def _next(c, a):
             ("$.debit." + k, project, "$.debit." + k),
         ).fetchone()
         remaining[k] = max(0, min(cap[k] - spent for cap, spent in zip(ceilings, used)))
+    effort = prospective.report(c, project)
     return dict(
         project=project,
         since=since,
@@ -219,6 +221,7 @@ def _next(c, a):
         projection_complete=complete,
         repeated_tree_checks=recurring,
         objectives=objectives,
+        prospective={k: effort[k] for k in ("started", "measured", "scored", "states")},
         recent_implementation=feedback.coverage(c, project, 20),
         independent=outcome_evidence.summary(c, project, since),
         interventions=history,

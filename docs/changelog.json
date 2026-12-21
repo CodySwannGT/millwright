@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.30.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"external-effort","title":"Measure work before the build exists","body":"Freeze a forecast on an existing ticket. Collect reported session counters locally, review a handoff in a fresh session and compare with independent delivery evidence."},
+        {"id":"paired-routing","title":"Compare learned choices with every fixed option","body":"Freeze model choices for unseen cases and count all repairs. Inspect unsafe results, missing support, forecast error and costs before considering a protected trial."},
+        {"id":"instrumentation","title":"Find missing product measurements by source","body":"Check that a named source and metric reach the intended standing objective. Track evidence gaps through private mission proposals."}
+      ]
+    },
+    {
       "version":"1.29.0", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

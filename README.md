@@ -12,7 +12,7 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Delegated ownership](docs/agent-first.md#delegated-ownership).** Humans set the mission, values and resource limits. They can change direction or withdraw authority. Within those boundaries, agents own the product, project and code through delivery, verification and repair. This applies when Millwright improves itself, too. See [AGENTS.md](AGENTS.md).
 
-**[Learn from tickets](docs/feedback.md).** Compare model recommendations with measured results, recover work across sessions and check whether a product signal reaches its intended ticket.
+**[Learn from tickets](docs/feedback.md).** [Measure a session](docs/feedback.md#measure-a-session) before the build exists. Compare model recommendations with measured results, recover work across sessions and check whether a product signal reaches its intended ticket.
 
 **Act on findings.** An authorized agent carries a recommendation through implementation, verification and delivery. Preserve the original evidence, respect read-only assessments and keep working on everything within scope while a genuine blocker is resolved.
 
@@ -87,6 +87,8 @@ Use [GitHub Issues](https://github.com/CodySwannGT/millwright/issues) to report 
 ## Self-development
 
 Develop Millwright with Millwright. Run `make dogfood` on a trusted, clean local checkout with the same prerequisites as acceptance and at least two commits. The installed bootstrap controller applies the most recent commit's actual diff to its first parent through a scoped offline ticket. It checks the controller in isolation, integrates the result and reads back a signed source release. A separate build step compares the complete Git tree with the reviewed input, builds the new Rust binary and signed platform package, installs it elsewhere and runs acceptance. The new installation must itself pass the self-development test. No branch in the input repository moves.
+
+To measure implementation, [start a session](docs/feedback.md#measure-a-session) on a private planning ticket before editing. Once you review the staged tree, supply `git write-tree` as the tree and `SELF-` plus its first twelve characters as the build ticket to `session seal`. Keep the long-lived controller outside the build. Check the builder's ticket and tree against this record before relying on a delivery observation.
 
 For a new change, stage only reviewed files and use a separate trusted installation. The native build runs code with your local account's privileges. Use a dedicated account or VM with no production secrets. Never pass an untrusted index or checkout.
 

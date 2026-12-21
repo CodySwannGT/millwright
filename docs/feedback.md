@@ -261,3 +261,154 @@ even if failed or escaped. The independent portion uses current, complete
 feeds only. Summary windows are bounded to the latest 500 releases and 500
 paired cases with up to 20 study groups. Inspect omissions before drawing
 conclusions. Cost, lead time and native verification coverage use local work only.
+
+## Measure a session
+
+Start with a private, unclaimed ticket for the work. Use the same ticket
+across restarts and later link it to the ticket used by the build. This
+requires local owner access. An imported ticket or an effort record cannot
+authorize execution, grant credentials or change a budget.
+
+Choose one local Codex JSONL file with an existing usage reading. Confirm
+the model before starting. Reserve this session for just this work until
+pause or seal. In a trusted operator shell run the following commands.
+
+```sh
+millwright session start --ticket T1 --revision 1 --file "$SESSION" \
+  --group maintenance --probability 0.75 --input 8000 --read 32000 --output 1500
+millwright session watch --ticket T1 --file "$SESSION" --seconds 3600
+```
+
+The forecast covers all expected session intervals through the reviewed
+candidate. Input excludes cached reads. Use the same group for comparable
+work. The probability predicts independently verified delivery **without
+recovery**. A CI pass alone cannot settle it. The selected model is read
+from the starting counter. The reference forecast is the median token
+total of previously sealed, fully measured work in this group that started
+on the same model.
+
+The foreground watcher checks for changes every 15 seconds. Run it in a
+separate terminal if useful. It exits on timeout or when the effort leaves
+the active state. The next checkpoint, pause or seal collects the difference
+from the last accepted counters even if the watcher stopped. Wait for the
+provider to record its last usage before closing an interval. Stop the
+watcher before a manual transition if possible. Concurrent changes can
+return a stale revision. Read back before retrying.
+
+```sh
+millwright record --kind effort --id T1
+millwright session checkpoint --ticket T1 --file "$SESSION"
+millwright session pause --ticket T1 --file "$SESSION" \
+  --summary "Recheck the retained patch against the failing case" --evidence patch7
+millwright handoff packet --ticket T1
+```
+
+A successor reviews the actual snapshot, including untrusted notes. Verify
+the referenced evidence. Use the returned digest and paused effort revision.
+Choose `decision` or `correction` and include an independent prediction.
+
+```sh
+millwright session resume --ticket T1 --file "$NEXT_SESSION" \
+  --packet "$DIGEST" --expected "$REVISION" --probability 0.4 --kind correction \
+  --summary "The patch also needs a negative control" --evidence case12
+millwright session seal --ticket T1 --file "$NEXT_SESSION" \
+  --tree "$REVIEWED_TREE" --build "$BUILD_TICKET"
+millwright effort report --project garden --ticket T1
+millwright effort report --project garden
+```
+
+For uninterrupted work, skip pause and resume and seal with the first
+session. Supply the full reviewed Git tree and builder's ticket ID before
+delivery. The trusted observer uses the SHA-256 of the canonical JSON array
+of project and builder ticket as its work key. For Millwright self builds
+the second element is `SELF-` followed by the first twelve tree characters.
+The full tree must match the signed observation. Only one effort can claim
+a given build or tree in the project. The observer must be current and
+complete. Reversals, revoked trust, unknown recovery and scope changes can
+change the score or remove it. A pending delivery has no success label.
+
+The collector sends a stream digest, model and disjoint counts. It never
+sends the file or its path. Only include safe summaries and evidence IDs.
+A different stream does not prove a different person or an independent
+review. The controller rejects stale packets, overlapping intervals and
+known worker streams. It cannot determine whether a session also performed
+unrelated work. A changed model or reset counters within an interval require
+investigation. If the work cannot be reconciled, preserve accepted receipts
+and close the incomplete effort with `effort abandon --ticket T1 --expected N`.
+Start any new forecast on a new ticket. Do not backfill predictions.
+
+Compare `paired_mae` and `reference_mae` on the same measured tickets that
+had an earlier reference. Positive `review_brier_gain` means the final
+review predicted the observed outcome better than the original forecast.
+A later reviewer can have more information. Inspect challenges, completion,
+recovery, costs, missing outcomes and abandoned work together. Counts are
+reported by the provider. API equivalents use the ticket's frozen prices
+where available and remain unknown otherwise. They do not measure cash.
+
+## Test a learned choice
+
+Use `routing fit` to freeze an advisory comparison before revealing the
+later results. Give every eligible model the same protected tasks and
+independent checks. Use a single unit and include the initial and all
+repair costs. The evaluator supplies paired observations. No model is
+invoked or authorized by these commands.
+
+```sh
+millwright routing fit - <<'JSON'
+{"project":"garden","id":"study1","unit":"tokens","baseline":"large",
+ "train":[{"case":"early","group":"docs","expected":{
+   "small":{"safe":true,"accepted":true,"costs":[2,1]},
+   "large":{"safe":true,"accepted":true,"costs":[6]}}}],
+ "holdout":[{"case":"later","group":"docs"}]}
+JSON
+millwright routing study --project garden --id study1
+```
+
+Copy the returned plan digest into the scoring request. Replace the example
+outcomes with actual blinded results. Retain independent proof of task
+identity, judging and costs. The controller checks IDs and complete pairing.
+It cannot detect relabeled tasks or fabricated measurements.
+
+```sh
+millwright routing score - <<'JSON'
+{"project":"garden","id":"study1","plan":"REPLACE_WITH_DIGEST",
+ "results":{"later":{
+   "small":{"safe":true,"accepted":true,"costs":[4,3]},
+   "large":{"safe":true,"accepted":true,"costs":[6]}}}}
+JSON
+```
+
+The learner selects the lowest total training cost among always safe,
+accepted options within each group. Ties favor the fixed baseline. Groups
+without support fall back to that baseline and lack a cost forecast.
+Compare every fixed alternative on the full holdout. The best fixed
+alternative is selected in hindsight. Unsafe or rejected choices suppress
+savings for the affected comparison. The two-sided sign test compares
+non-tied pairs against the designated baseline and assumes independent
+cases and a fixed design. Check the total cost and harms even when wins
+outnumber losses. Keep the original study and start a new one for a
+different hypothesis. Use protected selection trials before any change to
+routing.
+
+## Monitor missing evidence
+
+An opt-in mission can require at least a given number of measured or scored
+efforts. Another need can require a particular source and metric to reach
+a standing objective, even before the first event arrives.
+
+```json
+{"project":"garden","id":"learning","title":"Observe outcomes","needs":[
+  {"kind":"effort","id":"scored","sample":5},
+  {"kind":"instrumentation","id":"purchase","route":"orders","metric":"paid"}]}
+```
+
+Use these as arguments to `mission set`. Run `product discover` to see
+uncovered source and metric pairs. A same-named metric on another source
+can reveal a mapping issue. Check that source names match the intended
+route. Confirm who was eligible, who did not complete the action and which
+harm would stop an experiment. Existing objective checks cover data quality,
+freshness, population and guardrails. A missed target can have healthy
+instrumentation. Keep the target investigation open. Use `mission scan` to
+create or reconcile private proposals and `mission status` to verify the
+result. These checks do not establish source-to-tracker delivery. Use the
+separate path check for that.

@@ -14,7 +14,7 @@ OPS = {
 }
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
+NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
 
 
 def validate(a):
@@ -32,6 +32,14 @@ def validate(a):
         if kind in NAMED:
             safe(item.get("id"))
             keys.add("id")
+        if kind == "instrumentation":
+            safe(item.get("route"))
+            safe(item.get("metric"))
+            keys.update(("route", "metric"))
+        if kind == "effort":
+            require(item["id"] in ("measured", "scored") and type(item.get("sample")) is int
+                    and 1 <= item["sample"] <= 500, "invalid_need")
+            keys.add("sample")
         if kind == "feedback":
             require(item["id"] in ("predicted", "measured", "priced", "handoff", "external", "confirmed")
                     and type(item.get("sample")) is int and 1 <= item["sample"] <= 500, "invalid_need")
@@ -117,6 +125,15 @@ def row(state, reason, owner, action, **evidence):
 
 def assess(c, p, n, observations):
     kind = n["kind"]
+    if kind == "effort":
+        import prospective
+        summary = prospective.report(c, p["id"])
+        evidence = {k: summary[k] for k in ("started", "measured", "scored", "states")}
+        if summary[n["id"]] < n["sample"]:
+            return [row("partial", "effort_gap", "agent",
+                        "Inspect effort.report for gaps. Enroll future work before coding and verify delivery.",
+                        **evidence)]
+        return [row("ready", "effort_sample", "none", "Check for missing and abandoned work.", **evidence)]
     if kind == "feedback":
         import feedback
         record = feedback.coverage(c, p["id"], n["sample"])
@@ -128,8 +145,10 @@ def assess(c, p, n, observations):
                         "Inspect feedback.report and the original receipts. Repair future collection without guessing.",
                         **record)]
         return [row("ready", "feedback_present", "none", "Audit quality on independent cases.", **record)]
-    if kind in ("path", "proxy"):
+    if kind in ("path", "proxy", "instrumentation"):
         import feedback_readiness
+        if kind == "instrumentation":
+            return [feedback_readiness.instrumentation(c, p, n, observations)]
         if kind == "path":
             return [feedback_readiness.pathway(c, p, n)]
         return [feedback_readiness.proxy(c, p, n, observations)]
@@ -235,6 +254,8 @@ def report(c, p, selected=None, observations=None, only=None):
                     # Missing experiment authority is a separate human decision.
                     kind = "objective"
                 scope = need.get("environment") or need.get("outcome") or need.get("sample") or check.get("action")
+                if kind == "instrumentation":
+                    scope = [need["route"], need["metric"]]
                 identity = digest([p["id"], kind, name, scope, check["reason"]])
                 if kind == "objective" and monitored:
                     # Keep one investigation while the signal goes stale, until verified recovery.

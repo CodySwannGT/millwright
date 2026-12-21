@@ -23,7 +23,7 @@ def counters(info):
     return row
 
 
-def extract(path, mark=None):
+def extract(path, mark=None, *, allow_same=False):
     stream = model = previous = None
     found = mark is None
     with path.open("rb") as source:
@@ -54,7 +54,7 @@ def extract(path, mark=None):
         raise ValueError
     if not mark:
         return previous
-    if previous == mark:
+    if previous == mark and not allow_same:
         raise ValueError
     return dict(stream=stream, model=previous["model"], start=mark["counts"], end=previous["counts"])
 
