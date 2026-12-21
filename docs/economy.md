@@ -6,6 +6,8 @@ The operator commands below use the same authority and request ledger as ticket 
 PYTHONPATH=tests python3 -m unittest -v test_economy test_economy_guardrails test_worker_constraints
 ```
 
+See [ticket feedback](feedback.md) for planner forecasts, external work and isolated comparisons.
+
 ## Forecasts and limits
 
 ```sh

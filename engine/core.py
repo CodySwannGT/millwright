@@ -64,6 +64,7 @@ def registry():
             "metrics",
             "metric_outcomes",
             "improvement",
+            "feedback",
             "readiness",
             "capabilities",
             "knowledge",

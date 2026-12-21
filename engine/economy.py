@@ -211,6 +211,7 @@ def check_storage(c, attempt_id, paths):
 
 
 def reserve(c, ticket, attempt_id):
+    import feedback
     t = ticket
     require(not c.get("reservation", attempt_id), "duplicate_reservation")
     policy = _policy(c, t["project"])
@@ -338,6 +339,7 @@ def reserve(c, ticket, attempt_id):
             model=p.get("model"),
             effort=p.get("effort"),
             recommendation=t.get("profile"),
+            prediction=feedback.prediction(c, t),
             requested={k: t.get(k) for k in ("model", "effort", "mandatory")},
             profile_revision=p["rev"],
             policy=mode,
@@ -602,6 +604,7 @@ def calibrate(c, r):
 
 
 def _summary(c, a):
+    import feedback
     t = c.need("ticket", a["ticket"])
     group = [
         x
@@ -653,6 +656,7 @@ def _summary(c, a):
     return dict(
         ticket=t["id"],
         attempts=len(group),
+        external=feedback.external(c, {member['id'] for member in family}),
         forecast=plan,
         intake=original,
         feature_baseline=baseline,

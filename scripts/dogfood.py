@@ -28,6 +28,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bin", type=Path, help="independently trusted installed controller")
     parser.add_argument("--out", type=Path, help="new private directory for source, authority and evidence")
+    parser.add_argument("--usage", type=Path, action="append", default=[],
+                        help="private agent counter interval JSON bound to this exact SELF ticket")
     parser.add_argument("--staged", action="store_true", help="use reviewed index instead of last commit")
     parser.add_argument("--title", default="Rebuild Millwright from the reviewed change")
     parser.add_argument("--through", choices=("source", "build", "accept"), default="accept",
@@ -95,7 +97,14 @@ print("controller operations and canonical ordering verified")
                  authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=patch)],
                  acceptance=["Load controller operations", "Preserve canonical ordering"],
                  verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"]})
+    for path in args.usage:
+        interval = json.loads(path.read_bytes())
+        require("feedback.usage" in operations and interval["ticket"] == ticket["id"], "usage scope")
+        rpc("feedback.usage", **interval)
     done = rpc("run", ticket=ticket["id"])
+    if args.usage:
+        costs = rpc("cost.results", ticket=ticket["id"])
+        (out / "costs.json").write_text(json.dumps(costs, indent=2) + "\n")
     require(done["state"] == "completed", f"ticket {done['state']}, inspect trace")
     proof = rpc("record", kind="proof", id=done["candidate"])
     receipt = rpc("release.readback", release=done["release"])

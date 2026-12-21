@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.28.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"agent-feedback","title":"Compare predictions with ticket outcomes","body":"Record forecasts before assignment, account for external session intervals separately and inspect coverage. Share selected handoff notes with a later worker. Use isolated comparisons for selection, forecast and handoff strategies. Finish or replan outstanding evaluations before upgrading."},
+        {"id":"product-feedback","title":"Check how signals become work","body":"Discover observed product metrics. Declare a path to require a signed source observation tied to an imported ticket. Compare proxy and outcome populations, find divergent results and monitor missing feedback through mission readiness."}
+      ]
+    },
+    {
       "version":"1.27.1", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

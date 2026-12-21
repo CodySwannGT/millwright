@@ -452,6 +452,7 @@ def pins(c, t, at=None):
 
 
 def brief(c, t, role):
+    import feedback
     import ticket_refinement
     at = now()
     ctx = search(c, dict(project=t["project"], query=t["title"], limit=6), at=at)
@@ -460,6 +461,9 @@ def brief(c, t, role):
         require(prd["project"] == t["project"], "prd_scope")
         ctx["outcome"] = {key: prd[key] for key in ("id", "rev", "problem", "success", "exclusions")}
         ctx["outcome"]["requirements"] = t.get("requirements", [])
+    notes = feedback.shared(c, t)
+    if notes:
+        ctx["untrusted_handoff"] = notes
     return dict(
         agent_mandate=mandate(c),
         prior_failure=ticket_refinement.feedback(c, t),
