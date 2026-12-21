@@ -139,11 +139,29 @@ class GitHubEvidence(unittest.TestCase):
         for change in [dict(headSha="b"), dict(event="pull_request"), dict(headBranch="patch"),
                        dict(workflowDatabaseId=4), dict(jobs=[job, job]), dict(conclusion="failure")]:
             self.assertFalse(valid(**change))
+        self.assertTrue(valid(jobs=[dict(job, steps=[dict(name="other"), step])]))
+        self.assertFalse(valid(status="in_progress"))
+        self.assertFalse(valid(jobs=[dict(job, conclusion="failure")]))
+        for steps in ([], [dict(step, name="other")], [step, step]):
+            self.assertFalse(valid(jobs=[dict(job, steps=steps)]))
         step["conclusion"] = "skipped"
         self.assertFalse(valid())
         commit = dict(tree=dict(sha="t"), parents=[dict(sha="p")])
         self.assertTrue(github.matches_commit(dict(tree="t", parent="p"), commit))
         self.assertFalse(github.matches_commit(dict(tree="t", parent="q"), commit))
+
+    def test_merge_identity(self):
+        candidate = dict(tree="reviewed", parent="base")
+
+        def matches(tree, *parents):
+            commit = dict(tree=dict(sha=tree), parents=[dict(sha=parent) for parent in parents])
+            return github.matches_commit(candidate, commit)
+
+        self.assertTrue(matches("reviewed", "base"))
+        self.assertFalse(matches("other", "base"))
+        self.assertFalse(matches("reviewed", "other"))
+        self.assertFalse(matches("reviewed"))
+        self.assertFalse(matches("reviewed", "base", "other"))
 
     def test_remote_digests_and_tag(self):
         github_client = github.GitHub("example/demo")

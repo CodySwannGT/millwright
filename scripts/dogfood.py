@@ -87,16 +87,22 @@ assert {"claim", "check.run", "git.commit", "release.run", "project.create"} <= 
 assert core.canonical({"b": 1, "a": 2}) == '{"a":2,"b":1}'
 print("controller operations and canonical ordering verified")
 """
-    policy = dict(checks=[dict(id="controller", cwd="factory", argv=["python3", "-ISc", probe],
-                              cases=["controller operations and canonical ordering verified"])])
+    eligibility = "Verify the reviewed merge and successful release step"
+    policy = dict(checks=[
+        dict(id="controller", cwd="factory", argv=["python3", "-ISc", probe],
+             cases=["controller operations and canonical ordering verified"]),
+        dict(id="promotion", cwd="factory", argv=["python3", "-m", "unittest", "-v"],
+             cases=["test_trusted_run", "test_merge_identity"]),
+    ])
     operations = rpc("help")["operations"]
     if "quality.scan" in operations:
         policy["quality"] = dict(packs=["python", "react"], protected=["py.dynamic-shell", "py.sql-value"])
     project = rpc("project.adopt", id="millwright", repos=dict(factory=str(seed)), policy=policy)
     ticket = rpc("ticket.submit", id="SELF-" + tree[:12], title=args.title, project="millwright",
                  authorized=True, scope=["factory/" + path for path in paths], edits=[dict(factory=patch)],
-                 acceptance=["Load controller operations", "Preserve canonical ordering"],
-                 verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"]})
+                 acceptance=["Load controller operations", "Preserve canonical ordering", eligibility],
+                 verification={"Load controller operations": ["controller"], "Preserve canonical ordering": ["controller"],
+                               eligibility: ["promotion"]})
     for path in args.usage:
         interval = json.loads(path.read_bytes())
         require("feedback.usage" in operations and interval["ticket"] == ticket["id"], "usage scope")
@@ -120,7 +126,8 @@ print("controller operations and canonical ordering verified")
     if "mission.set" in operations:
         rpc("mission.set", project="millwright", id="self-delivery", title="Verify Millwright's own source delivery",
             needs=[dict(kind="worker", id="local"), dict(kind="delivery"), dict(kind="check", id="controller"),
-                   dict(kind="factory")] + ([dict(kind="embedded")] if "capability.inventory" in operations else []))
+                   dict(kind="check", id="promotion"), dict(kind="factory")]
+            + ([dict(kind="embedded")] if "capability.inventory" in operations else []))
         report = rpc("mission.status", project="millwright")
         (out / "mission.json").write_text(json.dumps(report, indent=2) + "\n")
     record = dict(ticket=ticket["id"], base=base, tree=tree, commit=commit, controller=str(exe),

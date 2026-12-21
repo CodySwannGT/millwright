@@ -34,7 +34,7 @@ jobs:
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
           python3 -IB scripts/quality_gate.py "$GITHUB_WORKSPACE"
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
-          python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" \
+          python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_accept_build test_factory test_enroll test_enroll_inventory test_enroll_github \
             test_factory_login test_factory_access test_factory_recovery test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud \
