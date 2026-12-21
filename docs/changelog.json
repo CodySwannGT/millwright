@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.31.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"hosted-evaluation","title":"Run isolated comparisons with a hosted tracker","body":"The controller can now reserve a protected comparison after a complete tracker sync. Ordinary work still needs a linked issue. No tracker write or source-ticket authorization is needed to compare two programs."},
+        {"id":"self-checks","title":"Check the tests behind self-delivery","body":"The installed builder exercises the merge and workflow decisions on valid and invalid inputs. Inspect the isolated mission and proof to see which test detected a changed result."},
+        {"id":"smoke-work","title":"Reuse compiled Python during CI","body":"Installed smoke tests share a disposable bytecode cache outside the package. The job reports skipped cases, controller launches and CPU use including setup. Operator installations stay unchanged."}
+      ]
+    },
+    {
       "version":"1.30.0", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

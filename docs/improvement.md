@@ -33,6 +33,13 @@ credential grants no execution rights. Keep expected results, holdouts and
 spending authority out of both candidate programs. Never let a worker select
 its own scoring cases or approve its own result.
 
+With a hosted tracker, sync before starting a comparison. Each slice still
+requires a complete snapshot from the last five minutes. The controller
+reserves its own internal evaluation ticket without creating a second
+issue. It leaves the source ticket and its permissions unchanged. Ordinary
+work still requires an issue. A caller cannot turn a submission into a
+protected evaluation by setting its role or supplying an instrument.
+
 Use an existing source ticket in the project to bind the work class. Enroll
 two different isolated evaluation profiles as described in [executable comparisons](economy.md#running-executable-comparisons-automatically).
 They must use pinned images with no network, credentials, metered provider,

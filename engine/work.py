@@ -171,7 +171,9 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
     reasons = []
     p = c.need("project", t["project"])
     s = c.need("system", "instance")
-    if t["role"] == "evaluation" and (t.get("instrument") != "protected_comparison" or (admit and not comparison)):
+    protected = (t["role"] == "evaluation" and t.get("instrument") == "protected_comparison"
+                 and (not admit or comparison))
+    if t["role"] == "evaluation" and not protected:
         reasons.append("protected_evaluation")
     if t.get("instrument") == "migration_readback":
         reasons.append("managed_migration")
@@ -198,7 +200,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
         reasons.append("incomplete_inventory")
     if p.get("tracker"):
         sync = c.get("sync", p["tracker"], {})
-        if not sync.get("complete") or sync.get("updated", 0) < now() - 300 or not t.get("external"):
+        # Only the controller can reserve a protected comparison. Its internal
+        # evaluation ticket has no issue, but still needs a current tracker snapshot.
+        linked = t.get("external") or protected
+        if not sync.get("complete") or sync.get("updated", 0) < now() - 300 or not linked:
             reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")

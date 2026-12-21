@@ -82,6 +82,33 @@ class Improvement(unittest.TestCase):
             cases=[dict(input=[0, n, n + 3, n + 6], expected=[[1, 3], [2]]) for n in range(1, 5)],
         )
 
+    def test_hosted_comparison(self):
+        from test_signals import Routes
+
+        receiver = Routes()
+        self.addCleanup(receiver.doCleanups)
+        receiver.setUp()
+        f = self.f
+        f("credential.grant", ref="reader", file=str(receiver.path), project="local",
+          action="integration:issues", actors=["owner"], expires=self.until)
+        f("integrations.configure", id="issues", provider="github", project="local",
+          origin=receiver.origin, credential="reader", target="team/project",
+          actions=["sync"], consent=True, hosted=True)
+        p = self.plan(self.route(pilot=False))
+        self.assertEqual(f.fail("improvement.run", id=p["id"], expected=p["rev"]), "ineligible")
+        self.assertTrue(f("integrations.sync", id="issues")["complete"])
+        for role in ("implementation", "evaluation"):
+            t = f("ticket.submit", project="local", title="Claim as " + role, authorized=True,
+                  acceptance=["Check"], scope=["app/**"], role=role, instrument="protected_comparison")
+            self.assertNotIn("instrument", t)
+            self.assertIn("tracker_incomplete", f("explain", ticket=t["id"])["reasons"])
+            self.assertEqual(f.fail("claim", ticket=t["id"], comparison=True), "ineligible")
+        result = self.step(p)
+        self.assertEqual(result["state"], "prepared", result)
+        self.assertEqual(result["completed"], 1)
+        self.assertEqual(f("record", kind="ticket", id=self.ticket["id"]), self.ticket)
+        self.assertEqual(f("improvement.withdraw", id=p["id"], expected=result["rev"])["state"], "withdrawn")
+
     def test_selection(self):
         self.profile("expensive", "print(json.dumps('large'))")
         self.profile("selective", "print(json.dumps('small'))")
