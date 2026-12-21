@@ -9,6 +9,7 @@ import sqlite3
 import time
 
 from core import canonical, digest, now, require
+import outcome_evidence
 
 PAGE = 500
 DAY = 86400
@@ -39,6 +40,9 @@ def reference(origin, source, f):
     # Provider-native identities are independent of who collected the data.
     shared = source in ("github-actions", "github-review")
     key = f["tags"].get("repository") if shared else origin
+    if f["metric"] in outcome_evidence.METRICS:
+        # A project work item or study case can be observed from more than one host.
+        key = ""
     identity = provider_id(f["id"]) if shared else f["id"]
     return digest([f["project"], key, source, f["metric"], identity])
 
@@ -92,7 +96,7 @@ def prune(db, at, floor=0):
         (cutoff, PAGE),
     ).fetchall()
     for r in rows:
-        if not r["origin"] and r["at"] >= at - SUMMARY and r["state"] != "withdrawn":
+        if not r["origin"] and r["at"] >= at - SUMMARY and r["state"] not in ("withdrawn", "outside_cohort"):
             db.execute(
                 """INSERT INTO daily VALUES(?,?,?,?,?,?,?) ON CONFLICT DO UPDATE SET
                           n=n+1,total=total+excluded.total,missing=missing+excluded.missing WHERE n>=0""",

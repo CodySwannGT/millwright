@@ -121,3 +121,13 @@ millwright metrics query --project garden --metric review.wait_seconds --group-b
 The reader checks the PR head and update time around its [timeline](https://docs.github.com/en/rest/issues/timeline), [reviews](https://docs.github.com/en/rest/pulls/reviews) and current-head check runs. A changing head, missing page or excessive history prevents recording. It omits comment bodies, names and credentials. A PR-level round starts at initial readiness, transition out of draft or an explicit request after the previous decision. Multiple outstanding requests share that round. `review.wait_seconds` ends at the first independent approval or change request. Pending, dismissed, self-authored and comment-only reviews do not qualify. A skipped check earns no review credit. The actor is a provider account type. A user account alone cannot establish human effort.
 
 Read `open_seconds` and `author_seconds` from the inspection for unfinished waits. `review.author_seconds` measures the interval from requested changes to a new explicit request or readiness. `review.approval_seconds` spans first readiness to first approval. `review.merge_seconds` uses an approval on the merged head. Scope historical decisions by reviewed commit. Check duration is a separate view of the check and may overlap a CI job. Neither a query nor a timing receipt can approve a review, mark a check green or authorize a merge.
+
+### Partial retries
+
+GitHub can retain a job from a previous attempt under a new job ID. When the
+entire execution ended before the new retry record was created, Millwright
+keeps the provider record in `ci.job` and counts the workflow retry. It excludes
+that earlier interval from the new wait, execution, failure and span estimates.
+A count of records can exceed the number of executions. Historical receipts
+remain unchanged. Reconcile previously imported timing corrections explicitly.
+Use billing evidence to measure actual cost.

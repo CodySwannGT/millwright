@@ -10,6 +10,7 @@ from pathlib import Path
 
 from core import digest
 import economy
+import outcome_evidence
 
 _HOST = {
     "host.free_bytes": ("bytes", "Available bytes on the controller volume"),
@@ -29,6 +30,7 @@ INSTALLATION = frozenset(_ADMIN) | frozenset(_HOST)
 METRICS = {
     **_ADMIN,
     **_HOST,
+    **outcome_evidence.METRICS,
     "ticket.created": ("count", "Submitted tickets, including proposals"),
     "ticket.authorized": ("count", "Authorizations, including renewed authorization after revocation"),
     "ticket.started": ("count", "Distinct tickets reaching a first reservation"),
@@ -98,6 +100,7 @@ KINDS = frozenset(
     (
         "system",
         "telemetry",
+        *outcome_evidence.KINDS.values(),
         "worker",
         "ticket",
         "attempt",
@@ -534,6 +537,7 @@ def facts(c, event):
     row = _Event(c, event)
     if row.body.get("deleted"):
         return
-    for fact in getattr(row, row.kind)():
+    projected = outcome_evidence.facts(row) if row.kind in outcome_evidence.KINDS.values() else getattr(row, row.kind)()
+    for fact in projected:
         if fact["project"] or fact["metric"] in INSTALLATION:
             yield fact

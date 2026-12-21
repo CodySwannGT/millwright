@@ -89,3 +89,24 @@ Declare a [mission need](readiness.md) such as `{"kind":"measurement","id":"ci.j
 The database reserves about 30 MiB plus its rollback journal. Low free space or contention can pause collection. Restore the protected controller journal, signing keys and artifacts together. With the controller stopped, move aside only `observations.sqlite` and its journal to rebuild from committed receipts. Never delete controller records to repair a report. Monitor artifact, backup and transfer growth separately before enabling recurring external reads.
 
 `metrics.otlp` accepts the same metric, project and time window and returns OpenTelemetry JSON under `result`. It exports counts and, for complete windows, mean and p95 gauges. There are no project or sample labels. Use an authorized collector for transport. Keep exact identities, corrections and accounting in the ledger.
+
+### Independent outcomes
+
+Use [signed evidence pages](feedback.md#observe-independent-releases-and-paired-decisions)
+to trace delivery and recovery across isolated builds. Inspect `release.verified`,
+`release.recovered` and `release.human_assisted`. Unknown attribution stays missing.
+Group `decision.caught`, `decision.unsafe`, `decision.wrong_hold` and
+`decision.deferred` by role within one trial and method. These are fractions.
+Caught and unsafe use defective cases, wrong holds use valid cases and deferrals
+use all cases. Keep the case counts. Only the independent summary distinguishes
+the trust and freshness of each source from its historical observations.
+Upgrade sharing peers to the same catalog definition before exchanging factory
+pages. Allow the rebuildable metrics index to catch up with `metrics scan`.
+
+Two installations can observe the same work or test case. Within client scope,
+identical independent observations count once, even from different observers.
+A release credited to two work items or a case with conflicting truth labels
+cannot establish a result. If their proofs or results differ,
+the comparison omits the disputed observation and reports a conflict. The
+controller retains local ticket authority. A shared fraction cannot establish
+a local delivery.

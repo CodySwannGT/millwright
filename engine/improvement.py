@@ -50,6 +50,9 @@ SIGNALS = (
     "service.rework",
     "quality.uncovered",
     "delivery.verified",
+    "release.verified",
+    "release.recovered",
+    "release.human_assisted",
     "outcome.accepted",
     "incident.opened",
     "delivery.escape",
@@ -58,8 +61,10 @@ SIGNALS = (
 )
 
 
-FAIL_ON_ZERO = {"control.detected", "verification.passed", "outcome.accepted"}
+FAIL_ON_ZERO = {"release.verified", "control.detected", "verification.passed", "outcome.accepted"}
 FAIL_ON_POSITIVE = {
+    "release.recovered",
+    "release.human_assisted",
     "intervention.missed",
     "intervention.rescue",
     "delivery.escape",
@@ -122,6 +127,7 @@ def _brief(c, p):
 def _next(c, a):
     import metrics
     import feedback
+    import outcome_evidence
 
     project = safe(a["project"])
     c.need("project", project)
@@ -214,6 +220,7 @@ def _next(c, a):
         repeated_tree_checks=recurring,
         objectives=objectives,
         recent_implementation=feedback.coverage(c, project, 20),
+        independent=outcome_evidence.summary(c, project, since),
         interventions=history,
         paused=system["paused"],
         autonomous=system["autonomous"],

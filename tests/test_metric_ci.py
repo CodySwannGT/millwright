@@ -141,6 +141,21 @@ class Collector(unittest.TestCase):
         self.args.producer = "garden-ci"
         return subprocess.check_output(["openssl", "pkey", "-in", self.args.sign_key, "-pubout"], text=True)
 
+    def test_partial_rerun_does_not_bill_carried_results_twice(self):
+        at = int(time.time()) - 60
+        current = job(21, at, attempt=2)
+        prior = job(22, at-86400, attempt=2, created_at=timestamp(at))
+        skipped = job(23, at-1, attempt=2, result="skipped", created_at=timestamp(at+20))
+        rows = metric_ci.actions("garden", 37, 98, 2, HEAD, [current, prior, skipped])
+        def values(name):
+            return [r["amount"] for r in rows if r["metric"] == name]
+        self.assertEqual(values("ci.job_seconds"), [10])
+        self.assertEqual(values("ci.queue_seconds"), [3])
+        self.assertEqual(values("ci.span_seconds"), [13])
+        self.assertEqual(values("ci.retry"), [1])
+        self.assertEqual(values("ci.job"), [1, 1, 1])
+        self.assertFalse(values("ci.first_failure_seconds"))
+
     def test_signed_retry_cursor_repeated_and_out_of_order_import(self):
         f = self.setup_factory()
         public = self.signing()

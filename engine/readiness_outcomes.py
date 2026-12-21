@@ -174,6 +174,7 @@ def _improvements(c, project, experiments, observe):
 
 def stats(c, p, observe):
     """Project lifetime ledger, including retries. Never infer missing bills or human identity."""
+    import outcome_evidence
     project = p["id"]
 
     def records(kind):
@@ -209,10 +210,18 @@ def stats(c, p, observe):
     answered = [q for q in questions if q["state"] == "answered" and q.get("by")]
     humans = sum(q.get("respondent_kind") == "human" for q in answered)
     agents = sum(q.get("respondent_kind") == "agent" for q in answered)
+    observations = outcome_evidence.summary(c, project, native=tickets)
+    independent = observations["deliveries"]
     return dict(
-        verified_outcomes=len(delivered), attempts=len(ledger), lead_seconds_median=median(leads) if leads else None,
+        independent=dict(independent, truncated="delivery" in observations["truncated"],
+                         incomplete_sources=observations["incomplete_sources"]),
+        independent_studies=observations["studies"],
+        studies_incomplete="decision" in observations["truncated"] or observations["omitted_studies"] > 0,
+        native_verified_outcomes=len(delivered),
+        verified_outcomes=len(delivered) + independent["additional_verified"],
+        attempts=len(ledger), lead_seconds_median=median(leads) if leads else None,
         escapes=len(escapes), incidents=len(incidents),
-        cost=dict(api_equivalent_subtotal=subtotal, unknown_attempts=unpriced,
+        cost=dict(scope="native", api_equivalent_subtotal=subtotal, unknown_attempts=unpriced,
                   outcomes_per_usd=len(delivered)/subtotal if subtotal and not unpriced else None,
                   cash_committed=sum(r["debit"]["cash"] for r in ledger),
                   cash_unconfirmed=sum(r["metered"] and r.get("net_cash") is None for r in ledger)),

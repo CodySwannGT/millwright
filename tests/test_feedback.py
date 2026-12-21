@@ -220,3 +220,245 @@ class Paths(unittest.TestCase):
         self.assertEqual(check()["reason"], "proxy_observed")
         s.f("mission.scan", project="shop")
         self.assertEqual(s.f("record", kind="ticket", id=gap["ticket"])["state"], "cancelled")
+
+
+class ReleaseEvidence(unittest.TestCase):
+    """The authorizing controller and the observer have different keys and state."""
+
+    def setUp(self):
+        import time
+        f = self.f = Factory()
+        self.addCleanup(f.close)
+        f("project.create", id="garden", missions=[dict(id="learn", title="Learn", needs=[dict(kind="factory")])])
+        self.key = f.home / "observer"
+        subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", self.key], check=True)
+        public = subprocess.check_output(["openssl", "pkey", "-in", self.key, "-pubout"], text=True)
+        self.at = int(time.time()) - 30
+        self.page = dict(schema=1, source="evidence", producer="independent", recipient=f("status")["instance"]["uuid"],
+                         project="garden", sequence=1, prior=None, at=self.at, complete=True)
+        self.row = dict(kind="delivery", at=self.at, work="8"*64, release="4"*40,
+                        verify=dict(tree="5"*40, artifact="6"*64, proof="1"*64),
+                        readback=dict(tree="5"*40, artifact="6"*64, proof="2"*64),
+                        state="delivered", recovery=True, actor="agent", human=None, cause="test", proof="9"*64)
+        self.pin = dict(project="garden", producer="independent", source="evidence", public=public, expected=0)
+        f("metrics.trust", **self.pin)
+
+    def sign(self, *rows, **change):
+        import base64
+        body = dict(self.page, events=rows)
+        body.update(change)
+        msg = self.f.home / "data.json"
+        msg.write_text(json.dumps(body, sort_keys=True, separators=(",", ":")))
+        sig = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", self.key, "-in", msg])
+        return dict(project="garden", envelope=dict(payload=body, signature=base64.b64encode(sig).decode()))
+
+    def send(self, *rows, **change):
+        receipt = self.f("metrics.import", **self.sign(*rows, **change))
+        self.page.update(prior=receipt["ack"], sequence=receipt["sequence"]+1)
+        return receipt
+
+    def status(self):
+        return {item["reason"]:item["evidence"] for item in
+                self.f("mission.status", project="garden")["missions"][0]["checks"]}
+
+    def test_observer_tool(self):
+        cmd = [sys.executable, "-IB", ROOT / "scripts/evidence_page.py", "--key", self.key,
+               "--producer", "independent", "--recipient", self.page["recipient"], "--project", "garden"]
+        raw = json.dumps([self.row])
+        def submit(args, data):
+            proc = subprocess.run(cmd + args, input=data, capture_output=True, text=True, timeout=10)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return self.f("metrics.import", **json.loads(proc.stdout))
+        first = submit(["--sequence", "1"], raw)
+        self.assertFalse(first["complete"])
+        self.assertIn("delivery_evidence_missing", self.status())
+        second = submit(["--sequence", "2", "--prior", first["ack"], "--complete"], raw)
+        self.assertEqual(second["duplicates"], 1)
+        self.assertNotIn("delivery_evidence_missing", self.status())
+        def rejected(data):
+            proc = subprocess.run(cmd + ["--sequence", "1"], input=data, capture_output=True, text=True)
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertFalse(proc.stdout)
+        rejected(json.dumps([dict(self.row, raw="private")]))
+        self.key.chmod(0o644)
+        rejected(raw)
+
+    def test_delivery_lifecycle(self):
+        f = self.f
+        self.assertIn("delivery_evidence_missing", self.status())
+        first = self.sign(self.row)
+        self.assertEqual(self.send(self.row)["accepted"], 1)
+        self.assertEqual(f("metrics.import", **first)["accepted"], 0)
+        self.assertEqual(self.send(self.row)["duplicates"], 1)
+        checks = self.status()
+        self.assertNotIn("delivery_evidence_missing", checks)
+        self.assertIn("verification_coverage", checks)
+        self.assertIn("improvement_coverage", checks)
+        data = checks["factory_observations"]
+        self.assertEqual((data["verified_outcomes"], data["native_verified_outcomes"]), (1, 0))
+        self.assertIsNone(data["cost"]["outcomes_per_usd"])
+        got = f("improvement.next", project="garden")
+        group = got["independent"]["deliveries"]
+        self.assertEqual((group["verified"], group["recovered"], group["human_unknown"]), (1, 1, 1))
+        self.assertFalse(got["grants_execution"])
+        rescue = next(x for x in got["signals"] if x["metric"]=="release.recovered")
+        fact = f("metrics.explain", project="garden", ref=rescue["ref"])["observation"]
+        self.assertEqual(fact["tags"]["actor"], "agent")
+        self.assertEqual(fact["amount"], 1)
+        self.assertFalse(f("list", kind="ticket"))
+        reversed_row = dict(self.row, state="reversed", proof="3"*64, supersedes=self.row["proof"])
+        self.send(reversed_row)
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.assertEqual(f("metrics.query", project="garden", metric="release.verified")["stats"]["total"], 0)
+        self.f.fail("metrics.import", **self.sign(self.row))
+
+    def test_boundaries(self):
+        f = self.f
+        wrong = dict(self.row, readback=dict(self.row["readback"], tree="0"*40))
+        for page in [self.sign(self.row, recipient="other"), self.sign(self.row, prior="b"*64),
+                     self.sign(self.row, wrong), self.sign(dict(self.row, readback=self.row["verify"])),
+                     self.sign(dict(self.row, actor="human", human=False)),
+                     self.sign(dict(self.row, raw="log")), self.sign(self.row, at=self.at-10)]:
+            f.fail("metrics.import", **page)
+        modified = self.sign(self.row)
+        modified["envelope"]["payload"]["complete"] = False
+        self.assertEqual(f.fail("metrics.import", **modified), "invalid_signature")
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.send(self.row, complete=False)
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.send()
+        self.assertNotIn("delivery_evidence_missing", self.status())
+        f("metrics.trust", project="garden", producer="independent", enabled=False, expected=3)
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.assertIn("observer_disabled", f("metrics.query", project="garden", metric="release.verified")["gaps"])
+        f.fail("metrics.import", **self.sign())
+
+    def test_duplicate_credit_and_invalid_changes(self):
+        f = self.f
+        self.send(self.row)
+        f.fail("metrics.import", **self.sign(dict(self.row, work="a"*64)))
+        f.fail("metrics.import", **self.sign(dict(self.row, release="other", proof="7"*64,
+                                                supersedes=self.row["proof"])))
+        f.fail("metrics.import", **self.sign(*([self.row]*101)))
+        f.fail("metrics.import", **self.sign(dict(self.row, proof="private-text")))
+        f.fail("metrics.import", **self.sign(dict(self.row, human=0)))
+        self.assertEqual(self.status()["factory_observations"]["verified_outcomes"], 1)
+
+    def test_native_work_has_precedence(self):
+        f = self.f
+        t = f("ticket.submit", project="garden", title="Check a claim", acceptance=["Reviewed"])
+        work = hashlib.sha256(json.dumps(["garden", t["id"]], separators=(",", ":")).encode()).hexdigest()
+        local = dict(self.row, work=work, release="overlap")
+        self.send(local)
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.assertEqual(self.status()["factory_observations"]["independent"]["additional_verified"], 0)
+
+    def test_expired_observation(self):
+        self.f("metrics.trust", **dict(self.pin, freshness=60, expected=1))
+        past = self.at - 100
+        self.send(dict(self.row, at=past), at=past)
+        self.assertIn("delivery_evidence_missing", self.status())
+        self.assertEqual(self.status()["factory_observations"]["independent"]["verified"], 1)
+
+    def test_observed_by_two_installations(self):
+        f, g = self.f, Factory()
+        self.addCleanup(g.close)
+        g("project.create", id="garden")
+        peer = f("metrics.identity")
+        dest = g("metrics.identity")["producer"]
+        metrics = ["release.verified", "decision.unsafe"]
+        policy = dict(project="garden", expected=0, metrics=metrics)
+        f("metrics.share", recipient=dest, **policy)
+        g("metrics.trust", source="factory", **peer, **policy)
+        g("metrics.trust", **self.pin)
+        case = dict(kind="decision", study="confidential", design="agent", case="c"*64,
+                    at=self.at, truth="defective", baseline="block", candidate="allow", proof="d"*64)
+        g("metrics.import", **self.sign(self.row, case, recipient=dest))
+        self.send(self.row, case)
+        page = f("metrics.export", project="garden", recipient=dest)
+        self.assertNotIn("confidential", json.dumps(page))
+        ack = g("metrics.import", project="garden", envelope=page)
+        for metric, n in zip(metrics, (1, 2)):
+            report = g("metrics.query", project="garden", metric=metric, scope="client")
+            self.assertEqual((report["duplicates"], report["stats"]["observed"]), (n, n))
+            self.assertEqual(report["stats"]["total"], 1)
+        self.send(dict(self.row, state="reversed", proof="f"*64, supersedes=self.row["proof"]))
+        correction = f("metrics.export", project="garden", recipient=dest, ack=ack["ack"])
+        g("metrics.import", project="garden", envelope=correction)
+        report = g("metrics.query", project="garden", metric=metrics[0], scope="client")
+        self.assertEqual(report["conflicts"], 1)
+        self.assertFalse(report["complete"])
+        self.assertIsNone(report["stats"]["total"])
+
+    def test_client_conflicting_identities(self):
+        f, g = self.f, Factory()
+        self.addCleanup(g.close)
+        g("project.create", id="garden")
+        peer = f("metrics.identity")
+        dest = g("metrics.identity")["producer"]
+        names = ["release.verified", "decision.caught", "decision.wrong_hold", "decision.unsafe"]
+        policy = dict(project="garden", expected=0, metrics=names)
+        f("metrics.share", recipient=dest, **policy)
+        g("metrics.trust", source="factory", **peer, **policy)
+        g("metrics.trust", **dict(self.pin, producer="second-observer"))
+        case = dict(kind="decision", study="sample", design="agent", case="c"*64,
+                    at=self.at, truth="defective", baseline="block", candidate="allow", proof="d"*64)
+        good = dict(self.row, work="2"*64, release="another", proof="7"*64)
+        g("metrics.import", **self.sign(dict(self.row, work="1"*64), dict(case, truth="valid"), good,
+                                        recipient=dest, producer="second-observer"))
+        self.send(self.row, case, good)
+        page = f("metrics.export", project="garden", recipient=dest)
+        g("metrics.import", project="garden", envelope=page)
+        for name in names:
+            data = g("metrics.query", project="garden", metric=name, scope="client")
+            self.assertEqual(data["conflicts"], 2, name)
+            self.assertFalse(data["complete"])
+            self.assertEqual(data["stats"]["observed"], int(name == "release.verified"))
+        data = f("metrics.query", project="garden", metric="decision.wrong_hold")
+        self.assertEqual((data["stats"]["observed"], data["stats"]["missing"]), (0, 0))
+
+    def test_reversal_requires_recovery_evidence(self):
+        row = dict(self.row, state="reversed", recovery=False, actor=None, cause=None)
+        self.f.fail("metrics.import", **self.sign(row))
+        self.f.fail("metrics.import", **self.sign(dict(row, recovery=None)))
+        self.send(dict(row, recovery=True, actor="unknown", cause="rollback"))
+        delivery = self.status()["factory_observations"]["independent"]
+        self.assertEqual((delivery["verified"], delivery["reversed"], delivery["recovered"]), (0, 1, 1))
+
+    def test_incomplete_evidence_on_mcp(self):
+        import test_quality_mcp
+        self.send(self.row, complete=False)
+        calls = [("tools/call", dict(name="improvement_next", arguments={}))]
+        reply = test_quality_mcp.QualityTools().exchange(self.f, calls)[3]["result"]["structuredContent"]
+        self.assertFalse(reply["grants_execution"])
+        evidence = reply["independent"]
+        self.assertEqual(evidence["incomplete_sources"], 1)
+        self.assertEqual(evidence["deliveries"]["current_verified"], 0)
+
+    def test_paired_decisions(self):
+        f = self.f
+        def case(i, truth, baseline, candidate, design="agent"):
+            return dict(kind="decision", study="blind1", design=design, case=f"{i:064x}",
+                        at=self.at, truth=truth, baseline=baseline, candidate=candidate, proof=f"{i+100:064x}")
+        rows = [case(1,"defective","investigate","block"),case(2,"defective","block","allow"),
+                case(3,"valid","allow","block"),case(4,"valid","investigate","allow"),
+                case(5,"valid","allow","investigate","control")]
+        f.fail("metrics.import", **self.sign(dict(rows[0], truth="maybe")))
+        self.send(*rows)
+        got = f("feedback.report", project="garden")["independent"]
+        trial, = [x for x in got["studies"] if x["design"]=="agent"]
+        self.assertEqual((trial["defective"],trial["valid"]), (2,2))
+        self.assertEqual(trial["baseline"]["deferred"], 2)
+        self.assertEqual(trial["baseline"]["deferred_valid"], 1)
+        self.assertEqual(trial["baseline"]["deferred_defective"], 1)
+        self.assertEqual(trial["candidate"]["allowed_valid"], 1)
+        self.assertIn(trial, self.status()["factory_observations"]["independent_studies"])
+        self.assertEqual((trial["candidate"]["caught"], trial["candidate"]["unsafe"],
+                          trial["candidate"]["wrong_hold"]), (1,1,1))
+        self.assertEqual(len(got["studies"]), 2)
+        self.assertIn("verification_coverage", self.status())
+        self.assertEqual(f("improvement.next",project="garden",since=self.at+1)["independent"]["studies"], [])
+        self.assertEqual(self.send(*rows)["accepted"], 0)
+        f.fail("metrics.import", **self.sign(dict(rows[0],candidate="allow")))
+        f("project.create", id="second")
+        self.assertEqual(f("improvement.next",project="second")["independent"]["studies"], [])

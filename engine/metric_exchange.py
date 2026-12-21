@@ -11,6 +11,7 @@ from pathlib import Path
 from core import canonical, digest, now, require, safe
 import metric_store as store
 import metrics
+import outcome_evidence
 
 
 def identity(c):
@@ -86,7 +87,7 @@ def grant(c, op, project, a):
         public = a.get("public")
         freshness = a.get("freshness", 86400)
         require(
-            source in ("github-actions", "factory")
+            source in ("github-actions", "factory", "evidence")
             and isinstance(public, str)
             and re.fullmatch(
                 r"-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA[A-Za-z0-9+/]{43}=\n-----END PUBLIC KEY-----\n?",
@@ -110,7 +111,7 @@ def grant(c, op, project, a):
             "invalid_measure",
         )
         data["metrics"] = sorted(set(names))
-    else:
+    elif source == "github-actions":
         fields.add("repository_id")
         rid = a.get("repository_id")
         require(type(rid) == int and rid > 0, "metric_repository")
@@ -150,13 +151,14 @@ def outgoing(c, project, a):
     for r in rows[: store.PAGE]:
         f = store.decode(r)
         # No free-form labels or cross-project identifiers leave this controller.
-        tags = metrics.shared_tags(project, c.instance, f["source"], f["tags"])
+        tags = metrics.shared_tags(project, c.instance, f["source"], f["tags"], f["metric"])
+        stable = f["source"] in metrics.PROVIDER or f["metric"] in outcome_evidence.METRICS
         events.append(
             dict(
                 project=project,
                 source=f["source"],
                 metric=f["metric"],
-                id=store.provider_id(f["id"]) if f["source"] in metrics.PROVIDER else digest(f["id"]),
+                id=store.provider_id(f["id"]) if stable else digest(f["id"]),
                 revision=f["revision"],
                 at=f["at"],
                 amount=f["amount"],
@@ -212,12 +214,15 @@ def incoming(c, project, a):
     verify(pin["public"], env)
     fields = {"schema", "source", "project", "at", "events", "sequence", "producer", "complete"}
     actions = pin["source"] == "github-actions"
-    fields |= {"repository_id"} if actions else {"definition", "recipient", "prior", "metrics"}
+    evidence = pin["source"] == "evidence"
+    fields |= {"repository_id"} if actions else {"recipient", "prior"}
+    if not actions and not evidence:
+        fields |= {"definition", "metrics"}
     require(
         set(b) == fields
         and type(b["at"]) is int
         and 0 < b["at"] <= now() + 30
-        and b["schema"] == 1
+        and type(b["schema"]) is int and b["schema"] == 1
         and type(b["sequence"]) is int
         and isinstance(b["events"], list)
         and type(b["complete"]) is bool,
@@ -229,7 +234,11 @@ def incoming(c, project, a):
     require(
         b["sequence"] == pin.get("sequence", 0) + 1 and b["at"] >= pin.get("observed", 0), "metric_sequence"
     )
-    if actions:
+    if evidence:
+        require(b["recipient"] == c.instance and b["prior"] == pin.get("receipt"), "metric_scope")
+        result = outcome_evidence.ingest(c, b, receipt)
+        c.blob(canonical(env).encode())
+    elif actions:
         require(
             b["repository_id"] == pin["repository_id"]
             and all(
@@ -249,18 +258,19 @@ def incoming(c, project, a):
             and all(isinstance(f, dict) and f.get("metric") in pin["metrics"] for f in b["events"]),
             "metric_scope",
         )
-    result = metrics.record(
-        c,
-        dict(
-            project=project,
-            source=b["source"],
-            events=b["events"],
-            complete=b["complete"],
-            feed=("ci-" + digest(peer)) if actions else peer,
-        ),
-        origin="" if actions else peer,
-        stamp=b["at"],
-    )
+    if not evidence:
+        result = metrics.record(
+            c,
+            dict(
+                project=project,
+                source=b["source"],
+                events=b["events"],
+                complete=b["complete"],
+                feed=("ci-" + digest(peer)) if actions else peer,
+            ),
+            origin="" if actions else peer,
+            stamp=b["at"],
+        )
     c.put(
         "metric_peer",
         pin["id"],

@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.29.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"partial-rerun","title":"Count one execution on a partial retry","body":"Retain carried job records while excluding execution intervals that ended before the retry record existed. Review any historical corrections separately."},
+        {"id":"independent-delivery","title":"Trace isolated releases to verified delivery","body":"Import signed observations from a trusted project observer. Match artifact and tree, account for reversals and separate recovery by agents from known human assistance. Coordinate catalog upgrades on sharing peers."},
+        {"id":"paired-decisions","title":"Measure what a decision got wrong","body":"Compare paired decisions on defective and valid cases. Inspect unsafe approvals, wrong holds and deferrals alongside catches. Keep test controls separate from agent decisions."}
+      ]
+    },
+    {
       "version":"1.28.0", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

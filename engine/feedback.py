@@ -151,6 +151,7 @@ def assess(row, items):
 
 
 def summarize(c, project, ticket=None):
+    import outcome_evidence
     episodes = economy_routes.history(c, project)
     attempts = defaultdict(list)
     for r in c.all("reservation"):
@@ -182,7 +183,8 @@ def summarize(c, project, ticket=None):
             underestimates=sum(v["error"] > 0 for v in observed),
             worst=max(group, key=lambda v: v["squared_error"])["ticket"]))
     return dict(tickets=len(episodes), unpriced_or_missing=sum(not row["known"] for row in episodes),
-                excluded=dict(omitted), forecasts=results, grants_execution=False)
+                excluded=dict(omitted), forecasts=results, grants_execution=False,
+                independent=outcome_evidence.summary(c, project))
 
 
 def shared(c, t):

@@ -116,6 +116,12 @@ def attempt_facts(project, repository_id, run_id, attempt, sha, jobs, workflow=N
         yield fact(project, "ci.job", job, at, 1, tags)
         if j["conclusion"] == "skipped":
             continue
+        # A partial rerun can return a new job ID with the prior execution's
+        # entire time interval. Retain the provider record but charge no work
+        # or waiting time to the new attempt for an earlier result.
+        if (attempt > 1 and j["created"] and j["start"] and j["end"]
+                and j["start"] <= j["end"] < j["created"]):
+            continue
         timed.append(j)
         if j["conclusion"] in FAILURES:
             failed.append(j["end"])

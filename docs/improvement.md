@@ -173,3 +173,12 @@ pinned Python image from the Makefile. The cases run local programs in isolated
 containers. They check actual reordered validators, an independent route
 comparison, duplicate suppression, continuation across controller invocations,
 corrected measurements, refusal of a shortcut, idle dispatch and withdrawal.
+
+## Learn from independent decisions
+
+Review [paired observations](feedback.md#observe-independent-releases-and-paired-decisions)
+on `improvement next`. Look at unsafe approvals and valid work blocked before
+interpreting a drop in deferrals. Check whether a better result on selected cases
+holds for a new group and whether it required additional recovery. A test
+exposing a known failure and an agent acting on that observation answer different
+questions. Examine the receipt behind each claim before changing a default.

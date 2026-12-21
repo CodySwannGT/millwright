@@ -7,6 +7,7 @@ from collections import defaultdict
 
 from core import Error, canonical, digest, now, require, safe
 import metric_store as store
+import outcome_evidence
 
 OPS = {
     "metrics.catalog": "Available observations and units {project?}",
@@ -335,7 +336,12 @@ def participants(c, project, name=None):
     return peers
 
 
-def shared_tags(project, instance, source, tags):
+def shared_tags(project, instance, source, tags, metric):
+    if metric in outcome_evidence.METRICS:
+        categories = {"state": ("outside_cohort",), "role": ("baseline", "candidate"), "method": ("agent", "control"),
+                      "actor": ("human", "agent", "unknown")}
+        return {k: v if v in categories.get(k, ()) else digest([project, k, v])
+                for k, v in tags.items() if k in TAGS and k != "provider"}
     if source not in PROVIDER:
         # Only controlled categories survive in cleartext. Peer-local IDs
         # must stay joinable across observations but never reveal source labels.
@@ -405,7 +411,7 @@ def shared_tags(project, instance, source, tags):
 
 
 def feed_gaps(c, project, name):
-    source = {
+    source = "evidence" if name in outcome_evidence.METRICS else {
         "ci": "github-actions",
         "review": "github-review",
         "billing": "billing",
@@ -420,6 +426,9 @@ def feed_gaps(c, project, name):
         if f["project"] == project and not f["origin"] and f["source"] == source and not f["complete"]:
             gaps.add("source_incomplete")
     for pin in c.all("metric_peer"):
+        if (source == "evidence" and pin["project"] == project and pin["source"] == source
+                and not pin["enabled"] and pin.get("receipt")):
+            gaps.add("observer_disabled")
         if pin["project"] == project and pin["enabled"] and pin["source"] == source:
             if not pin.get("complete") or pin.get("observed", 0) + pin["freshness"] < now():
                 gaps.add("source_incomplete")
@@ -495,8 +504,10 @@ def view(c, db, progress, project, a):
             break
         key = r["ref"]
         row = store.decode(r)
-        if scope == "client" and not row["origin"] and row["source"] in PROVIDER:
-            row["tags"] = shared_tags(project, c.instance, row["source"], row["tags"])
+        if scope == "client" and not row["origin"] and (
+            row["source"] in PROVIDER or name in outcome_evidence.METRICS
+        ):
+            row["tags"] = shared_tags(project, c.instance, row["source"], row["tags"], name)
         if key in unique:
             duplicates += 1
             other = unique[key]
@@ -506,7 +517,7 @@ def view(c, db, progress, project, a):
             unique[key] = row
     # Another observer can place this same provider event outside this
     # slice. Resolve that conflict before reporting either half of a comparison.
-    if pins and name.startswith(("ci.", "review.")) and unique:
+    if pins and (name.startswith(("ci.", "review.")) or name in outcome_evidence.METRICS) and unique:
         conflict.update(
             r[0]
             for r in db.execute(
@@ -516,11 +527,16 @@ def view(c, db, progress, project, a):
                 (canonical(origins), canonical(list(unique)), since, until),
             )
         )
+    if pins and name in outcome_evidence.METRICS and name.startswith("release.") and unique:
+        duplicates_by_release, overflow = outcome_evidence.release_conflicts(db, project, name, origins, unique)
+        conflict.update(duplicates_by_release)
+        if overflow:
+            gaps.append("release_identity_limit")
     if conflict:
         gaps.append("conflicting_observations")
     rows, groups = [], defaultdict(list)
     for ref, item in unique.items():
-        if ref in conflict or item["tags"].get("state") == "withdrawn":
+        if ref in conflict or item["tags"].get("state") in ("withdrawn", "outside_cohort"):
             continue
         tags = dict(item["tags"], origin=item["origin"] or "local", source=item["source"])
         if any(tags.get(k) != v for k, v in filters.items()):
