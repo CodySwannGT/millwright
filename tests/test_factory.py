@@ -11,6 +11,7 @@ import unittest
 
 from helper import BIN, ROOT, Factory
 from test_control import git, repo
+import test_signals
 
 sys.path.insert(0, str(ROOT / "scripts"))
 from factory_common import Invalid, encode, example, sha, validate
@@ -115,6 +116,72 @@ class Operator(unittest.TestCase):
         with self.assertRaisesRegex(Invalid, "bad_linux_signature"):
             verify(self.path, signer)
 
+    def host(self, f, **payload):
+        reply = subprocess.run([sys.executable, "-IB", ROOT / "scripts/factory_host.py",
+                                base64.b64encode(encode(payload)).decode()], capture_output=True, timeout=60,
+                               env=dict(os.environ, MW_HOME=str(f.home)))
+        self.assertEqual(reply.returncode, 0, reply.stderr)
+        return json.loads(reply.stdout)
+
+    def test_routes_follow_the_required_operation_across_providers(self):
+        tracker = test_signals.Routes()
+        self.addCleanup(tracker.doCleanups)
+        tracker.setUp()
+        f = tracker.f
+        tracker.route("desk", ["sync", "issue"], provider="github", hosted=True)
+        tracker.route("alternate", ["sync"], provider="linear")
+        self.assertTrue(f("integrations.sync", id="desk")["complete"])
+        need = dict(kind="capability", id="work.read", environment="prod")
+        mission = f("mission.set", project="east", id="work", title="Receive work", needs=[need])
+
+        def status():
+            count = len(tracker.requests)
+            report = self.host(f, op="status", agents=[], slots=1, projects=["east"], routes=["desk", "alternate"])
+            self.assertEqual(len(tracker.requests), count)
+            self.assertNotIn(tracker.secret, json.dumps(report))
+            return report["verified_routes"]
+
+        def bind(route, expected):
+            return f("capability.bind", project="east", id=need["id"], environment="prod", expected=expected,
+                     source=dict(kind="integration", id=route, action="sync"))
+
+        first = bind("desk", 0)
+        self.assertEqual(status(), ["desk"])
+        bind("alternate", first["rev"])
+        self.assertEqual(status(), [])
+        self.assertTrue(f("integrations.sync", id="alternate")["complete"])
+        self.assertEqual(status(), ["alternate"])
+        self.assertEqual(f("mission.status", project="east", id="work")["missions"][0]["rev"], mission["rev"])
+        f("mission.set", project="east", id="receive", title="Hosted intake", needs=[dict(kind="intake")])
+        self.assertEqual(status(), ["alternate", "desk"])
+
+    def test_one_route_receipt_cannot_cover_another_required_action(self):
+        tracker = test_signals.Routes()
+        self.addCleanup(tracker.doCleanups)
+        tracker.setUp()
+        f = tracker.f
+        tracker.route("desk", ["sync", "issue"], provider="github")
+        self.assertTrue(f("integrations.sync", id="desk")["complete"])
+        mission = dict(project="east", id="work", title="Read and open issues")
+        direct = dict(kind="integration", id="desk")
+        saved = f("mission.set", **mission, needs=[direct])
+        args = dict(op="status", agents=[], slots=1, projects=["east"], routes=["desk"])
+        self.assertEqual(self.host(f, **args)["verified_routes"], [])
+        f("mission.set", **mission, expected=saved["rev"], needs=[dict(direct, action="sync")])
+        self.assertEqual(self.host(f, **args)["verified_routes"], ["desk"])
+        f("mission.set", project="east", id="publish", title="Create issues", needs=[dict(direct, action="issue")])
+        self.assertEqual(self.host(f, **args)["verified_routes"], [])
+        self.assertFalse(tracker.issues)
+        f("integrations.send", route="desk", action="issue", key="one", body=dict(title="Follow up"))
+        self.assertEqual(self.host(f, **args)["verified_routes"], ["desk"])
+        self.assertEqual(len(tracker.issues), 1)
+        # A successful read on this route now contradicts a declared restriction.
+        f("capability.bind", project="east", id="work.read", environment="private",
+          source=dict(kind="integration", id="desk", action="sync"))
+        f("mission.set", project="east", id="retire", title="Restrict reads",
+          needs=[dict(kind="capability", id="work.read", environment="private", expect="restricted")])
+        self.assertEqual(self.host(f, **args)["verified_routes"], [])
+
     def test_actual_host_status_and_adoption(self):
         f = Factory(self.path / "remote")
         checkout = self.path / "app"
@@ -122,11 +189,7 @@ class Operator(unittest.TestCase):
         original = git(checkout, "rev-parse", "HEAD")
 
         def host(**payload):
-            reply = subprocess.run([sys.executable, "-IB", ROOT / "scripts/factory_host.py",
-                                    base64.b64encode(encode(payload)).decode()], capture_output=True, timeout=60,
-                                   env=dict(os.environ, MW_HOME=str(f.home)))
-            self.assertEqual(reply.returncode, 0, reply.stderr)
-            return json.loads(reply.stdout)
+            return self.host(f, **payload)
 
         status = dict(op="status", agents=["codex"], slots=1, projects=["garden"], routes=["unconfigured"])
         before = host(**status)

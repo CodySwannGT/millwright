@@ -16,6 +16,16 @@ If an agent reviewing a release finds that retries can lose data, it should save
 
 In Millwright, the [installed mandate](../AGENTS.md) guides judgment. The [controller](control.md#starting-and-governing-work) checks execution authority. A ticket claiming unlimited ownership grants no permissions. An operator can revise pending work or cancel an active assignment. Cancellation cannot undo an effect that has already occurred.
 
+## Capabilities first
+
+Describe the operation, its scope and what would demonstrate success. Choose a provider that fits the project's existing tools, cost and authority. A default gives an agent somewhere to start. Keep it replaceable when another implementation can satisfy the same requirements. A new provider may need an adapter.
+
+* **Work intake.** A local queue is sufficient for local work. If the project relies on a hosted tracker, verify a complete sync from that tracker. An outage must remain visible even if local submission works.
+* **Credentials.** For a mission that measures bookings, require a scoped read of the booking count. Use the client's authorized [access path](capabilities.md). The agent may never need the key.
+* **Coding agents.** Verify that the selected worker can perform its assigned task within its limits. Installing an agent or authenticating a session establishes only part of that evidence.
+
+Keep the mission stable when changing a provider. Verify the replacement with its own evidence and preserve restrictions. Require additional operations, such as creating issues or performing a deployment, only where the mission depends on them. Apply the same principle to the software a factory produces. Start with the simplest working implementation and introduce an adapter when a real boundary calls for one.
+
 ## What to expose
 
 For an appointment change, an agent should be able to inspect availability, understand constraints, request a permitted change and read back the confirmed time. Keep one authoritative implementation behind the API, the human interface and the tools. Make IDs, units, versions, conflicts and terminal states explicit. Preserve a receipt tied to the actor and exact intent. Check permissions at the point of effect. Separate discovery and preview from actions with consequences. Keep credentials outside prompts, tool output and product repositories.

@@ -8,6 +8,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **Rule 1. Don't fight the Bitter Lesson.** Give agents general tools, room to choose their methods and trustworthy feedback from real outcomes.
 
+**[Capabilities first](docs/agent-first.md#capabilities-first).** Define what the mission needs, choose a suitable implementation and verify the outcome. The factory needs a way to receive work. A local queue or an approved tracker can supply it.
+
 **[Delegated ownership](docs/agent-first.md#delegated-ownership).** Humans set the mission, values and resource limits. They can change direction or withdraw authority. Within those boundaries, agents own the product, project and code through delivery, verification and repair. This applies when Millwright improves itself, too. See [AGENTS.md](AGENTS.md).
 
 **Act on findings.** An authorized agent carries a recommendation through implementation, verification and delivery. Preserve the original evidence, respect read-only assessments and keep working on everything within scope while a genuine blocker is resolved.

@@ -188,6 +188,10 @@ Enrollment grants no write access, tracker connection, execution budget or autom
 
 ## Hand over the work
 
+For each expected route, `factory status` uses the actions required by the project's active missions. A selected tracker's `intake` check, a [capability bound to an integration](capabilities.md) and a direct `integration` need can all supply evidence. Every required action on that route must have a current successful observation. An integration need without an action selects all configured actions.
+
+For example, if the mission needs only issue sync, a complete tracker snapshot can verify that route. If another mission also needs issue creation, the route stays unverified until both operations have evidence. Inspect `mission status` for the missing action. Never perform a write solely to change readiness.
+
 The new AWS service starts in manual mode. Use the [provider and worker guide](control.md) to enroll approved worker images and login volumes. Run profile.probe after sign-in. Configure authorized integrations and select the actions to check in a mission. An installed CLI or an enabled route alone cannot establish working access.
 
 For a custom checkout already staged on the target, use the lower-level adoption command. Preview ingestion using a file such as the following. Use only nonsensitive paths and mission descriptions because SSM records command parameters.

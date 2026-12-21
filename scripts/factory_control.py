@@ -160,7 +160,8 @@ def observe(path, c):
             add("route", False, "route_missing", "Review provider consent and configure the route.", "human", route=key)
         else:
             add("route", key in data["verified_routes"], "route_unverified",
-                "Include this integration in a mission and verify the required action.", state="unknown", route=key)
+                "Check the mission's intake, capability or integration evidence for each required action.",
+                state="unknown", route=key)
     if not data["projects"]:
         add("project", False, "no_projects", "Identify an approved repository for ingestion.", state="unknown")
     for p in data["projects"]:

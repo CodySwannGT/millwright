@@ -136,6 +136,8 @@ def assess(c, p, need):
             row = result("blocked", "restriction_conflict", "human",
                          "Successful access contradicts the declared restriction. Review the boundary.",
                          observed_reason=row["reason"])
+            if kind == "integration":
+                row["evidence"]["route"] = src["id"]
         else:
             row = result("restricted", "restriction_observed" if row["reason"] == "gateway_denied"
                          else "restriction_declared", "none", "Keep this restriction. Never request broader access.",

@@ -38,7 +38,7 @@ def observe(config):
                      for p in rpc("list", kind="profile")) for a in config["agents"]}
     registered = {p["id"]: p for p in rpc("list", kind="project", workloads=True)}
     projects = []
-    verified = set()
+    observations = {}
     selected = sorted(set(registered) | set(config["projects"]))
     if len(selected) > 64:
         raise ValueError("narrow project scope")
@@ -49,11 +49,18 @@ def observe(config):
             report = rpc("mission.status", project=name)
             for mission in report["missions"]:
                 for check in mission["checks"]:
-                    if check["kind"] == "integration" and check["state"] == "ready":
-                        verified.add(check["id"])
+                    # Intake, a bound operation and an explicit integration can
+                    # all refer to the same route. Only count the actual source.
+                    proof = check["evidence"]
+                    if "route" in proof:
+                        revision = proof.get("route_revision") if check["state"] == "ready" else None
+                        observations.setdefault((name, proof["route"]), set()).add(revision)
             projects.append(dict(name=name, state=report["state"], gaps=bool(registered[name]["gaps"]),
                                  human=len(report["human"]), agent=len(report["agent"])))
-    routes = {r["id"] for r in rpc("list", kind="route") if r["enabled"]}
+    routes = {r["id"]: r for r in rpc("list", kind="route") if r["enabled"]}
+    # Every required action must have succeeded on the current route revision.
+    verified = [key for key, r in routes.items() if key in config["routes"]
+                and observations.get((r["project"], key)) == {r["rev"]}]
     data = dict(instance=instance["uuid"], boot=pre["boot_session"], autonomous=instance["autonomous"],
                 service=not any(a[0] in ("controller_disconnected", "stale_scheduler_proof",
                                          "missing_scheduler_proof") for a in alerts),

@@ -45,11 +45,14 @@ def owned(files):
 
 
 def guide_fragment(name, local, want):
-    # Earlier greenfield projects already carry the ownership mandate.
+    # An older greenfield checkout can be several additions behind. Preserve
+    # its exact leading paragraphs and manage only the missing guidance.
     if name.startswith("AGENTS."):
-        previous, _, hint = want.rpartition(b"\n\n")
-        if previous and local.strip().startswith(previous):
-            want = hint
+        for paragraph in local.strip().split(b"\n\n"):
+            first, separator, rest = want.partition(b"\n\n")
+            if not separator or paragraph != first:
+                break
+            want = rest
     return START.encode() + b"\n" + want + END.encode()
 
 
