@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.27.1", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"route-evidence","title":"Check each required operation on a route","body":"Factory status recognizes tracker intake and capabilities bound to integrations. A single successful action can no longer verify a route with other outstanding requirements. Status uses existing observations and grants no access."},
+        {"id":"capabilities-first","title":"Keep provider choices replaceable","body":"The shared agent instructions define capabilities by their outcomes and permission boundaries. Embedded projects can adopt the new guidance through the normal reviewed update."}
+      ]
+    },
+    {
       "version":"1.27.0", "date":"2026-12-20",
       "audience":"operators",
       "changes":[

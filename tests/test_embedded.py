@@ -167,11 +167,15 @@ class Embedded(unittest.TestCase):
         self.cli("plan", "--remove", fail="invalid_receipt")
 
     def test_legacy_mandate(self):
-        old = (ROOT / "AGENTS.md").read_text().split("\n## ", 1)[0].strip().rsplit("\n\n", 1)[0]
-        (self.path / "AGENTS.md").write_text(old + "\n")
+        charter = (ROOT / "AGENTS.md").read_text().split("\n## ", 1)[0].strip()
         (self.path / "CLAUDE.md").write_text("@AGENTS.md\n")
-        self.apply()
-        self.assertEqual((self.path / "AGENTS.md").read_text().count("Rule 1."), 1)
-        self.assertEqual((self.path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
-        self.apply("--remove")
-        self.assertEqual((self.path / "AGENTS.md").read_text(), old + "\n")
+        for steps in (1, 2):
+            old = charter.rsplit("\n\n", steps)[0] + "\n"
+            guide = self.path / "AGENTS.md"
+            guide.write_text(old)
+            self.apply()
+            for phrase in ("Rule 1.", "Shared ownership", "Capabilities first"):
+                self.assertEqual(guide.read_text().count(phrase), 1)
+            self.assertEqual((self.path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
+            self.apply("--remove")
+            self.assertEqual(guide.read_text(), old)

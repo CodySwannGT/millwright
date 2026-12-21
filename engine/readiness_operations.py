@@ -89,7 +89,7 @@ def _read_verdict(read, at):
 
 def route_action(c, p, r, action):
     key = r["id"]
-    info = dict(route_revision=r["rev"], action=action)
+    info = dict(route=key, route_revision=r["rev"], action=action)
     if action == "notify" and r.get("preference") == "off":
         return result("blocked", "notifications_off", "human",
                       "Confirm notification consent before changing the route preference.", **info)
@@ -168,10 +168,10 @@ def integration(c, p, key, action):
                        "Select and authorize a route belonging to this project.")]
     if not route["enabled"]:
         return [result("blocked", "integration_disabled", "human",
-                       "Confirm consent before enabling the route with integrations.configure.")]
+                       "Confirm consent before enabling the route with integrations.configure.", route=key)]
     if not route["actions"] or (action and action not in route["actions"]):
         return [result("blocked", "integration_action_missing", "human",
-                       "Review the required action and authorize only its intended scope.")]
+                       "Review the required action and authorize only its intended scope.", route=key)]
     actions = [action] if action else sorted(set(route["actions"]))
     return [dict(route_action(c, p, route, item), action=item) for item in actions]
 

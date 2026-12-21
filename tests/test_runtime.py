@@ -43,6 +43,7 @@ class Runtime(unittest.TestCase):
         self.assertTrue(charter.startswith("# Rule 1. Don't fight the Bitter Lesson."))
         self.assertIn("product owner, project owner and code owner", charter)
         self.assertIn("Shared ownership", charter)
+        self.assertIn("Capabilities first", charter)
         self.assertIn("Look beyond wall-clock time", charter)
         self.assertIn("Follow through", charter)
         self.assertIn("Turn findings into fixes", charter)
