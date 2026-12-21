@@ -182,3 +182,82 @@ gain with a flat or worse outcome. A ready comparison means no such conflict
 was detected. It cannot prove causality. Use separate product targets and
 experiment permissions. Mission scans create private, unapproved work for
 agent gaps and preserve independent human decisions.
+
+## Observe independent releases and paired decisions
+
+An isolated builder has its own ledger. A trusted observer can record what happened
+on a persistent controller without copying either ledger. Use this when release
+verification, deployment readback or a blinded comparison runs outside that
+controller. The observer must independently check the underlying evidence.
+A signature only establishes which observer made the claim.
+
+Start with `millwright improvement next --project garden` or the project MCP tool
+`improvement_next`. Inspect `independent.deliveries`, `studies`, `incomplete_sources`
+and truncation. `feedback report` gives the project view. Examine the numbers of
+defective and valid cases alongside both arms. A decrease in deferrals can hide
+unsafe approvals. A test catching a selected fault says little about an agent's
+judgment on future work. Keep controls and agent judgments separate. Paired
+observations provide diagnostics only. Promotion, authority, trials and local
+fault coverage still require their own evidence.
+
+### Establish the observer
+
+Use an owner-only directory and a dedicated Ed25519 key on the independent
+observer. Keep the signer, private inputs and reviewed tooling outside the
+candidate workspace. Never let a candidate supply its own approvals or ballots.
+Register only the public key with the receiving owner controller, using
+`metrics trust -` with the following JSON fields.
+
+```json
+{"project":"garden","producer":"release-audit","source":"evidence","expected":0,"public":"<Ed25519 public PEM>","freshness":86400}
+```
+
+Use the receiving controller's `status` result `instance.uuid`. On the observer
+prepare a JSON array of at most 100 events. Each has a Unix second `at` and
+a lowercase SHA-256 `proof` of a retained evidence index. Use opaque identifiers.
+Keep case text, sessions, keys and raw logs private.
+
+* A `delivery` requires `work`, the SHA-256 of canonical JSON
+  `[project,original_ticket_id]`, and a stable unique `release` such as the commit.
+  Provide `verify` and `readback` objects, each containing the same Git `tree`
+  and SHA-256 `artifact`, plus distinct SHA-256 `proof` values. Verify the released
+  bytes independently. For a supervised deployment require all approved phases
+  through health and finish. Use `state` of `delivered` or `reversed`.
+  Report `recovery` and `human` as booleans or null when unknown. For a recovery,
+  supply an opaque `cause` and `actor` of `agent`, `human` or `unknown`. Human recovery
+  requires `human` true. Otherwise set actor and cause to null. A resumed inspection
+  alone does not establish who helped.
+* A `decision` requires a stable `study` identifier, `design` of `agent` or `control`,
+  a SHA-256 `case` identity unique within the study and independent `truth` of
+  `defective` or `valid`. Record `baseline` and `candidate` for the same case, each
+  `block`, `allow` or `investigate`. Keep distinct samples in separate studies.
+
+Canonical JSON uses sorted keys, ASCII escapes and compact separators. Use the
+reviewed copy of the signer from this release. The first page has sequence one.
+
+```sh
+umask 077
+python3 -IB scripts/evidence_page.py --key "$KEY" --project garden \
+  --recipient "$INSTANCE" --producer release-audit --sequence 1 --complete \
+  < events.json > page.json
+```
+
+Transfer the signed page to the owner. Run `millwright metrics import - < page.json`.
+Keep the page until acknowledged. Retry the identical page after a lost response.
+For each subsequent page increment the sequence and supply `--prior "$ACK"` from
+the previous response. Omit `--complete` until the last page of a collection.
+Only attest a complete empty page after verifying the source has no outstanding
+changes. Choose freshness to match the observation schedule.
+
+For a correction retain the event time and identity, change the proof and
+set `supersedes` to the previous proof. A reversal removes credit permanently and requires an explicit recovery.
+Use an unknown actor when attribution is unavailable.
+Changes to the verified release or paired ground truth require separate
+evidence. Disable a compromised producer with `metrics trust`, its current
+`expected` revision and `enabled` false. Historical facts remain auditable.
+
+Mission status counts distinct verified outcomes. Local tickets take precedence
+even if failed or escaped. The independent portion uses current, complete
+feeds only. Summary windows are bounded to the latest 500 releases and 500
+paired cases with up to 20 study groups. Inspect omissions before drawing
+conclusions. Cost, lead time and native verification coverage use local work only.

@@ -32,7 +32,7 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Run continuous delivery](docs/continuous-delivery.md).** Use `millwright cd` with a trusted operator driver to verify a main-branch candidate, reconcile a lost publication receipt and roll back unhealthy deployments.
 
-**[Improve the factory](docs/metrics.md).** Start with `millwright improvement next --project NAME`. Inspect missed defects, human rescues, verified deliveries, delays and cost coverage. Test how many checks it takes to uncover distinct failures. [Compare methods](docs/improvement.md) in a protected local trial. Local measurement needs no external service.
+**[Improve the factory](docs/metrics.md).** Start with `millwright improvement next --project NAME`. Inspect missed defects, human rescues, verified deliveries, delays and cost coverage. Test how many checks it takes to uncover distinct failures. [Compare methods](docs/improvement.md) in a protected local trial. Local measurement needs no external service. [Signed observations](docs/feedback.md#observe-independent-releases-and-paired-decisions) connect isolated releases and paired decisions to the same project.
 
 **[Maintain a standing outcome](docs/standing-outcomes.md).** Track a rolling target across releases. Investigate a sustained miss once, verify recovery, then keep watching. Try [CI duration](docs/ci-baseline.md#observe-a-standing-job-duration-objective) with existing GitHub Actions data. No new hook is required.
 
