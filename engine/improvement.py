@@ -10,14 +10,8 @@ import economy
 import economy_learn
 import economy_trials as trials
 from core import Error, canonical, digest, now, require, safe
+from operations import IMPROVEMENT as OPS
 
-OPS = {
-    "improvement.next": "Inspect outcomes, costs, uncertainty and resumable trials {project,since?}",
-    "improvement.plan": "Preview or bind protected route comparison {project,ticket,metric,ref,hypothesis,"
-    "baseline,candidate,score,cases,grant,repeats?,minimum?,approve?}",
-    "improvement.run": "Evaluate the next held-out case {id,expected}",
-    "improvement.withdraw": "Cancel outstanding work or remove this trial's route preference {id,expected}",
-}
 # Components can overlap. Compare like units within one component; never add
 # these aggregates or equate occupancy, queue latency and paid compute.
 SIGNALS = (

@@ -10,14 +10,7 @@ from pathlib import Path
 import economy_trials
 from core import canonical, digest, now, require, uid
 from delivery_checks import cmd
-
-OPS = {
-    "learning.publisher": "Get dedicated public key for route endorsements",
-    "learning.pin": "public,enabled,expected — grant or withdraw subscriber trust",
-    "learning.approve": "proposal,evaluation,expected — approve independently evaluated generic improvement",
-    "learning.export": "proposal,expected — sign a minimal route recommendation",
-    "learning.qualify": "envelope,ticket,baseline,candidate,cases — validate and run new local trials",
-}
+from operations import ECONOMY_EXCHANGE as OPS
 
 
 def publisher(c):

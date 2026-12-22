@@ -4,10 +4,8 @@ import json
 from collections import Counter, defaultdict
 
 from core import digest, now, require, safe
+from operations import FRICTION as OPS
 
-OPS = {
-    "friction.review": "Classify one observed queue block {project,id,episode,expected,classification,evidence}",
-}
 QUEUE = {"submitted", "ready", "repair", "refined"}
 HISTORY = 16
 TICKETS = 512

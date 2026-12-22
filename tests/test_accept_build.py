@@ -72,3 +72,49 @@ class AcceptanceBuild(unittest.TestCase):
         self.manifest["revision"] = self.git("rev-parse", "HEAD")
         with self.assertRaisesRegex(ValueError, "tree or parent"):
             self.compare()
+
+
+class AcceptanceComparison(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        spec = importlib.util.spec_from_file_location("compare_acceptance", script.with_name("compare_acceptance.py"))
+        self.tool = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.tool)
+
+    def run_dir(self, name, rows, **options):
+        destination = self.home / name
+        destination.mkdir()
+        data = b"".join(json.dumps(dict(test=case, op=op, elapsed=duration, ok=reason=="ok", reason=reason,
+                                        result="private")).encode()+b"\n" for case, op, reason, duration in rows)
+        (destination / "trace.jsonl").write_bytes(data)
+        record = dict(mode="accept", arch="arm64", host="Darwin", exit_code=0, package=dict(revision=name),
+                      child_cpu=10, elapsed=20, trace_sha256=hashlib.sha256(data).hexdigest())
+        (destination / "run.json").write_text(json.dumps(dict(record, **options)))
+        return destination
+
+    def test_match_whole_cases_without_exporting_payloads(self):
+        a = self.run_dir("before", [("same","read","ok",4), ("same","write","denied",2),
+                                    ("less","read","ok",8), ("less","read","ok",12), ("lost","other","ok",10)])
+        b = self.run_dir("after", [("same","write","denied",1), ("same","read","ok",3),
+                                   ("less","read","ok",1), ("new","other","ok",1)])
+        comparison = self.tool.compare(a,b)
+        self.assertEqual(comparison["delta_sum_call_seconds"], -2)
+        self.assertEqual(comparison["candidate"]["median_seconds"], 2)
+        self.assertEqual(comparison["candidate"]["p95_seconds"], 3)
+        self.assertEqual(comparison["baseline"]["unmatched_calls"], 3)
+        for key in ("matched_cases", "changed_cases", "removed_cases", "added_cases"):
+            self.assertEqual(comparison[key], 1)
+        self.assertNotIn("private", json.dumps(comparison))
+
+    def test_lost_denial_and_changed_traces(self):
+        rows = [("a","grant","denied",3)]
+        a = self.run_dir("base",rows)
+        b = self.run_dir("other",[("a","grant","ok",1)])
+        self.assertIsNone(self.tool.compare(a,b)["delta_sum_call_seconds"])
+        for i,settings in enumerate((dict(exit_code=1),dict(arch="other"),dict(mode="demo"),dict(trace_sha256="0"*64))):
+            with self.assertRaises(ValueError):
+                self.tool.compare(a,self.run_dir(str(i),rows,**settings))
+        with self.assertRaises(ValueError):
+            self.tool.compare(a,self.run_dir("invalid",[("a","grant","denied",-1)]))

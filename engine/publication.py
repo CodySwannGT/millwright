@@ -10,12 +10,7 @@ from pathlib import Path
 import delivery
 import ops
 from core import canonical, digest, require, safe
-
-OPS = {
-    "git.connect": "Register private Git boundary {id,project,repo,url,credential?,actions,expected?,zero_charge}",
-    "git.fetch": "Observe remote branch {id,expected}, advance private mirror only by fast-forward",
-    "git.publish": "Publish verified ticket branch {id,candidate,expected,previous?,route?}",
-}
+from operations import PUBLICATION as OPS
 
 
 def invoke(c, r, *args):

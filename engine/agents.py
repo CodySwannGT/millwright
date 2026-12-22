@@ -18,19 +18,7 @@ import worker_io
 import response_edits
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
-
-OPS = {
-    "profile.probe": "Check native login status in authorized Docker account {id}",
-    "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
-    "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
-    "workspace.list": "Inspect attempt locations {ticket?}",
-    "logs": "Read scoped journal {attempt}",
-    "shell.clone": "Copy a diagnostic tree {attempt}",
-    "preview": "Temporary private preview of {environment,generation,ttl?}",
-    "worker.pull": "Lease authorized remote work",
-    "worker.return": "Submit fenced remote patch",
-    "worker.heartbeat": "Inspect generation and lease",
-}
+from operations import AGENTS as OPS
 
 
 def workspace_tree(workspace, *, c=None):

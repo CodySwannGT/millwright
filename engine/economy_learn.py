@@ -9,30 +9,7 @@ from core import Error, canonical, digest, now, require, safe, uid
 from knowledge import curate
 import economy_exchange
 import standing
-
-OPS = {
-    **economy_exchange.OPS,
-    "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
-    "learning.run": "id — execute both arms of an approved local evaluation suite",
-    "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
-    "objective.record": "id,revision,events — idempotent minimized backend observations",
-    "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
-    "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
-    "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
-    "experiment.expose": "id,expected,cohort,percent — record authorized decision and delivery ticket",
-    "experiment.reverse": "id,reason — withdraw decision",
-    "learning.scan": "Reconcile local history, review triggers and delegated objectives",
-    "learning.add": "id,ticket,case,profile,due and either instruction or shared — optional guidance",
-    "learning.compare": "ticket,pairs,kind (route or guidance),candidate,[lesson] — assess blinded comparisons",
-    "learning.drift": "ticket,profile,pairs,tool — qualify against incumbent",
-    "learning.report": "project,surface,theme,expected,[first,current,intent] — investigate previous design outcome",
-    "learning.status": "project — outcome and telemetry coverage",
-    "learning.sharing": "enabled,expected — allow synthetic vocabulary only",
-    "learning.identity": "Return public verification key",
-    "learning.propose": "topic — sign a generic synthetic case",
-    "learning.trust": "public — trust a proposal verification key",
-    "learning.receive": "project,proposal — independently verify and deduplicate generic proposal",
-}
+from operations import ECONOMY_LEARN as OPS
 
 
 def outcome(c, o, experiment=None, *, history=False):

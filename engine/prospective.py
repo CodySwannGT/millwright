@@ -5,15 +5,7 @@ from statistics import mean, median
 
 from core import digest, now, require, safe
 import feedback
-
-
-OPS = {
-    "effort.start": "Freeze a prediction on an unused ticket {ticket,revision,group,mark,tokens,probability}",
-    "effort.advance": "Checkpoint, pause or seal one measured interval {ticket,expected,action,mark,tree?,build?}",
-    "effort.resume": "Review the paused packet before continuing {ticket,expected,packet,mark,probability,note}",
-    "effort.abandon": "Close an incomplete measurement without erasing receipts {ticket,expected}",
-    "effort.report": "Recheck delivery, forecast error and continuation evidence {project,ticket?}",
-}
+from operations import PROSPECTIVE as OPS
 
 
 def probability(value):

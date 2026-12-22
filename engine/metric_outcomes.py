@@ -6,6 +6,7 @@ import re
 
 from core import canonical, digest, now, require, safe
 import metric_store as store
+from operations import METRIC_OUTCOMES as OPS
 
 SCORE_METRICS = (
     "ticket.started",
@@ -20,17 +21,6 @@ SCORE_METRICS = (
     "cost.cash_usd",
     "outcome.accepted",
 )
-
-OPS = {
-    "metrics.stops": "Installation pauses and declared emergencies per hundred starts {since?,until?}",
-    "metrics.timeline": "Observe one CI run {project,repository,run_id,attempt,offset?,limit?}",
-    "metrics.score": "Verified work per slot-hour {project,window,since?,until?,risk?,role?,basis?,scope?}",
-    "metrics.allocate": "Divide a documented fixed bill across occupied and idle slot time",
-    "metrics.reconcile": "Resolve provider totals {project,provider,period}",
-    "metrics.deployment": "Record an evidenced production rollout and incident clocks",
-    "metrics.intervals": "Union wait and observed worker intervals for a ticket {project,ticket,slot,id,wait,idle,reused}",
-    "metrics.history": "Read compact local totals for expired detail {project,metric}",
-}
 
 
 def rollout(c, project, a):

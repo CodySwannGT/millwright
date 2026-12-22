@@ -10,14 +10,7 @@ import replay_bundle
 
 from core import Error, canonical, digest, now, require, uid
 from delivery_checks import PYTHON, RUNTIME, cmd, tar
-
-OPS = {
-    "diagnostic.export": "Write private comparison {bundle,output} and return a detached SHA-256",
-    "diagnostic.replay": "Re-evaluate {file,sha256} on an isolated installation without importing authority",
-    "diagnostic.followup": "Read post-release outcomes for {bundle}",
-    "diagnostic.capture": "ticket,release,revision,count,queries,size — minimized stock diagnostic",
-    "reproduce": "diagnostic,base,candidate,[repo,sizes,latencies,runs,seed] or bundle — independent paired checkout replay",
-}
+from operations import ECONOMY_REPLAY as OPS
 
 
 def snapshot(c, path, sha):

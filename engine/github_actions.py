@@ -8,13 +8,7 @@ import delivery_checks
 import github_app
 from core import Error, digest, require, safe
 from signals import clean
-
-OPS = {
-    "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
-    "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",
-    "github.observe": "Read PR timing metadata and optionally record local metrics {id,number,record?}",
-    "github.merge": "Preview or merge a verified factory branch {id,number,method?,approve?}",
-}
+from operations import GITHUB_ACTIONS as OPS
 
 
 def get(c, app, path, permission):

@@ -8,12 +8,7 @@ from pathlib import Path
 
 from core import Error, canonical, digest, now, require, safe, uid
 from readiness_operations import result
-
-OPS = {
-    "capability.inventory": "Review operation coverage and possible sources {project}",
-    "capability.bind": "Choose evidence {project,id,environment,source,expected?}. Use kind none to disconnect",
-    "capability.observe": "Verify an external gateway's signed operation receipt {data,signature}",
-}
+from operations import CAPABILITIES as OPS
 
 
 def key(project, operation, environment):

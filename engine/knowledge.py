@@ -12,30 +12,7 @@ from pathlib import Path
 import intent
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
-
-OPS = {
-    "project.create": "Seed private main from shipped example {id,policy?,missions?,issue_ownership?}",
-    "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?}",
-    "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
-    "discover": "List local repository metadata {paths:[]}",
-    "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
-    "project.policy": "Replace owner-controlled policy {project,expected,policy}",
-    "ontology.rebuild": "Restore missing curated pages from verified history and regenerate the source index {project}",
-    "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
-    "ontology.index": "Rebuild revision index {project}",
-    "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
-    "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
-    "ontology.validate": "Check references and competing claims {project}",
-    "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",
-    "intent.reconcile": "Refresh a configured decision request {project,rule}",
-    "claim.record": "Evidence {project,rule,scope,value,source,confidence,kind}",
-    "decision.ask": "Persist scoped {project,rule,scope,tickets,audience,question,fields,options,recommendation,evidence}",
-    "decision.answer": "Bind {question,expected,answer:{...},rationale?,respondent_kind?:human|agent|unknown}",
-    "decision.revise": "Supersede {rule,expected,answer,rationale,withdraw?}",
-    "prd.put": "Version {id,project,problem,success,requirements,exclusions,scope,acceptance,recovery,expected?}",
-    "prd.coverage": "List uncovered claims and exclusions {id}",
-    "context": "Build current assignment context {ticket,role?}",
-}
+from operations import KNOWLEDGE as OPS
 
 
 def git(path, *args, binary=False):

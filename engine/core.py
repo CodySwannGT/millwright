@@ -51,36 +51,21 @@ def safe(s):
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def registry():
+def catalog():
+    """List only installed owners without initializing their implementation."""
+    from operations import HANDLERS
+
     return {
-        op: (m, desc)
-        for name in (
-            "publication",
-            "github_app",
-            "github_actions",
-            "access",
-            "work",
-            "friction",
-            "metrics",
-            "metric_outcomes",
-            "improvement",
-            "feedback",
-            "prospective",
-            "route_study",
-            "readiness",
-            "capabilities",
-            "knowledge",
-            "agents",
-            "signals",
-            "delivery",
-            "quality",
-            "economy",
-            "ops",
-        )
-        if (ROOT / "engine" / f"{name}.py").exists()
-        for m in [importlib.import_module(name)]
-        for op, desc in m.OPS.items()
+        op: (name, description)
+        for name, commands in HANDLERS.items()
+        if (ROOT / "engine" / f"{name}.py").is_file()
+        for op, description in commands.items()
     }
+
+
+def registry():
+    """Load all handlers for callers that explicitly verify the complete runtime."""
+    return {op: (importlib.import_module(name), desc) for op, (name, desc) in catalog().items()}
 
 
 class Context:
@@ -120,10 +105,9 @@ class Context:
         self.fence()
 
     def fence(self):
-        if (ROOT / "engine/ops.py").exists():
-            import ops
+        from ops_writer import fence
 
-            ops.fence(self)
+        fence(self)
 
     def lock(self):
         if not self.db.in_transaction:
@@ -246,6 +230,7 @@ class Context:
             return self.all(a["kind"])
         if op == "evidence":
             return dict(hash=a["hash"], text=self.read(a["hash"]).decode(errors="replace")[:100000])
-        reg = registry()
+        reg = catalog()
         require(op in reg, "unknown_operation", "Try millwright --help")
-        return reg[op][0].handle(self, op, a)
+        handler = importlib.import_module(reg[op][0])
+        return handler.handle(self, op, a)

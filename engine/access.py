@@ -4,11 +4,8 @@ from pathlib import Path
 
 import ops
 from core import digest, now, require, safe, uid
+from operations import ACCESS as OPS
 
-OPS = {
-    "access.grant": "Write private credential for {actor,ticket,attempt,actions,output,expires,environment?}",
-    "access.revoke": "Disable diagnostic access {id,expected}",
-}
 SCOPES = {"logs", "status", "workspace.list", "preview", "evidence", "context", "explain", "history"}
 
 
