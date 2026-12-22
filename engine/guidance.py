@@ -131,7 +131,8 @@ def audit(c, args):
     repos = {}
     charter = mandate(c).encode()
     for name, revision in pins.items():
-        _, files, skipped = quality_git.snapshot(project["mirrors"][name], revision)
+        _, files, skipped = quality_git.snapshot(project["mirrors"][name], revision,
+                                                 preserved=project.get("preserved_assets", {}).get(name))
         report = dict(inspect(files), skipped=len(skipped), embedded=embedded.inspect(files, c.root))
         if project["managed"]:
             # Compare the bootstrap file only for projects created by this factory.

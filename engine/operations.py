@@ -62,7 +62,7 @@ PUBLICATION = {
 
 GITHUB_APP = {
     "github.inventory": "Read local App binding health and actions {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,approve?}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,approve?}",
     "github.status": "Request a fresh GitHub App repository identity check {id}",
     "github.disable": "Plan or disable one binding and its routes {id,approve?}",
 }
@@ -71,7 +71,8 @@ GITHUB_ACTIONS = {
     "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
     "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",
     "github.observe": "Read PR timing metadata and optionally record local metrics {id,number,record?}",
-    "github.merge": "Preview or merge a verified factory branch {id,number,method?,approve?}",
+    "github.delivery": "Complete merged work with production evidence {id,number,merge,service,proof}",
+    "github.merge": "Preview or merge a verified factory branch {id,number,method?,baseline?,approve?}",
 }
 
 ACCESS = {
@@ -183,7 +184,7 @@ CAPABILITIES = {
 
 KNOWLEDGE = {
     "project.create": "Seed private main from shipped example {id,policy?,missions?,issue_ownership?}",
-    "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?}",
+    "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?,preserved_assets?}",
     "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",

@@ -1,9 +1,11 @@
 """Trusted operator code, run locally or over pinned SSH. Reads only a framed stream of Git bundles."""
 
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -18,15 +20,15 @@ def require(ok, error):
         raise Refused(error)
 
 
-def git(path, *args):
+def git(path, *args, data=b"", raw=False):
     env = dict(PATH=os.environ["PATH"], HOME="/nonexistent", GIT_CONFIG_GLOBAL=os.devnull,
                GIT_CONFIG_NOSYSTEM="1", GIT_ALLOW_PROTOCOL="file", GIT_TERMINAL_PROMPT="0",
                GIT_NO_REPLACE_OBJECTS="1", GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", LC_ALL="C")
     p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false",
-                        "-c", "fetch.fsckObjects=true", "-C", path, *args], env=env,
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=600)
+                        "-c", "fetch.fsckObjects=true", "-c", "maintenance.auto=false", "-C", path, *args], env=env,
+                       input=data, capture_output=True, timeout=600)
     require(not p.returncode, "target_git_failed")
-    return p.stdout.decode().strip()
+    return p.stdout if raw else p.stdout.decode().strip()
 
 
 def safe(path):
@@ -36,12 +38,65 @@ def safe(path):
     return path
 
 
+def local_store(store, branch):
+    """Reject indirect repositories before reading local recovery evidence."""
+    for name in ("", "objects", "refs"):
+        require(safe(store / name).is_dir(), "unsafe_enrollment_path")
+    for name in ("objects/info", "refs/heads", "refs/heads/" + branch, "HEAD", "config", "index", "packed-refs"):
+        require(not (store / name).is_symlink(), "unsafe_enrollment_path")
+    for name in ("objects/info/alternates", "objects/info/http-alternates", "commondir", "shallow"):
+        require(not os.path.lexists(store / name), "unsafe_enrollment_path")
+
+
+def fingerprint(obj):
+    return hashlib.sha256(json.dumps(obj, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def assets_match(repos, assets):
+    expected = {k: r["preserved_assets"] for k, r in repos.items() if "preserved_assets" in r}
+    actual = {k: dict(files=len(files), sha256=fingerprint(files)) for k, files in assets.items()}
+    require(actual == expected, "asset_manifest_mismatch")
+    return actual
+
+
+def sparse_status(ref, expected):
+    hidden = {}
+    for row in git(ref, "ls-files", "-t", "-s", "-z").split("\0")[:-1]:
+        if row.startswith("S "):
+            meta, path = row.split("\t", 1)
+            _, mode, oid, stage = meta.split()
+            require(mode == "100644" and stage == "0" and not os.path.lexists(ref / path), "asset_exposed")
+            hidden[path] = oid
+    require(hidden == expected, "asset_manifest_mismatch")
+
+
+def materialize(checkout, source, ref, branch, spec, files):
+    checkout.mkdir(mode=0o700)
+    git(checkout, "init", "-q", "--template=", "-b", branch)
+    git(checkout, "fetch", "--no-tags", "--no-recurse-submodules", source, ref)
+    require(git(checkout, "rev-parse", "FETCH_HEAD^{commit}") == spec["commit"], "unexpected_commit")
+    if files:
+        git(checkout, "update-ref", "HEAD", spec["commit"])
+        git(checkout, "read-tree", spec["commit"])
+        git(checkout, "update-index", "--skip-worktree", "-z", "--stdin",
+            data=b"".join(p.encode() + b"\0" for p in files))
+        sparse_status(checkout, files)
+        git(checkout, "checkout-index", "--all")
+        sparse_status(checkout, files)
+    else:
+        git(checkout, "checkout", "-q", "-B", branch, spec["commit"])
+    if "url" in spec:
+        git(checkout, "remote", "add", "origin", spec["url"])
+
+
 def receive(folder, repos, branch, missing):
     source = sys.stdin.buffer
     line = source.readline(2**20)
     require(line.endswith(b"\n"), "invalid_transfer_header")
     header = json.loads(line)
     require([k for k, _ in header["bundles"]] == sorted(repos), "unexpected_source_set")
+    assets = header["assets"]
+    assets_match(repos, assets)
     for key, size in header["bundles"]:
         spec = repos[key]
         require(type(size) is int and 0 < size < 2**40, "invalid_bundle_size")
@@ -58,31 +113,63 @@ def receive(folder, repos, branch, missing):
             ref = "refs/heads/" + spec["branch"]
             require(git(tmp, "bundle", "list-heads", pack) == spec["commit"] + " " + ref, "unexpected_bundle")
             checkout = Path(tmp) / "checkout"
-            checkout.mkdir(mode=0o700)
-            git(checkout, "init", "-q", "--template=", "-b", branch)
-            git(checkout, "fetch", "--no-tags", "--no-recurse-submodules", pack, ref)
-            require(git(checkout, "rev-parse", "FETCH_HEAD^{commit}") == spec["commit"], "unexpected_commit")
-            git(checkout, "checkout", "-q", "-B", branch, spec["commit"])
-            if "url" in spec:
-                git(checkout, "remote", "add", "origin", spec["url"])
+            materialize(checkout, pack, ref, branch, spec, assets.get(key))
             dest = safe(folder / key)
             require(not dest.exists() or not any(dest.iterdir()), "reference_path_occupied")
             checkout.rename(dest)
     require(not source.read(1), "unexpected_transfer_data")
-    return header["graph"]
+    return header["graph"], assets
 
 
-def enroll(target, mode, project, repos, issue_ownership=None):
+def recover(rpc, target, request, record, restored, missing, verify):
+    """Repair the original reference only. A trusted forward fetch never redefines enrollment."""
+    readback = verify()
+    project = record["id"]
+    repos = record["dependencies"]["sources"]
+    pins = {key: spec["commit"] for key, spec in repos.items()}
+    plan = dict(schema=1, target=dict(target, controller=readback["controller"]), project=project,
+                revision=record["rev"], restore=restored["id"], manifest_commit=readback["manifest_commit"],
+                branch=record["branch"], repositories=repos,
+                reference_pins=pins, mirror_pins=readback["sources"], references=readback["references"],
+                preserved_assets=readback.get("preserved_assets", {}), missing=missing,
+                host_sha256=request["host_sha256"],
+                effect="Recreate missing original reference checkouts only. No upstream contact or mirror updates.")
+    observed = dict(plan, state="references_missing" if missing else "references_verified", paused=True)
+    if request["check"]:
+        return observed
+    digest = fingerprint(plan)
+    if request["approve"] is None:
+        return dict(plan=plan, observed=observed, plan_sha256=digest)
+    require(request["approve"] == digest, "approval_mismatch")
+    if not missing:
+        return observed
+    root = Path(target["home"]) / "projects" / project
+    for folder in (root.parent, root):
+        safe(folder).mkdir(mode=0o700, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        for key in missing:
+            materialize(Path(tmp) / key, record["mirrors"][key], pins[key], record["branch"], repos[key],
+                        record.get("preserved_assets", {}).get(key))
+        # Recheck controls and identity after copying the history. No reset, fetch from origin or overwrite.
+        instance = rpc("status")["instance"]
+        require(instance["paused"] and not instance["autonomous"] and instance["uuid"] == readback["controller"]
+                and rpc("record", kind="project", id=project) == record, "changed_controller")
+        require(verify() == readback and root == root.resolve(), "changed_controller")
+        for key in missing:
+            dest = safe(root / key)
+            require(not dest.exists(), "reference_path_occupied")
+            (Path(tmp) / key).rename(dest)
+            require(git(dest, "rev-parse", "HEAD") == pins[key], "reference_changed")
+    return dict(observed, state="references_verified", missing=[], recovered=missing)
+
+
+def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     home = Path(target["home"])
     require(home.is_absolute() and home == home.resolve(), "unsafe_factory_home")
     os.environ["MW_HOME"] = str(home)
     ctl = target.get("controller")
     apply = mode == "apply"
-    pins = {k: s["commit"] for k, s in repos.items()}
-    branches = {s["branch"] for s in repos.values()}
-    branch = next(iter(branches)) if len(branches) == 1 else "main"
-    if "/" in branch or not branch[0].isalnum() or len(branch) > 100:
-        branch = "main"
+    repairing = mode == "recover"
 
     def rpc(op, *, request=None, **args):
         query = dict(schema=1, op=op, args=args)
@@ -101,6 +188,7 @@ def enroll(target, mode, project, repos, issue_ownership=None):
     safe(home)
     fresh = not (home / "state.db").is_file()
     if fresh:
+        require(not repairing, "paused_restore_required")
         require(not ctl and target["name"] == "local" and (not home.exists() or not any(home.iterdir())),
                 "existing_controller_required")
         if not apply:
@@ -109,7 +197,7 @@ def enroll(target, mode, project, repos, issue_ownership=None):
         home.mkdir(mode=0o700, parents=True, exist_ok=True)
     require(not (home / "state.db").is_symlink() and not home.stat().st_mode & 0o077, "unsafe_factory_home")
     lock = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-    fcntl.flock(lock, fcntl.LOCK_EX if apply else fcntl.LOCK_SH)
+    fcntl.flock(lock, fcntl.LOCK_EX if apply or repairing else fcntl.LOCK_SH)
     if fresh:
         require(not any(home.iterdir()), "changed_controller")
         rpc("setup")
@@ -117,7 +205,31 @@ def enroll(target, mode, project, repos, issue_ownership=None):
     require(not apply or ctl == instance["uuid"] or fresh, "changed_controller")
     ctl = instance["uuid"]
     record = rpc("record", kind="project", id=project)
+    if repairing:
+        restores = rpc("list", kind="restore")
+        require(restores and restores[-1]["instance"] == ctl and instance["paused"]
+                and not instance["autonomous"], "paused_restore_required")
+        require(record and not record["managed"] and record["id"] == project and not record["gaps"],
+                "managed_references_required")
+        repos = record["dependencies"].get("sources")
+        require(isinstance(repos, dict) and repos and set(repos) == set(record["repos"]),
+                "managed_references_required")
+        for key, spec in repos.items():
+            require(re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}", key)
+                    and re.fullmatch("[a-f0-9]{40}(?:[a-f0-9]{24})?", spec["commit"]),
+                    "managed_references_required")
+            if "url" in spec:
+                require(re.fullmatch("[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+", spec["repo"])
+                        and spec["url"] == "https://github.com/" + spec["repo"] + ".git",
+                        "project_identity_conflict")
     saved = record.get("issue_ownership", "factory") if record else None
+    pins = {k: s["commit"] for k, s in repos.items()}
+    branches = {s["branch"] for s in repos.values()}
+    branch = next(iter(branches)) if len(branches) == 1 else "main"
+    if "/" in branch or not branch[0].isalnum() or len(branch) > 100:
+        branch = "main"
+    if any("preserved_assets" in spec for spec in repos.values()):
+        require("preserved_assets?" in rpc("help")["operations"]["project.adopt"], "update_controller")
     root = home / "projects" / project
     refs = {k: str(root / k) for k in repos}
     mirrors = {k: str(home / "repos" / project / (k + ".git")) for k in repos}
@@ -139,6 +251,7 @@ def enroll(target, mode, project, repos, issue_ownership=None):
     require(not pending.is_symlink(), "unsafe_enrollment_path")
     intent = dict(controller=ctl, project=project, sources=repos)
     if pending.exists():
+        require(not repairing, "pending_enrollment_conflict")
         require(pending.is_file(), "pending_enrollment_conflict")
         prior = json.loads(pending.read_bytes())
         choice = prior.pop("issue_ownership", "factory")
@@ -151,11 +264,16 @@ def enroll(target, mode, project, repos, issue_ownership=None):
             require(issue_ownership in rpc("help").get("issue_ownership", {}), "update_controller")
         intent["issue_ownership"] = issue_ownership
     interrupted = []
+    tips = {}
     for key, head in pins.items():
         ref = safe(root / key)
         if not ref.exists() or not any(ref.iterdir()):
+            require(not repairing or not ref.exists(), "reference_path_occupied")
             missing.append(key)
         else:
+            if repairing:
+                local_store(ref / ".git", branch)
+                require(git(ref, "symbolic-ref", "HEAD") == "refs/heads/" + branch, "reference_changed")
             require(safe(ref / ".git").is_dir() and git(ref, "rev-parse", "refs/heads/" + branch) == head
                     and git(ref, "rev-parse", "HEAD") == head, "reference_changed")
             if not record:
@@ -163,8 +281,21 @@ def enroll(target, mode, project, repos, issue_ownership=None):
                         "refs/heads/" + branch, "unexpected_reference_history")
         mirror = safe(Path(mirrors[key]))
         if record:
-            require(mirror.is_dir() and git(mirror, "rev-parse", "--is-bare-repository") == "true" and
-                    git(mirror, "rev-parse", "refs/heads/" + branch) == head, "mirror_changed")
+            if repairing:
+                local_store(mirror, branch)
+            require(mirror.is_dir() and git(mirror, "rev-parse", "--is-bare-repository") == "true", "mirror_changed")
+            tips[key] = git(mirror, "rev-parse", "refs/heads/" + branch + "^{commit}")
+            if repairing:
+                require(record["inventory"][key]["head"] == head and record["inventory"][key]["path"] == str(ref)
+                        and git(mirror, "config", "--local", "--null", "--get-all", "remote.origin.url", raw=True)
+                        == os.fsencode(ref) + b"\0", "project_identity_conflict")
+                if tips[key] != head:
+                    seen = rpc("record", kind="git_observation", id=fingerprint([project, key]))
+                    require(seen and seen["project"] == project and seen["repo"] == key
+                            and seen["ref"] == "refs/heads/" + branch and seen["pin"] == tips[key]
+                            and git(mirror, "merge-base", head, tips[key]) == head, "unverified_mirror")
+            else:
+                require(tips[key] == head, "mirror_changed")
         elif mirror.exists():
             require(pending.exists() and git(mirror, "rev-parse", "--is-bare-repository") == "true"
                     and git(mirror, "config", "--local", "remote.origin.url") == str(ref)
@@ -176,10 +307,22 @@ def enroll(target, mode, project, repos, issue_ownership=None):
                 and record["dependencies"].get("sources") == repos, "project_identity_conflict")
     else:
         require(not page.exists(), "unregistered_project_manifest")
+    if repairing:
+        def verify():
+            local_store(intel / ".git", "main")
+            rel = str(page.relative_to(intel))
+            require(page.resolve() == page and page.is_file()
+                    and page.read_bytes() == git(intel, "cat-file", "blob", "HEAD:" + rel, raw=True)
+                    == git(intel, "cat-file", "blob", ":" + rel, raw=True), "unverified_manifest")
+            return enroll_readback(rpc, ctl, project, record, intel, page, tips, mirrors, missing=missing)
+
+        return recover(rpc, target, recovery, record, restores[-1], sorted(missing), verify)
     if apply and (missing or missing_dirs or not record):
         for path in [*standard, root]:
             path.mkdir(mode=0o700, exist_ok=True)
-        graph = receive(root, repos, branch, missing)
+        graph, assets = receive(root, repos, branch, missing)
+        for key, files in assets.items():
+            sparse_status(root / key, files)
         if not record:
             if not pending.exists():
                 with tempfile.NamedTemporaryFile(dir=root, mode="w", delete=False) as marker:
@@ -193,7 +336,8 @@ def enroll(target, mode, project, repos, issue_ownership=None):
                     mirror.rename(previous / mirror.name)
             record = rpc("project.adopt", id=project, repos=refs, branch=branch,
                          issue_ownership=issue_ownership,
-                         dependencies=dict(schema=1, sources=repos, relationships=graph))
+                         dependencies=dict(schema=1, sources=repos, relationships=graph),
+                         **({"preserved_assets": assets} if assets else {}))
             require(record.get("issue_ownership") == issue_ownership, "ownership_mismatch")
         result = enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
         pending.unlink(missing_ok=True)
@@ -205,8 +349,13 @@ def enroll(target, mode, project, repos, issue_ownership=None):
     return enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
 
 
-def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors):
+def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors, *, missing=()):
     require(record["mirrors"] == mirrors and not record["gaps"], "adoption_incomplete")
+    assets = record.get("preserved_assets", {})
+    summary = assets_match(record["dependencies"]["sources"], assets)
+    for key, files in assets.items():
+        if key not in missing:
+            sparse_status(Path(record["repos"][key]), files)
     index = rpc("record", kind="index", id=project)
     quality = rpc("record", kind="quality_intake", id=project)
     require(index and quality and index["sources"] == quality["pins"] == pins, "inventory_mismatch")
@@ -219,6 +368,7 @@ def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors):
     return dict(state="enrolled", controller=ctl, project=project, branch=record["branch"],
                 issue_ownership=record.get("issue_ownership", "factory"),
                 sources=pins, references=record["repos"], mirrors=mirrors,
+                **({"preserved_assets": summary} if summary else {}),
                 manifest=rel, manifest_commit=git(intel, "log", "-1", "--format=%H", "--", rel),
                 relationships=record["dependencies"]["relationships"], index_rows=index["rows"],
                 inventory={k: {field: row[field] for field in ("files", "rules", "skipped")}

@@ -7,13 +7,14 @@ import re
 import subprocess
 
 from core import require
+import quality_assets
 
 PRIVATE = re.compile(
     r"(^|/)(?:\.env(?:\..*)?|\.npmrc|\.netrc|credentials(?:\..*)?|.*\.(?:key|pem|p12))$", re.I
 )
 
 
-def snapshot(root, ref="HEAD", *, filenames=None):
+def snapshot(root, ref="HEAD", *, filenames=None, preserved=None):
     root = Path(root).resolve(strict=True)
     require(root.is_dir() and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", ref), "invalid_source")
     env = dict(
@@ -54,10 +55,16 @@ def snapshot(root, ref="HEAD", *, filenames=None):
     skipped = []
     total = 0
     count = 0
+    missing = set(preserved or {})
     for row in read("ls-tree", "-rlz", rev).split(b"\0")[:-1]:
         attrs, path = row.split(b"\t", 1)
         mode, typ, oid, size = attrs.split()
         path = path.decode()
+        if path in missing:
+            quality_assets.pinned(mode, typ, oid, preserved[path])
+            skipped.append(dict(path=path, reason="preserved in Git only"))
+            missing.remove(path)
+            continue
         if mode not in (b"100644", b"100755") or PRIVATE.search(path):
             skipped.append(dict(path=path, reason="private path or link"))
             continue
@@ -67,6 +74,7 @@ def snapshot(root, ref="HEAD", *, filenames=None):
         if filenames is not None and path.rsplit("/", 1)[-1] not in filenames:
             continue
         entries.append((path, oid, int(size)))
+    require(not missing, "preserved_asset_changed")
     # cat-file uses literal object IDs. No smudge filters, symlink traversal or archive attributes.
     buf = read("cat-file", "--batch", data=b"".join(oid + b"\n" for _, oid, _ in entries))
     offset = 0
@@ -119,8 +127,8 @@ def agent_sources(files):
     return leads
 
 
-def inspect(root, ref="HEAD"):
-    return inspect_snapshot(*snapshot(root, ref))
+def inspect(root, ref="HEAD", *, preserved=None):
+    return inspect_snapshot(*snapshot(root, ref, preserved=preserved))
 
 
 def inspect_snapshot(rev, files, skipped):

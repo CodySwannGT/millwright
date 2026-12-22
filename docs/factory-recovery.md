@@ -34,6 +34,20 @@ The first export runs immediately. The system timer runs at midnight and noon UT
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
 
+## Restore enrolled repositories
+
+Git mirrors, intelligence and private drafts travel in the encrypted backup. A project that [preserves archives in Git](operator.md#preserve-reviewed-archives-in-git) requires a compatible controller. Its database has minimum reader version 2 and its export uses restore schema 3. Older readers must decline these backups before importing state.
+
+Keep the restored controller paused. A relocated mirror can be rebound only from the exact managed reference location. Review any `reference_conflicts` in the restore receipt. Edited project pages are preserved. The backup retains the Git mirrors. Separate reference checkouts can be recovered locally from them. Preview the repair with the controller still paused.
+
+```sh
+millwright enroll --recover-references --factory forge --project store
+millwright enroll --recover-references --factory forge --project store --approve "$approved_digest"
+millwright enroll --recover-references --factory forge --project store --check
+```
+
+Check the controller, restore ID, missing references and both pin sets before authorizing the digest. A later verified fetch can leave the protected mirror ahead of the original checkout. Recovery restores only the original enrollment commits and honors the original asset boundary. It never queries upstream, resets existing checkouts or changes the protected branch. Recheck after interruption and preview any remaining work. A `references_verified` result confirms the local pins only. The ordinary source-based `enroll --check` still rejects drift. Reconcile upstream changes separately before resuming work.
+
 ## Rehearse and verify restart
 
 Use a trusted Linux image containing a verified Millwright installation for the archive, Python 3.11 or later, Git and age on PATH. The image must work as UID 10001 and declare no volumes. Select its exact local SHA-256 image ID. The container receives the private key through stdin. The Docker daemon and chosen image must be trusted. The command refuses network daemon URLs. Use a genuinely local socket. A forwarded socket can send secrets elsewhere.

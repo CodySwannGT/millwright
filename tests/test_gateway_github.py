@@ -76,6 +76,39 @@ class GithubGateway(unittest.TestCase):
             with self.assertRaises(Invalid):
                 host.validate(dict(self.policy, remote=dict(clients=clients), operations=[self.op, other]))
 
+    def test_read_only_binding_on_write_installation(self):
+        self.enterContext(patch.object(github, "_jwt", return_value="app-jwt"))
+        permitted = dict(contents="read", issues="read")
+        narrow = dict(APP, permissions=permitted, installation_permissions=APP["permissions"])
+        op = dict(self.op, github=narrow)
+        host.validate(dict(self.policy, operations=[op]))
+        req = dict(REQUEST, github=narrow)
+        actor = "mtls:" + "b"*64
+        self.assertTrue(github.allowed(req, op, actor))
+        for bad in (dict(github=APP), dict(permissions=APP["permissions"]),
+                    dict(permissions=dict(contents="write")), dict(permissions=dict(checks="read"))):
+            self.assertFalse(github.allowed(dict(req, **bad), op, actor))
+        for bad in (None, {}, "write", {"contents": "write"}, dict(permitted, administration="read"),
+                    dict(permitted, workflows="write")):
+            with self.assertRaises(Invalid):
+                github.validate(dict(narrow, installation_permissions=bad))
+        with self.assertRaises(Invalid):
+            github.validate(dict(APP, installation_permissions=permitted))
+        with patch.object(github, "_api", side_effect=[self.installation, self.minted]) as api:
+            self.assertEqual(github.issue(narrow, req["permissions"], "key", self.end + 3600)["token"], self.token)
+            self.assertEqual(api.call_args.args[-1], dict(repository_ids=[345], permissions={"contents": "read"}))
+        with patch.object(github, "_api") as api, self.assertRaises(Invalid):
+            github.issue(narrow, dict(issues="write"), "key", self.end + 3600)
+        api.assert_not_called()
+        for grants in (permitted, dict(APP["permissions"], issues="write")):
+            with patch.object(github, "_api", return_value=dict(self.installation, permissions=grants)) as api:
+                with self.assertRaises(Invalid):
+                    github.issue(narrow, req["permissions"], "key", self.end + 3600)
+                self.assertEqual(api.call_count, 1)
+        with patch.object(github, "_api", side_effect=[self.installation, dict(self.minted, permissions=permitted)]):
+            with self.assertRaises(Invalid):
+                github.issue(narrow, req["permissions"], "key", self.end + 3600)
+
     def test_installation_and_issued_scope_must_match(self):
         self.enterContext(patch.object(github, "_jwt", return_value="app-jwt"))
         checks = [dict(id=456), dict(app_id=234), dict(account=dict(login="other", id=456)),

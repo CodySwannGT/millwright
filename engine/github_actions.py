@@ -130,7 +130,7 @@ def observe(c, app, number, record):
     return result
 
 
-def published(c, app, pr):
+def published(c, app, pr, baseline=None):
     """Bind both branches to the same installation and recheck the exact verified candidate."""
     require(pr["head"]["repo"] and pr["head"]["repo"]["id"] == app["repository_id"]
             and pr["base"]["ref"] == app["branch"], "github_target")
@@ -149,9 +149,18 @@ def published(c, app, pr):
             and effect["ticket"] == candidate["ticket"] and candidate["project"] == app["project"]
             and head == effect["sha"] == effect["receipt"] == candidate["pins"][app["repo"]]
             and candidate["bases"][app["repo"]] == pr["base"]["sha"], "github_publication")
-    proof = delivery.report(c, candidate["id"], delivery.preflight(c, candidate)[-1])
+    ticket, project, _, manifest, _, key = delivery.preflight(c, candidate, review=baseline is not None)
+    proof = delivery.report(c, candidate["id"], key)
     require(proof["run"] == effect["proof"] and not proof.get("pending_prd"), "proof_required")
-    return dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid)
+    verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid)
+    if ticket["state"] == "integrating" and ticket.get("candidate") == candidate["id"]:
+        verified["handoff"] = dict(attempt=candidate["attempt"], candidate=candidate["id"],
+                                   acceptance=manifest["acceptance"], ticket=ticket["id"])
+    if baseline is not None:
+        import delivery_baseline
+
+        verified["upstream"] = delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)
+    return verified
 
 
 def issue(c, app, number):
@@ -192,15 +201,59 @@ def reconcile(c, app, effect, changes):
                 and item["head"]["sha"] == effect["head"] and item["base"]["ref"] == app["branch"],
                 "github_uncertain")
         receipt = dict(commit=commit(item["merge_commit_sha"]))
+        if handoff := effect.get("handoff"):
+            import work
+
+            # A late provider reply cannot settle a replacement attempt.
+            ticket = c.need("ticket", handoff["ticket"])
+            if (ticket.get("attempt") == handoff["attempt"] and ticket.get("candidate") == handoff["candidate"]
+                    and ticket["state"] == "integrating"):
+                work.finish(c, c.need("attempt", handoff["attempt"]), "observing", "external merge confirmed",
+                            external_merge=effect["id"])
     return c.put("github_effect", effect["id"], dict(effect, state="confirmed", receipt=receipt))
+
+
+def delivered(c, app, args):
+    """Tie owner-observed production evidence to the exact GitHub merge. Never issue a release."""
+    import ticket_refinement
+    import work
+
+    require(set(args) == {"id", "number", "merge", "service", "proof"}
+            and all(isinstance(args[k], str) and re.fullmatch("[0-9a-f]{64}", args[k])
+                    for k in ("merge", "proof")), "github_arguments")
+    effect = c.need("github_effect", args["merge"])
+    require(effect["operation"] == "github.merge" and effect["state"] == "confirmed"
+            and effect["app"] == app["id"] and effect["repository_id"] == app["repository_id"]
+            and effect["number"] == args["number"] and effect.get("handoff"), "github_publication")
+    handoff = effect["handoff"]
+    ticket = c.need("ticket", handoff["ticket"])
+    sha, service = effect["receipt"]["commit"], safe(args["service"])
+    receipt = dict(merge=effect["id"], commit=sha, service=service, proof=args["proof"])
+    if ticket.get("external_delivery") == receipt and ticket["state"] == "completed":
+        return receipt
+    require(ticket["project"] == app["project"] and ticket.get("external_merge") == effect["id"]
+            and ticket["state"] == "observing" and not ticket["attempt"] and not ticket.get("hold")
+            and not ticket.get("dispute") and ticket["candidate"] == handoff["candidate"]
+            and ticket_refinement.fingerprint(ticket) == handoff["acceptance"], "github_publication")
+    row = c.get("metric_rollout", digest([app["project"], service, sha]), {})
+    witness = row.get("input", {})
+    require(row.get("proof") == args["proof"] == witness.get("proof") and witness.get("failed") is False
+            and witness.get("environment") == "production" and witness.get("deployment") == sha
+            and witness["deployed"] >= effect["submitted"], "delivery_evidence")
+    work.transition(c, ticket, "completed", "external production observed", external_delivery=receipt)
+    return receipt
 
 
 def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
-    action = {"github.issue": "issues", "github.checks": "checks", "github.observe": "checks", "github.merge": "merge"}[op]
+    action = {"github.issue": "issues", "github.checks": "checks", "github.observe": "checks",
+              "github.merge": "merge", "github.delivery": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
-    extra = {"issues": {"changes", "approve"}, "checks": set(), "merge": {"method", "approve"}}[action]
+    if op == "github.delivery":
+        require(type(a.get("number")) is int and a["number"] > 0, "github_arguments")
+        return delivered(c, app, a)
+    extra = {"issues": {"changes", "approve"}, "checks": set(), "merge": {"method", "approve", "baseline"}}[action]
     if op == "github.observe":
         extra = {"record"}
     number = a.get("number")
@@ -213,6 +266,10 @@ def handle(c, op, a):
     changes, method = a.get("changes"), a.get("method", "merge")
     scope = dict(instance=c.instance, app=app["id"], revision=app["rev"], repository=app["repository"],
                  repository_id=app["repository_id"], operation=op, number=number)
+    baseline = a.get("baseline")
+    if "baseline" in a:
+        require(isinstance(baseline, str) and re.fullmatch("[0-9a-f]{32}", baseline), "upstream_baseline")
+        scope["baseline"] = baseline
     intent = digest([scope, changes, method])
     approval = a.get("approve")
     if approval is not None:
@@ -231,7 +288,7 @@ def handle(c, op, a):
         preview = checks(c, app, item)
         require(preview["ready"], "github_not_ready")
         preview.update(method=method, description_sha256=digest([item["title"], item.get("body")]),
-                       **published(c, app, item))
+                       **published(c, app, item, baseline))
     plan = dict(scope=scope, item=item["id"], action=preview)
     key = digest(plan)
     if approval is None:
@@ -240,6 +297,12 @@ def handle(c, op, a):
     # Commit intent before the first possible write. New requests after a lost
     # acknowledgement read back the target and never repeat the mutation.
     pending = dict(scope, item=item["id"], intent=intent, head=preview.get("head"), state="uncertain")
+    if baseline is not None:
+        pending["upstream"] = preview["upstream"]
+    if "handoff" in preview:
+        from core import now
+
+        pending.update(handoff=preview["handoff"], submitted=now())
     effect = c.put("github_effect", key, pending, 0)
     c.commit()
     require(c.need("github_app", app["id"]) == app, "github_changed")
@@ -254,7 +317,10 @@ def handle(c, op, a):
                 and fresh["mergeable"] is True and fresh["mergeable_state"] == "clean"
                 and fresh["head"]["sha"] == preview["head"] and fresh["base"]["sha"] == preview["base"],
                 "github_changed")
-        published(c, app, fresh)
+        verified = published(c, app, fresh, baseline)
+        require(all(preview[k] == v for k, v in verified.items()), "github_changed")
+        if baseline is not None:
+            require(all(preview[k] == v for k, v in checks(c, app, fresh).items()), "github_changed")
         github_app.api(c, app, "PUT", f"/pulls/{number}/merge", {"contents": "write"},
                        dict(sha=preview["head"], merge_method=method))
     return reconcile(c, app, effect, changes)

@@ -52,6 +52,16 @@ def validate(policy):
     import worker_policy
     worker_policy.validate(policy)
     guidance_delivery.settings(policy)
+    entries = policy.get("non_client_entries", {})
+    require(isinstance(entries, dict), "invalid_client_inventory")
+    for key, review in entries.items():
+        require(isinstance(key, str) and key.isprintable() and key.count("/") >= 2
+                and all(part not in ("", ".", "..") for part in key.split("/"))
+                and key.lower().endswith("/index.html") and isinstance(review, dict)
+                and set(review) == {"tree", "reason"} and isinstance(review["tree"], str)
+                and re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", review["tree"])
+                and isinstance(review["reason"], str) and review["reason"].isprintable()
+                and review["reason"].strip() and len(review["reason"]) <= 500, "invalid_client_inventory")
     q = policy.get("quality", {})
     require(isinstance(q, dict) and "quality_retired" not in policy, "invalid_quality_policy")
     require(set(q) <= {"packs", "protected", "advisory", "trials", "native", "auto_retire"}, "unknown_quality_option")
@@ -112,7 +122,8 @@ def ingest(c, p, pins=None, reports=None):
 
     pins = pins or heads(p)
     if reports is None:
-        reports = {k: quality_git.inspect(root, pins[k]) for k, root in p["mirrors"].items()}
+        reports = {k: quality_git.inspect(root, pins[k], preserved=p.get("preserved_assets", {}).get(k))
+                   for k, root in p["mirrors"].items()}
     require({name: item["revision"] for name, item in reports.items()} == pins, "inventory_changed")
     blob = c.blob(canonical(reports).encode())
     summary = {

@@ -91,6 +91,63 @@ class AppBinding(unittest.TestCase):
         self.assertNotIn(self.secret, data)
         self.assertNotIn("Some private details", data)
 
+    def test_make_existing_issue_binding_the_primary_tracker(self):
+        import work
+        self.authorize()
+        c = self.c
+        before = c.need("project", "shop")
+        identity = c.need("github_app", "source")["github"]
+        c.put("sync", "source", dict(complete=True))
+        cfg = dict(self.cfg, hosted=True)
+        plan = c.call("github.setup", cfg)
+        self.assertTrue(plan["hosted"])
+        self.assertEqual(plan["github"], identity)
+        self.assertEqual(c.need("project", "shop"), before)
+        with self.assertRaisesRegex(Error, "github_plan_changed"):
+            c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        c.call("github.setup", dict(cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop")["tracker"], "source")
+        self.assertTrue(c.need("route", "source")["hosted"])
+        intel = c.home / "intelligence"
+        page = git(intel, "show", "HEAD:shop/project/shop.md").split("```json\n")[1].split("\n```")[0]
+        self.assertEqual(json.loads(page), c.need("project", "shop"))
+        self.assertFalse(c.need("sync", "source")["complete"])
+        self.assertTrue(c.call("github.setup", self.cfg)["hosted"])
+        self.assertTrue(c.call("github.inventory", dict(project="shop"))["bindings"][0]["hosted"])
+        for change in (dict(hosted=False), dict(id="second")):
+            with self.assertRaisesRegex(Error, "authority_conflict"):
+                c.call("github.setup", dict(cfg, **change))
+        self.response.read.return_value = json.dumps([dict(number=42, title="Item", state="open",
+            body="request", labels=[{"name":"agent work"}], updated_at="2026-02-01T00:00:00Z")]).encode()
+        c.call("integrations.sync", dict(id="source"))
+        ticket, = c.all("ticket")
+        self.assertFalse(ticket["authorized"])
+        self.assertNotIn("tracker_incomplete", work.blockers(c, ticket, False))
+        self.assertIn("tracker_incomplete", work.blockers(c, dict(ticket, external="other/42"), False))
+        self.assertIn("tracker_incomplete", work.blockers(c, dict(ticket, id="LOCAL"), False))
+        remove = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=remove["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop")["tracker"], "source")
+        self.assertIn("tracker_incomplete", work.blockers(c, ticket, False))
+
+    def test_primary_binding_preserves_pending_project_edits(self):
+        cfg = dict(self.cfg, hosted=True)
+        approval = self.c.call("github.setup", cfg)["plan_sha256"]
+        page = self.c.home / "intelligence/shop/project/shop.md"
+        page.write_text("Unfinished notes\n")
+        with self.assertRaisesRegex(Error, "unverified_manifest"):
+            self.c.call("github.setup", dict(cfg, approve=approval))
+        self.assertEqual(page.read_text(), "Unfinished notes\n")
+        self.assertNotIn("tracker", self.c.need("project", "shop"))
+
+    def test_hosted_app_requires_sync_and_a_boolean(self):
+        for cfg in (dict(self.cfg, hosted="yes"), dict(self.cfg, hosted=1),
+                    dict(self.cfg, hosted=True, actions=["fetch"])):
+            with self.assertRaisesRegex(Error, "invalid_hosted_tracker"):
+                self.c.call("github.setup", cfg)
+        self.assertFalse(self.provider.called)
+        self.assertNotIn("tracker", self.c.need("project", "shop"))
+
     def test_fail_closed_and_disconnect(self):
         self.authorize()
         c = self.c

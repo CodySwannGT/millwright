@@ -186,6 +186,28 @@ After an interruption, inspect with `--check`. Replaying an identical completed 
 
 Enrollment grants no write access, tracker connection, execution budget or automatic dispatch. Check `millwright mission status --project store` on the controller before assigning work. Use existing adoption below for a trusted checkout already maintained at a custom path.
 
+### Preserve reviewed archives in Git
+
+Before the first enrollment with preserved assets, verify a full backup and a compatible recovery binary. Applying that enrollment raises the minimum database reader for the whole controller. Versions before 1.36 refuse to open it, including after a binary rollback. Recover with an asset-aware version. To return to an older binary, restore the separate pre-enrollment backup in isolation and reconcile subsequent work before enabling dispatch. Ordinary enrollment and previews leave the database version unchanged.
+
+
+When unrelated archives exceed the source budget, the owner can use `enroll --preserve-assets FILE`. First confirm that every selected file can be left out of local checks and that its full history is safe for the controller, Git publication and encrypted backups. This option saves checkout and check-input space. It retains every reachable Git object and does not sanitize history or fetch external Git LFS content.
+
+Use a private JSON object mapping repository aliases to exact relative paths and their Git blob IDs. Read IDs at the reviewed commit with `git ls-tree -r COMMIT`. Only non-executable, ordinary archive files ending in `.jsonl`, `.ndjson`, `.parquet`, `.mp4`, `.webm`, `.mov`, `.mp3`, `.wav` or `.flac` qualify. Hidden paths are ineligible. Selection is literal and the canonical manifest is limited to 512 KiB. For a trusted local repository this example previews a single file.
+
+```sh
+umask 077
+blob=$(git -C /srv/source rev-parse 'main:media/clip.webm')
+jq -n --arg oid "$blob" '{source: {"media/clip.webm": $oid}}' > assets.json
+millwright enroll /srv/source --branch main --local --preserve-assets assets.json
+```
+
+Use the same manifest for approval and `--check`. Compare each repository's file count and SHA-256 in `preserved_assets` with the reviewed mapping. The digest covers compact, sorted JSON with ASCII escapes. The operator checks the source commit and pinned objects before sending the bundle. The project API accepts the same mapping through `project.adopt` under `preserved_assets`. Adoption from an existing local path never edits that source checkout.
+
+Archived paths stay in Git. The managed reference checkout, worker copies, source index and local check inputs omit their contents. Missing or changed blobs and changes of file mode stop verification. New paths receive normal checks. A new asset boundary requires a fresh reviewed adoption. The remaining files still face the ordinary file-count, byte, scope and quality limits.
+
+**Delivery is restricted to Git review.** The check manifest records the asset digest and `git_only`. Publishing a reviewed branch retains the complete Git tree. A hosted merge still requires an authenticated passing baseline for the exact project revision and branch, explicit review and every protected check. The controller refuses to land or deploy the reduced archive, including unchanged-source releases. Use full enrollment for workloads that need these files in a local test, build or deployment.
+
 ## Hand over the work
 
 For each expected route, `factory status` uses the actions required by the project's active missions. A selected tracker's `intake` check, a [capability bound to an integration](capabilities.md) and a direct `integration` need can all supply evidence. Every required action on that route must have a current successful observation. An integration need without an action selects all configured actions.

@@ -25,12 +25,18 @@ def _subset(requested, maximum):
         k in maximum and v in ("read", maximum[k]) for k, v in requested.items())
 
 
+def installation_allows(installation, operations):
+    return _subset(installation, MAXIMUM) and _subset(operations, installation)
+
+
 def validate(github):
-    require(isinstance(github, dict) and set(github) == IDS | {"repository", "permissions"}
+    keys = IDS | {"repository", "permissions"}
+    require(isinstance(github, dict) and keys <= set(github) <= keys | {"installation_permissions"}
             and all(type(github[k]) is int and 0 < github[k] < 2**63 for k in IDS)
             and valid(r"[A-Za-z0-9](?:[A-Za-z0-9_-]{0,37}[A-Za-z0-9])?/[a-zA-Z0-9_.-]{1,100}", github["repository"])
             and not github["repository"].lower().endswith((".", ".git"))
-            and _subset(github["permissions"], MAXIMUM), BAD)
+            and installation_allows(github.get("installation_permissions", github["permissions"]),
+                                    github["permissions"]), BAD)
 
 
 def allowed(request, op, actor):
@@ -96,7 +102,7 @@ def issue(github, permissions, secret, expires):
     try:
         signal.alarm(18)
         installation = _api(f"/repos/{name}/installation", jwt)
-        _check(installation, github["permissions"])
+        _check(installation, github.get("installation_permissions", github["permissions"]))
         account = installation["account"]
         require(type(installation["id"]) is int and installation["id"] == github["installation_id"]
                 and type(installation["app_id"]) is int and installation["app_id"] == github["app_id"]
