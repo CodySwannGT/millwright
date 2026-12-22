@@ -117,6 +117,8 @@ CHECKS = {
     "ssh": "Check the approved owner key and host identity through the operator.",
     "rex": "Check the configured Rex connection.",
     "tailscale": "Verify private network enrollment and reachability.",
+    "observe": "Check the live factory view in the operator's Rex session.",
+    "converse": "Check the agent login, its Rex session and one verified test question.",
     "claude": "Check the Claude Code login and separately verify the authorized worker profile.",
     "codex": "Check the Codex login and separately verify the authorized worker profile.",
     "autonomous": "Review commissioning prerequisites and delegation before enabling automation.",
@@ -153,11 +155,11 @@ def view(op, name, data):
     require(isinstance(data["checks"], list) and len(data["checks"]) <= 256)
     checks = []
     for i, item in enumerate(data["checks"], 1):
-        require(item["state"] in STATES + ("restricted",) and item["owner"] in ("human", "agent", "none"))
+        require(item["state"] in STATES + ("restricted", "off") and item["owner"] in ("human", "agent", "none"))
         require(isinstance(item["id"], str))
         key = item["id"] if item["id"] in CHECKS else "other"
         row = dict(number=i, id=key, state=item["state"], owner=item["owner"])
-        if item["state"] not in ("ready", "restricted"):
+        if item["state"] not in ("ready", "restricted", "off"):
             row["next"] = CHECKS.get(key, f"Review check {i} locally with millwright factory steps {name}.")
         checks.append(row)
     return dict(public, state=data["state"], autonomous=data["autonomous"], observed=data["observed"],

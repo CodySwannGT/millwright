@@ -36,7 +36,7 @@ jobs:
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_accept_build test_dispatch test_verification_work test_factory test_lisa test_enroll test_preserved_assets test_enroll_inventory test_enroll_github \
-            test_factory_login test_factory_access test_factory_recovery test_infrastructure \
+            test_factory_login test_factory_access test_factory_console test_factory_recovery test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
             test_ci_outcomes test_standing_outcomes test_outcome_samples \

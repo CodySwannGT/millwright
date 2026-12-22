@@ -17,7 +17,7 @@ def parse():
                                      epilog="Also see factory agent --help and factory mcp --help.")
     cmds = parser.add_subparsers(dest="op", required=True)
     cmds.add_parser("list", help="List locally registered factories without contacting them")
-    cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh", "access"])
+    cmds.add_parser("example", help="Print a configuration template").add_argument("provider", choices=["aws", "ssh", "access", "console"])
     discover = cmds.add_parser("discover", help="Read one AWS discovery scope without registering a factory")
     discover.add_argument("--region", required=True)
     discover.add_argument("--profile", default="")
@@ -32,6 +32,13 @@ def parse():
     mode.add_argument("--disable", action="store_true", help="Withdraw managed access and log out of Tailscale")
     access.add_argument("--approve", help="Apply this reviewed access digest")
     access.add_argument("--login", action="store_true", help="Open an interactive Tailscale sign-in on this workstation")
+    console = cmds.add_parser("console", help="Preview or apply optional Rex sessions to watch and ask a factory")
+    console.add_argument("name")
+    mode = console.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--config", type=Path, help="Select the observe view, the converse agent or both")
+    mode.add_argument("--check", action="store_true", help="Ask the live agent one test question. Uses its subscription")
+    mode.add_argument("--disable", action="store_true", help="End both sessions and remove their service")
+    console.add_argument("--approve", help="Apply this reviewed console digest")
     login = cmds.add_parser("login", prog="millwright login", allow_abbrev=False,
                             help="Sign in to Codex or Claude Code on a local or remote factory",
                             description="Sign in from a private terminal. No project access or jobs are enabled.")
@@ -82,7 +89,9 @@ def handle(a):
         return factory_github.handle(a)
     if a.op == "example":
         if a.provider == "access":
-            return dict(sshKey="", rex=False, tailscaleLogin="", tailnet="")
+            return dict(sshKey="", deviceKeys={}, rex=False, tailscaleLogin="", tailnet="")
+        if a.provider == "console":
+            return dict(observe=True, converse="")
         return example(a.provider)
     if a.op == "discover":
         from factory_cloud import discover
@@ -169,6 +178,9 @@ def operate(a, path):
     if a.op == "access":
         from factory_access import access
         return access(path, c, None if a.disable else read(a.config), a.approve, a.login)
+    if a.op == "console":
+        from factory_console import console
+        return console(path, c, a)
     if a.op == "adopt":
         return adopt(path, c, read(a.config), a.approve)
     status = observe(path, c)

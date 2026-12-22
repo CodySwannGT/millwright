@@ -10,6 +10,8 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
+# The host runs this file in isolated mode, which leaves out the script's own directory.
+sys.path.insert(0, str(ROOT / "scripts"))
 BIN = ROOT / ("bin/millwright" if (ROOT / "bin/millwright").is_file() else "target/release/millwright")
 
 
@@ -78,6 +80,9 @@ def observe(config):
     if config.get("rex"):
         data["rex"] = bool(shutil.which("rex") and subprocess.run(
             ["rex", "server", "status"], timeout=10, capture_output=True).returncode == 0)
+    if config.get("console"):
+        import console_host
+        data["console"] = console_host.status(config["console"], instance["uuid"])
     return data
 
 
@@ -92,6 +97,9 @@ def main(payload):
         if payload["op"] == "adopt-v2":
             result["issue_ownership"] = project["issue_ownership"]
         return result
+    if payload["op"] == "console":
+        import console_host
+        return console_host.operate(payload)
     raise ValueError("unsupported operation")
 
 

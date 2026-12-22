@@ -770,7 +770,13 @@ def handle(c, op, a):
         return result
     if op in ("history", "export"):
         out = []
-        for r in c.db.execute("select * from events where seq>? order by seq", (a.get("after", 0),)):
+        after, tail = a.get("after", 0), a.get("tail")
+        if tail is not None:
+            # Position a live view near the head. Old journals can be too large to page from the start.
+            require(op == "history" and type(tail) is int and 0 < tail <= 500
+                    and not {"after", "ticket"} & set(a), "invalid_tail")
+            after = max(0, (c.db.execute("select max(seq) from events").fetchone()[0] or 0) - tail)
+        for r in c.db.execute("select * from events where seq>? order by seq", (after,)):
             ev = dict(r)
             ev["data"] = json.loads(r["data"])
             if a.get("ticket") and a["ticket"] not in (
