@@ -65,7 +65,8 @@ class Host(unittest.TestCase):
         host.SOURCE.write_bytes((ROOT / "scripts/update_host.py").read_bytes())
         (self.prefix / "recovery.py").write_text(INSTALLER)
         (self.prefix / "supervise.py").touch()
-        host.controller_unit().touch()
+        host.controller_unit().write_text("[Service]\nEnvironment=PATH=/usr/bin:/bin\n"
+                                          f"ExecStart=/usr/bin/python3 {self.prefix}/supervise.py {self.prefix}\n")
         self.key = self.path / "key.pem"
         subprocess.run(["openssl", "genpkey", "-algorithm", "ED25519", "-out", self.key], check=True,
                        capture_output=True)
@@ -838,7 +839,8 @@ class Host(unittest.TestCase):
         self.assertEqual(call("on"), dict(state="scheduled", enabled=True))
 
     def test_leaves_other_installations_alone(self):
-        with patch.object(host, "SOURCE", ROOT / "scripts/update_host.py"):
+        # These tests also run from an installed release, so their own folder is not always a checkout.
+        with patch.object(host, "SOURCE", self.prefix / "checkout/millwright/scripts/update_host.py"):
             self.assertIsNone(host.find())
         for name, value in (("system", "Darwin"), ("machine", "aarch64")):
             with patch.object(host.platform, name, return_value=value):
@@ -846,6 +848,29 @@ class Host(unittest.TestCase):
         host.controller_unit().unlink()
         self.assertIsNone(host.find())
         self.assertEqual(host.status(None), dict(state="unsupported", enabled=False))
+        # A controller asks at every start, so that one is silent. An operator who asks for more gets a reason.
+        p = subprocess.run([sys.executable, "-IB", ROOT / "scripts/update_host.py"], capture_output=True, text=True)
+        self.assertEqual((p.returncode, json.loads(p.stdout), p.stderr), (0, dict(scheduled=False), ""))
+        for action in ("run", "on", "off"):
+            with self.assertRaisesRegex(SystemExit, "not a managed"):
+                host.main(action)
+
+    def test_another_installation_with_the_same_home_gets_no_updates(self):
+        other = self.path / "other"
+        shutil.copytree(self.prefix, other)
+        shutil.copyfile(host.SOURCE, other / "update.py")
+        shutil.copyfile(host.SOURCE, self.prefix / "update.py")
+        for prefix, found in ((self.prefix, self.prefix), (other, None)):
+            for name in ("versions/" + OLD + "/scripts/update_host.py", "update.py"):
+                with patch.object(host, "SOURCE", prefix / name):
+                    self.assertEqual(host.find(), found)
+        # The service can name the installation through a link.
+        (self.path / "link").symlink_to(self.prefix)
+        text = host.controller_unit().read_text()
+        host.controller_unit().write_text(text.replace(str(self.prefix), str(self.path / "link")))
+        self.assertEqual(host.find(), self.prefix)
+        host.controller_unit().write_text("[Service]\n")
+        self.assertIsNone(host.find())
 
     def test_status_follows_a_return_to_the_old_release_at_once(self):
         with self.published(version="2.0.0"):

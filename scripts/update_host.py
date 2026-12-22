@@ -60,7 +60,17 @@ def find():
         return None
     managed = all((prefix / name).is_file() for name in ("install.json", "recovery.py", "supervise.py"))
     supported = platform.system() == "Linux" and platform.machine() in MACHINES
-    return prefix if managed and supported and controller_unit().is_file() else None
+    return prefix if managed and supported and registered(prefix) else None
+
+
+def registered(prefix):
+    """Whether the controller service runs this installation. Another one can be started with the same home."""
+    text = controller_unit().read_text() if controller_unit().is_file() else ""
+    for line in text.splitlines():
+        words = line.removeprefix("ExecStart=").split()
+        if line.startswith("ExecStart=") and len(words) == 3 and Path(words[1]).name == "supervise.py":
+            return Path(words[1]).parent.resolve() == Path(words[2]).resolve() == prefix
+    return False
 
 
 def folder():
@@ -667,6 +677,8 @@ def main(action):
     here = find()
     if action == "status":
         return status(here)
+    if here is None and action == "ensure":
+        return dict(scheduled=False)  # Every installed controller asks at its start, also outside a managed factory.
     if here is None:
         sys.exit("This is not a managed Linux factory.")
     return {"run": run, "on": lambda p: choose(p, True), "off": lambda p: choose(p, False),

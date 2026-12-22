@@ -12,11 +12,16 @@ from helper import ROOT, Factory
 
 
 def git(path, *args):
+    # Detached maintenance would change .git while a test compares it.
     return subprocess.check_output(
         [
             "git",
             "-C",
             str(path),
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "gc.auto=0",
             "-c",
             "core.hooksPath=/dev/null",
             "-c",

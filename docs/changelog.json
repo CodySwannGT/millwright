@@ -2,7 +2,7 @@
   "schema": 1,
   "history": [
     {
-      "version":"1.40.0", "date":"2026-12-22",
+      "version":"1.40.1", "date":"2026-12-22",
       "audience":"operators",
       "changes":[
         {"id":"factory-updates","title":"Factories update themselves","body":"A Linux factory installs each new signed release by itself. This is on by default, also for an existing factory once it reaches this release. A release waits for running work, backups and recovery drills, is qualified beside the running one and is rolled back if it fails. Qualified workers are checked again on the new release. Turn it off with factory updates NAME --off, which also works after a rollback."},
