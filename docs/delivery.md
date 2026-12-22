@@ -42,6 +42,8 @@ Omissions apply to newly prepared worktrees and packaged source, including candi
 
 Use `release.request` when the desired code is already in the private mirrors. An owner can queue the exact set of current commits without creating a worktree, starting a coding agent, or advancing any Git refs. Each delivery still goes through the regular ticket, admission, verification, integration, signing, and target checks. Ordinary implementation tickets still require a change.
 
+If the project has a primary tracker, sync it before admission. The route must be active and its complete snapshot no more than five minutes old. The owner’s release request supplies the reviewed pins, so you can deliver those revisions without opening an issue. A regular ticket still needs its issue link.
+
 First inspect the enrolled policy and the pins from the baseline above. Compare each commit with its intended source. Review the checks, private file exclusions, and delivery target. A configured remote verifier or deployment target can have external effects. The generic local target installs a signed source archive on the controller. It does not publish a website. A receipt for that archive proves only the local delivery.
 
 ```sh
@@ -63,7 +65,29 @@ release=$(jq -er 'select(.ok and .result.state == "completed") | .result.release
   millwright release readback --release "$release"
 ```
 
-The baseline is optional and supplies no release proof. The request requires the owner, explicit authorization, current project revision and exact full commit IDs for all repositories. If a head or the policy changes, inspect the new inputs and submit a new request with a new ID. Holds and ordinary budget, dependency and evidence checks apply. To recover after a lost response, inspect the ticket and `release list` before retrying. Keep the request ID stable. Release metadata does not invent a customer-facing change for unmodified source.
+For ordinary pinned releases the baseline is optional and supplies no release proof. The request requires the owner, explicit authorization, current project revision and exact full commit IDs for all repositories. If a head or the policy changes, inspect the new inputs and submit a new request with a new ID. Holds and ordinary budget, dependency and evidence checks apply. To recover after a lost response, inspect the ticket and `release list` before retrying. Keep the request ID stable. Release metadata does not invent a customer-facing change for unmodified source.
+
+### Archive externally landed commits
+
+A fetch or a protected PR leaves the serving release unchanged. If Git history has advanced outside the local delivery record, an ordinary release still stops with `untracked_commit`. A controller owner can accept the exact intervening history for a **local source archive**. This operation never pushes code, updates a website or gives the factory credit for an external deployment.
+
+Fetch every repository through its enrolled remote. Run `check baseline` against the current policy and inspect all results. The baseline must pass every registered command. Use its ID for a read-only preview.
+
+```sh
+baseline=$(jq -er 'select(.ok and .result.passed) | .result.id' baseline.json)
+millwright release history --project site --baseline "$baseline" > review.json
+jq -e 'select(.ok) | .result' review.json
+```
+
+Compare the previous release or initial inventory, repository bindings, complete commit lists, intended tips, file exclusions and verification evidence. Inspect the actual diffs before authorizing. If approved, pass the returned `history` object unchanged. A primary queue requires a fresh sync throughout delivery.
+
+```sh
+request=$(jq -ce 'select(.ok) | .result |
+  {project,expected:.revision,pins,history,id:"ARCHIVE-1",authorized:true}' review.json)
+millwright release request "$request"
+```
+
+Follow the same dispatch and signed readback steps as above. Inspect `manifest.reconciliation.archive` for the reviewed commits, sources and measurement digest. The candidate earns its own verification. Changes to the binding, pins, measured inputs, policy or prior release invalidate the plan. Remote targets, web runtimes, external verification, announcement destinations and reduced checkouts are excluded. Locally landed changes still require ordinary delivery before accepting an external range.
 
 ## Ordinary operation
 

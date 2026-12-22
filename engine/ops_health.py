@@ -1,5 +1,6 @@
 """Health probes and disposable telemetry. The immutable journal remains authoritative."""
 
+import hashlib
 import json
 import os
 import shutil
@@ -183,6 +184,11 @@ def online(c):
         return False
 
 
+def checksum(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
 def investigate(c, policy, deep):
     alerts = []
     stamp = now()
@@ -260,7 +266,7 @@ def investigate(c, policy, deep):
                 path = c.home / "artifacts" / h
                 if not path.is_file() or path.is_symlink():
                     alerts.append(["missing_instrument_output", kind, r["id"], h])
-                elif deep and digest(path.read_bytes()) != h:
+                elif deep and checksum(path) != h:
                     alerts.append(["changed_instrument_output", kind, r["id"], h])
     backups = c.all("backup")
     latest_backup = max(backups, key=lambda r: r["updated"], default=None)
@@ -268,7 +274,7 @@ def investigate(c, policy, deep):
         alerts.append(["backup_overdue"])
     elif deep:
         target = Path(latest_backup["output"])
-        if not target.is_file() or target.is_symlink() or digest(target.read_bytes()) != latest_backup["sha256"]:
+        if not target.is_file() or target.is_symlink() or checksum(target) != latest_backup["sha256"]:
             alerts.append(["backup_unavailable", latest_backup["id"]])
     for tool in ["git", "docker", "age", "openssl"]:
         if not shutil.which(tool):

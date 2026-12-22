@@ -95,6 +95,56 @@ class BackupConcurrency(unittest.TestCase):
         row = f("git.prepare", ticket=ticket["id"], attempt=slot["id"])
         return slot["id"], Path(row["paths"]["app"])
 
+    def test_rehearsal_round_trip_uses_identical_snapshot_and_independent_keys(self):
+        f = self.factory
+        f("project.create", id="snapshot")
+        key = self.root / "one-use"
+        sibling = self.root / "trial.age"
+        subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
+        recipient = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
+        receipt = f("backup", output=str(self.dest), recipient=self.recipient,
+                    rehearsal=dict(output=str(sibling), recipient=recipient))
+        proof = receipt["rehearsal"]
+        self.assertEqual(proof, dict(bytes=sibling.stat().st_size,
+                                     sha256=hashlib.sha256(sibling.read_bytes()).hexdigest()))
+        self.assertNotEqual(receipt["sha256"], proof["sha256"])
+        self.assertEqual(receipt["sha256"], hashlib.sha256(self.dest.read_bytes()).hexdigest())
+        self.assertEqual([receipt], f("list", kind="backup"))
+        owner_bytes = subprocess.check_output(["age", "-d", "-i", self.identity, self.dest])
+        trial_bytes = subprocess.check_output(["age", "-d", "-i", key, sibling])
+        self.assertTrue(owner_bytes and owner_bytes == trial_bytes)
+        for wrong, archive in ((key, self.dest), (self.identity, sibling)):
+            rejected = subprocess.run(["age", "-d", "-i", wrong, archive], capture_output=True)
+            self.assertNotEqual(rejected.returncode, 0)
+            self.assertFalse(rejected.stdout)
+        bad = ["backup_unavailable", receipt["id"]]
+        self.assertNotIn(bad, f("health", deep=True)["alerts"])
+        self.dest.write_bytes(b"corrupt")
+        self.assertIn(bad, f("health", deep=True)["alerts"])
+        restored = Factory(self.root / "restored")
+        args = dict(identity=str(key), file=str(sibling))
+        self.assertEqual(restored.fail("restore", sha256=receipt["sha256"], **args), "BACKUP_MISMATCH")
+        restored("restore", sha256=proof["sha256"], **args)
+        self.assertEqual([p["id"] for p in restored("list", kind="project")], ["snapshot"])
+        self.assertTrue(restored("status")["instance"]["paused"])
+
+    def test_bad_rehearsal_keeps_retained_path_free(self):
+        sibling = self.root / "trial.age"
+        args = dict(output=str(self.dest), recipient=self.recipient)
+        def refuse(path, recipient):
+            reason = self.factory.fail("backup", **args, rehearsal=dict(output=str(path), recipient=recipient))
+            self.assertFalse(self.dest.exists())
+            return reason
+        self.assertEqual(refuse(sibling, self.recipient), "INVALID_REHEARSAL")
+        self.assertEqual(refuse(self.dest, "age1invalid"), "EXPORT_OCCUPIED")
+        self.assertEqual(refuse(self.factory.home / "trial", "age1invalid"), "USE_OFFSITE_STORAGE")
+        refuse(sibling, "age1invalid")
+        self.assertFalse(sibling.exists())
+        sibling.write_bytes(b"keep")
+        self.assertEqual(refuse(sibling, "age1invalid"), "EXPORT_OCCUPIED")
+        self.assertEqual(sibling.read_bytes(), b"keep")
+        self.assertFalse(self.factory("list", kind="backup"))
+
     def test_scheduler_can_write_during_capture_and_drift_aborts_export(self):
         self.workspace()
         f = self.factory

@@ -28,38 +28,88 @@ def observations(c, project, pins):
     return seen
 
 
-def for_merge(c, project, candidate, manifest, remote, baseline):
-    """Accept a measured upstream for one protected PR. No release or landing authority."""
-    import publication
-
+def checked(c, project, pins, baseline):
+    """Read a complete independent measurement for these sources and this verifier."""
+    require(isinstance(baseline, str), "upstream_baseline")
     report = c.get("check_baseline", baseline, {})
-    pins = candidate["bases"]
-    history = manifest["reconciliation"].get("upstream", {})
     plan = resolve(project, pins)
-    seen = report.get("observations", {})
-    repo = remote["repo"]
-    require((history or plan.get("preserved_assets")) and set(candidate["changed"]) == {repo}
-            and pins == delivery.heads(project) == report.get("pins")
+    require(pins == delivery.heads(project) == report.get("pins")
             and report.get("project") == project["id"] and report.get("revision") == project["rev"]
-            and report.get("policy") == manifest["policy"] == digest(project["policy"])
+            and report.get("policy") == digest(project["policy"])
             and report.get("verifier") == c.instance and report.get("passed") is True
             and report.get("finding_count") == 0 and plan["commands"]
             and not (plan["conflicts"] or plan["remote"] or plan["browser"])
             and report["inputs"] == digest(plan["inputs"]) and report["image"] == plan["image"]
             and report["controls"] == plan["controls"]
-            and report.get("preserved_assets") == plan.get("preserved_assets") == manifest.get("preserved_assets")
+            and report.get("preserved_assets") == plan.get("preserved_assets")
             and [t["rule"] for t in report["tests"]] == [spec["id"] for spec in plan["commands"]]
-            and seen.get(repo, {}).get("remote") == remote["id"]
-            and seen == observations(c, project, pins)
-            and all(name in seen and all(entry[k] == v for k, v in seen[name].items())
-                    for name, entry in history.items()), "upstream_baseline")
+            and report.get("observations") == observations(c, project, pins), "upstream_baseline")
     for test in report["tests"]:
         require(test["state"] == "passed" and test["rc"] == 0 and not test["missing"], "upstream_baseline")
         c.read(test["log_ref"])
+    return report
+
+
+def for_merge(c, project, candidate, manifest, remote, baseline):
+    """Accept a measured upstream for one protected PR. No release or landing authority."""
+    import publication
+
+    pins = candidate["bases"]
+    history = manifest["reconciliation"].get("upstream", {})
+    report = checked(c, project, pins, baseline)
+    seen = report["observations"]
+    repo = remote["repo"]
+    require((history or report.get("preserved_assets")) and set(candidate["changed"]) == {repo}
+            and report["policy"] == manifest["policy"]
+            and report.get("preserved_assets") == manifest.get("preserved_assets")
+            and seen.get(repo, {}).get("remote") == remote["id"]
+            and all(name in seen and all(entry[k] == v for k, v in seen[name].items())
+                    for name, entry in history.items()), "upstream_baseline")
     # The primary branch is checked through GitHub as well. Verify the other observed components too.
     publication.check_bases(c, remote, project["branch"], candidate, seen)
     return dict(baseline=baseline, measurement=digest(report), pins=pins, policy=manifest["policy"],
                 previous=manifest["previous"], history=history)
+
+
+def confirm_heads(c, review):
+    import publication
+
+    for seen in review["sources"].values():
+        remote = c.need("git_remote", seen["remote"])
+        require(publication.head(c, remote, seen["ref"]) == seen["pin"], "stale_base")
+
+
+def archive(c, project, baseline):
+    """Bind a source-only archive to the previous release and the observed Git range."""
+    policy = project["policy"]
+    require(not project.get("preserved_assets") and "remote_target" not in policy
+            and not any(policy.get(k) for k in ("product", "remote_checks", "destinations")),
+            "local_archive_only")
+    pins = delivery.heads(project)
+    report = checked(c, project, pins, baseline)
+    sources = report["observations"]
+    require(sources.keys() == pins.keys(), "untracked_commit")
+    deployment = c.get("deployment", project["id"], {})
+    previous = deployment.get("active")
+    prior = (c.need("release", previous)["manifest"]["pins"] if previous else
+             {name: entry["head"] for name, entry in project["inventory"].items()})
+    require(prior.keys() == pins.keys(), "stale_base")
+    commits = {}
+    for repo, path in project["mirrors"].items():
+        base, tip = prior[repo], pins[repo]
+        require(delivery.git(path, "merge-base", base, tip) == base, "nonlinear_release", repo)
+        commits[repo] = sorted(delivery.git(path, "rev-list", base + ".." + tip).splitlines())
+    scope = dict(project=project["id"], revision=project["rev"], verifier=c.instance, target="local source archive",
+                 policy=report["policy"], previous=previous, from_pins=prior, pins=pins, sources=sources,
+                 measurement=digest(report), commits=commits)
+    return dict(scope, history=dict(baseline=baseline, approve=digest(scope)))
+
+
+def approved_archive(c, project, history):
+    require(isinstance(history, dict) and set(history) == {"baseline", "approve"}, "history_changed")
+    review = archive(c, project, history["baseline"])
+    require(history == review["history"] and any(review["commits"].values()), "history_changed")
+    return review
 
 
 def measure(c, args):

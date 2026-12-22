@@ -576,6 +576,18 @@ def reconcile(c, p, candidate, previous, *, review=False):
             grouped[identity]["tickets"].append(task["id"])
             grouped[identity]["after"].extend(task["acceptance"])
     result = dict(material=sorted(material), cancelled=cancelled, companions=records)
+    if not candidate["changed"] and candidate.get("ticket"):
+        request = c.get("ticket", candidate["ticket"], {}).get("release_request", {})
+        if "history" in request:
+            import delivery_baseline
+
+            receipt = delivery_baseline.approved_archive(c, p, request["history"])
+            require(receipt["previous"] == previous and request["revision"] == p["rev"]
+                    and candidate["bases"] == candidate["pins"] == receipt["pins"] == request["pins"]
+                    and all(values == set(receipt["commits"][name]) for name, values in unlinked.items()),
+                    "history_changed")
+            result["archive"] = receipt
+            return list(grouped.values()), result
     if any(unlinked.values()):
         # A verified PR can start on someone else's upstream work. It cannot
         # attest those commits for delivery. An external merge needs its own base evidence.
@@ -747,16 +759,24 @@ def request_release(c, a):
 
     require(c.role == "owner" and a.get("authorized") is True, "denied")
     require(set(a) <= set("project expected pins authorized id title acceptance verification budget rules dependencies "
-                          "risk max_attempts".split()), "invalid_release_request")
+                          "risk max_attempts history".split()), "invalid_release_request")
     p = c.need("project", a["project"])
     require(type(a.get("expected")) is int and p["rev"] == a["expected"], "stale_revision")
     require(not p.get("preserved_assets"), "git_review_only")
     require(not p["gaps"] and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
-    fields = {k: v for k, v in a.items() if k not in ("expected", "pins")}
+    release = dict(pins=a["pins"], revision=p["rev"])
+    if "history" in a:
+        import delivery_baseline
+
+        review = delivery_baseline.approved_archive(c, p, a["history"])
+        require(review["pins"] == a["pins"], "stale_base")
+        delivery_baseline.confirm_heads(c, review)
+        release["history"] = review["history"]
+    fields = {k: v for k, v in a.items() if k not in ("expected", "pins", "history")}
     fields.setdefault("title", "Release current verified sources")
     fields.setdefault("acceptance", [ticket_refinement.RELEASE])
     fields["scope"] = [name + "/**" for name in sorted(p["mirrors"])]
-    return work.submit(c, fields, release=dict(pins=a["pins"], revision=p["rev"]))
+    return work.submit(c, fields, release=release)
 
 
 def pin_current(c, t, slot):
@@ -930,7 +950,9 @@ def verify(c, a):
         artifact = c.blob(checks.tar(files))
         manifest.update(artifact=artifact, inventory=scan["inventory"])
         run.update(manifest=manifest, evidence=[*run["evidence"], artifact], tests=[])
-        planned = delivery_scope.authorize(c, run, files, policy, a.get("fresh"), sources)
+        # Accepting external history needs a new candidate run, even for unchanged components.
+        fresh = a.get("fresh") or "archive" in manifest["reconciliation"]
+        planned = delivery_scope.authorize(c, run, files, policy, fresh, sources)
         require(
             spec["commands"] or spec["remote"] or policy.get("static_only") is True
             or any(not group["pending"] for group in spec["prd_checks"].values()),
@@ -1327,6 +1349,10 @@ def promote(c, a):
             and c.need("pr", cid).get("verified_run") == proof["run"], "stale_candidate")
     d = c.get("deployment", p["id"], dict(sequence=0))
     review_remote(c, p, proof)
+    if archive := proof["manifest"]["reconciliation"].get("archive"):
+        import delivery_baseline
+
+        delivery_baseline.confirm_heads(c, archive)
     if not existing:
         require(not d.get("pending"), "pending_canary")
         manifest = dict(
@@ -1689,6 +1715,13 @@ def evolve(c, a):
 
 
 def handle(c, op, a):
+    if op == "release.history":
+        import delivery_baseline
+
+        require(c.role == "owner" and set(a) == {"project", "baseline"}, "denied")
+        review = delivery_baseline.archive(c, c.need("project", a["project"]), a["baseline"])
+        delivery_baseline.confirm_heads(c, review)
+        return review
     if op == "release.request":
         return request_release(c, a)
     if op == "git.prepare":

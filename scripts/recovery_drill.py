@@ -51,18 +51,24 @@ def container(image):
     info = json.loads(run([*cmd, "image", "inspect", image], "local_image_required"))[0]
     require(info["Id"] == image and info["Os"] == "linux" and not info["Config"].get("Volumes"),
             "untrusted_recovery_image")
+    return isolated_command(cmd, image)
+
+
+def isolated_command(cmd, image):
     return [*cmd, "run", "--rm", "-i", "--pull=never", "--network=none", "--read-only", "--cap-drop=ALL",
             "--security-opt=no-new-privileges", "--log-driver=none", "--user=10001:10001",
             "--tmpfs=/tmp:mode=1777", "--tmpfs=/srv/millwright:mode=0700,uid=10001,gid=10001,size=1m",
             "--entrypoint=python3", image, "-IB", "-c", (SCRIPTS / "recovery_guest.py").read_text()]
 
 
-def rehearse(cmd, latest, identity, marker, archive):
+def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
     with archive.open("rb") as source:
         require(hashlib.file_digest(source, "sha256").hexdigest() == latest["sha256"], "download_mismatch")
         source.seek(0)
         # No keys in argv, logs, environment, volumes, image layers or host-side temporary files.
         request = dict(identity=identity, marker=marker, controller=latest["controller"], sha256=latest["sha256"])
+        if routine:
+            request["routine"] = routine
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             try:
                 proc.stdin.write(encode(request) + b"\n")
@@ -77,7 +83,13 @@ def rehearse(cmd, latest, identity, marker, archive):
     require(proof["paused"] is True and proof["controller"] == latest["controller"]
             and proof["sha256"] == latest["sha256"] and all(type(proof[k]) is int and proof[k] >= 0
             for k in ("events", "detached", "uncertain")) and proof["events"] > 0, "invalid_restore_proof")
-    return {k: proof[k] for k in ("paused", "sha256", "controller", "events", "detached", "uncertain")}
+    keys = ["paused", "sha256", "controller", "events", "detached", "uncertain"]
+    if routine:
+        keys += ["projects", "mirrors", "reference_conflicts"]
+        require(all(type(proof[k]) is int and proof[k] >= 0 for k in keys[-3:]), "invalid_restore_proof")
+        require(valid("[a-f0-9]{64}", proof["heads_sha256"]), "invalid_restore_proof")
+        keys.append("heads_sha256")
+    return {k: proof[k] for k in keys}
 
 
 def drill(path, c, receipt, image, identity):

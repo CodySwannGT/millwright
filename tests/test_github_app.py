@@ -130,6 +130,31 @@ class AppBinding(unittest.TestCase):
         self.assertEqual(c.need("project", "shop")["tracker"], "source")
         self.assertIn("tracker_incomplete", work.blockers(c, ticket, False))
 
+    def test_pinned_release_requires_current_primary_app(self):
+        import work
+
+        self.cfg["hosted"] = True
+        self.authorize()
+        c = self.c
+        p = c.need("project", "shop")
+        pins = dict(web=git(p["mirrors"]["web"], "rev-parse", "refs/heads/main"))
+        t = c.call("release.request", dict(project="shop", expected=p["rev"], pins=pins, authorized=True))
+        self.assertIn("tracker_incomplete", work.blockers(c, t))
+        self.response.read.return_value = b"[]"
+        sync = c.call("integrations.sync", dict(id="source", open_only=True))
+        self.assertTrue(sync["complete"])
+        self.assertNotIn("tracker_incomplete", work.blockers(c, t))
+        self.assertIn("controller_release", work.blockers(c, t, admit=False, worker="remote"))
+        for offset in (-1, 301):
+            with patch.object(work, "now", return_value=sync["updated"] + offset):
+                self.assertIn("tracker_incomplete", work.blockers(c, t))
+        c.put("sync", "source", dict(complete=False))
+        self.assertIn("tracker_incomplete", work.blockers(c, t))
+        c.call("integrations.sync", dict(id="source"))
+        remove = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=remove["plan_sha256"]))
+        self.assertIn("tracker_incomplete", work.blockers(c, t))
+
     def test_primary_binding_preserves_pending_project_edits(self):
         cfg = dict(self.cfg, hosted=True)
         approval = self.c.call("github.setup", cfg)["plan_sha256"]
