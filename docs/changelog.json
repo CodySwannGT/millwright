@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.39.0", "date":"2026-12-22",
+      "audience":"operators",
+      "changes":[
+        {"id":"direct-sessions","title":"Open Claude Code or Codex on a factory","body":"Two optional Rex sessions, claude and codex, run each agent's normal screen on the factory host. They have the factory owner's full access, start in the agent's automatic approval mode and add no Millwright approval step. Each has its own sign-in and readiness check and updates when it opens. An open conversation survives a service restart or an upgrade, and a memory limit protects running jobs."},
+        {"id":"console-withdrawal","title":"Withdraw the console when Rex does not answer","body":"Turning the console off now ends its programs even if Rex hangs. It reports a failure when anything it started is still running."}
+      ]
+    },
+    {
       "version":"1.38.0", "date":"2026-12-22",
       "audience":"operators",
       "changes":[

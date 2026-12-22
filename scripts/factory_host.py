@@ -80,9 +80,11 @@ def observe(config):
     if config.get("rex"):
         data["rex"] = bool(shutil.which("rex") and subprocess.run(
             ["rex", "server", "status"], timeout=10, capture_output=True).returncode == 0)
-    if config.get("console"):
+    if config.get("console") or config.get("direct_sessions"):
         import console_host
-        data["console"] = console_host.status(config["console"], instance["uuid"])
+        choices = dict(options=config.get("console"), direct=config.get("direct_sessions", ()))
+        data["console"] = console_host.status(console_host.merge(choices), instance["uuid"],
+                                              "direct_sessions" in config)
     return data
 
 

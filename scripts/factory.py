@@ -32,12 +32,12 @@ def parse():
     mode.add_argument("--disable", action="store_true", help="Withdraw managed access and log out of Tailscale")
     access.add_argument("--approve", help="Apply this reviewed access digest")
     access.add_argument("--login", action="store_true", help="Open an interactive Tailscale sign-in on this workstation")
-    console = cmds.add_parser("console", help="Preview or apply optional Rex sessions to watch and ask a factory")
+    console = cmds.add_parser("console", help="Preview or apply optional Rex sessions to watch, ask or work on a factory")
     console.add_argument("name")
     mode = console.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--config", type=Path, help="Select the observe view, the converse agent or both")
+    mode.add_argument("--config", type=Path, help="Select the observe view, the converse agent and direct agent sessions")
     mode.add_argument("--check", action="store_true", help="Ask the live agent one test question. Uses its subscription")
-    mode.add_argument("--disable", action="store_true", help="End both sessions and remove their service")
+    mode.add_argument("--disable", action="store_true", help="End the managed sessions and remove their service")
     console.add_argument("--approve", help="Apply this reviewed console digest")
     login = cmds.add_parser("login", prog="millwright login", allow_abbrev=False,
                             help="Sign in to Codex or Claude Code on a local or remote factory",
@@ -91,7 +91,8 @@ def handle(a):
         if a.provider == "access":
             return dict(sshKey="", deviceKeys={}, rex=False, tailscaleLogin="", tailnet="")
         if a.provider == "console":
-            return dict(observe=True, converse="")
+            import factory_console
+            return dict(factory_console.COMPLETE)
         return example(a.provider)
     if a.op == "discover":
         from factory_cloud import discover
