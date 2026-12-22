@@ -42,6 +42,8 @@ Omissions apply to newly prepared worktrees and packaged source, including candi
 
 Use `release.request` when the desired code is already in the private mirrors. An owner can queue the exact set of current commits without creating a worktree, starting a coding agent, or advancing any Git refs. Each delivery still goes through the regular ticket, admission, verification, integration, signing, and target checks. Ordinary implementation tickets still require a change.
 
+If the project has a primary tracker, sync it before admission. The route must be active and its complete snapshot no more than five minutes old. The owner’s release request supplies the reviewed pins, so you can deliver those revisions without opening an issue. A regular ticket still needs its issue link.
+
 First inspect the enrolled policy and the pins from the baseline above. Compare each commit with its intended source. Review the checks, private file exclusions, and delivery target. A configured remote verifier or deployment target can have external effects. The generic local target installs a signed source archive on the controller. It does not publish a website. A receipt for that archive proves only the local delivery.
 
 ```sh

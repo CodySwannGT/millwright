@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.37.1", "date":"2026-12-22",
+      "audience":"operators",
+      "changes":[
+        {"id":"tracked-release","title":"Deliver current commits with a hosted queue","body":"An owner can release the exact current commits after a successful sync without creating an issue. Ordinary work still requires a linked issue. An inactive or stale queue blocks admission."}
+      ]
+    },
+    {
       "version":"1.37.0", "date":"2026-12-22",
       "audience":"operators",
       "changes":[

@@ -175,16 +175,18 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
         reasons.append("incomplete_inventory")
     if p.get("tracker"):
         sync = c.get("sync", p["tracker"], {})
-        # Only the controller can reserve a protected comparison. Its internal
-        # evaluation ticket has no issue, but still needs a current tracker snapshot.
-        linked = t.get("external") or protected
+        # Controller comparisons and owner-pinned releases have no source
+        # issue. Neither internal marker can be set through ticket submission.
         route = c.get("route", p["tracker"], {})
-        if route.get("github_app"):
-            link = c.get("source", digest([p["id"], t.get("external")]), {})
-            linked = route["enabled"] and "sync" in route["actions"] and (protected or (
-                link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
-                and link.get("revision") == t.get("tracker_revision")))
-        if not sync.get("complete") or sync.get("updated", 0) < now() - 300 or not linked:
+        current = (route.get("enabled") and route.get("project") == p["id"]
+                   and "sync" in route["actions"] and sync.get("complete")
+                   and 0 <= now() - sync.get("updated", 0) <= 300)
+        linked = protected or bool(request)
+        if not linked and t.get("external"):
+            link = c.get("source", digest([p["id"], t["external"]]), {})
+            linked = (link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
+                      and link.get("revision") == t.get("tracker_revision"))
+        if not current or not linked:
             reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
