@@ -28,6 +28,40 @@ class PinnedRelease(unittest.TestCase):
                         repos={"site": str(self.src), "api": str(self.api)}, policy=self.policy)
         self.args = dict(id="SHIP-1", project="docs", authorized=True, expected=self.p["rev"], pins=self.pins)
 
+    def test_release_with_a_primary_queue(self):
+        from test_signals import Routes
+        import time
+
+        receiver = Routes()
+        self.addCleanup(receiver.doCleanups)
+        receiver.setUp()
+        f = self.f
+        f("credential.grant", ref="reader", file=str(receiver.path), project="docs",
+          action="integration:issues", actors=["owner"], expires=int(time.time()) + 600)
+        f("integrations.configure", id="issues", provider="github", project="docs",
+          origin=receiver.origin, credential="reader", target="team/project",
+          actions=["sync"], consent=True, hosted=True)
+        p = f("record", kind="project", id="docs")
+        t = f("release.request", **dict(self.args, expected=p["rev"]))
+        self.assertIn("tracker_incomplete", f("explain", ticket=t["id"])["reasons"])
+        self.assertEqual(f.fail("run", ticket=t["id"]), "ineligible")
+        receiver.issues = [dict(number=42, title="Fix", state="open", updated_at="2026-02-01T00:00:00Z")]
+        self.assertTrue(f("integrations.sync", id="issues")["complete"])
+        issue, = [i for i in f("list", kind="ticket") if i.get("external")]
+        self.assertNotIn("tracker_incomplete", f("explain", ticket=issue["id"])["reasons"])
+        fake = f("ticket.submit", project="docs", title="Publish", authorized=True,
+                 scope=t["scope"], acceptance=t["acceptance"], release_request=t["release_request"],
+                 external=issue["external"], tracker_revision=issue["tracker_revision"])
+        self.assertNotIn("release_request", fake)
+        self.assertIn("tracker_incomplete", f("explain", ticket=fake["id"])["reasons"])
+        self.assertNotIn("tracker_incomplete", f("explain", ticket=t["id"])["reasons"])
+        done = f("run", ticket=t["id"], expected=t["rev"])
+        self.assertEqual(done["state"], "completed", done.get("cause"))
+        self.assertEqual(len(receiver.issues), 1)
+        self.assertEqual(f("record", kind="ticket", id=issue["id"]), issue)
+        self.assertFalse(f("list", kind="workspace"))
+        self.assertEqual(len(f("release.list", project="docs")), 1)
+
     def test_signed_readback_without_edits(self):
         f = self.f
         (self.src / "readme").write_text("uncommitted")

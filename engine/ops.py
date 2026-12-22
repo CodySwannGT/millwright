@@ -421,24 +421,44 @@ def relocate_workspaces(c, meta):
         require(digest(agents.workspace_tree(w)) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
 
 
-def seal_snapshot(snapshot, dest, recipient):
-    """Stream gzip into age. Publish only a complete, synced file, without replacing a prior export."""
-    with tempfile.NamedTemporaryFile(dir=dest.parent) as out:
+def seal_snapshot(snapshot, destinations):
+    """Compress once. Each encryptor sees the same bytes and only its own recipient."""
+    with contextlib.ExitStack() as files:
+        outputs = [files.enter_context(tempfile.NamedTemporaryFile(dir=path.parent)) for path, _ in destinations]
         snapshot.seek(0)
-        with subprocess.Popen(
-            ["age", "-r", recipient], stdin=subprocess.PIPE, stdout=out
-        ) as age:
-            with age.stdin, gzip.GzipFile(fileobj=age.stdin, mode="wb", compresslevel=1) as stream:
+        with contextlib.ExitStack() as processes:
+            encryptors = [
+                processes.enter_context(subprocess.Popen(["age", "-r", recipient],
+                                                         stdin=subprocess.PIPE, stdout=out))
+                for (_, recipient), out in zip(destinations, outputs)
+            ]
+
+            class Stream:
+                def write(self, data):
+                    for process in encryptors:
+                        process.stdin.write(data)
+                    return len(data)
+
+            with gzip.GzipFile(fileobj=Stream(), mode="wb", compresslevel=1) as stream:
                 shutil.copyfileobj(snapshot, stream, 256 * 1024)
-            require(age.wait() == 0, "ENCRYPTION_FAILED")
-        os.fsync(out.fileno())
-        size = os.fstat(out.fileno()).st_size
-        out.seek(0)
-        require(out.read(22) == b"age-encryption.org/v1\n", "ENCRYPTION_FAILED")
-        out.seek(0)
-        checksum = hashlib.file_digest(out, "sha256").hexdigest()
-        os.link(out.name, dest)
-        return dict(output=str(dest), bytes=size, sha256=checksum, recipient=recipient)
+            for process in encryptors:
+                process.stdin.close()
+            require(all(process.wait() == 0 for process in encryptors), "ENCRYPTION_FAILED")
+        receipts = []
+        for (path, recipient), out in zip(destinations, outputs):
+            os.fsync(out.fileno())
+            size = os.fstat(out.fileno()).st_size
+            out.seek(0)
+            require(out.read(22) == b"age-encryption.org/v1\n", "ENCRYPTION_FAILED")
+            out.seek(0)
+            checksum = hashlib.file_digest(out, "sha256").hexdigest()
+            receipts.append(dict(output=str(path), bytes=size, sha256=checksum, recipient=recipient))
+        # Publish the retained file last. Never replace an existing archive.
+        for receipt, out in reversed(list(zip(receipts, outputs))):
+            os.link(out.name, receipt["output"])
+        if len(receipts) == 2:
+            receipts[0]["rehearsal"] = {k: receipts[1][k] for k in ("bytes", "sha256")}
+        return receipts[0]
 
 
 def backup(c, a, retire=False):
@@ -458,6 +478,17 @@ def backup(c, a, retire=False):
         require(not Path(str(dest) + ".retirement.json").exists() and not Path(str(dest) + ".removed.json").exists(),
                 "EXPORT_OCCUPIED")
     require(re.fullmatch(r"age1[a-z0-9]+", a["recipient"]), "INVALID_RECIPIENT")
+    destinations = [(dest, a["recipient"])]
+    if "rehearsal" in a:
+        extra = a["rehearsal"]
+        require(not retire and c.role == "owner" and isinstance(extra, dict)
+                and set(extra) == {"recipient", "output"} and isinstance(extra["output"], str)
+                and isinstance(extra["recipient"], str) and re.fullmatch(r"age1[a-z0-9]+", extra["recipient"])
+                and extra["recipient"] != a["recipient"], "INVALID_REHEARSAL")
+        sibling = Path(extra["output"]).resolve()
+        require(not sibling.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
+        require(sibling != dest and not sibling.exists(), "EXPORT_OCCUPIED")
+        destinations.append((sibling, extra["recipient"]))
     auth = json.loads(private(c.home / "writer.json"))
     with tempfile.TemporaryDirectory(dir=c.home) as tmp, tempfile.TemporaryFile(dir=c.home) as snapshot:
         p = Path(tmp)
@@ -513,7 +544,7 @@ def backup(c, a, retire=False):
         # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
             require(generations == backup_snapshot.inventory(c.home, BACKUP_DIRS), "SNAPSHOT_CHANGED")
-        receipt = seal_snapshot(snapshot, dest, a["recipient"])
+        receipt = seal_snapshot(snapshot, destinations)
     c.lock()
     rec = c.put("backup", uid(), receipt)
     if retire:
@@ -586,12 +617,15 @@ def restore(c, a):
     )
     identity = Path(a["identity"])
     private(identity)
-    data = Path(a["file"]).read_bytes()
-    require(digest(data) == a["sha256"], "BACKUP_MISMATCH")
     with tempfile.TemporaryDirectory(dir=c.home) as tmp:
         p = Path(tmp)
-        with (p / "backup.tgz").open("xb") as f:
-            subprocess.run(["age", "-d", "-i", identity], input=data, stdout=f, check=True)
+        # Hash and decrypt through the same descriptor without retaining the archive in RAM.
+        with Path(a["file"]).open("rb") as data, (p / "backup.tgz").open("xb") as f:
+            changed = os.fstat(data.fileno()).st_ctime_ns
+            require(hashlib.file_digest(data, "sha256").hexdigest() == a["sha256"], "BACKUP_MISMATCH")
+            data.seek(0)
+            subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, check=True)
+            require(os.fstat(data.fileno()).st_ctime_ns == changed, "BACKUP_MISMATCH")
         with tarfile.open(p / "backup.tgz", "r:gz") as tf:
             for ent in tf:
                 path = Path(ent.name)

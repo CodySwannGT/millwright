@@ -1,6 +1,7 @@
 """Run only inside the isolated rehearsal container. Inputs arrive through stdin."""
 
 import base64
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,22 +19,24 @@ def check(condition):
 
 def main():
     os.umask(0o077)
-    root = Path("/tmp/drill")
+    msg = json.loads(sys.stdin.buffer.readline(32768))
+    routine = msg.get("routine", {})
+    root = Path("/scratch/drill" if routine.get("disk") else "/tmp/drill")
     root.mkdir()
     home = root / "controller"
     os.environ.update(MW_HOME=str(home), HOME=str(root))
     os.chdir(root)
-    msg = json.loads(sys.stdin.buffer.readline(32768))
-    identity = root / "key"
-    identity.write_text(msg["identity"])
+    identity = Path("/tmp/key")
+    with identity.open("x") as key:
+        key.write(msg.pop("identity"))
     archive = root / "archive.age"
     with archive.open("xb") as f:
         shutil.copyfileobj(sys.stdin.buffer, f)
     sealed = base64.b64decode(msg["marker"], validate=True)
     binding = json.loads(subprocess.check_output(["age", "-d", "-i", identity], input=sealed))
     check(re.fullmatch("[0-9a-f]{32}", binding["name"]) and re.fullmatch("[0-9a-f]{64}", binding["marker"]))
-    authority = Path("/srv/millwright/.mw-fences") / binding["name"]
-    authority.parent.mkdir()
+    authority = Path(routine.get("parent", "/srv/millwright")) / ".mw-fences" / binding["name"]
+    authority.parent.mkdir(parents=True, exist_ok=True)
     authority.write_text(binding["marker"])
 
     def call(*args):
@@ -55,8 +58,28 @@ def main():
     for kind, field in (("worker", "qualified"), ("route", "enabled"), ("grant", "enabled")):
         check(not any(item[field] for item in call("list", "--kind", kind)))
     check(not any(item["state"] == "active" for item in call("list", "--kind", "attempt")))
+    extra = {}
+    if routine:
+        check(subprocess.check_output(["millwright", "--version"]).decode().strip() == routine["version"])
+        # The isolated guest has no scheduler or earlier exports. Only inspect restored evidence.
+        alerts = call("health", "--deep")["alerts"]
+        check(not any(a[0] in ("missing_instrument_output", "changed_instrument_output") for a in alerts))
+        projects = call("list", "--kind", "project", "--workloads", "true")
+        pins = []
+        for project in projects:
+            for name, path in project["mirrors"].items():
+                mirror = Path(path)
+                check(mirror.resolve() == mirror and mirror.is_relative_to(home / "repos"))
+                git = ["git", "--no-replace-objects", "-C", mirror]
+                ref = "refs/heads/" + project["branch"]
+                pin = subprocess.check_output([*git, "rev-parse", "--verify", ref + "^{commit}"])
+                pins.append([project["id"], name, ref, pin.decode().strip()])
+                subprocess.run([*git, "fsck", "--full", "--no-dangling"], check=True, stdout=subprocess.DEVNULL)
+        heads = json.dumps(sorted(pins), separators=(",", ":")).encode()
+        extra = dict(projects=len(projects), mirrors=len(pins), heads_sha256=hashlib.sha256(heads).hexdigest(),
+                     reference_conflicts=len(result.get("reference_conflicts", [])))
     print(json.dumps(dict(controller=s["uuid"], sha256=result["source"], events=audit["count"],
-                          uncertain=len(result["uncertain"]), detached=len(result["detached"]), paused=True)))
+                          uncertain=len(result["uncertain"]), detached=len(result["detached"]), paused=True, **extra)))
 
 
 if __name__ == "__main__":

@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.38.0", "date":"2026-12-22",
+      "audience":"operators",
+      "changes":[
+        {"id":"unattended-restore","title":"Rehearse recovery without fetching the vault key","body":"Run a disposable restore from the same snapshot as a custodian backup. A separate identity opens only the test copy. The original backup still needs its own recovery key."},
+        {"id":"archive-history","title":"Review external commits before archiving","body":"Inspect the exact range from the previous delivery. An owner can approve the measured range for a signed local archive. Millwright checks the source again and keeps the previous delivery."},
+        {"id":"tracked-release","title":"Deliver current commits with a hosted queue","body":"An owner can release the exact current commits after a successful sync without creating an issue. Ordinary work still requires a linked issue. An inactive or stale queue blocks admission."}
+      ]
+    },
+    {
       "version":"1.37.0", "date":"2026-12-22",
       "audience":"operators",
       "changes":[

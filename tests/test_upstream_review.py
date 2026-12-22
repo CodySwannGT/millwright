@@ -106,6 +106,21 @@ class UpstreamReview(unittest.TestCase):
         self.assertEqual(f.fail("git.publish", **push), "untracked_commit")
         self.assertFalse(git(self.remote, "for-each-ref", "refs/heads/agent"))
 
+    def test_archive_review_refuses_external_delivery_or_unmeasured_history(self):
+        f = self.f
+        pin = self.advance()
+        f("git.fetch", id="origin", expected=1)
+        self.assertEqual(f.fail("release.history", project="shop", baseline="absent"), "upstream_baseline")
+        self.assertEqual(f.fail("release.request", project="shop", pins={"web": pin}, authorized=True,
+                                expected=self.project["rev"], history={}), "history_changed")
+        for target in (dict(product=True), dict(remote_target={"origin": "https://example.org"}),
+                       dict(remote_checks={"origin": "https://example.org"})):
+            p = f("record", kind="project", id="shop")
+            f("project.policy", project="shop", expected=p["rev"], policy=target)
+            self.assertEqual(f.fail("release.history", project="shop", baseline="absent"),
+                             "local_archive_only")
+        self.assertEqual(f("release.list", project="shop"), [])
+
     def test_current_pin_cannot_ship_and_project_revision_requires_refetch(self):
         f = self.f
         self.advance()

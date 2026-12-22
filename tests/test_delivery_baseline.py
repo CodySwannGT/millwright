@@ -18,15 +18,105 @@ class Baseline(unittest.TestCase):
         self.pin = git(self.source, "rev-parse", "HEAD")
         self.oid = git(self.source, "rev-parse", "HEAD:.env.stage")
 
-    def adopt(self, **changes):
+    def adopt(self, *, scoped=False, **changes):
         program = ("from pathlib import Path\n"
                    "assert not Path('.env.stage').exists()\n"
                    "assert Path('text.md').read_text() == 'expected\\n'\n"
                    "print('content')\n")
         command = dict(id="content", cwd="src", cases=["content"], argv=["python3", "-Ic", program])
+        if scoped:
+            command["components"] = ["src"]
         policy = dict(checks=[command], required=["content"], omit_private={"src/.env.stage": self.oid})
         policy.update(changes)
         return self.f("project.adopt", id="site", repos={"src": str(self.source)}, policy=policy)
+
+    def imported(self, *, previous=False, failing=False):
+        f = self.f
+        p = self.adopt(scoped=previous)
+        if previous:
+            f("release.request", id="FIRST", project="site", authorized=True, expected=p["rev"],
+              pins={"src": self.pin})
+            self.assertEqual(f("run", ticket="FIRST")["state"], "completed")
+        bare = self.root / "upstream.git"
+        git(self.root, "clone", "-q", "--bare", "--no-local", str(self.source), str(bare))
+        self.binding = dict(id="origin", project="site", repo="src", actions=["fetch"],
+                            url=str(bare), zero_charge=True)
+        f("git.connect", **self.binding)
+        commits = []
+        for i in range(2):
+            (self.source / "extra").write_text(str(i) + "\n")
+            if failing:
+                (self.source / "text.md").write_text("invalid\n")
+            git(self.source, "add", "extra")
+            git(self.source, "commit", "-qam", "external")
+            commits.append(git(self.source, "rev-parse", "HEAD"))
+        git(self.source, "push", "-q", str(bare), "HEAD:main")
+        f("git.fetch", id="origin", expected=1)
+        self.ship = dict(id="COPY", project="site", authorized=True, expected=p["rev"],
+                         pins={"src": commits[-1]})
+        self.commits = commits
+        return f("check.baseline", project="site")
+
+    def test_reviewed_history_signed_source_and_previous_delivery(self):
+        f = self.f
+        baseline = self.imported(previous=True)
+        before, = f("release.list", project="site")
+        review = f("release.history", project="site", baseline=baseline["id"])
+        self.assertEqual(review["previous"], before["id"])
+        self.assertEqual(review["commits"]["src"], sorted(self.commits))
+        self.assertEqual(review["from_pins"], {"src": self.pin})
+        self.assertEqual(f("release.list", project="site"), [before])
+        self.assertEqual(f.fail("release.request", **self.ship,
+                                history=dict(review["history"], approve="0"*64)), "history_changed")
+        self.assertEqual(f.fail("release.request", **dict(self.ship, authorized=False),
+                                history=review["history"]), "denied")
+        ticket = f("release.request", **self.ship, history=review["history"])
+        self.assertEqual(f.fail("ticket.revise", ticket=ticket["id"], expected=ticket["rev"],
+                                changes={"history": {}}), "protected")
+        done = f("run", ticket=ticket["id"])
+        self.assertEqual(done["state"], "completed", done)
+        release = f("record", kind="release", id=done["release"])
+        m = release["manifest"]
+        self.assertEqual(m["pins"], self.ship["pins"])
+        self.assertEqual(m["previous"], before["id"])
+        self.assertFalse(m["changes"])
+        self.assertEqual(m["reconciliation"]["archive"], review)
+        self.assertEqual(f("release.readback", release=release["id"]), release["receipt"])
+        self.assertEqual(f("record", kind="release", id=before["id"])["signature"], before["signature"])
+        self.assertFalse(f("record", kind="verification", id=m["run"])["cached"])
+        self.assertEqual(f.fail("release.request", **dict(self.ship, id="REPEAT"),
+                                history=review["history"]), "history_changed")
+
+        # The same component bytes have a valid prior receipt. Approval still requires a new check.
+        git(self.source, "commit", "-q", "--allow-empty", "-m", "external metadata")
+        git(self.source, "push", "-q", self.binding["url"], "HEAD:main")
+        f("git.fetch", id="origin", expected=1)
+        later = f("check.baseline", project="site")
+        again = f("release.history", project="site", baseline=later["id"])
+        f("release.request", **dict(self.ship, id="NEXT", pins=later["pins"]), history=again["history"])
+        next_release = f("record", kind="release", id=f("run", ticket="NEXT")["release"])
+        check, = f("record", kind="verification", id=next_release["manifest"]["run"])["tests"]
+        prior, = f("record", kind="verification", id=m["run"])["tests"]
+        self.assertEqual(check["input"], prior["input"])
+        self.assertFalse(check["cached"])
+
+    def test_observed_history_rechecks_the_remote(self):
+        f = self.f
+        baseline = self.imported()
+        review = f("release.history", project="site", baseline=baseline["id"])
+        t = f("release.request", **self.ship, history=review["history"])
+        git(self.source, "commit", "-q", "--allow-empty", "-m", "advance")
+        git(self.source, "push", "-q", self.binding["url"], "HEAD:main")
+        self.assertEqual(f.fail("release.request", **dict(self.ship, id="LATE"),
+                                history=review["history"]), "stale_base")
+        self.assertEqual(f.fail("run", ticket=t["id"]), "stale_base")
+        self.assertFalse(f("release.list", project="site"))
+
+    def test_failed_measurement_cannot_adopt_history(self):
+        baseline = self.imported(failing=True)
+        self.assertFalse(baseline["passed"])
+        self.assertEqual(self.f.fail("release.history", project="site", baseline=baseline["id"]),
+                         "upstream_baseline")
 
     def prepare(self):
         t = self.f("ticket.submit", project="site", title="Revise text", scope=["src/**"],

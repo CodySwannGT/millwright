@@ -19,6 +19,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import aws_archive
 import factory_recovery as recovery
 import recovery_drill
+import rehearse
 from factory_common import Invalid, save
 
 
@@ -90,6 +91,24 @@ class Recovery(unittest.TestCase):
             recovery_drill.container("ubuntu:latest")
         with self.assertRaises(Invalid):
             recovery_drill.rehearse([], dict(self.record, sha256="0"*64), identity, "", self.archive)
+
+    def test_unattended_drill_is_isolated_and_pinned(self):
+        image = "sha256:" + "a"*64
+        with self.assertRaises(Invalid):
+            recovery_drill.container("latest")
+        base = recovery_drill.isolated_command(["docker", "--host", "unix:///var/run/docker.sock"], image)
+        for disk in (False, True):
+            cmd = rehearse.command(base, Path("/srv/millwright"), disk)
+            self.assertEqual(cmd[-4:-1], [image, "-IB", "-c"])
+            for flag in ("--rm", "--read-only", "--network=none", "--pull=never", "--log-driver=none",
+                         "--cap-drop=ALL", "--user=10001:10001", "--ulimit=core=0", "--tmpfs=/tmp:mode=1777"):
+                self.assertIn(flag, cmd)
+            self.assertFalse(any("bind" in a for a in cmd[:-1]))
+            volumes = [a for a in cmd if a.startswith("--mount")]
+            self.assertEqual(volumes, ["--mount=type=volume,destination=/scratch"] if disk else [])
+            self.assertEqual("--memory-swap=1g" in cmd, disk)
+        with self.assertRaises(Invalid):
+            rehearse.command(base, Path("/extra:flags"), True)
 
     def test_refuse_unsafe_upload_before_network_access(self):
         record = dict(output=str(self.archive), recipient=self.cfg["recipient"], bytes=len(self.data), sha256=self.digest)

@@ -48,6 +48,47 @@ millwright enroll --recover-references --factory forge --project store --check
 
 Check the controller, restore ID, missing references and both pin sets before authorizing the digest. A later verified fetch can leave the protected mirror ahead of the original checkout. Recovery restores only the original enrollment commits and honors the original asset boundary. It never queries upstream, resets existing checkouts or changes the protected branch. Recheck after interruption and preview any remaining work. A `references_verified` result confirms the local pins only. The ordinary source-based `enroll --check` still rejects drift. Reconcile upstream changes separately before resuming work.
 
+## Schedule unattended restore checks
+
+Run `scripts/rehearse.py` locally as the factory owner. It needs the existing **public** backup recipient, an approved local Docker daemon, age, age-keygen and the signed installation. Keep the custodian's private key offline. No vault connection or network grant is needed for the drill.
+
+Build a Linux image from the same verified [signed installation](ops.md). On the Linux host, set `base` to an approved, locally available Linux image pinned by digest with a compatible runtime, Python 3.11+, Git, age, a shell and no declared volumes. Use a private local builder. Docker receives only the installed package directory. Keep the resulting image ID with the scheduler's configuration and refresh it on upgrades.
+
+```sh
+release=$(cd /srv/millwright/platform/current && pwd -P)
+docker build --network=none --pull=false --build-arg BASE="$base" \
+  -t millwright-rehearsal:local -f - "$release" <<'DOCKERFILE'
+ARG BASE
+FROM ${BASE}
+USER root
+RUN mkdir -p /scratch && chown 10001:10001 /scratch && chmod 700 /scratch
+COPY --chown=10001:10001 . /opt/millwright
+ENV PATH="/opt/millwright/bin:${PATH}"
+USER 10001:10001
+RUN millwright --version && git --version && age --version
+DOCKERFILE
+image_id=$(docker image inspect --format '{{.Id}}' millwright-rehearsal:local)
+```
+
+Have an existing timer or scheduler run the following on an approved cadence, serialized with upgrades and other backups. Supply the registered controller UUID, pinned image ID and public recipient from trusted configuration. Use an existing owner-only output directory on encrypted storage, outside `MW_HOME`. Give every invocation a fresh file name.
+
+```sh
+set -eu
+umask 077
+export MW_HOME=/srv/millwright/home
+release=$(cd /srv/millwright/platform/current && pwd -P)
+export PATH="$release/bin:$PATH"
+output="/srv/millwright/archives/mw-$(python3 -c 'import uuid; print(uuid.uuid4().hex)').age"
+python3 -IB "$release/scripts/rehearse.py" --controller "$controller" \
+  --image "$image_id" --output "$output" --recipient "$recipient" --disk
+```
+
+The owner backup compresses one frozen snapshot and feeds those bytes into two separate age encryptors. The retained archive has only the original recipient. A fresh key opens only the disposable copy. That key passes through memory and the guest's temporary filesystem. The guest sees an isolated copy of the writer marker. It has no network, live mounts or writable image. A version mismatch fails the preflight. The script checks both ciphertext hashes, restores the disposable copy with the normal reader, verifies SQLite, audit history, evidence and Git mirrors, and checks paused dispatch, reset access and unchanged live authority.
+
+By default the guest uses memory for all files. For large installations, `--disk` gives the guest one CPU, 1 GiB RAM and an anonymous volume for the test archive, decrypted data and restored home. Use encrypted local Docker storage with enough space for all three, plus the host's snapshot and two encrypted outputs. Docker removes the guest and its anonymous volume on exit. Use encrypted or disabled swap. Inspect interrupted runs for leftover storage.
+
+Keep stdout privately. Require exit zero and a fresh `ok` receipt with `scope=same_snapshot_separate_identity`. Compare `drill.heads_sha256` against the source pins at capture time. It hashes compact Python JSON of sorted `[project, repository, full branch ref, commit]` rows. Review uncertain effects, detached environments and reference conflicts before any live recovery. Only `archive.output` is a retained backup. Include it in normal upload and rotation or retain it separately until superseded. This script does not upload or rotate files. On failure check whether the retained archive already exists before retrying. Alert on failed or stale checks. This evidence covers a snapshot round trip. Custody of the recovery key, availability of the S3 version and restart remain separate checks.
+
 ## Rehearse and verify restart
 
 Use a trusted Linux image containing a verified Millwright installation for the archive, Python 3.11 or later, Git and age on PATH. The image must work as UID 10001 and declare no volumes. Select its exact local SHA-256 image ID. The container receives the private key through stdin. The Docker daemon and chosen image must be trusted. The command refuses network daemon URLs. Use a genuinely local socket. A forwarded socket can send secrets elsewhere.
