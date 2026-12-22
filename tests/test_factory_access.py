@@ -25,6 +25,13 @@ def key(value):
         bytes.fromhex("0000000b7373682d6564323535313900000020") + bytes([value]) * 32).decode()
 
 
+def enclave(value):
+    """An ECDSA P-256 key, the only kind a phone's Secure Enclave can create."""
+    name = b"ecdsa-sha2-nistp256"
+    blob = b"".join(len(part).to_bytes(4, "big") + part for part in (name, b"nistp256", b"\x04" + bytes([value]) * 64))
+    return name.decode() + " " + base64.b64encode(blob).decode()
+
+
 class FactoryAccess(unittest.TestCase):
     def setUp(self):
         home = tempfile.TemporaryDirectory()
@@ -52,7 +59,8 @@ class FactoryAccess(unittest.TestCase):
         return reply.get("result")
 
     def test_preview_without_cloud_and_scope(self):
-        self.assertEqual(self.cli("example", "access"), dict(sshKey="", rex=False, tailscaleLogin="", tailnet=""))
+        self.assertEqual(self.cli("example", "access"), dict(sshKey="", deviceKeys={}, rex=False, tailscaleLogin="",
+                                                                 tailnet=""))
         args = ["access", "forge", "--config", self.base / "input"]
         result = self.cli(*args)
         self.assertEqual(result["proposal"]["script"], sha(access.SCRIPT.read_bytes()))
@@ -81,6 +89,43 @@ class FactoryAccess(unittest.TestCase):
         save(self.path / "deployment.json", dict(self.r, config=sha(encode(existing))))
         with self.assertRaisesRegex(Invalid, "access_managed_by_bootstrap"):
             access.access(self.path, existing, self.cfg, None)
+
+    def test_device_keys_change_in_place(self):
+        both = dict(self.cfg, deviceKeys=dict(phone=enclave(5), tablet=key(6)))
+        # An unused field keeps the recorded choices of earlier installations unchanged.
+        self.assertEqual(access.settings(dict(self.cfg, deviceKeys={})), access.settings(self.cfg))
+        for bad in (["phone"], dict(phone=""), {"My phone": key(5)}, dict(phone=key(5) + " note"),
+                    dict(phone=key(5) + "\n" + key(6)), dict(phone='command="x" ' + key(5)), dict(phone=key(1)),
+                    dict(phone=key(5), tablet=key(5)), dict(phone=enclave(5)[:-1]),
+                    {f"d{n}": key(n + 10) for n in range(6)}):
+            with self.subTest(bad=bad), self.assertRaises(Invalid):
+                access.settings(dict(self.cfg, deviceKeys=bad))
+
+        def call(raw, approval=None):
+            return access.access(self.path, self.c, raw, approval)
+        ready = dict(state="ready", ip="100.90.5.4", hostKey=key(2), sealed="")
+        with patch.object(access.cloud, "identity"), patch.object(access, "no_ingress"), \
+                patch.object(access.cloud, "remote", side_effect=lambda *a: ready.copy()) as remote:
+            call(self.cfg, call(self.cfg)["plan_sha256"])
+            plan = call(both)
+            self.assertEqual(set(plan["proposal"]["devices"]), {"phone", "tablet"})
+            with self.assertRaisesRegex(Invalid, "approval_mismatch"):
+                call(dict(self.cfg, deviceKeys=dict(phone=enclave(7))), plan["plan_sha256"])
+            self.assertEqual(set(call(both, plan["plan_sha256"])["devices"]), {"phone", "tablet"})
+            sent = json.loads(base64.b64decode(re.search(r"echo (\S+) \| base64 -d >", remote.call_args.args[-1])[1]))
+            self.assertEqual(sent["deviceKeys"], both["deviceKeys"])
+            self.assertLess(len(remote.call_args.args[-1]), 16000)
+            self.assertEqual(call(both, plan["plan_sha256"])["state"], "ready")
+            with self.assertRaisesRegex(Invalid, "disable_existing"):
+                call(dict(both, tailnet="elsewhere.org"))
+            # A lost reply leaves the new choice recorded, so status cannot report the old one as current.
+            remote.side_effect = Invalid("ssm_outcome_unknown")
+            fewer = dict(self.cfg, deviceKeys=dict(tablet=key(6)))
+            with self.assertRaisesRegex(Invalid, "unknown"):
+                call(fewer, call(fewer)["plan_sha256"])
+            saved = read(self.path / "access.json")
+            self.assertEqual((saved["options"]["deviceKeys"], saved["state"], saved["hostKey"]),
+                             (dict(tablet=key(6)), "unconfirmed", key(2)))
 
     def test_exact_host_and_inbound_guard(self):
         host = dict(InstanceId=self.r["instance"], PrivateIpAddress=self.r["private_ip"],

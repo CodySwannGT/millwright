@@ -97,8 +97,10 @@ def remote(c, receipt, payload):
     return cloud.remote(c, receipt, command)
 
 
-def probe(c, receipt):
+def probe(c, receipt, console=None):
     payload = {k: c[k] for k in ("slots", "agents", "projects", "routes")}
+    if console:
+        payload["console"] = console
     data = remote(c, receipt, dict(payload, op="status", rex=c.get("rex"), tailscale=bool(c.get("tailscaleParameter"))))
     require(data["instance"] == receipt.get("controller", data["instance"]), "changed_controller")
     if c["provider"] == "ssh":
@@ -110,7 +112,9 @@ def observe(path, c):
     receipt_file = path / "deployment.json"
     require(receipt_file.exists(), "deployment_unconfirmed_resume_same_plan")
     receipt = read(receipt_file)
-    data = probe(c, receipt)
+    import factory_console
+    selected = factory_console.selected(path)
+    data = probe(c, receipt, selected)
     checks = []
 
     def add(key, ok, reason, step, owner="agent", state="blocked", **kw):
@@ -150,6 +154,9 @@ def observe(path, c):
                 owner="human", state="partial")
         elif key in data:
             add(key, data[key], "access_unconfirmed", "Check factory access, service status and private enrollment.")
+    if c["provider"] == "aws":
+        for key, ok, reason, step, owner, state, extra in factory_console.readiness(path.name, selected, data):
+            add(key, ok, reason, step, owner, state, **extra)
     for key, ok in data["agents"].items():
         step = "Authorize the worker profile separately and use profile probe after sign-in."
         flag = "--openai" if key == "codex" else "--anthropic"

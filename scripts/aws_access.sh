@@ -40,9 +40,15 @@ recipient=$(field recipient)
 rex=$(jq -er '.rex | tostring' "$config")
 conf=/etc/ssh/sshd_config.d/00-millwright.conf
 pub=/etc/ssh/millwright.pub
+devices=/etc/ssh/millwright-devices.pub
+pending=/etc/millwright-access.revoking
 marker=/etc/millwright-access.id
+# Device keys stay outside the identity below so they can change without withdrawing access.
+jq -r '.deviceKeys // {} | to_entries[] | "\(.value) \(.key)"' "$config" >"$tmp/devices"
 id=$(jq -cS '{name,sshKey,rex,tailscaleLogin,tailnet,tailscaleParameter}' "$config" | sha256sum | cut -d' ' -f1)
 [[ $name =~ ^[a-z][a-z0-9-]{0,30}[a-z0-9]$ && ( $rex == false || ( $rex == true && -n $key ) ) ]]
+[[ ! -s $tmp/devices || -n $key ]]
+if grep -Evq '^(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}|ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBB[A-Za-z0-9+/]{86}=) [a-z][a-z0-9-]{0,30}$' "$tmp/devices"; then failure "$mode"; fi
 if [[ $mode != bootstrap ]]; then
     stage=identity
     expected_key=$(field hostKey)
@@ -65,6 +71,10 @@ AllowAgentForwarding no
 X11Forwarding no
 PermitListen none
 SSH
+    if [[ -s $tmp/devices ]]; then
+        ssh-keygen -l -f "$tmp/devices"
+        sed -i "s|^AuthorizedKeysFile .*|& $devices|" "$tmp/ssh"
+    fi
     if [[ $rex == true ]]; then
         # Noble OpenSSH uses the same local permission list for TCP and Unix sockets.
         # A literal path and wildcard port matches Rex's Unix socket, not an IP or host.
@@ -86,10 +96,19 @@ apply_ssh() {
     sshd -t -f "$tmp/ssh"
     if [[ -f $conf ]]; then cp "$conf" "$tmp/previous"; fi
     if [[ -n $key ]]; then install -m 644 "$tmp/key" "$pub"; fi
+    # A lost phone can still be connected. Record that first, so a retry after an interruption also ends it.
+    if [[ -f $devices ]] && grep -Fxvf "$tmp/devices" "$devices"; then touch "$pending"; fi
+    if [[ -s $tmp/devices || -f $devices ]]; then install -m 644 "$tmp/devices" "$devices"; fi
     install -m 644 "$tmp/ssh" "$conf"
     if ! sshd -t || ! systemctl reload-or-restart ssh.service; then
         if [[ -f $tmp/previous ]]; then install -m 644 "$tmp/previous" "$conf"; else rm -f "$conf"; fi
         failure "$mode"
+    fi
+    if [[ ! -s $tmp/devices ]]; then rm -f "$devices"; fi
+    # Rex sessions run in their own service and survive this.
+    if [[ -e $pending ]]; then
+        pkill -u millwright -x sshd || [[ $? == 1 ]]
+        rm "$pending"
     fi
 }
 
@@ -100,6 +119,7 @@ if [[ $mode == disable ]]; then
     else
         [[ $(cat "$marker") == "$id" ]]
         key=
+        : >"$tmp/devices"
         echo 'DenyUsers *' >"$tmp/ssh"
         apply_ssh
         rm -f "$pub"
@@ -207,6 +227,8 @@ fi
 stage=ssh
 cmp "$tmp/ssh" "$conf"
 if [[ -n $key ]]; then cmp "$tmp/key" "$pub"; fi
+if [[ -s $tmp/devices ]]; then cmp "$tmp/devices" "$devices"; else [[ ! -e $devices ]]; fi
+[[ ! -e $pending ]]
 systemctl is-active --quiet ssh.service
 if [[ $rex == true ]]; then
     stage=rex

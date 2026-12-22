@@ -8,6 +8,8 @@ Use this step after [factory deployment](operator.md#prepare-a-proposal) or on a
 | Owner SSH through an authorized Session Manager tunnel | Set only `sshKey` |
 | Private SSH from a tailnet | Add `tailscaleLogin` and `tailnet` |
 | Persistent Rex sessions over either SSH transport | Set `rex` to true |
+| A phone, tablet or second computer | Add a named entry to `deviceKeys` |
+| Watch the factory or ask it questions in Rex | Add the optional [factory console](factory-console.md) afterward |
 
 The SSH owner is the controller account with Docker access. Treat that as host administration. Keep this key away from workers. Authorize the organization, plan, owner and devices before enrolling. Restrict peers to the necessary connection in the [tailnet policy](https://tailscale.com/docs/features/access-control). The component creates no EC2 resources. Network use and provider subscriptions can have costs.
 
@@ -69,6 +71,22 @@ ssh -F forge.ssh forge 'millwright --version'
 For [SSH through Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-getting-started-enable-ssh-connections.html), substitute the approved instance ID for the IP and configure the documented `AWS-StartSSHSession` ProxyCommand with the same AWS profile and region. Verify the same host key.
 
 For Rex, make the alias available to OpenSSH with an explicit `Include` of that protected configuration or equivalent client settings. Verify `ssh -G forge` first. Use an unlocked key for the operator's noninteractive SSH connection. Do not forward the SSH agent. Test `rex --autostart=false -S ssh://forge whoami --json` and a disposable session from the [Rex client](https://www.superlogical.com/rex/docs/linux/remote-access). No model login or workload is needed. Rex uses local Unix socket forwarding. On Noble, disabling TCP forwarding globally also blocked the socket in a live test. The host restricts the shared OpenSSH destination list to the exact Rex socket. Check that a different key fails, `ssh -F forge.ssh -W 127.0.0.1:22 forge` fails, and the temporary session is gone.
+
+## Add a phone or another device
+
+Give each device its own key so one can be revoked alone. Every key has the same host administrator access as the owner key. Create the key on the device and copy only its public half. Millwright accepts Ed25519 and ECDSA P-256, which covers keys held in a phone's Secure Enclave. Start from the reviewed access configuration.
+
+```sh
+jq --arg key "$(cut -d' ' -f1,2 phone.pub)" '.deviceKeys.phone=$key' access.json > devices.json
+millwright factory access forge --config devices.json
+millwright factory access forge --config devices.json --approve ACCESS_DIGEST
+```
+
+Compare the fingerprint in the proposal with the one on the device. Device keys change in place. Tailscale stays signed in and Rex sessions keep running. Any other access change still requires withdrawal first. A factory allows up to five device keys. A factory with first-boot access cannot use them.
+
+To revoke a device, remove its entry and approve the new proposal. This ends every open SSH connection, including yours, and Rex sessions continue. Then remove the device from the tailnet.
+
+Rex for iPhone and iPad can create or import the SSH key and sign in to Tailscale. See its [settings](https://www.superlogical.com/rex/docs/reference/ios-settings). Add the host as `ssh://millwright@` followed by the approved Tailscale address. Compare the host key fingerprint with the pinned `hostKey` before trusting it. Test the first connection from the device itself. A ready status does not prove that a phone can connect.
 
 ## Maintenance and removal
 

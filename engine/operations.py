@@ -90,7 +90,7 @@ WORK = {
     "ticket.cancel": "Cancel {ticket,expected,reason}",
     "status": "Read queue or {ticket}",
     "explain": "Eligibility snapshot {ticket}",
-    "history": "Events {ticket?,after?,limit?}",
+    "history": "Events {ticket?,after?,limit?} or the newest {tail}",
     "pause": "Pause admissions {reason?:maintenance|emergency|review|storage|unknown}",
     "resume": "Resume admissions",
     "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",

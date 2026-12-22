@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.37.0", "date":"2026-12-22",
+      "audience":"operators",
+      "changes":[
+        {"id":"factory-view","title":"Watch a factory in Rex","body":"An optional Rex session shows admissions, running work, open questions, the queue and recent events. Its readiness check reads the screen and fails when the view is missing, stale or from another factory."},
+        {"id":"factory-questions","title":"Ask a factory questions","body":"An optional second session answers questions with Claude from live factory state. It can propose a pause, a resume or an answer. Nothing changes until the operator types yes there. It cannot start, merge or deploy work."},
+        {"id":"device-keys","title":"Connect a phone with its own key","body":"Name up to five device keys for a factory. Add or revoke one without signing out of Tailscale or ending Rex sessions. Revoking a key ends open SSH connections. Text wraps on small screens."},
+        {"id":"rex-readiness","title":"Separate a Rex server from a useful view","body":"A ready Rex check only means its server answers. Watching and asking now report their own status. Either one can stay off without affecting readiness."}
+      ]
+    },
+    {
       "version":"1.36.0", "date":"2026-12-22",
       "audience":"operators",
       "changes":[
