@@ -4,6 +4,7 @@ import re
 
 from core import require
 import delivery_checks as checks
+import quality_assets
 
 
 def limits(policy):
@@ -35,12 +36,18 @@ def entries(project, pins, git):
     limit = limits(project.get("policy", {}))[0]
     omitted = exclusions(project)
     missing = set(omitted)
+    assets = project.get("preserved_assets", {})
     total = count = 0
     for key, root in project["mirrors"].items():
+        preserved = dict(assets.get(key, {}))
         for row in git(root, "ls-tree", "-rzl", pins[key], binary=True).split(b"\0")[:-1]:
             meta, path = row.split(b"\t", 1)
             mode, kind, oid, size = meta.split()
-            name = key + "/" + path.decode()
+            path = path.decode()
+            if path in preserved:
+                quality_assets.pinned(mode, kind, oid, preserved.pop(path))
+                continue
+            name = key + "/" + path
             require(mode in (b"100644", b"100755") and kind == b"blob", "unsupported_file", name)
             if name in omitted:
                 require(oid.decode() == omitted[name], "private_input_changed", name)
@@ -50,6 +57,7 @@ def entries(project, pins, git):
             total += int(size)
             require(total < limit and count <= 20000, "source_budget")
             yield root, name, int(mode[-3:], 8), oid, int(size)
+        require(not preserved, "preserved_asset_changed")
     require(not missing, "private_input_changed", min(missing, default=""))
 
 
@@ -84,17 +92,20 @@ def source(project, pins, git):
 
 def checkout(project, bases, branch, folders, git):
     omitted = exclusions(project)
-    if omitted:
+    assets = project.get("preserved_assets", {})
+    if omitted or assets:
         # Verify every omitted blob before creating any worktree.
         for _ in entries(project, bases, git):
             pass
     for key, folder in folders.items():
         hidden = [p.partition("/")[2] for p in omitted if p.startswith(key + "/")]
+        hidden.extend(assets.get(key, {}))
         flags = ["--no-checkout"] if hidden else []
         git(project["mirrors"][key], "worktree", "add", *flags, "-b", branch, str(folder), bases[key])
         if hidden:
             git(folder, "read-tree", bases[key])
-            git(folder, "update-index", "--skip-worktree", "--", *hidden)
+            git(folder, "update-index", "--skip-worktree", "-z", "--stdin",
+                data=b"".join(p.encode() + b"\0" for p in hidden))
             git(folder, "checkout-index", "--all")
             require(not any((folder / path).exists() for path in hidden), "private_input_exposed")
 

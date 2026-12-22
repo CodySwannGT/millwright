@@ -58,6 +58,48 @@ class Baseline(unittest.TestCase):
         self.assertEqual(run["tests"][0]["state"], "failed")
         self.assertTrue((self.source / ".env.stage").exists())
 
+    def test_reviewed_render_input_is_still_verified_and_bound_to_its_tree(self):
+        directory = self.source / "frames"
+        directory.mkdir()
+        (directory / "index.html").write_text("<canvas></canvas>")
+        (directory / "render.js").write_text("export const width = 640")
+        git(self.source, "add", "frames")
+        git(self.source, "commit", "-m", "Add private video input")
+        tree = git(self.source, "rev-parse", "HEAD:frames")
+        key = "src/frames/index.html"
+        reason = "Offscreen renderer for a video. No client loads this page."
+        self.adopt(non_client_entries={key: dict(tree=tree, reason=reason)})
+        baseline = self.f("check.baseline", project="site")
+        self.assertTrue(baseline["passed"])
+        self.assertIn(["src", "frames/index.html", tree, reason], baseline["controls"])
+        work = self.prepare()
+        self.assertTrue((work / "frames/index.html").exists())
+        (work / "frames/render.js").write_text("export const width = 900")
+        cid = self.f("git.commit", **self.args)["id"]
+        result = self.f("check.run", candidate=cid)
+        self.assertEqual(result["reason"], "control_conflict")
+        self.assertEqual(result["plan"]["version_clients"], [key])
+        self.assertIn("changed non-client entry " + key, result["plan"]["conflicts"])
+
+    def test_client_registration_and_missing_inputs_cannot_be_exempted(self):
+        directory = self.source / "frames"
+        directory.mkdir()
+        (directory / "index.html").write_text("<canvas></canvas>")
+        git(self.source, "add", "frames")
+        git(self.source, "commit", "-m", "Track a client")
+        tree = git(self.source, "rev-parse", "HEAD:frames")
+        key = "src/frames/index.html"
+        rule = dict(tree=tree, reason="Reviewed renderer")
+        self.adopt(client_entries=[key], non_client_entries={key: rule, "src/gone/index.html": rule})
+        self.assertEqual(self.f.fail("check.baseline", project="site"), "control_conflict")
+        work = self.prepare()
+        (work / "text.md").write_text("Changed")
+        cid = self.f("git.commit", **self.args)["id"]
+        plan = self.f("check.run", candidate=cid)["plan"]
+        self.assertEqual(plan["version_clients"], [key])
+        self.assertIn("missing non-client entry src/gone/index.html", plan["conflicts"])
+        self.assertIn("missing rendered version/history verifier for src", plan["conflicts"])
+
     def test_default_scan_does_not_hide_private_files(self):
         self.adopt(omit_private={})
         result = self.f("check.baseline", project="site")
@@ -115,3 +157,115 @@ class Baseline(unittest.TestCase):
         self.assertFalse(self.f("check.baseline", project="site")["passed"])
         self.f("project.policy", project="site", expected=p["rev"], policy=dict(p["policy"], check_scratch_exec=True))
         self.assertTrue(self.f("check.baseline", project="site")["passed"])
+
+
+class UpstreamBase(unittest.TestCase):
+    def test_protected_merge_needs_independent_exact_base_and_specific_approval(self):
+        from unittest.mock import patch
+        from test_github_actions import Error, GitHubActions
+        from test_upstream_review import UpstreamReview
+        import publication
+
+        host, upstream = GitHubActions(), UpstreamReview()
+        for env in (host, upstream):
+            self.addCleanup(env.doCleanups)
+            env.setUp()
+        c = host.c
+        program = ("from pathlib import Path\n"
+                   "assert Path('news.md').read_text().strip() == 'upstream'\n"
+                   "print('news')\n")
+        check = dict(id="news", cwd="web", cases=["news"], argv=["python3", "-Ic", program])
+        c.call("project.adopt", dict(upstream.adoption, policy=dict(checks=[check], required=["news"])))
+        remote = c.put("git_remote", "website", dict(upstream.binding, github_app="website", enabled=True,
+                                                   url="https://github.com/team/web.git"))
+        invoke = publication.invoke
+
+        def local(context, binding, *args):
+            rewritten = [str(upstream.remote) if arg == remote["url"] else arg for arg in args]
+            return invoke(context, upstream.binding, *rewritten)
+
+        self.enterContext(patch.object(publication, "invoke", local))
+        # A failing prior baseline and a fresh authenticated one on the same project.
+        old = c.call("check.baseline", dict(project="shop"))
+        self.assertFalse(old["passed"])
+        tip = host.pr["base"]["sha"] = host.branch["commit"]["sha"] = upstream.advance()
+        c.call("git.fetch", dict(id="website", expected=1))
+        before = c.call("check.baseline", dict(project="shop"))
+        self.assertTrue(before["passed"])
+        cid = upstream.candidate(lambda op, **kw: c.call(op, kw))
+        proof = c.call("check.run", dict(candidate=cid))
+        self.assertTrue(proof["passed"] and proof["plan"]["review_only"])
+        slot = c.need("attempt", c.need("candidate", cid)["attempt"])
+        integrated = c.call("run", {"ticket": "BUG", "until": "verify", "continue": slot["fence"]})
+        self.assertEqual(integrated["state"], "integrating")
+        effect = c.call("git.publish", dict(id="website", expected=1, candidate=cid))
+        host.head = host.pr["head"]["sha"] = host.runs[0]["head_sha"] = effect["receipt"]
+        with self.assertRaises(Error) as exc:
+            host.invoke("merge")
+        self.assertEqual(exc.exception.code, "untracked_commit")
+        with self.assertRaisesRegex(Error, "upstream_baseline"):
+            host.invoke("merge", baseline=old["id"])
+        for invalid in (None, "", "a" * 32):
+            with self.assertRaisesRegex(Error, "upstream_baseline"):
+                host.invoke("merge", baseline=invalid)
+        for mismatch in (dict(policy="0"*64), dict(inputs="0"*64), dict(observations={}),
+                         dict(tests=[]), dict(passed=False), dict(verifier="other")):
+            invalid = c.put("check_baseline", "b"*32, dict(before, **mismatch))
+            with self.assertRaisesRegex(Error, "upstream_baseline"):
+                host.invoke("merge", baseline=invalid["id"])
+        approval = host.invoke("merge", baseline=before["id"])
+        anchor = approval["action"]["upstream"]
+        self.assertEqual(anchor["baseline"], before["id"])
+        self.assertEqual(anchor["pins"], {"web": tip})
+        self.assertEqual(anchor["history"]["web"]["commits"], 1)
+        self.assertFalse(host.writes)
+        with self.assertRaises(Error) as exc:
+            c.call("git.land", dict(candidate=cid))
+        self.assertEqual(exc.exception.code, "untracked_commit")
+        with self.assertRaises(Error) as exc:
+            c.call("release.run", dict(candidate=cid))
+        self.assertEqual(exc.exception.code, "untracked_commit")
+        approval_args = dict(baseline=before["id"], approve=approval["plan_sha256"])
+        host.runs[0]["id"] += 1
+        with self.assertRaisesRegex(Error, "github_approval"):
+            host.invoke("merge", **approval_args)
+        host.runs[0]["id"] -= 1
+        self.assertFalse(host.writes)
+        host.lose = True
+        with self.assertRaisesRegex(Error, "transport_lost"):
+            host.invoke("merge", **approval_args)
+        host.lose = False
+        row = host.invoke("merge", **approval_args)
+        self.assertEqual(row["state"], "confirmed")
+        self.assertEqual(row["upstream"], anchor)
+        self.assertEqual(len(host.writes), 1)
+        self.assertFalse(c.all("release") or c.all("deployment"))
+        self.assertEqual(host.invoke("merge", **approval_args), row)
+        self.assertEqual(len(host.writes), 1)
+        # External completion requires an independent production receipt for the exact merged commit.
+        from core import now
+        t = c.need("ticket", "BUG")
+        self.assertEqual((t["state"], t["attempt"], t["external_merge"]), ("observing", None, row["id"]))
+        self.assertNotIn("release", {k for k, v in t.items() if v})
+        self.assertEqual(c.need("attempt", slot["id"])["state"], "observing")
+        merged = row["receipt"]["commit"]
+        measurement = dict(project="shop", service="site", deployment=merged, environment="production",
+                           committed=now()-2, deployed=now(), failed=False, rework=False, proof="e"*64)
+        args = dict(merge=row["id"], service="site", proof=measurement["proof"])
+        c.call("metrics.deployment", dict(measurement, deployment=host.head))
+        with self.assertRaisesRegex(Error, "delivery_evidence"):
+            host.invoke("delivery", **args)
+        incident = dict(measurement, service="other", failed=True, incident=measurement["deployed"])
+        c.call("metrics.deployment", incident)
+        with self.assertRaisesRegex(Error, "delivery_evidence"):
+            host.invoke("delivery", **dict(args, service="other"))
+        c.call("metrics.deployment", measurement)
+        with self.assertRaisesRegex(Error, "delivery_evidence"):
+            host.invoke("delivery", **dict(args, proof="a"*64))
+        self.assertEqual(c.need("ticket", "BUG")["state"], "observing")
+        delivery = host.invoke("delivery", **args)
+        self.assertEqual(delivery["commit"], merged)
+        self.assertEqual(c.need("ticket", "BUG")["state"], "completed")
+        self.assertEqual(host.invoke("delivery", **args), delivery)
+        self.assertFalse(c.all("release") or c.all("deployment"))
+        self.assertEqual(len(host.writes), 1)

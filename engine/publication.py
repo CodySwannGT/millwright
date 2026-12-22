@@ -147,6 +147,10 @@ def handle(c, op, a):
         invoke(c, r, "fetch", "--no-tags", "--no-recurse-submodules", r["url"], ref)
         require(invoke(c, r, "rev-parse", "FETCH_HEAD") == observed, "stale_remote")
         invoke(c, r, "merge-base", "--is-ancestor", base, observed)
+        if files := p.get("preserved_assets", {}).get(repo):
+            import quality_assets
+
+            quality_assets.verify(p["mirrors"][repo], observed, files, delivery.git)
         invoke(c, r, "update-ref", ref, observed, base)
         c.event("source.refresh", ident, dict(project=p["id"], repo=repo, prior=base, current=observed))
         result = c.call("ontology.index", dict(project=p["id"]))

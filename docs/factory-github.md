@@ -24,6 +24,12 @@ Set `project` and `repo` to the enrolled project and repository alias. Pick a fr
 
 Shared intake uses `millwright` unless you select a different label. An existing `label` alone still selects shared intake. Choose a label that exists on the repository. The factory does not create it during setup. A sync reads open and closed issues and skips pull requests. With issue writes enabled, the factory also applies the selected label to issues it opens and checks it before editing. To keep the queue disconnected, omit `sync`, `issues`, `issue_ownership` and `label`. Intake by itself enables no scheduling, execution, publishing or merging.
 
+### Choose the primary queue
+
+By default a GitHub connection can supply issues alongside local work. To make the selected issues the project's primary queue, set `"hosted": true` with `sync` in the connection file. Preview the change before applying it. A primary queue requires a fresh successful sync and a matching source revision for ordinary work. A local ticket with a copied issue ID cannot stand in for a linked ticket.
+
+Changing the primary binding changes the project revision. Finish active work first, then fetch and sync again. A subsequent setup that omits `hosted` keeps the choice. Disabling the App blocks new work until the primary queue is available again. Setup cannot silently displace another primary tracker. The choice adds no GitHub permissions and leaves dispatch and merge authority unchanged.
+
 Existing connections keep their selection on upgrade and when both fields are omitted. To change it, keep the same connection ID and set the desired fields explicitly. Remove `label` when switching to factory. Review `previous_intake`, the proposed selection and permissions before approving. Then sync again. Existing tickets keep their IDs and wait for reconciliation. Tickets outside the new selection remain disputed. Confirm the result with `github inventory` or `factory github --check`.
 
 | Action in `actions` | What it enables | Additional requirements |
@@ -63,6 +69,12 @@ millwright factory github --manifest github.json --organization Orchard |
 ```
 
 Open the link as the repository owner. Choose a unique name, confirm private visibility and the exact permissions, and leave webhooks and user authorization off. [Install on only the selected repository](https://docs.github.com/en/apps/using-github-apps/installing-your-own-github-app). The gateway checks the installation permissions against the plan, allowing GitHub's implicit read-only metadata access. Enter the numeric App ID and installation ID in `github.json`. The client ID serves a different purpose.
+
+### Use a narrower binding on an existing installation
+
+If the private App already serves other selected repositories, a new project may only need to fetch code and read issues. Set `actions` to `["fetch","sync"]`. In that repository's connection file, set `installation_permissions` to the exact existing App permission map, omitting automatic metadata read. Copy the full reviewed `github` object from the plan into that specific gateway operation. Assign each repository its own operation and project.
+
+The gateway checks the live installation against the declared map. It restricts token requests to the binding's own action permissions and verifies the exact requested subset and single repository in the response. A changed installation, additional token permission or second repository blocks the request. Omitting the map keeps the original exact-match rule. The registration link for a new App always uses only the actions requested.
 
 [Generate the App's private key](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/managing-private-keys-for-github-apps) on a trusted administrative machine. Store the complete PEM as a single line of standard base64 in a dedicated Bitwarden secret. Treat the encoded value as the private key. Use an approved private import channel, remove temporary copies, and keep all credentials out of commands, chat and configuration JSON.
 
@@ -155,7 +167,15 @@ For an issue synced through the GitHub App, Millwright adds a line such as `Work
 
 When upstream work has landed outside the factory, run `git fetch` through Millwright before starting a ticket. Repeat the fetch after upgrading or changing the connection, even if the local mirror is current. The controller records the exact default branch, remote revision and commit it observed. A candidate based on that observation can run its normal checks and open a pull request. If upstream changes during review, fetch again and verify a new candidate against the new base.
 
-Look for `review_only` in the check plan and PR disclosure. It means the upstream history includes work outside the factory’s release record. The proof covers the tested candidate and permits publication for review on the observed remote. Factory landing, GitHub merge and release still require the full history of verified changes. A missing observation or a changed binding leaves unaccounted history blocked with `untracked_commit`.
+Look for `review_only` in the check plan and PR disclosure. It means the candidate can be published for review while factory landing and release stay blocked. Missing or changed fetch evidence leaves unaccounted history blocked with `untracked_commit`.
+
+### Verify an upstream base for a protected pull request
+
+For a single-repository change on independently maintained history, use `millwright check baseline --project garden` after a verified fetch. Inspect the passing measurement for the exact base commits and all registered local checks. When the candidate has its own successful proof, publication and independent review, request a preview with `millwright github merge --id garden-web --number 42 --baseline BASELINE_ID`. Inspect the measured pins, upstream history digest, prior release, publication, head, check results and reviews. To authorize just that plan repeat the command with `--approve DIGEST`.
+
+This path requires checks that the baseline can actually run. Missing local commands, remote or browser requirements, failed tests, stale inputs, changed bindings and replaced CI results invalidate approval. A lost acknowledgement calls for readback with the same approved arguments. A confirmed merge records the external commit separately. It grants no factory release credit or deployment receipt. Verify any downstream deployment independently.
+
+### Manage issues and merges
 
 Create a new issue with an explicit delivery key. Reuse that key on retries. Ask for an edit preview with the numeric issue number. Updates support `title`, `body`, and `state` set to `open` or `closed`.
 
@@ -167,3 +187,9 @@ millwright github issue '{"id":"garden-web","number":17,"changes":{"state":"clos
 Review the revision and digest. Add `approve` with the exact `plan_sha256` to the edit request only within that authority. Sync again after the change. Check the external result after an uncertain write. To reconcile, supply the same approved operation with a fresh RPC request ID. Never invent another delivery key to resolve uncertainty.
 
 Merge is a separate action. Use `millwright github merge --id garden-web --number 42 --method merge` for a preview while the verified attempt is still valid. Only an authorized owner can apply that plan with `--approve DIGEST`. Confirm current green checks, reviews, the protected base and both revisions. A merge can trigger deployment. The controller requires a matching publication and proof, then asks GitHub to merge the exact head. GitHub enforces the head SHA atomically. Issue revisions and the base branch can still change between readback and the write. Keep GitHub’s own merge protections in force.
+
+### Confirm a downstream deployment
+
+For an integrating ticket, a merge preview includes `handoff` with the current attempt, candidate and acceptance digest. After confirmation the ticket enters `observing` and the worker is free. A failed or missing production observation leaves it there. An uncertain reply must be reconciled with the same approval. A late reply cannot finish another attempt.
+
+After independently inspecting the deployment and user outcome, record `metrics.deployment` with the project, service, exact merged commit as `deployment`, production timestamps and a digest of the evidence. An owner can complete the ticket with `millwright github delivery --id garden-web --number 42 --merge MERGE_RECEIPT_ID --service SERVICE --proof EVIDENCE_SHA256`. The command compares the supplied digest and commit with the current successful production measurement for that service. The operator is responsible for the truth of the observation. No website inspection or issue closure occurs in this command.

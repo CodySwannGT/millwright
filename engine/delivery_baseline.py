@@ -7,7 +7,59 @@ import delivery
 import delivery_cases
 import delivery_checks as checks
 from delivery_scope import selected_files
-from core import digest, now, require, uid
+from core import Error, digest, now, require, uid
+
+
+def resolve(project, pins):
+    return delivery.inventory_controls(project, dict(delivery.plan(project), pins=pins, version_clients=[]))
+
+
+def observations(c, project, pins):
+    from publication import observed_base
+
+    seen = {}
+    for repo, base in pins.items():
+        try:
+            seen[repo] = observed_base(c, project, repo, base)
+        except Error as e:
+            if e.code != "untracked_commit":
+                raise
+            # Local measurements remain useful without a verified upstream.
+    return seen
+
+
+def for_merge(c, project, candidate, manifest, remote, baseline):
+    """Accept a measured upstream for one protected PR. No release or landing authority."""
+    import publication
+
+    report = c.get("check_baseline", baseline, {})
+    pins = candidate["bases"]
+    history = manifest["reconciliation"].get("upstream", {})
+    plan = resolve(project, pins)
+    seen = report.get("observations", {})
+    repo = remote["repo"]
+    require((history or plan.get("preserved_assets")) and set(candidate["changed"]) == {repo}
+            and pins == delivery.heads(project) == report.get("pins")
+            and report.get("project") == project["id"] and report.get("revision") == project["rev"]
+            and report.get("policy") == manifest["policy"] == digest(project["policy"])
+            and report.get("verifier") == c.instance and report.get("passed") is True
+            and report.get("finding_count") == 0 and plan["commands"]
+            and not (plan["conflicts"] or plan["remote"] or plan["browser"])
+            and report["inputs"] == digest(plan["inputs"]) and report["image"] == plan["image"]
+            and report["controls"] == plan["controls"]
+            and report.get("preserved_assets") == plan.get("preserved_assets") == manifest.get("preserved_assets")
+            and [t["rule"] for t in report["tests"]] == [spec["id"] for spec in plan["commands"]]
+            and seen.get(repo, {}).get("remote") == remote["id"]
+            and seen == observations(c, project, pins)
+            and all(name in seen and all(entry[k] == v for k, v in seen[name].items())
+                    for name, entry in history.items()), "upstream_baseline")
+    for test in report["tests"]:
+        require(test["state"] == "passed" and test["rc"] == 0 and not test["missing"], "upstream_baseline")
+        c.read(test["log_ref"])
+    # The primary branch is checked through GitHub as well. Verify the other observed components too.
+    publication.check_bases(c, remote, project["branch"], candidate, seen)
+    return dict(baseline=baseline, measurement=digest(report), pins=pins, policy=manifest["policy"],
+                previous=manifest["previous"], history=history)
 
 
 def measure(c, args):
@@ -16,12 +68,15 @@ def measure(c, args):
     require(not project.get("gaps"), "missing_sources")
     pins = delivery.heads(project)
     policy = project["policy"]
-    plan = delivery.inventory_controls(project, dict(delivery.plan(project), pins=pins, version_clients=[]))
+    plan = resolve(project, pins)
     require(not plan["conflicts"], "control_conflict", str(plan["conflicts"][:3]))
     require(plan["commands"], "missing_check", "Register local checks first")
     report = dict(project=project["id"], revision=project["rev"], policy=digest(policy), pins=pins,
                   verifier=c.instance, inputs=digest(plan["inputs"]), image=plan["image"], start=now(),
                   scope="local checks only", controls=plan["controls"], tests=[], passed=False)
+    report["observations"] = observations(c, project, pins)
+    if "preserved_assets" in plan:
+        report["preserved_assets"] = plan["preserved_assets"]
     c.unlock()
     try:
         files = delivery.source(project, pins)
@@ -50,7 +105,8 @@ def measure(c, args):
     finally:
         c.lock()
     current = c.need("project", project["id"])
-    require(current["rev"] == project["rev"] and delivery.heads(current) == pins, "superseded")
+    require(current["rev"] == project["rev"] and delivery.heads(current) == pins
+            and observations(c, current, pins) == report["observations"], "superseded")
     for test in report["tests"]:
         test["log_ref"] = c.blob(test.pop("log").encode())
     report.update(end=now(), passed=not findings and all(t["state"] == "passed" for t in report["tests"]))

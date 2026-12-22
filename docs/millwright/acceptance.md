@@ -22,3 +22,9 @@ When verification gets slower, separate the work under test from the cost of col
 Release reconciliation needs the identity of a path at every edit when tickets overlap. A local trial with four revisions, 126 paths at two depths, a reversion and a subsequent edit took 504 Git reads before batching and eight after. The remaining contribution was the last edit in both orders. With a single path both implementations needed four reads. The savings depend on how many edits overlap at the same pins.
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_verification_work` to check the worktree, batch boundaries, literal paths, missing trees and container removal. The tests count Git calls and check actual values without a machine-specific time limit. For broader integration, run `test_combination` and `test_delivery.Delivery.test_combined_records` with Docker on an installed package. Keep preflight checks fresh across requests, check stopped containers by exact name and retain the independent check after removal.
+
+## Continuity across hosted changes and restore
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_github_app test_factory_github test_github_actions test_upstream_review test_delivery_baseline test_preserved_assets test_enroll_recovery` with the normal local verification image and age tools installed. The upstream case runs registered commands against two local Git repositories. Its GitHub transport uses a deterministic protocol fixture. It drops the merge reply, verifies a single write and refuses to mark a different deployment as complete.
+
+The restore cases exercise a relocated encrypted backup, an unchanged path, an edited project page and an unrelated remote. The large-source case exceeds the default byte limit using repeated Git objects. Compare object IDs, the sparse index, publication and the actual check artifact. A smaller artifact on its own cannot prove that the original history survived.

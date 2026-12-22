@@ -19,6 +19,7 @@ import delivery_review
 import delivery_scope
 import ticket_refinement
 import quality
+import quality_assets
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
 from operations import DELIVERY as OPS
@@ -165,6 +166,7 @@ def commit(c, a):
     t = guard(c, w["ticket"], w["id"])
     validate(w)
     changed, pins, trees = {}, dict(w["bases"]), {}
+    assets = c.need("project", t["project"]).get("preserved_assets", {})
     for n, path in w["paths"].items():
         git(path, "add", "-A", "--", ".")
         base = w["bases"][n]
@@ -177,6 +179,7 @@ def commit(c, a):
                           base + "..HEAD", "--", binary=True)
             names.update(filter(None, history.decode().split(chr(0))))
             names.update(changed_paths("HEAD", path))
+        require(names.isdisjoint(assets.get(n, {})), "preserved_asset_changed")
         names = sorted(names)
         for filename in names:
             require(
@@ -277,7 +280,9 @@ def plan(p, t=None):
     for rule in policy.get("required", []):
         if rule not in ids:
             conflicts.append("missing executor " + rule)
+    assets = p.get("preserved_assets", {})
     return dict(
+        **({"preserved_assets": quality_assets.summary(assets)} if assets else {}),
         quality=quality.plan(p),
         commands=tests,
         remote=remote,
@@ -293,10 +298,10 @@ def plan(p, t=None):
             "staged": "check.edit stage=staged • Git index",
             "push": "check.edit stage=push • committed HEAD, local only",
             "candidate": "check.run • isolated pinned commands, attested services and product checks",
-            "promotion": "release.run • signed artifact readback",
+            "promotion": "Git review only • preserved assets" if assets else "release.run • signed artifact readback",
         },
         push="local only",
-        scope="all pinned components",
+        scope="pinned components excluding preserved assets" if assets else "all pinned components",
         claims=t["acceptance"] if t else [],
         exclusions=t.get("exclusions", []) if t else [],
         inputs={
@@ -573,7 +578,7 @@ def reconcile(c, p, candidate, previous, *, review=False):
     result = dict(material=sorted(material), cancelled=cancelled, companions=records)
     if any(unlinked.values()):
         # A verified PR can start on someone else's upstream work. It cannot
-        # attest those commits for a subsequent landing, merge or deployment.
+        # attest those commits for delivery. An external merge needs its own base evidence.
         from publication import observed_base
 
         require(review and candidate["changed"], "untracked_commit",
@@ -604,6 +609,8 @@ def resolved_plan(c, p, t, candidate=None):
     spec.update(drivers=checks.driver_digest(), pins=candidate["pins"], version_clients=[], python=sys.version,
                 staged="scope and private file checks", release="signed readback",
                 target=p["policy"].get("remote_target", {}).get("origin", "local"))
+    if spec.get("preserved_assets"):
+        spec.update(release="disabled", target="Git review only", review_only=True)
     spec["acceptance"] = ticket_refinement.plan(c, p, t)
     knowledge.bind_checks(c, t, spec, p["policy"])
     if spec["outside_scope"]:
@@ -614,8 +621,11 @@ def resolved_plan(c, p, t, candidate=None):
 
 
 def inventory_controls(p, spec):
+    # A nested HTML input may drive a tool rather than a shipped UI. Keep it
+    # in the checked sources. Bind the owner's classification to its siblings too.
+    reviews = dict(p["policy"].get("non_client_entries", {}))
     for repo, pin in spec["pins"].items():
-        files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-r", pin, binary=True).decode().splitlines()
+        files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-rz", pin, binary=True).decode().split("\0")[:-1]
         for name in files:
             copilot_hook = name.startswith(".github/hooks/") and name.endswith(".json") and name.count("/") == 2
             if copilot_hook or name.startswith((
@@ -637,10 +647,21 @@ def inventory_controls(p, spec):
                 spec["controls"].append([repo, name, "pinned", "not invoked"])
                 if p["policy"].get("strict_controls") and name not in p["policy"].get("known_controls", []):
                     spec["conflicts"].append("unregistered control " + name)
+            key = repo + "/" + name
+            explicit = key in p["policy"].get("client_entries", [])
+            if review := reviews.pop(key, None):
+                folder = name.rsplit("/", 1)[0]
+                if git(mirrors(p)[repo], "rev-parse", pin + ":" + folder) == review["tree"]:
+                    spec["controls"].append([repo, name, review["tree"], review["reason"]])
+                    if not explicit:
+                        continue
+                else:
+                    spec["conflicts"].append("changed non-client entry " + key)
             if (name.lower().split("/")[-1] == "index.html" and not name.startswith(("examples/", "tests/"))
                     or name.endswith((".swift", "Activity.kt", "Activity.java", ".xaml", ".storyboard"))
-                    or repo + "/" + name in p["policy"].get("client_entries", [])):
-                spec["version_clients"].append(repo + "/" + name)
+                    or explicit):
+                spec["version_clients"].append(key)
+    spec["conflicts"].extend("missing non-client entry " + key for key in sorted(reviews))
     if spec["version_clients"] and not spec["browser"]:
         # Non-Orchard clients must supply an independent installed-client verdict.
         for component in sorted({path.split("/")[0] for path in spec["version_clients"]}):
@@ -704,6 +725,8 @@ def recipe(c, candidate, p, t, *, review=False):
         migrations=[dict(id=m["id"], phase=m["phase"], revision=m["rev"], read=m["read"])
                     for m in c.all("schema") if m["project"] == p["id"]],
     )
+    if "preserved_assets" in spec:
+        manifest.update(preserved_assets=spec["preserved_assets"], git_only=True)
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
@@ -727,6 +750,7 @@ def request_release(c, a):
                           "risk max_attempts".split()), "invalid_release_request")
     p = c.need("project", a["project"])
     require(type(a.get("expected")) is int and p["rev"] == a["expected"], "stale_revision")
+    require(not p.get("preserved_assets"), "git_review_only")
     require(not p["gaps"] and p["mirrors"] and a.get("pins") == heads(p), "stale_base")
     fields = {k: v for k, v in a.items() if k not in ("expected", "pins")}
     fields.setdefault("title", "Release current verified sources")
@@ -758,6 +782,7 @@ def validate_source(c, cand, t, p):
 def preflight(c, cand, *, review=False):
     t = guard(c, cand["ticket"], cand["attempt"])
     p = c.need("project", t["project"])
+    require(review or not p.get("preserved_assets"), "git_review_only")
     validate_source(c, cand, t, p)
     spec, manifest, history = recipe(c, cand, p, t, review=review)
     key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
@@ -989,8 +1014,10 @@ def disclosure(t, p, cand, proof):
     result = dict(ticket=t["id"], claims=t["acceptance"], scope=t["scope"], risk=t["risk"],
                   dependencies=t["dependencies"], rollback=t["recovery"], evidence=proof["run"],
                   pins=cand["pins"])
+    if p.get("preserved_assets"):
+        result.update(preserved_assets=quality_assets.summary(p["preserved_assets"]), git_only=True)
     if proof.get("plan", {}).get("review_only"):
-        pins = {k: v["pin"] for k, v in proof["manifest"]["reconciliation"]["upstream"].items()}
+        pins = {k: v["pin"] for k, v in proof["manifest"]["reconciliation"].get("upstream", {}).items()}
         return dict(result, review_only=True, upstream=pins)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
     return dict(result, rollout=dict(canary=bool(t.get("canary")), order=order,

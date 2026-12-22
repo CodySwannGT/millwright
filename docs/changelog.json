@@ -2,6 +2,18 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.36.0", "date":"2026-12-22",
+      "audience":"operators",
+      "changes":[
+        {"id":"hosted-queue","title":"Choose the primary issue queue","body":"A GitHub App can make its synced issues the primary queue. An unavailable queue, mismatched ticket or stale sync blocks work. Existing connections keep their selection."},
+        {"id":"repository-permissions","title":"Limit each repository connection separately","body":"The gateway can verify an existing App installation while issuing a smaller permission set for a specific repository. It checks the exact permissions returned by GitHub."},
+        {"id":"upstream-base","title":"Check upstream history before an external merge","body":"An owner can bind a measured base to one protected pull request. The controller still checks the candidate, publication, reviews and CI. After merge, a separate production receipt can complete the ticket."},
+        {"id":"preserved-inputs","title":"Keep archived data in Git during review","body":"Operators can pin unchanged archive files by object ID. Workers receive the selected source, and Git retains the full history. This mode disables factory release. Verify backups before enabling it. Earlier controllers cannot open a home or backup using the new mode."},
+        {"id":"render-inputs","title":"Distinguish renderer inputs from client pages","body":"An owner can classify a nested HTML input by path, reviewed directory tree and reason. The file still goes through checks. Changes require another review, and an explicit client always needs version and history verification."},
+        {"id":"enrollment-restore","title":"Reconcile managed checkouts after restore","body":"Restore repairs packed Git references and updates matching managed paths and generated pages. Local edits are reported separately. The enrollment command can rebuild original references while paused, even if a verified mirror has advanced."}
+      ]
+    },
+    {
       "version":"1.35.0", "date":"2026-12-22",
       "audience":"operators",
       "changes":[

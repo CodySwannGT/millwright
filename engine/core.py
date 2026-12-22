@@ -84,9 +84,12 @@ class Context:
         require(init or path.exists(), "setup_required")
         self.db = sqlite3.connect(path, timeout=45, isolation_level=None)
         self.db.row_factory = sqlite3.Row
-        require(self.db.execute("pragma user_version").fetchone()[0] in (0, 1), "schema")
+        version = self.db.execute("pragma user_version").fetchone()[0]
+        require(version in (0, 1, 2), "schema")
         if init:
-            self.db.executescript((ROOT / "engine" / "schema.sql").read_text())
+            # Repeated setup must never lower the minimum reader of an existing home.
+            if not version:
+                self.db.executescript((ROOT / "engine" / "schema.sql").read_text())
             for name in ("repos", "intelligence", "artifacts", "workspaces", "keys", "logs"):
                 (home / name).mkdir(exist_ok=True)
         self.db.execute("BEGIN IMMEDIATE")

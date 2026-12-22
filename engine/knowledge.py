@@ -49,14 +49,8 @@ def git(path, *args, binary=False):
     return p.stdout if binary else p.stdout.decode(errors="replace").strip()
 
 
-def curate(c, kind, obj, root=None):
-    root = root or c.home / "intelligence"
-    if not (root / ".git").is_dir():
-        git(root, "init", "-b", "main")
-    path = root / safe(obj["project"]) / safe(kind)
-    path.mkdir(parents=True, exist_ok=True)
-    file = path / (safe(obj["id"]) + ".md")
-    file.write_text(
+def page_text(kind, obj):
+    return (
         "# "
         + kind
         + " · "
@@ -67,6 +61,16 @@ def curate(c, kind, obj, root=None):
         + json.dumps(obj, indent=2, sort_keys=True)
         + "\n```\n"
     )
+
+
+def curate(c, kind, obj, root=None):
+    root = root or c.home / "intelligence"
+    if not (root / ".git").is_dir():
+        git(root, "init", "-b", "main")
+    path = root / safe(obj["project"]) / safe(kind)
+    path.mkdir(parents=True, exist_ok=True)
+    file = path / (safe(obj["id"]) + ".md")
+    file.write_text(page_text(kind, obj))
     git(root, "add", "--", str(file))
     git(root, "commit", "--allow-empty", "-qm", kind + " " + obj["id"], "--", str(file))
     return obj
@@ -156,7 +160,8 @@ def index(c, p):
     rows, gaps, clients = [], [], []
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
-        rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"])
+        rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"],
+                                                     preserved=p.get("preserved_assets", {}).get(name))
         reports[name] = quality_git.inspect_snapshot(rev, files, skipped)
         readiness_inventory.inspect(readiness, c.root, name, path, rev, files, skipped)
         sources[name] = rev
@@ -235,6 +240,14 @@ def adopt(c, op, a):
 
     quality.validate(policy)
     intent.validate(c, id, policy)
+    assets = a.get("preserved_assets", {})
+    if "preserved_assets" in a:
+        import quality_assets
+
+        require(op == "project.adopt", "invalid_asset_manifest")
+        quality_assets.validate(assets, a["repos"])
+        for name, files in assets.items():
+            quality_assets.verify(a["repos"][name], "refs/heads/" + branch, files, git)
     root = c.home / "repos" / id
     root.mkdir(exist_ok=True)
     import readiness
@@ -281,7 +294,10 @@ def adopt(c, op, a):
             mirrors[name] = str(dest)
         except Error as e:
             gaps[name] = e.code
-    require(mirrors, "source_unavailable")
+    require(mirrors and assets.keys() <= mirrors.keys(), "source_unavailable")
+    if assets:
+        # Commit this fence with the project. Older readers would hydrate and deliver excluded assets.
+        c.db.execute("pragma user_version=2")
     p = c.put(
         "project",
         id,
@@ -297,6 +313,7 @@ def adopt(c, op, a):
             managed=managed,
             issue_ownership=ownership,
             dependencies=a.get("dependencies", {}),
+            **({"preserved_assets": assets} if assets else {}),
         ),
         0,
     )
@@ -604,6 +621,15 @@ def handle(c, op, a):
     if op == "project.refresh":
         p = c.need("project", a["project"])
         require(p["rev"] == a["expected"], "stale_revision")
+        reviewed = {}
+        if assets := p.get("preserved_assets"):
+            import quality_assets
+
+            # Fetch exactly the commit inspected, even if a local branch changes during refresh.
+            for name, files in assets.items():
+                meta = inspect(p["repos"][name], p["branch"])
+                quality_assets.verify(meta["path"], meta["head"], files, git)
+                reviewed[name] = meta
         # Validate all missing roots before writing any persistent mirrors.
         available = {name: inspect(p["repos"][name], p["branch"]) for name in p["gaps"]}
         for name, meta in available.items():
@@ -615,8 +641,10 @@ def handle(c, op, a):
             p["gaps"].pop(name)
         for name, path in sorted(p["mirrors"].items()):
             if not p["managed"]:
-                git(path, "fetch", "origin", f"refs/heads/{p['branch']}:refs/heads/{p['branch']}")
-                p["inventory"][name] = inspect(p["repos"][name], p["branch"])
+                ref = "refs/heads/" + p["branch"]
+                source = reviewed[name]["head"] if name in reviewed else ref
+                git(path, "fetch", "origin", f"{source}:{ref}")
+                p["inventory"][name] = reviewed.get(name) or inspect(p["repos"][name], p["branch"])
         curate(c, "project", c.put("project", p["id"], p, p["rev"]))
         intent.reconcile(c, p)
         return index(c, p)

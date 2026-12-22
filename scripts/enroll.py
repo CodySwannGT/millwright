@@ -16,8 +16,11 @@ from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, issue
 from factory_login import connection, local_home
 import enroll_github
 
+sys.path.insert(0, str(SCRIPTS.parent / "engine"))
+from core import Error
+import quality_assets
+
 HOST = SCRIPTS / "enroll_host.py"
-ENGINE = SCRIPTS.parent / "engine"
 BRANCH = r"[a-zA-Z0-9_][a-zA-Z0-9_./-]{0,199}"
 
 
@@ -28,6 +31,10 @@ def parse():
     p.add_argument("--workspace", type=Path, help="Discover immediate Git roots in this operator directory")
     p.add_argument("--project", help="Stable project ID. Defaults to first repository or workspace name")
     p.add_argument("--branch", help="Explicit source branch for all selected repositories")
+    p.add_argument("--recover-references", action="store_true",
+                   help="Recover original managed checkouts from verified mirrors after a paused restore")
+    p.add_argument("--preserve-assets", type=Path,
+                   help="Private JSON of pinned archives retained in Git only. Disables artifact deployment.")
     p.add_argument("--issue-ownership", choices=("factory", "shared"),
                    help="Default GitHub intake for this project. Factory takes all issues (default), shared uses a label")
     target = p.add_mutually_exclusive_group()
@@ -129,9 +136,8 @@ def sources(a):
     return project, repos
 
 
-def packet(folder, repos):
+def packet(folder, repos, assets):
     # Keep the operator's Git configuration, credentials, hooks, untracked files and other refs off the wire.
-    sys.path.insert(0, str(ENGINE))
     import enroll_inventory
     import quality_git
     manifests, bundles = {}, []
@@ -146,11 +152,14 @@ def packet(folder, repos):
         bundle = folder / (name + ".bundle")
         git(tree, "bundle", "create", bundle, ref)
         require(git(folder, "bundle", "list-heads", bundle) == spec["commit"] + " " + ref, "source_changed")
-        _, manifests[name], _ = quality_git.snapshot(tree, spec["commit"], filenames=enroll_inventory.FILES)
+        _, manifests[name], _ = quality_git.snapshot(tree, spec["commit"], filenames=enroll_inventory.FILES,
+                                                     preserved=assets.get(name))
         bundles.append((name, bundle))
     graph = enroll_inventory.relationships(manifests)
     stream = (folder / "transfer").open("w+b")
-    stream.write(encode(dict(graph=graph, bundles=[[n, f.stat().st_size] for n, f in bundles])) + b"\n")
+    header = encode(dict(graph=graph, assets=assets, bundles=[[n, f.stat().st_size] for n, f in bundles]))
+    require(len(header) < 2**20, "transfer_header_too_large")
+    stream.write(header + b"\n")
     import shutil
     for _, bundle in bundles:
         with bundle.open("rb") as reader:
@@ -160,8 +169,9 @@ def packet(folder, repos):
     return stream
 
 
-def host(target, transport, mode, project, repos, stream=None, issue_ownership=None):
-    payload = encode(dict(target=target, project=project, repos=repos, mode=mode, issue_ownership=issue_ownership)).decode()
+def host(target, transport, mode, project, repos, stream=None, issue_ownership=None, recovery=None):
+    payload = encode(dict(target=target, project=project, repos=repos, mode=mode, issue_ownership=issue_ownership,
+                          recovery=recovery)).decode()
     if transport:
         args = [*transport, shlex.join(["python3", "-IB", "-c", HOST.read_text(), payload])]
     else:
@@ -175,13 +185,25 @@ def host(target, transport, mode, project, repos, stream=None, issue_ownership=N
 def enroll(a):
     base = directory()
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
+    if a.recover_references:
+        require(valid(ID, a.project) and not (a.sources or a.workspace or a.branch or a.issue_ownership
+                or a.preserve_assets or a.create_private), "reference_recovery_requires_project_only")
+        target, transport = destination(a, base)
+        return host(target, transport, "recover", a.project, {},
+                    recovery=dict(approve=a.approve, check=a.check, host_sha256=sha(HOST.read_bytes())))
     if a.create_private:
         require(len(a.sources) == 1 and not (a.workspace or a.branch or a.project or a.factory or a.local or
-                a.ssh_config or a.issue_ownership) and not a.sources[0].startswith((".", "/", "~")),
+                a.ssh_config or a.issue_ownership or a.preserve_assets) and not a.sources[0].startswith((".", "/", "~")),
                 "creation_requires_one_github_repo")
         return enroll_github.create(base, github_name(a.sources[0]), requested=True, approve=a.approve_create)
     target, transport = destination(a, base)
     project, repos = sources(a)
+    assets = {}
+    if a.preserve_assets:
+        assets = read(a.preserve_assets)
+        quality_assets.validate(assets, repos)
+        for name, summary in quality_assets.summary(assets).items():
+            repos[name]["preserved_assets"] = summary
     observed = host(target, transport, "inspect", project, repos)
     saved = observed.get("issue_ownership")
     require(not saved or not a.issue_ownership or saved == a.issue_ownership, "ownership_mismatch")
@@ -190,6 +212,8 @@ def enroll(a):
     target["controller"] = observed["controller"]
     plan = dict(schema=1, target=target, project=project, repositories=repos, host_sha256=sha(HOST.read_bytes()),
                 effect="Prepare private checkouts, Git mirrors, intelligence and inventory. No job or publishing grants.")
+    if assets:
+        plan["effect"] += " Archives stay in Git only. Reduced check inputs cannot be deployed."
     for ownership in issue_choices(project, saved or a.issue_ownership, a.approve):
         plan["issue_ownership"] = ownership
         digest = sha(encode(plan))
@@ -200,7 +224,7 @@ def enroll(a):
             if a.approve == digest or a.local and a.approve == sha(encode(dict(plan, target=dict(target, controller=None)))):
                 return dict(observed, replayed=True)
         elif a.approve == digest:
-            with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos) as stream:
+            with tempfile.TemporaryDirectory(dir=base) as tmp, packet(Path(tmp), repos, assets) as stream:
                 return host(target, transport, "apply", project, repos, stream, ownership)
     raise Invalid("approval_mismatch")
 
@@ -211,6 +235,7 @@ if __name__ == "__main__":
         result = enroll(parse())
         print(json.dumps(dict(schema=1, ok=True, result=result), indent=2))
     except Exception as exc:
-        reason = str(exc) if isinstance(exc, Invalid) else "operator_input_or_transport_error"
+        reason = str(exc) if isinstance(exc, Invalid) else (
+            exc.code if isinstance(exc, Error) else "operator_input_or_transport_error")
         print(json.dumps(dict(schema=1, ok=False, reason=reason)))
         sys.exit(2)

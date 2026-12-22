@@ -66,6 +66,20 @@ def work_item(c, ticket, repo):
     return f"Work-Item: {source['repo']}#{number}"
 
 
+def installation_pin(config, grants):
+    """An installation may serve several repositories. The binding grants govern token issuance."""
+    if "installation_permissions" not in config:
+        return {}
+    directory = str(ROOT / "scripts")
+    if directory not in sys.path:
+        sys.path.append(directory)
+    from gateway_github import installation_allows
+
+    pin = config["installation_permissions"]
+    require(installation_allows(pin, grants), "invalid_github_permissions")
+    return dict(installation_permissions=pin)
+
+
 def gateway(path, request=None):
     # The trust anchor and subject belong to the controller operator. No project lookup.
     directory = str(ROOT / "scripts")
@@ -153,6 +167,8 @@ def probe(c, app):
 def issue_scope(project, args, old):
     """Resolve the project default once. Upgrades and unrelated edits retain the binding's scope."""
     syncing = "sync" in args["actions"]
+    require(type(args.get("hosted", False)) is bool and (not args.get("hosted") or syncing),
+            "invalid_hosted_tracker")
     previous = old.get("label")
     if "label" in args:
         label = args["label"]
@@ -181,7 +197,7 @@ def intake(app):
 
 def plan(c, a):
     keys = {"id", "project", "repo", "app_id", "installation_id", "gateway", "operation", "actions"}
-    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership"}, "invalid_github_config")
+    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership", "hosted", "installation_permissions"}, "invalid_github_config")
     p = c.need("project", safe(a["project"]))
     source = repository(p, safe(a["repo"]))
     for key in ("app_id", "installation_id"):
@@ -195,13 +211,19 @@ def plan(c, a):
     ident = safe(a["id"])
     old = c.get("github_app", ident, {})
     scope = issue_scope(p, a, old)
+    primary = p.get("tracker") == ident
+    if a.get("hosted", primary):
+        require((primary or not p.get("tracker")) and "sync" in a["actions"], "authority_conflict")
+        scope["hosted"] = True
+    else:
+        require(not primary, "authority_conflict")
     if old:
         require((p["id"], source["id"], a["repo"]) ==
                 (old["project"], old["repository_id"], old["repo"]), "github_binding_conflict")
     require(all(not item or item.get("github_app") == ident and old for item in
                 [c.get("route", ident), c.get("git_remote", ident)]), "github_binding_conflict")
     spec = dict(app_id=a["app_id"], installation_id=a["installation_id"], repository_id=source["id"],
-                repository=source["repo"], permissions=grants)
+                repository=source["repo"], permissions=grants, **installation_pin(a, grants))
     app = dict(id=ident, project=p["id"], repo=a["repo"], branch=p["branch"], github=spec,
                repository=source["repo"], repository_id=source["id"], operation=safe(a["operation"]),
                actions=sorted(a["actions"]), gateway=str(path), enabled=True,
@@ -223,10 +245,28 @@ def bind(c, app):
     enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
     if enabled or c.get("route", ident):
         from signals import save_route
+        from knowledge import curate, git as knowledge_git, page_text
+
+        hosted = app.get("hosted", False)
+        updated = None
+        if hosted:
+            project = c.need("project", app["project"])
+            if project.get("tracker") != ident:
+                require(not project.get("tracker"), "authority_conflict")
+                root = c.home / "intelligence"
+                page = root / project["id"] / "project" / (project["id"] + ".md")
+                rel = str(page.relative_to(root))
+                require(not page.is_symlink() and page.is_file() and page.read_text() == page_text("project", project)
+                        and not knowledge_git(root, "status", "--porcelain", "--", rel), "unverified_manifest")
+                updated = c.put("project", project["id"], dict(project, tracker=ident), project["rev"])
+            # A previous selection or installation cannot attest the new primary queue.
+            c.put("sync", ident, dict(complete=False, reason="tracker_binding_changed"))
         save_route(c, dict(base, id=ident, provider="github", actions=enabled, auth="github-app",
                   enabled=bool(enabled), origin=ORIGIN, target=app["repository"], **intake(app),
-                  creator="tracker", owned=True, delay="manual", cost="unknown", hosted=False,
+                  creator="tracker", owned=True, delay="manual", cost="unknown", hosted=hosted,
                   disclosure="Only approved repository operations"))
+        if updated:
+            curate(c, "project", updated)
 
 
 def handle(c, op, a):
@@ -238,6 +278,7 @@ def handle(c, op, a):
             if app["project"] == project:
                 status = c.get("github_status", app["id"], {})
                 bindings.append(dict(id=app["id"], repo=app["repo"], actions=app["actions"], enabled=app["enabled"],
+                                     hosted=app.get("hosted", False),
                                      observed=status.get("updated"), last_probe=status.get("available"), **intake(app),
                                      fresh=0 <= now() - status.get("updated", 0) <= 3600
                                      and status.get("binding_revision") == app["rev"]))

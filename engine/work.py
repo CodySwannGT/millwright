@@ -178,6 +178,12 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
         # Only the controller can reserve a protected comparison. Its internal
         # evaluation ticket has no issue, but still needs a current tracker snapshot.
         linked = t.get("external") or protected
+        route = c.get("route", p["tracker"], {})
+        if route.get("github_app"):
+            link = c.get("source", digest([p["id"], t.get("external")]), {})
+            linked = route["enabled"] and "sync" in route["actions"] and (protected or (
+                link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
+                and link.get("revision") == t.get("tracker_revision")))
         if not sync.get("complete") or sync.get("updated", 0) < now() - 300 or not linked:
             reasons.append("tracker_incomplete")
     if t.get("external_closed"):

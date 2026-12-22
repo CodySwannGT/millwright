@@ -466,6 +466,7 @@ def backup(c, a, retire=False):
             contextlib.closing(sqlite3.connect(p / "state.db")) as dst,
         ):
             src.backup(dst)
+            fenced = dst.execute("pragma user_version").fetchone()[0] == 2
             workspaces = c.all("workspace")
             if not retire:
                 # The shared writer fence still excludes restore and retirement. Keep scheduler
@@ -478,10 +479,11 @@ def backup(c, a, retire=False):
         (p / "restore.json").write_text(
             canonical(
                 dict(
-                    schema=2 if copies else 1,
+                    # Older readers ignore the SQLite version during restore. Fail before importing their records.
+                    schema=3 if fenced else 2 if copies else 1,
                     instance=c.instance,
                     workspaces=hashes,
-                    **({"copies": copies} if copies else {}),
+                    **({"copies": copies} if copies or fenced else {}),
                     home=str(c.home),
                     authority=auth["path"],
                     retirement=policy,
@@ -619,6 +621,10 @@ def restore(c, a):
             require(actual == expected, "STALE_BACKUP")
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
+                version = src.execute("pragma user_version").fetchone()[0]
+                require(version in (1, 2) and (version == 2) == (meta["schema"] == 3), "INCOMPATIBLE")
+                if version == 2:
+                    c.db.execute("pragma user_version=2")
                 for tbl, n in (("records", 3), ("events", 8), ("requests", 3)):
                     c.db.execute(f"delete from {tbl}")
                     c.db.executemany(
@@ -628,6 +634,8 @@ def restore(c, a):
             c.instance = meta["instance"]
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
             c.call("audit.verify", {})
+            projects = c.all("project")
+            require(version == 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
             for row in c.db.execute("select * from records").fetchall():
                 if meta["home"] + "/" in row["data"]:
                     c.put(
@@ -635,6 +643,7 @@ def restore(c, a):
                         row["id"],
                         json.loads(row["data"].replace(meta["home"] + "/", str(c.home) + "/")),
                     )
+            conflicts = backup_snapshot.relocate_projects(c, p, meta["home"], projects)
             for name in BACKUP_DIRS:
                 if (p / name).exists():
                     dest = c.home / name
@@ -663,6 +672,7 @@ def restore(c, a):
                     source=a["sha256"],
                     instance=c.instance,
                     detached=detached,
+                    **({"reference_conflicts": conflicts} if conflicts else {}),
                     uncertain=[e["id"] for e in c.all("effect") if e.get("state") == "uncertain"],
                     next="reconnect repositories, investigate pending effects, re-enroll and recommission",
                 ),

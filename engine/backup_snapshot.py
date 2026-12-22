@@ -4,7 +4,7 @@ from pathlib import Path
 import shutil
 import stat
 
-from core import require
+from core import require, safe
 
 
 def inventory(home, roots):
@@ -31,7 +31,7 @@ def expand(directory, meta):
     if meta["schema"] == 1:
         require("copies" not in meta, "INVALID_BACKUP")
         return
-    require(meta["schema"] == 2 and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
+    require(meta["schema"] in (2, 3) and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
 
     def workspace(name):
         path = Path(name)
@@ -46,3 +46,48 @@ def expand(directory, meta):
         with src.open("rb") as data, dst.open("xb") as out:
             shutil.copyfileobj(data, out)
         dst.chmod(0o700 if src.stat().st_mode & 0o100 else 0o600)
+
+
+def relocate_projects(c, directory, old_home, projects):
+    """Rebind only generated references and exact, unedited project pages in the staged backup."""
+    import knowledge
+
+    old = Path(old_home)
+    intel = directory / "intelligence"
+    # A files-only snapshot loses an empty refs directory after Git packs all refs.
+    # Restore that required directory without inventing heads or touching object data.
+    for root in (intel / ".git", *(directory / "repos").glob("*/*.git")):
+        if (root / "HEAD").is_file() and (root / "packed-refs").is_file() and (root / "objects").is_dir():
+            (root / "refs").mkdir(mode=0o700, exist_ok=True)
+    conflicts = []
+    for before in projects:
+        key = safe(before["id"])
+        after = c.need("project", key)
+        if before == after:
+            continue
+        dependencies = before.get("dependencies", {})
+        sources = dependencies.get("sources") if isinstance(dependencies, dict) else None
+        if (old != c.home and isinstance(sources, dict) and sources
+                and sources.keys() == before["repos"].keys() == before["mirrors"].keys()):
+            for name in sources:
+                ref = old / "projects" / key / safe(name)
+                rel = Path("repos") / key / (name + ".git")
+                if before["repos"][name] != str(ref) or before["mirrors"][name] != str(old / rel):
+                    continue  # Ordinary externally maintained adoption.
+                mirror = directory / rel
+                origins = knowledge.git(mirror, "config", "--local", "--null", "--get-all",
+                                        "remote.origin.url", binary=True)
+                require(origins == os.fsencode(ref) + b"\0", "REFERENCE_ORIGIN_CHANGED")
+                require(after["repos"][name] == str(c.home / ref.relative_to(old)), "REFERENCE_PATH_CHANGED")
+                knowledge.git(mirror, "config", "--local", "remote.origin.url", after["repos"][name])
+        rel = f"{key}/project/{key}.md"
+        page = intel / rel
+        expected = knowledge.page_text("project", before).encode()
+        if (not (intel / ".git").is_dir() or not page.is_file() or page.read_bytes() != expected
+                or knowledge.git(intel, "status", "--porcelain", "--", rel)
+                or knowledge.git(intel, "show", "HEAD:" + rel, binary=True) != expected
+                or knowledge.git(intel, "show", ":" + rel, binary=True) != expected):
+            conflicts.append(key)
+            continue
+        knowledge.curate(c, "project", after, root=intel)
+    return conflicts
