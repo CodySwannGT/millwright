@@ -5,12 +5,7 @@ from statistics import median
 
 from core import digest, require, safe
 from economy_trials import validate_diagnostic
-
-OPS = {
-    "routing.fit": "Freeze paired model choices before revealing outcomes {project,id,baseline,unit,train,holdout}",
-    "routing.study": "Read back the frozen choices and any scored comparison {project,id}",
-    "routing.score": "Score the entire frozen cohort once {project,id,plan,results}",
-}
+from operations import ROUTE_STUDY as OPS
 
 
 def validate(row, options):

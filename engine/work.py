@@ -13,34 +13,9 @@ import standing
 import worker_policy
 import ticket_refinement
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
+from operations import WORK as OPS
 
 CLAIMABLE = ("submitted", "ready", "repair", "refined")
-
-OPS = {
-    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
-    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?,baseline?}",
-    "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
-    "ticket.hold": "Set persistent {ticket,expected,hold}",
-    "ticket.reject": "Decline a proposal {ticket,expected,reason}",
-    "ticket.timeline": "Inspect changes and evidence {ticket,after?,limit?}",
-    "ticket.cancel": "Cancel {ticket,expected,reason}",
-    "status": "Read queue or {ticket}",
-    "explain": "Eligibility snapshot {ticket}",
-    "history": "Events {ticket?,after?,limit?}",
-    "pause": "Pause admissions {reason?:maintenance|emergency|review|storage|unknown}",
-    "resume": "Resume admissions",
-    "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
-    "claim": "Reserve {ticket,expected?,worker?}",
-    "run": "Run next eligible or {ticket,expected?,until?}",
-    "suspend": "Save portable draft {attempt,fence,wait:{project,repo,commit,run,check,number}}",
-    "callback": "Record authoritative {project,repo,run,check,number,commit,result}",
-    "recover": "Reconcile expired leases and waits",
-    "tick": "Reconcile and dispatch when enabled",
-    "foreman": "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",
-    "doctor": "Local health, qualification and audit",
-    "commission": "Run qualification {worker?}",
-    "export": "Export versioned redacted journal",
-}
 
 
 def transition(c, t, state, why, **fields):

@@ -5,7 +5,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import json
 
-from core import Context, Error, canonical, digest, registry, require, safe, uid
+from core import Context, Error, canonical, catalog, digest, require, safe, uid
 
 
 def invoke(q):
@@ -51,7 +51,7 @@ def invoke(q):
                     "record": "Read {kind,id}",
                     "list": "List {kind,workloads?}. For projects, workloads=true excludes worker qualification runs",
                     "evidence": "Read verified text by hash",
-                    **{k: v[1] for k, v in sorted(registry().items())},
+                    **{k: v[1] for k, v in sorted(catalog().items())},
                 },
             ),
         )

@@ -8,22 +8,8 @@ from collections import defaultdict
 from core import Error, canonical, digest, now, require, safe
 import metric_store as store
 import outcome_evidence
+from operations import METRICS as OPS
 
-OPS = {
-    "metrics.catalog": "Available observations and units {project?}",
-    "metrics.status": "Inspect projection and optional peer coverage {project?}",
-    "metrics.scan": "Advance one bounded page of local observation history",
-    "metrics.otlp": "Render an OTLP JSON gauge snapshot {project?,metric,since?,until?}",
-    "metrics.query": "Read {project?,metric,since?,until?,filters?,group_by?,limit?,scope?,samples?}",
-    "metrics.compare": "Compare matching windows {project,metric,since,split,until,filters?,group_by?}",
-    "metrics.explain": "Local evidence for one observation {project,ref}",
-    "metrics.record": "Append scoped operator observations {project,source,events,complete?,feed?}",
-    "metrics.identity": "Get the controller public observation signing identity",
-    "metrics.share": "Grant export to a client controller {project,recipient,metrics,expected,enabled?}",
-    "metrics.export": "Sign the next observation page {project,recipient,ack?}",
-    "metrics.trust": "Enroll a scoped producer {project,source,producer,public,expected,...}",
-    "metrics.import": "Validate and record a signed observation page {project,envelope}",
-}
 EXTERNAL = {
     "intervention.minutes": ("minutes", "Measured active operator time, including external help"),
     "intervention.rescue": ("count", "Confirmed unplanned human rescue"),

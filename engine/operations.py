@@ -1,0 +1,346 @@
+"""Operation descriptions and owning modules. Importing this catalog loads no handlers.
+
+Register a command here and implement it in its owner's handle function.
+Only trusted module names from this table are eligible for dispatch.
+"""
+
+DELIVERY_ENVIRONMENT = {
+    "operation.plan": "ticket,operation • inspect environment/check/test/verification/reproduction/delivery",
+    "environment.plan": "project or candidate[,requires,baseline] • resolve capabilities without launching",
+    "environment.prepare": "candidate[,requires,baseline] • start an independently checked disposable runtime",
+    "environment.reset": "environment,generation[,requires,baseline] • replace isolated runtime",
+    "environment.attest": "environment,generation • recheck source, isolation and data independently",
+    "environment.native": "environment,generation,argv • run a native command in an experimental sandbox",
+    "environment.stop": "environment • destroy disposable runtime",
+}
+
+ECONOMY_REPLAY = {
+    "diagnostic.export": "Write private comparison {bundle,output} and return a detached SHA-256",
+    "diagnostic.replay": "Re-evaluate {file,sha256} on an isolated installation without importing authority",
+    "diagnostic.followup": "Read post-release outcomes for {bundle}",
+    "diagnostic.capture": "ticket,release,revision,count,queries,size — minimized stock diagnostic",
+    "reproduce": "diagnostic,base,candidate,[repo,sizes,latencies,runs,seed] or bundle — independent paired checkout replay",
+}
+
+ECONOMY_EXCHANGE = {
+    "learning.publisher": "Get dedicated public key for route endorsements",
+    "learning.pin": "public,enabled,expected — grant or withdraw subscriber trust",
+    "learning.approve": "proposal,evaluation,expected — approve independently evaluated generic improvement",
+    "learning.export": "proposal,expected — sign a minimal route recommendation",
+    "learning.qualify": "envelope,ticket,baseline,candidate,cases — validate and run new local trials",
+}
+
+ECONOMY_LEARN = {
+    **ECONOMY_EXCHANGE,
+    "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
+    "learning.run": "id — execute both arms of an approved local evaluation suite",
+    "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
+    "objective.record": "id,revision,events — idempotent minimized backend observations",
+    "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
+    "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
+    "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
+    "experiment.expose": "id,expected,cohort,percent — record authorized decision and delivery ticket",
+    "experiment.reverse": "id,reason — withdraw decision",
+    "learning.scan": "Reconcile local history, review triggers and delegated objectives",
+    "learning.add": "id,ticket,case,profile,due and either instruction or shared — optional guidance",
+    "learning.compare": "ticket,pairs,kind (route or guidance),candidate,[lesson] — assess blinded comparisons",
+    "learning.drift": "ticket,profile,pairs,tool — qualify against incumbent",
+    "learning.report": "project,surface,theme,expected,[first,current,intent] — investigate previous design outcome",
+    "learning.status": "project — outcome and telemetry coverage",
+    "learning.sharing": "enabled,expected — allow synthetic vocabulary only",
+    "learning.identity": "Return public verification key",
+    "learning.propose": "topic — sign a generic synthetic case",
+    "learning.trust": "public — trust a proposal verification key",
+    "learning.receive": "project,proposal — independently verify and deduplicate generic proposal",
+}
+
+PUBLICATION = {
+    "git.connect": "Register private Git boundary {id,project,repo,url,credential?,actions,expected?,zero_charge}",
+    "git.fetch": "Observe remote branch {id,expected}, advance private mirror only by fast-forward",
+    "git.publish": "Publish verified ticket branch {id,candidate,expected,previous?,route?}",
+}
+
+GITHUB_APP = {
+    "github.inventory": "Read local App binding health and actions {project}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,approve?}",
+    "github.status": "Request a fresh GitHub App repository identity check {id}",
+    "github.disable": "Plan or disable one binding and its routes {id,approve?}",
+}
+
+GITHUB_ACTIONS = {
+    "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
+    "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",
+    "github.observe": "Read PR timing metadata and optionally record local metrics {id,number,record?}",
+    "github.merge": "Preview or merge a verified factory branch {id,number,method?,approve?}",
+}
+
+ACCESS = {
+    "access.grant": "Write private credential for {actor,ticket,attempt,actions,output,expires,environment?}",
+    "access.revoke": "Disable diagnostic access {id,expected}",
+}
+
+WORK = {
+    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
+    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?,baseline?}",
+    "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
+    "ticket.hold": "Set persistent {ticket,expected,hold}",
+    "ticket.reject": "Decline a proposal {ticket,expected,reason}",
+    "ticket.timeline": "Inspect changes and evidence {ticket,after?,limit?}",
+    "ticket.cancel": "Cancel {ticket,expected,reason}",
+    "status": "Read queue or {ticket}",
+    "explain": "Eligibility snapshot {ticket}",
+    "history": "Events {ticket?,after?,limit?}",
+    "pause": "Pause admissions {reason?:maintenance|emergency|review|storage|unknown}",
+    "resume": "Resume admissions",
+    "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
+    "claim": "Reserve {ticket,expected?,worker?}",
+    "run": "Run next eligible or {ticket,expected?,until?}",
+    "suspend": "Save portable draft {attempt,fence,wait:{project,repo,commit,run,check,number}}",
+    "callback": "Record authoritative {project,repo,run,check,number,commit,result}",
+    "recover": "Reconcile expired leases and waits",
+    "tick": "Reconcile and dispatch when enabled",
+    "foreman": "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",
+    "doctor": "Local health, qualification and audit",
+    "commission": "Run qualification {worker?}",
+    "export": "Export versioned redacted journal",
+}
+
+FRICTION = {
+    "friction.review": "Classify one observed queue block {project,id,episode,expected,classification,evidence}",
+}
+
+METRICS = {
+    "metrics.catalog": "Available observations and units {project?}",
+    "metrics.status": "Inspect projection and optional peer coverage {project?}",
+    "metrics.scan": "Advance one bounded page of local observation history",
+    "metrics.otlp": "Render an OTLP JSON gauge snapshot {project?,metric,since?,until?}",
+    "metrics.query": "Read {project?,metric,since?,until?,filters?,group_by?,limit?,scope?,samples?}",
+    "metrics.compare": "Compare matching windows {project,metric,since,split,until,filters?,group_by?}",
+    "metrics.explain": "Local evidence for one observation {project,ref}",
+    "metrics.record": "Append scoped operator observations {project,source,events,complete?,feed?}",
+    "metrics.identity": "Get the controller public observation signing identity",
+    "metrics.share": "Grant export to a client controller {project,recipient,metrics,expected,enabled?}",
+    "metrics.export": "Sign the next observation page {project,recipient,ack?}",
+    "metrics.trust": "Enroll a scoped producer {project,source,producer,public,expected,...}",
+    "metrics.import": "Validate and record a signed observation page {project,envelope}",
+}
+
+METRIC_OUTCOMES = {
+    "metrics.stops": "Installation pauses and declared emergencies per hundred starts {since?,until?}",
+    "metrics.timeline": "Observe one CI run {project,repository,run_id,attempt,offset?,limit?}",
+    "metrics.score": "Verified work per slot-hour {project,window,since?,until?,risk?,role?,basis?,scope?}",
+    "metrics.allocate": "Divide a documented fixed bill across occupied and idle slot time",
+    "metrics.reconcile": "Resolve provider totals {project,provider,period}",
+    "metrics.deployment": "Record an evidenced production rollout and incident clocks",
+    "metrics.intervals": "Union wait and observed worker intervals for a ticket {project,ticket,slot,id,wait,idle,reused}",
+    "metrics.history": "Read compact local totals for expired detail {project,metric}",
+}
+
+IMPROVEMENT = {
+    "improvement.next": "Inspect outcomes, costs, uncertainty and resumable trials {project,since?}",
+    "improvement.plan": "Preview or bind protected route comparison {project,ticket,metric,ref,hypothesis,"
+    "baseline,candidate,score,cases,grant,repeats?,minimum?,approve?}",
+    "improvement.run": "Evaluate the next held-out case {id,expected}",
+    "improvement.withdraw": "Cancel outstanding work or remove this trial's route preference {id,expected}",
+}
+
+FEEDBACK = {
+    "feedback.usage": "Append disjoint external counters {ticket,stage,stream,model,start,end}",
+    "feedback.plan": "Predict first-pass success before claim {ticket,revision,profile,probability,tokens,expected?}",
+    "feedback.report": "Measure observed calibration, repair and coverage gaps {project,ticket?}",
+    "handoff.note": "Append a safe decision or observation {ticket,revision,kind,summary,evidence,session,share?}",
+    "handoff.packet": "Reconstruct a ticket snapshot for a fresh session {ticket}",
+}
+
+PROSPECTIVE = {
+    "effort.start": "Freeze a prediction on an unused ticket {ticket,revision,group,mark,tokens,probability}",
+    "effort.advance": "Checkpoint, pause or seal one measured interval {ticket,expected,action,mark,tree?,build?}",
+    "effort.resume": "Review the paused packet before continuing {ticket,expected,packet,mark,probability,note}",
+    "effort.abandon": "Close an incomplete measurement without erasing receipts {ticket,expected}",
+    "effort.report": "Recheck delivery, forecast error and continuation evidence {project,ticket?}",
+}
+
+ROUTE_STUDY = {
+    "routing.fit": "Freeze paired model choices before revealing outcomes {project,id,baseline,unit,train,holdout}",
+    "routing.study": "Read back the frozen choices and any scored comparison {project,id}",
+    "routing.score": "Score the entire frozen cohort once {project,id,plan,results}",
+}
+
+READINESS = {
+    "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
+    "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
+    "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
+    "mission.status": "Read current evidence and next actions {project,id?}",
+    "mission.portfolio": "Read outstanding human and agent actions across local projects",
+    "mission.scan": "Reconcile private, unapproved repair proposals {project}",
+}
+
+CAPABILITIES = {
+    "capability.inventory": "Review operation coverage and possible sources {project}",
+    "capability.bind": "Choose evidence {project,id,environment,source,expected?}. Use kind none to disconnect",
+    "capability.observe": "Verify an external gateway's signed operation receipt {data,signature}",
+}
+
+KNOWLEDGE = {
+    "project.create": "Seed private main from shipped example {id,policy?,missions?,issue_ownership?}",
+    "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?}",
+    "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
+    "discover": "List local repository metadata {paths:[]}",
+    "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
+    "project.policy": "Replace owner-controlled policy {project,expected,policy}",
+    "ontology.rebuild": "Restore missing curated pages from verified history and regenerate the source index {project}",
+    "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
+    "ontology.index": "Rebuild revision index {project}",
+    "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
+    "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
+    "ontology.validate": "Check references and competing claims {project}",
+    "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",
+    "intent.reconcile": "Refresh a configured decision request {project,rule}",
+    "claim.record": "Evidence {project,rule,scope,value,source,confidence,kind}",
+    "decision.ask": "Persist scoped {project,rule,scope,tickets,audience,question,fields,options,recommendation,evidence}",
+    "decision.answer": "Bind {question,expected,answer:{...},rationale?,respondent_kind?:human|agent|unknown}",
+    "decision.revise": "Supersede {rule,expected,answer,rationale,withdraw?}",
+    "prd.put": "Version {id,project,problem,success,requirements,exclusions,scope,acceptance,recovery,expected?}",
+    "prd.coverage": "List uncovered claims and exclusions {id}",
+    "context": "Build current assignment context {ticket,role?}",
+}
+
+AGENTS = {
+    "profile.probe": "Check native login status in authorized Docker account {id}",
+    "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
+    "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
+    "workspace.list": "Inspect attempt locations {ticket?}",
+    "logs": "Read scoped journal {attempt}",
+    "shell.clone": "Copy a diagnostic tree {attempt}",
+    "preview": "Temporary private preview of {environment,generation,ttl?}",
+    "worker.pull": "Lease authorized remote work",
+    "worker.return": "Submit fenced remote patch",
+    "worker.heartbeat": "Inspect generation and lease",
+}
+
+SIGNALS = {
+    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,issue_ownership?,label?}",
+    "integrations.configure": "Apply route with consent, expected revision and project allowlist",
+    "integrations.status": "Inspect connectors and their last sync",
+    "integrations.discover": "List configured routes, tracker and observed source files {project}",
+    "integrations.remove": "Disable owned route {id,expected}",
+    "integrations.sync": "Poll all pages {id,open_only?} and reconcile previously imported issues",
+    "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
+    "integrations.test": "Check connection and authentication {id}",
+    "integrations.send": "Request scoped outbound effect {route,key,action,body}",
+    "effects.reconcile": "Read back uncertain delivery {effect}",
+    "signals.accept": "Verify relay signature {route,envelope,signature}",
+    "signals.local": "Ingest private event {project,id,payload}",
+    "signals.batch": "Ingest local events {project,events:[{id,payload}]}",
+    "chat.receive": "Authenticate relay command {route,envelope,signature}",
+    "chat.notify": "Notify bound audience {route,question,thread?}",
+}
+
+DELIVERY = {
+    "git.prepare": "ticket,attempt • create anchored worktrees",
+    "git.commit": "ticket,attempt • scope check and commit a candidate",
+    "git.land": "candidate[,defer_release|exception=waiver.run] • advance each trunk with compare-and-swap",
+    "git.pr": "candidate • inspect review package",
+    "git.prune": "attempt • remove clean, merged worktrees only",
+    "check.baseline": "project • run registered local checks on current heads without a ticket or release",
+    "check.plan": "ticket • resolve executor plan and controls",
+    "check.edit": "attempt[,stage=edit|staged|push] • fast feedback without remote execution",
+    "check.run": "candidate[,fresh] • independently package and verify",
+    "check.exception": "candidate,reason,expires • record an exception without granting promotion",
+    "check.show": "candidate • protected report and check history",
+    "release.request": "project,expected,pins,authorized • queue a release of the exact current heads without edits",
+    "release.run": "candidate • promote verified artifact",
+    "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
+    "release.rollback": "release • explicit application recovery",
+    "release.list": "project • inspect manifests, receipts and exposure",
+    "release.readback": "release • verify signature and actual target",
+    "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
+    "release.preview": "release,path • isolated local HTTP GET",
+    "release.gateway": "project,subject,output[,ttl,synthetic_booking] • issue private local gateway",
+    "release.revoke": "gateway • revoke a local serving session",
+    "release.entitle": "release,subject,audience,expected • revise a serving audience without rebuilding",
+    "release.stop": "project • stop local product containers",
+    "release.correct": "release,note,expected[,change,audience] • append a verified editorial correction",
+    "notes.feed": "project[,release,audience] • current and past customer notes",
+    "notes.publish": "project,destination,draft,format,audience • explicit opt-in distribution",
+    "notes.compensate": "release,receipt • separately authorized withdrawal notice",
+    "notes.draft": "project[,audience,format] • prepare unsent copy",
+    **DELIVERY_ENVIRONMENT,
+    "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
+}
+
+QUALITY = {
+    "guidance.selection": "Inspect optional lesson selection {project,attempt,offset?}",
+    "guidance.audit": "Review project instructions, harness patterns and observed usage {project}",
+    "quality.inventory": "Read committed Git controls without execution {path,ref?} or {project}",
+    "quality.packs": "List opt-in static checks",
+    "quality.prove": "Run paired controls {pack}",
+    "quality.scan": "Measure project sources {project,phase?,pins?}",
+    "quality.review": "Label a scan {project,scan,rule,defects,covered?,review_seconds?,reference,expected}",
+    "quality.evaluate": "Compare one rule against history and held-out cases {project,rule}",
+    "quality.retire": "Move a proven rule to shadow {project,rule,proof,expected}",
+    "quality.restore": "Restore enforcement {project,rule,expected}",
+}
+
+ECONOMY = {
+    "quote": "project,title,[scope,profile] — forecast without implementation",
+    "cost.policy": "id (factory/project),[mode,limits,prices,estimator,expected]",
+    "cost.list": "[ticket] — attempts with quotas, route and settlement",
+    "cost.usage": "attempt,source,usage — append unique measured receipt or correction",
+    "cost.routes": "project,baseline,candidate,[ticket] — matched first-route sequences through acceptance",
+    "cost.results": "ticket,[family] — actual coverage, forecast and variance",
+    "capacity.measure": "id,rows,demand,expected — measure floor, throughput and startup on local inventory jobs",
+    "capacity.import": "id,job,rows — run local bounded deduplicating product import",
+    "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
+    "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
+    **ECONOMY_REPLAY,
+    **ECONOMY_LEARN,
+}
+
+OPS = {
+    "provision": "Reconcile installation {config,host?} over pinned SSH or locally",
+    "preflight": "Report host compatibility, encryption, pressure and restart prerequisites",
+    "invite": "Create single-use invitation {id,output,ttl?,roles?,slots?}",
+    "join": "Redeem invitation via restricted SSH or locally {file,output}",
+    "worker.revoke": "Fence worker {id}",
+    "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
+    "credential.revoke": "Invalidate grant and unlink credential {ref}",
+    "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
+    "schedule.record": "Record {id,stage:expected|started|progress|success|empty|failed,due?,time?}",
+    "health": "Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}",
+    "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
+    "health.refresh": "Reconcile configured storage admission hold {deep?}",
+    "backup": "Consistent encrypted snapshot {recipient,output}",
+    "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
+    "restore": "Fresh host only {file,identity,sha256}",
+    "offboard": "Revoke, export and retire writer {recipient,output,instance,retain_until?}",
+    "update": "Pull platform feed {prefix,feed,channel?,stage_only?}",
+    "platform.rollback": "Switch to previous healthy platform {prefix}",
+    "platform.status": "Read installed platform state {prefix}",
+    "project.migrate": "Inspect Lisa roots {from:lisa,roots:[path],issue_ownership?,summary?} or {apply|resume|status|rollback:plan-id}",
+    "migration.callback": "Gate writer callback {id,generation,source,key}",
+}
+
+HANDLERS = {
+    "publication": PUBLICATION,
+    "github_app": GITHUB_APP,
+    "github_actions": GITHUB_ACTIONS,
+    "access": ACCESS,
+    "work": WORK,
+    "friction": FRICTION,
+    "metrics": METRICS,
+    "metric_outcomes": METRIC_OUTCOMES,
+    "improvement": IMPROVEMENT,
+    "feedback": FEEDBACK,
+    "prospective": PROSPECTIVE,
+    "route_study": ROUTE_STUDY,
+    "readiness": READINESS,
+    "capabilities": CAPABILITIES,
+    "knowledge": KNOWLEDGE,
+    "agents": AGENTS,
+    "signals": SIGNALS,
+    "delivery": DELIVERY,
+    "quality": QUALITY,
+    "economy": ECONOMY,
+    "ops": OPS,
+}

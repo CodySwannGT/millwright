@@ -7,13 +7,8 @@ import re
 import sys
 
 from core import ROOT, Error, canonical, digest, now, require, safe
+from operations import GITHUB_APP as OPS
 
-OPS = {
-    "github.inventory": "Read local App binding health and actions {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,approve?}",
-    "github.status": "Request a fresh GitHub App repository identity check {id}",
-    "github.disable": "Plan or disable one binding and its routes {id,approve?}",
-}
 ORIGIN = "https://api.github.com"
 ACTIONS = {"sync", "issues", "fetch", "publish", "checks", "merge"}
 

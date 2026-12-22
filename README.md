@@ -68,6 +68,8 @@ Populate the locked Cargo and npm caches, browser and three Docker images once w
 
 The tests print an evidence directory under target with CLI observations, logs, resource and installation metadata. Preserve it before cleaning the build. To verify an existing feed, use `python3 -B scripts/accept.py accept --feed dist --prefix /absolute/new-prefix --evidence /absolute/new-evidence`. Normal operation needs no source checkout. The self-development exercise uses this checkout as clone input. Tests include intentional denials, a broken candidate and interrupted operations. Check the runner's final status and any skips.
 
+To compare two runs, use `python3 -IB scripts/compare_acceptance.py /path/to/baseline /path/to/candidate`. The [comparison guide](docs/millwright/acceptance.md) explains how the report handles retries, newly added checks and missing evidence.
+
 ## Agent guidance
 
 See [how workers find evidence and compare optional advice](docs/attention.md). Measure [queue delays](docs/friction.md), [review optional instructions under load](docs/maintenance.md) and inspect [which quality rules can leave enforcement](docs/quality-learning.md). The project-scoped `guidance_audit` MCP tool returns the same evidence as the CLI.

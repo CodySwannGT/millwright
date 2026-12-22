@@ -13,19 +13,7 @@ import quality_git
 import quality_learning as learning
 import quality_packs as packs
 import quality_native as native
-
-OPS = {
-    "guidance.selection": "Inspect optional lesson selection {project,attempt,offset?}",
-    "guidance.audit": "Review project instructions, harness patterns and observed usage {project}",
-    "quality.inventory": "Read committed Git controls without execution {path,ref?} or {project}",
-    "quality.packs": "List opt-in static checks",
-    "quality.prove": "Run paired controls {pack}",
-    "quality.scan": "Measure project sources {project,phase?,pins?}",
-    "quality.review": "Label a scan {project,scan,rule,defects,covered?,review_seconds?,reference,expected}",
-    "quality.evaluate": "Compare one rule against history and held-out cases {project,rule}",
-    "quality.retire": "Move a proven rule to shadow {project,rule,proof,expected}",
-    "quality.restore": "Restore enforcement {project,rule,expected}",
-}
+from operations import QUALITY as OPS
 
 
 def evaluator(active):

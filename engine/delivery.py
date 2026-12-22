@@ -21,39 +21,8 @@ import ticket_refinement
 import quality
 import delivery_transport as transport
 from core import Error, canonical, digest, now, require, uid
+from operations import DELIVERY as OPS
 
-OPS = {
-    "git.prepare": "ticket,attempt • create anchored worktrees",
-    "git.commit": "ticket,attempt • scope check and commit a candidate",
-    "git.land": "candidate[,defer_release|exception=waiver.run] • advance each trunk with compare-and-swap",
-    "git.pr": "candidate • inspect review package",
-    "git.prune": "attempt • remove clean, merged worktrees only",
-    "check.baseline": "project • run registered local checks on current heads without a ticket or release",
-    "check.plan": "ticket • resolve executor plan and controls",
-    "check.edit": "attempt[,stage=edit|staged|push] • fast feedback without remote execution",
-    "check.run": "candidate[,fresh] • independently package and verify",
-    "check.exception": "candidate,reason,expires • record an exception without granting promotion",
-    "check.show": "candidate • protected report and check history",
-    "release.request": "project,expected,pins,authorized • queue a release of the exact current heads without edits",
-    "release.run": "candidate • promote verified artifact",
-    "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
-    "release.rollback": "release • explicit application recovery",
-    "release.list": "project • inspect manifests, receipts and exposure",
-    "release.readback": "release • verify signature and actual target",
-    "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
-    "release.preview": "release,path • isolated local HTTP GET",
-    "release.gateway": "project,subject,output[,ttl,synthetic_booking] • issue private local gateway",
-    "release.revoke": "gateway • revoke a local serving session",
-    "release.entitle": "release,subject,audience,expected • revise a serving audience without rebuilding",
-    "release.stop": "project • stop local product containers",
-    "release.correct": "release,note,expected[,change,audience] • append a verified editorial correction",
-    "notes.feed": "project[,release,audience] • current and past customer notes",
-    "notes.publish": "project,destination,draft,format,audience • explicit opt-in distribution",
-    "notes.compensate": "release,receipt • separately authorized withdrawal notice",
-    "notes.draft": "project[,audience,format] • prepare unsent copy",
-    **delivery_environment.OPS,
-    "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
-}
 
 GIT = [
     "git",
@@ -324,7 +293,8 @@ def plan(p, t=None):
         inputs={
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
-                      checks.ROOT / "core.py", checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
+                      checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
+                      checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
                       checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py"]
         },
     )

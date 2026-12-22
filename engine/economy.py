@@ -13,19 +13,8 @@ import shutil
 from statistics import mean, median
 
 from core import canonical, digest, now, require, uid
+from operations import ECONOMY as OPS
 
-OPS = {
-    "quote": "project,title,[scope,profile] — forecast without implementation",
-    "cost.policy": "id (factory/project),[mode,limits,prices,estimator,expected]",
-    "cost.list": "[ticket] — attempts with quotas, route and settlement",
-    "cost.usage": "attempt,source,usage — append unique measured receipt or correction",
-    "cost.routes": "project,baseline,candidate,[ticket] — matched first-route sequences through acceptance",
-    "cost.results": "ticket,[family] — actual coverage, forecast and variance",
-    "capacity.measure": "id,rows,demand,expected — measure floor, throughput and startup on local inventory jobs",
-    "capacity.import": "id,job,rows — run local bounded deduplicating product import",
-    "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
-    "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
-}
 MODES = {
     "economical": (1, 0.05, 0.2),
     "balanced": (1, 0.2, 0.2),
@@ -913,19 +902,15 @@ def handle(c, op, a):
     if op.startswith("capacity."):
         return capacity(c, op, a)
     if op == "reproduce" or op.startswith("diagnostic."):
+        import economy_replay
         return economy_replay.handle(c, op, a)
+    import economy_learn
     return economy_learn.handle(c, op, a)
 
 
 def maintain(c):
+    import economy_learn
     return economy_learn.maintain(c)
-
-
-import economy_learn
-import economy_replay
-
-OPS.update(economy_replay.OPS)
-OPS.update(economy_learn.OPS)
 
 
 def replay_pending(c, t):

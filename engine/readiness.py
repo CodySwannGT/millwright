@@ -3,15 +3,8 @@
 import knowledge
 import standing
 from core import Error, canonical, digest, now, require, safe, uid
+from operations import READINESS as OPS
 
-OPS = {
-    "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
-    "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
-    "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
-    "mission.status": "Read current evidence and next actions {project,id?}",
-    "mission.portfolio": "Read outstanding human and agent actions across local projects",
-    "mission.scan": "Reconcile private, unapproved repair proposals {project}",
-}
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
 NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}

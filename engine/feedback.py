@@ -7,14 +7,7 @@ import json
 from core import digest, require, safe
 import economy
 import economy_routes
-
-OPS = {
-    "feedback.usage": "Append disjoint external counters {ticket,stage,stream,model,start,end}",
-    "feedback.plan": "Predict first-pass success before claim {ticket,revision,profile,probability,tokens,expected?}",
-    "feedback.report": "Measure observed calibration, repair and coverage gaps {project,ticket?}",
-    "handoff.note": "Append a safe decision or observation {ticket,revision,kind,summary,evidence,session,share?}",
-    "handoff.packet": "Reconstruct a ticket snapshot for a fresh session {ticket}",
-}
+from operations import FEEDBACK as OPS
 
 
 def counter(row):

@@ -10,24 +10,8 @@ import urllib.request
 
 import ops
 from core import Error, canonical, digest, now, require, safe
+from operations import SIGNALS as OPS
 
-OPS = {
-    "integrations.plan": "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,issue_ownership?,label?}",
-    "integrations.configure": "Apply route with consent, expected revision and project allowlist",
-    "integrations.status": "Inspect connectors and their last sync",
-    "integrations.discover": "List configured routes, tracker and observed source files {project}",
-    "integrations.remove": "Disable owned route {id,expected}",
-    "integrations.sync": "Poll all pages {id,open_only?} and reconcile previously imported issues",
-    "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
-    "integrations.test": "Check connection and authentication {id}",
-    "integrations.send": "Request scoped outbound effect {route,key,action,body}",
-    "effects.reconcile": "Read back uncertain delivery {effect}",
-    "signals.accept": "Verify relay signature {route,envelope,signature}",
-    "signals.local": "Ingest private event {project,id,payload}",
-    "signals.batch": "Ingest local events {project,events:[{id,payload}]}",
-    "chat.receive": "Authenticate relay command {route,envelope,signature}",
-    "chat.notify": "Notify bound audience {route,question,thread?}",
-}
 
 CHAT = {"slack", "telegram", "teams"}
 TRACKERS = {"github", "linear", "jira"}

@@ -6,17 +6,8 @@ import time
 
 import delivery_checks as checks
 from core import Error, canonical, digest, now, require, uid
+from operations import DELIVERY_ENVIRONMENT as OPS
 
-
-OPS = {
-    "operation.plan": "ticket,operation • inspect environment/check/test/verification/reproduction/delivery",
-    "environment.plan": "project or candidate[,requires,baseline] • resolve capabilities without launching",
-    "environment.prepare": "candidate[,requires,baseline] • start an independently checked disposable runtime",
-    "environment.reset": "environment,generation[,requires,baseline] • replace isolated runtime",
-    "environment.attest": "environment,generation • recheck source, isolation and data independently",
-    "environment.native": "environment,generation,argv • run a native command in an experimental sandbox",
-    "environment.stop": "environment • destroy disposable runtime",
-}
 
 ORCHARD_COUNTS = {
     "visit.sqlite": {"stock": 256, "orders": 0, "booking": 0, "outbox": 0, "events": 0},
