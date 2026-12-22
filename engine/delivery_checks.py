@@ -232,15 +232,19 @@ def input_directory(name):
     return Path(os.environ.get("MW_HOME") or tempfile.gettempdir()).resolve() / (".input-" + name)
 
 
+def container_exists(name):
+    # Docker filters by substring. Always compare the returned names exactly
+    # and include stopped containers. An unavailable daemon must fail the check.
+    require(re.fullmatch(r"mw-[a-f0-9]+", name), "invalid_environment")
+    _, names = cmd("docker", "ps", "-a", "--filter", "name=" + name, "--format", "{{.Names}}")
+    return name in names.splitlines()
+
+
 def remove(name):
     if name:
         directory = input_directory(name)
         cmd("docker", "rm", "-f", name, check=False)
-        require(
-            name not in cmd("docker", "ps", "-a", "--format", "{{.Names}}")[1].splitlines(),
-            "quarantine",
-            name,
-        )
+        require(not container_exists(name), "quarantine", name)
         if directory.exists():
             require(not directory.is_symlink() and directory.stat().st_uid == os.getuid(), "invalid_environment")
             (directory / "input.tar").unlink(missing_ok=True)

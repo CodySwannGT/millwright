@@ -134,7 +134,7 @@ def changed_paths(base, root):
     )
 
 
-def validate(w):
+def validate(w, pins=None):
     for n, path in w["paths"].items():
         gitfile = Path(path) / ".git"
         require(
@@ -143,7 +143,16 @@ def validate(w):
             and digest(gitfile.read_bytes()) == w["metadata"][n],
             "workspace_changed",
         )
-        require(git(path, "branch", "--show-current") == w["branch"], "branch_changed")
+        if pins is None:
+            require(git(path, "branch", "--show-current") == w["branch"], "branch_changed")
+            continue
+        # One fresh worktree observation per preflight. Keep filenames as bytes.
+        raw = git(path, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
+                  "-z", "--untracked-files=normal", binary=True)
+        rows = raw.split(b"\0")
+        require(b"# branch.head " + w["branch"].encode() in rows, "branch_changed")
+        require(rows[-1] == b"" and b"# branch.oid " + pins[n].encode() in rows
+                and all(row.startswith(b"# ") for row in rows[:-1]), "uncommitted_changes", n)
 
 
 def commit(c, a):
@@ -452,16 +461,25 @@ def surviving_paths(project, prior, material, contributions):
         result[work["id"]] = material.intersection(paths)
         for path in result[work["id"]]:
             touches.setdefault(path, []).append(work)
+    # Only overlapping edits need history. Share reads within this reconciliation
+    # by immutable tree and repository, never across independent preflights.
+    groups = {}
+    histories = {}
     for path, works in touches.items():
         if len(works) < 2:
             continue
         repo, name = path.split("/", 1)
-        def identity(pin):
-            return git(mirrors(project)[repo], "ls-tree", "-z", pin, "--", ":(literal)" + name,
-                       binary=True)
-        stack = [(identity(prior[repo]), None)]
-        for work in works:
-            current = identity(work["pins"][repo])
+        pins = [prior[repo], *(work["pins"][repo] for work in works)]
+        histories[path] = pins
+        for pin in pins:
+            groups.setdefault((repo, pin), set()).add(name)
+    entries = {(repo, pin): delivery_inputs.identities(mirrors(project)[repo], pin, names, git)
+               for (repo, pin), names in groups.items()}
+    for path, pins in histories.items():
+        repo, name = path.split("/", 1)
+        stack = [(entries[repo, pins[0]][name], None)]
+        for work, pin in zip(touches[path], pins[1:]):
+            current = entries[repo, pin][name]
             match = next((i for i, item in enumerate(stack) if item[0] == current), None)
             if match is None:
                 stack.append((current, work["id"]))
@@ -484,7 +502,9 @@ def reconcile(c, p, candidate, previous, *, review=False):
     for n, path in mirrors(p).items():
         base, tip = prior[n], candidate["pins"][n]
         require(git(path, "merge-base", base, tip) == base, "nonlinear_release", n)
-        unlinked[n] = set(git(path, "rev-list", base + ".." + tip).splitlines())
+        # Equal pins have no intervening commits. Still read both trees below:
+        # a present commit can refer to a missing tree.
+        unlinked[n] = set() if base == tip else set(git(path, "rev-list", base + ".." + tip).splitlines())
         paths = git(path, "diff", "--no-renames", "--name-only", "-z", base, tip, "--", binary=True)
         material.update(n + "/" + s for s in paths.decode().split(chr(0)) if s)
     landed = [
@@ -732,13 +752,7 @@ def validate_source(c, cand, t, p):
         return
     w = c.need("workspace", cand["attempt"])
     require(w.get("candidate") == cand["id"] and not w.get("removed"), "superseded")
-    validate(w)
-    for n, path in w["paths"].items():
-        require(
-            git(path, "rev-parse", "HEAD") == cand["pins"][n] and not git(path, "status", "--porcelain"),
-            "uncommitted_changes",
-            n,
-        )
+    validate(w, cand["pins"])
 
 
 def preflight(c, cand, *, review=False):
@@ -1196,7 +1210,7 @@ def production(c, r, install=False):
         )
         return dict(path=str(root), artifact=r["manifest"]["artifact"])
     name = r["container"]
-    if install and name not in checks.cmd("docker", "ps", "-a", "--format", "{{.Names}}")[1].splitlines():
+    if install and not checks.container_exists(name):
         checks.launch(artifact, policy, ["python3", "server.py"], "app", True, name, r["id"])
     instance = checks.readback(name, r["id"], r["manifest"]["artifact"])
     response = checks.response(name, "/millwright.js")

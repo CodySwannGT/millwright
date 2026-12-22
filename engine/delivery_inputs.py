@@ -97,3 +97,39 @@ def checkout(project, bases, branch, folders, git):
             git(folder, "update-index", "--skip-worktree", "--", *hidden)
             git(folder, "checkout-index", "--all")
             require(not any((folder / path).exists() for path in hidden), "private_input_exposed")
+
+
+def identities(root, pin, names, git):
+    """Read literal entries from one tree, including mode and object type.
+
+    A parent pathspec can hide or expand a child. Query each depth separately
+    and bound argument bytes independently of the repository's total size.
+    """
+    result = dict.fromkeys(names)
+    by_depth = {}
+    for name in sorted(result):
+        by_depth.setdefault(name.count("/"), []).append(name)
+
+    def load(batch):
+        paths = [":(literal)" + name for name in sorted(batch)]
+        data = git(root, "ls-tree", "-z", pin, "--", *paths, binary=True)
+        if not data:
+            return
+        require(data.endswith(b"\0"), "invalid_source")
+        for row in data[:-1].split(b"\0"):
+            entry, path = row.split(b"\t", 1)
+            key = path.decode()
+            require(key in batch and result[key] is None, "invalid_source", key)
+            result[key] = entry
+
+    for group in by_depth.values():
+        batch, size = set(), 0
+        for name in group:
+            cost = len(name.encode()) + 32
+            if batch and size + cost > 48 << 10:
+                load(batch)
+                batch, size = set(), 0
+            batch.add(name)
+            size += cost
+        load(batch)
+    return result
