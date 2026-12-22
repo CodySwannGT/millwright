@@ -39,6 +39,12 @@ def parse():
     mode.add_argument("--check", action="store_true", help="Ask the live agent one test question. Uses its subscription")
     mode.add_argument("--disable", action="store_true", help="End the managed sessions and remove their service")
     console.add_argument("--approve", help="Apply this reviewed console digest")
+    updates = cmds.add_parser("updates", help="Read, turn off or turn on automatic Millwright updates. On by default")
+    updates.add_argument("name")
+    mode = updates.add_mutually_exclusive_group()
+    mode.add_argument("--on", action="store_true", help="Follow new releases again, also after a manual rollback")
+    mode.add_argument("--off", action="store_true", help="Stay on the installed release")
+    updates.add_argument("--approve", help="Apply this reviewed updates digest")
     login = cmds.add_parser("login", prog="millwright login", allow_abbrev=False,
                             help="Sign in to Codex or Claude Code on a local or remote factory",
                             description="Sign in from a private terminal. No project access or jobs are enabled.")
@@ -182,6 +188,9 @@ def operate(a, path):
     if a.op == "console":
         from factory_console import console
         return console(path, c, a)
+    if a.op == "updates":
+        from factory_updates import updates
+        return updates(path, c, a)
     if a.op == "adopt":
         return adopt(path, c, read(a.config), a.approve)
     status = observe(path, c)

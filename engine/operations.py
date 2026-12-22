@@ -308,7 +308,7 @@ OPS = {
     "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     "credential.revoke": "Invalidate grant and unlink credential {ref}",
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
-    "schedule.record": "Record {id,stage:expected|started|progress|success|empty|failed,due?,time?}",
+    "schedule.record": "Record {id,stage:expected|started|progress|success|empty|failed,due?,time?,blocked?}",
     "health": "Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}",
     "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
     "health.refresh": "Reconcile configured storage admission hold {deep?}",

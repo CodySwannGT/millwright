@@ -75,8 +75,9 @@ def supervise(prefix):
                         status = call(exe, "status")["instance"]
                         if status["rev"] == resume_revision and status["paused"]:
                             call(exe, "resume", "--expected", str(resume_revision))
-                    finally:
                         resume_revision = None
+                    except (subprocess.SubprocessError, ValueError, KeyError, OSError):
+                        pass  # A controller that is still starting must not leave the factory paused.
                 if committed() != pinned:
                     try:
                         status = call(exe, "status")["instance"]

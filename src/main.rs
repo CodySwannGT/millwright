@@ -113,6 +113,21 @@ fn serve() -> Result<()> {
     }
     let listener = UnixListener::bind(socket())?;
     fs::set_permissions(socket(), fs::Permissions::from_mode(0o600))?;
+    // An installed factory follows new releases unless its operator turned that off.
+    let base = root()?;
+    if cfg!(target_os = "linux")
+        && base
+            .parent()
+            .is_some_and(|x| x.file_name().is_some_and(|x| x == "versions"))
+    {
+        thread::spawn(move || {
+            let _ = Command::new("python3")
+                .arg("-IB")
+                .arg(base.join("scripts/update_host.py"))
+                .stdout(Stdio::null())
+                .status();
+        });
+    }
     // Autonomous polling is explicitly enabled by commission and local policy.
     thread::spawn(|| {
         loop {

@@ -1,6 +1,6 @@
 # Continuous delivery from a trusted installation
 
-Every successful push to main in Millwright's Checks workflow records a candidate in the job summary. The job has read access. A separate, trusted operator service checks the GitHub run and decides whether to promote the exact reviewed tree. A release grant covers one project, tree, parent, version, expiry and list of deployment targets. Leave ordinary merges unapproved to batch work. A changed parent or tree requires a new plan.
+Every successful push to main in Millwright's Checks workflow records a candidate in the job summary. The job has read access. A separate, trusted operator service checks the GitHub run and decides whether to promote the exact reviewed tree. A release grant covers one project, tree, parent, version, expiry and list of deployment targets. Leave ordinary merges unapproved to batch work. A published release also installs itself on every factory that [follows updates](factory-updates.md), so review it as a deployment to all of them. A changed parent or tree requires a new plan.
 
 ## Provision a release
 
