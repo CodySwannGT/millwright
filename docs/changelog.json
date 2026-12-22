@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.33.0", "date":"2026-12-21",
+      "audience":"operators",
+      "changes":[
+        {"id":"lisa-versions","title":"Compare declared, locked, installed and applied Lisa versions","body":"Lisa migration plans recognize @codyswann/lisa, npm and Bun text locks, and schema 1 apply receipts. Inspect version_gaps and apply_receipts for partial installs and stale evidence. Missing observations stay unknown."},
+        {"id":"lisa-plans","title":"Review a compact plan before transferring control","body":"Add --summary to project migrate planning or status to see Lisa scripts, static workflow calls and grouped holds. The plan ID opens the complete record. Large assets are hashed as streams. Changes to locks, receipts, installed packages or retained hooks can stop a transfer."}
+      ]
+    },
+    {
       "version":"1.32.0", "date":"2026-12-21",
       "audience":"operators",
       "changes":[

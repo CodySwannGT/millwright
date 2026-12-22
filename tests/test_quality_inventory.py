@@ -18,6 +18,19 @@ finally:
 
 
 class Inventory(unittest.TestCase):
+    def test_streaming_checkout(self):
+        class Sparse(dict):
+            def __getitem__(self, path):
+                if path == "media/large.bin":
+                    raise AssertionError("unrelated binary read")
+                return super().__getitem__(path)
+
+        controls = {"eslint.config.mjs": b'import c from "./local.js"; export default c;',
+                    "local.js": b'export default {rules: {"no-debugger": "error"}}'}
+        expected = inventory(controls)
+        self.assertIn("local.js", expected["files"])
+        self.assertEqual(inventory(Sparse(controls, **{"media/large.bin": None})), expected)
+
     def test_config_and_provenance(self):
         files = {
             "eslint.config.local.ts": b"""import ui from "eslint-plugin-ui";

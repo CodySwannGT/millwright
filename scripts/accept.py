@@ -21,6 +21,7 @@ MODES = {
         "test_ops",
         "test_backup_concurrency",
         "test_ops_controls",
+        "test_lisa",
         "test_ops_retirement",
         "test_ops_boundary",
         "test_transfer",

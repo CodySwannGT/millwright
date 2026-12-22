@@ -13,6 +13,7 @@ import json
 import posixpath
 import re
 from collections import Counter, deque
+from collections.abc import Mapping
 from pathlib import PurePosixPath
 
 
@@ -853,7 +854,7 @@ def _resolve(files, source, value):
     return None
 
 
-def inventory(files: dict[str, bytes]) -> dict:
+def inventory(files: Mapping[str, bytes]) -> dict:
     """Return stable, source-addressable observations without executing the snapshot."""
     pending = deque()
     reports = {}
@@ -865,7 +866,7 @@ def inventory(files: dict[str, bytes]) -> dict:
         if _PRIVATE.search(path):
             continue
         tool = family(path)
-        if tool or candidate(path, files[path]):
+        if tool or (_SOURCE.search(path) and candidate(path, files[path])):
             pending.append((path, tool))
     while pending:
         path, tool = pending.popleft()

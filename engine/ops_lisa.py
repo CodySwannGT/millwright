@@ -1,17 +1,21 @@
 """Lisa discovery, conservative file ownership and single-writer transfer."""
 
+import hashlib
 import json
 import os
 import re
 import subprocess
 import tempfile
 import time
+from collections import Counter
+from collections.abc import Mapping
 from pathlib import Path
 
 from core import Error, canonical, digest, now, require
 from ops_controls import Authority, initial, supported, swap
 from delivery_checks import RUNTIME, tar
 from ops import write
+from ops_lisa_versions import installation
 from quality_inventory import inventory
 
 T = Path(__file__).resolve().parents[1] / "examples/lisa/templates"
@@ -133,7 +137,31 @@ def literal_calls(rel, data, unknown):
         yield n, text
 
 
-def observe(p, control, sources=None):
+class ProjectInputs(Mapping):
+    """Keep hashes for the whole checkout. Load only requested inputs, bound to the first scan."""
+
+    def __init__(self, root, files):
+        self.root, self.files = root, files
+
+    def __iter__(self):
+        return iter(self.files)
+
+    def __len__(self):
+        return len(self.files)
+
+    def __contains__(self, key):
+        return key in self.files
+
+    def __getitem__(self, key):
+        expected = self.files[key]["sha256"]
+        path = self.root / key
+        require(path.resolve() == path and path.is_file(), "PLAN_DRIFT", key)
+        data = path.read_bytes()
+        require(digest(data) == expected, "PLAN_DRIFT", key)
+        return data
+
+
+def observe(p, control, sources=None, *, transferring=()):
     require((p / ".git").exists(), "NOT_GIT_ROOT")
     common = Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir"))
     head = git(p, "rev-parse", "HEAD")
@@ -154,7 +182,8 @@ def observe(p, control, sources=None):
         (s.split("=", 1)[1] for s in reversed(config.splitlines()) if s.startswith("core.hookspath=")), ".git/hooks"
     )
     files = {}
-    snapshot = {}
+    templates = {k: "missing" for k in sources.get("templates", {})}
+    snapshot = ProjectInputs(p, files)
     if dangerous:
         unknown.append("inherited configuration")
     calls = {}
@@ -172,14 +201,28 @@ def observe(p, control, sources=None):
             if f.is_symlink() or not f.is_file():
                 unknown.append(rel)
                 continue
-            data = f.read_bytes()
-            d = digest(data)
-            snapshot[rel] = data
+            if rel in TEMPLATES or "workflow" in rel:
+                data = f.read_bytes()
+                d = digest(data)
+            else:
+                with f.open("rb") as stream:
+                    d = hashlib.file_digest(stream, "sha256").hexdigest()
             cls = "project"
             if rel in TEMPLATES:
                 template = (T / TEMPLATES[rel][0]).read_bytes()
-                historical = source_hashes.get(rel) == d and compatible(rel, template, data)
-                cls = "managed" if template == data or historical else "modified"
+                cls = "managed" if template == data else "modified"
+                if rel in templates:
+                    matched = source_hashes[rel] == d
+                    templates[rel] = "exact" if matched else "different"
+                    if not matched:
+                        cls = "modified"
+                        if rel not in transferring or data != TEMPLATES[rel][1]:
+                            unknown.append("template mismatch:" + rel)
+                    elif template == data or compatible(rel, template, data):
+                        cls = "managed"
+                    else:
+                        cls = "unknown"
+                        unknown.append("unsupported template:" + rel)
                 if cls == "managed" and (
                     rel not in tracked
                     or tracked[rel] != git(p, "hash-object", "--no-filters", rel)
@@ -207,7 +250,13 @@ def observe(p, control, sources=None):
             ):
                 calls[rel] = []
                 if "workflow" in rel:
-                    workflows[rel] = re.findall(r"uses:\s+([\w./-]+@[\w.-]+)", data.decode(errors="replace"))
+                    workflows[rel] = re.findall(
+                        r"""(?m)^\s*(?:-\s*)?uses:\s*['"]?([\w./-]+@[\w./-]+)['"]?(?=\s|$)""",
+                        data.decode(errors="replace"),
+                    )
+                    for ref in workflows[rel]:
+                        if "/lisa/" in ref.lower() and not re.fullmatch(r"[a-fA-F0-9]{40}", ref.split("@")[-1]):
+                            unknown.append("mutable Lisa workflow:" + rel)
             files[rel] = dict(
                 sha256=d,
                 ownership=cls,
@@ -217,15 +266,19 @@ def observe(p, control, sources=None):
                 replacement=digest(TEMPLATES[rel][1]) if cls == "managed" else None,
                 inverse=d if cls == "managed" else None,
             )
+    for path, match in templates.items():
+        if match == "missing" and (path not in transferring or TEMPLATES[path][1]):
+            unknown.append("missing template:" + path)
     # Trace local filenames in execution order across nested scripts. Only report
     # identifiers and line numbers, never arbitrary command text or environment values.
     edges = []
     pending = list(calls)
     for rel in pending:
+        data = snapshot[rel]
         if (files[rel]["ownership"] != "managed" and rel != ".lisa/plugins.json"
-                and re.search(rb"(?i)\blisa\b", snapshot[rel])):
+                and re.search(rb"(?i)\blisa\b", data)):
             unknown.append("caller:" + rel)
-        for n, line in literal_calls(rel, snapshot[rel], unknown):
+        for n, line in literal_calls(rel, data, unknown):
             for token in re.findall(r"[a-zA-Z0-9_./-]+", line):
                 name = token.removeprefix("./")
                 local = (Path(rel).parent / name).as_posix()
@@ -273,22 +326,9 @@ def observe(p, control, sources=None):
                 unknown.append("unmanaged git hook:" + f.name)
     if effective.is_symlink():
         unknown.append("linked hooks directory")
-    receipts = {}
     if ".lisa/plugins.json" in files:
         plugins["local"] = registrations(p / ".lisa/plugins.json", unknown)
-    receipt_paths = {k: p / k for k in files
-                     if k.startswith(".lisa/") and "receipt" in k and k.endswith(".json")}
-    if "receipt" in sources:
-        receipt_paths["machine"] = Path(sources["receipt"])
-    for name, path in sorted(receipt_paths.items()):
-        receipt = read(path)
-        version = receipt.get("version", receipt.get("lisaVersion")) if isinstance(receipt,dict) else None
-        if isinstance(version, str) and re.fullmatch(r"[0-9A-Za-z.+-]{1,64}", version):
-            receipts[name] = version
-        else:
-            unknown.append("unreadable receipt:" + name)
-    if len(set(receipts.values())) > 1:
-        unknown.append("conflicting receipts")
+    versions = installation(p, snapshot, sources, unknown)
     if not any(k in files for k in (".husky/pre-push", "lefthook.yml")):
         unknown.append("no supported layer")
     history = read(p / ".lisa/records.json") if ".lisa/records.json" in files else []
@@ -300,29 +340,13 @@ def observe(p, control, sources=None):
             records.append(dict({k:r[k] for k in ("id","state","channel","links","date","type") if k in r},
                                 source=".lisa/records.json", position=len(records), sha256=digest(r)))
 
-    def pin(rel, *keys):
-        path = p / rel
-        if path.resolve() != path:
-            unknown.append("linked version source:" + rel)
-            return None
-        value = read(path)
-        for k in keys:
-            if not isinstance(value, dict):
-                unknown.append("unresolved version source:" + rel)
-                return None
-            value = value.get(k, {})
-        if isinstance(value, str) and re.fullmatch(r"[0-9A-Za-z.~^+*<>=| -]{1,100}", value):
-            return value
-        if value:
-            unknown.append("unresolved version source:" + rel)
-        return None
-
     if any(f in files for f in (".npmrc", "binding.gyp", "npm-shrinkwrap.json")):
         unknown.append("unresolved install configuration")
     return dict(
         root=str(p),
         sources=sources,
         source_hashes=source_hashes,
+        templates=templates,
         plugins=plugins,
         shared_owner=digest(str(common)),
         common=str(common),
@@ -333,7 +357,7 @@ def observe(p, control, sources=None):
         hooks=hooks,
         hook_files=hook_files,
         edges=edges,
-        receipts=receipts,
+        **versions,
         config=digest(config),
         calls=calls,
         workflows=workflows,
@@ -341,11 +365,6 @@ def observe(p, control, sources=None):
         worktrees=git(p, "worktree", "list", "--porcelain").splitlines(),
         stashes=git(p, "stash", "list", "--format=%H").splitlines(),
         branches=git(p, "branch", "--format=%(refname) %(objectname)").splitlines(),
-        declared=(pin("package.json", "devDependencies", "lisa") or pin("package.json", "dependencies", "lisa")),
-        installed=pin("node_modules/lisa/package.json", "version"),
-        receipt=next(iter(receipts.values()), None) if len(set(receipts.values())) == 1 else None,
-        pinned=(pin("package-lock.json", "packages", "node_modules/lisa", "version")
-                or pin("package-lock.json", "dependencies", "lisa", "version")),
         control=control.spec if control else None,
         controls=controls,
         unknown=sorted(set(unknown)),
@@ -514,11 +533,28 @@ def preserve_quality(m, p, control):
     # compared on passing and failing controls. Every other byte stays pinned.
     changed = set(m["changes"])
     require(changed <= TEMPLATES.keys(), "UNOWNED_QUALITY_CHANGE")
-    scan = observe(p, control, m["observed"].get("sources"))
+    # A transferred wrapper may now match the reviewed replacement instead of its historical source.
+    scan = observe(p, control, m["observed"].get("sources"), transferring=changed)
     require(scan["source_hashes"] == m["observed"].get("source_hashes", {}), "SOURCE_DRIFT")
+    original_scan = m["observed"]
+    # Older in-flight transfers recorded only the installed version and receipts.
+    keys = ("installed", "receipts", "installed_files", "apply_receipts")
+    for key in keys:
+        if key in original_scan:
+            require(scan[key] == original_scan[key], "VERSION_DRIFT")
+    for path in ("package-lock.json", "bun.lock", ".lisa/apply-receipt.json", ".lisa/receipt.json"):
+        require(scan["files"].get(path) == m["observed"]["files"].get(path), "VERSION_DRIFT")
     require(scan["config"] == m["observed"]["config"] and scan["hooks"] == m["observed"]["hooks"],
             "HOOK_CONFIG_DRIFT")
     require(set(scan["unknown"]) <= {"unverifiable writer"}, "CONTROL_DRIFT")
+
+    wrappers = {p / name for name in changed}
+
+    def retained_hooks(observation):
+        return {name: row for name, row in observation["hook_files"].items()
+                if p / observation["hooks"] / name not in wrappers}
+
+    require(retained_hooks(scan) == retained_hooks(original_scan), "CONTROL_DRIFT")
     current = scan["quality"]
     retained = {path: h for path, h in original["files"].items() if path not in changed}
     actual = {path: h for path, h in current["files"].items() if path not in changed}
@@ -613,6 +649,23 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
     )
 
 
+def summary(plan):
+    """Return a compact view of the same plan. Keep the detailed evidence addressable by ID."""
+    obs = plan["observed"]
+    holds = Counter(reason.rsplit(":", 1)[0] if reason.startswith("dynamic caller:") else reason
+                    for reason in obs["unknown"])
+    workflows = {}
+    for path, calls in obs["workflows"].items():
+        for ref in calls:
+            if "/lisa/" in ref.lower():
+                workflows.setdefault(path, []).append(ref)
+    return dict(id=plan["id"], root=plan["root"], phase=plan["phase"], head=obs["head"],
+                holds=dict(holds), replacements=sorted(k for k, v in obs["files"].items() if v["action"] == "replace"),
+                lisa_workflows=workflows, templates=obs.get("templates", {}),
+                **{k: obs.get(k) for k in ("declared", "pinned", "installed", "receipt", "apply_receipts",
+                                           "packages", "version_gaps", "lisa_scripts")})
+
+
 def handle(c, op, a):
     if op == "migration.callback":
         m = c.need("migration", a["id"])
@@ -624,6 +677,8 @@ def handle(c, op, a):
         key = digest(["migration", m["observed"]["common"], a["key"]])
         return c.get("callback", key) or c.put("callback", key, dict(source=a["source"], plan=m["id"]))
     actions = [k for k in ("status", "apply", "resume", "rollback") if k in a]
+    if a.get("summary"):
+        require(not actions or actions == ["status"], "SUMMARY_READ_ONLY")
     if not actions:
         paths = a.get("paths", a.get("roots"))
         require(a.get("from") == "lisa" and paths, "MISSING_ROOTS")
@@ -657,13 +712,15 @@ def handle(c, op, a):
                          issue_ownership=ownership),
                 )
             )
-        return result
+        return [summary(row) for row in result] if a.get("summary") else result
     require(len(actions) == 1, "AMBIGUOUS_ACTION")
     action = actions[0]
     mid = a[action]
     m = c.need("migration", mid)
     ownership = m.get("issue_ownership", "factory")
     require(a.get("issue_ownership", ownership) == ownership, "ownership_mismatch")
+    if a.get("summary"):
+        return summary(m)
     if action == "status" or m["phase"] == "rolled_back" or (action != "rollback" and m["phase"] == "active"):
         return m
     require(not m["observed"]["unknown"], "UNRESOLVED_CONTROLS")
@@ -744,6 +801,8 @@ def reconcile(c, m, control, action, stop):
                       quality_preservation=preserve_quality(m, p, control))
     else:
         if state == before:
+            # Refuse an obsolete transfer before suspending the current writer.
+            preserve_quality(m, Path(m["root"]), control)
             control.change(before, blocked)
         m = c.put("migration", mid, dict(m, phase="reversing" if reverse else "fenced"))
         c.commit()

@@ -192,6 +192,26 @@ Use watch as a separate persistent job. A one-shot install on recovery.py also r
 
 ## Lisa migration
 
+Start with a read-only inventory. Supply explicit project roots and keep the plans in a private factory home outside those roots. To see a compact report and then inspect one saved plan, run
+
+```sh
+millwright project migrate --from lisa ./web ./service --summary
+millwright project migrate --status "$PLAN_ID"
+```
+
+The compact view groups unresolved shell expressions by file and counts each occurrence. It lists scripts that reference Lisa, static workflow calls, proposed replacements and reasons to hold the transfer. Each ID points to the complete evidence including line numbers and ownership. Use `--summary` only for planning or status. Status describes the saved observation. Plan again to inspect current files. Never treat a plan ID as permission to apply.
+
+The four version fields answer separate questions.
+
+| Field | Evidence |
+| --- | --- |
+| `declared` | Root package request for `@codyswann/lisa` or `lisa`. A range can include multiple releases. |
+| `pinned` | Root resolution in an npm package lock or text `bun.lock`. A nested copy cannot establish the root pin. |
+| `installed` | Version in this checkout's package directory. Absent and linked packages supply no version. |
+| `receipt` | Version from an apply receipt. Inspect `apply_receipts` for the mode, timestamp and stale file count where available. A postinstall-safe apply skips part of setup. |
+
+Missing evidence stays null. Inspect `packages` for disagreement between dependencies or locks and `version_gaps` for mismatches. An independently supplied template may match exactly while its behavior remains unsupported. The summary distinguishes missing, different and exact templates. A match alone cannot establish ownership or remove a hold. A static Lisa workflow call through a moving branch or tag remains unresolved. Preserve mixed files and their local hooks until replacement behavior and writer controls are proven. A project can be enrolled while Lisa still controls installation or CI. No automatic transition follows enrollment.
+
 Generate disposable fixtures in an empty private directory using `python3 examples/lisa/generate.py "$DIR"`. The three roots are typescript, rails and mixed. Plan multiple roots with `millwright project migrate --from lisa "$DIR/typescript" "$DIR/rails"`. Apply requires an explicit control authority. Local registry mode is only for local projects without Git remotes or external routes. To bind it, add --controls with a JSON object mapping each explicit absolute root to its sibling .controls file. Planning does not execute inherited project scripts. Unknown callers and drift hold transfer. Inspect ownership, hook layers, worktrees, version skew, pending records and unknowns before authorization.
 
 Use --apply PLAN, --status PLAN, --resume PLAN or --rollback PLAN with project migrate. The interrupted handoff option --stop-after-fence leaves no writer until resume or reversal. The shadow comparison runs real local project checks in pinned no-network Node and Ruby workloads against passing and seeded failing cases. The transfer preserves overlays, rechecks effective inputs and writes a Git commit against the observed base. For the TypeScript fixture expect boot and missing-asset failures. Rails checks reject a synthetic token, absent table and incorrect application behavior. The mixed project retains its modified workflow and shared plugin, two worktrees, withdrawn lesson and unanswered chat decision. The local authority serializes cooperating writers with a lock on the registry parent directory. It provides no fencing for outside providers. The adapter replaces only understood wrappers and requires the specific passing and failing controls to execute. It also runs a clean offline npm install from the candidate commit inside the isolated Node runner. A missing checkout input, unexpected script, unresolved registration, undrained claim or provider without conditional authority stops the transfer. Never apply to customer projects based on a synthetic comparison.
@@ -204,7 +224,7 @@ millwright project migrate --from lisa /private/example \
   --sources '{"/private/example":{"global_git":"/private/git-export","plugins":"/private/plugins.json","receipt":"/private/apply-receipt.json","templates":{".husky/pre-push":"/private/pinned-pre-push"}}}'
 ```
 
-All source fields are optional. The Git export is a standalone Git config. Included configs and external effective hooks require reconciliation. The plugin export records names under `shared` and `scoped` arrays. Shared names stay in place. Active scoped registrations block the transfer. The receipt accepts `version` or `lisaVersion`. An extra historical template must be byte-identical to the observed wrapper and have the same understood executable body as the shipped Husky or Lefthook template. Unsupported historical behavior stays untouched. Verify source hashes on review. Changing one after planning requires reinspection.
+All source fields are optional. The Git export is a standalone Git config. Included configs and external effective hooks require reconciliation. The plugin export records names under `shared` and `scoped` arrays. Shared names stay in place. Active scoped registrations block the transfer. The planner recognizes Lisa schema 1 in `.lisa/apply-receipt.json` with `lisa_version` and `applied_at`. Older exports with `version` or `lisaVersion` have unknown mode. An extra historical template must be byte-identical to the observed wrapper and have the same understood executable body as the shipped Husky or Lefthook template. Unsupported historical behavior stays untouched. Verify source hashes on review. Changing one after planning requires reinspection.
 
 The plan lists the Husky caller, its local push layer, boot input and compiled asset. For Rails, follow the Lefthook extension to the push script and inspect its secret scan, schema preflight and test edges. Discovery resolves simple literal shell variables and reports unresolved expansion in recognized hooks. It never evaluates shell text. Missing machine exports, arbitrary dynamic dispatch and other unrecognized formats require owner inspection. Discovery is not a license to retire global assets.
 
