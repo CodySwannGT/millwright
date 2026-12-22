@@ -139,6 +139,7 @@ class Boundary(unittest.TestCase):
         state = synthetic()
         token = secrets.token_hex(32)
         updates, pipeline = [], {}
+        submissions, launched = [], []
         receipts = self.p / "effects"
         receipts.mkdir()
 
@@ -177,11 +178,13 @@ class Boundary(unittest.TestCase):
 
             def do_POST(self):
                 r = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                submissions.append((r["key"], r["source"], r["generation"]))
                 if (r["source"] != state["writer"] or r["generation"] != state["generation"]
                         or r["source"] == "none" or r["source"] not in state["schedules"]):
                     return self.send_error(409)
                 key = r["key"]
                 if key not in pipeline:
+                    launched.append(submissions[-1])
                     # A real offline process writes one independent receipt per job.
                     result = subprocess.run([sys.executable, "-ISc",
                         "from pathlib import Path;import sys;Path(sys.argv[1]).open('x').write(sys.argv[2])",
@@ -204,13 +207,46 @@ class Boundary(unittest.TestCase):
                 err.close()
                 return err.code
 
-        opts = dict(paths=[str(p)], controls={str(p): authority}, **{"from": "lisa"})
+        templates = {}
+        for source in (".husky/pre-push", ".github/workflows/lisa.yml"):
+            path = self.p / ("saved-" + Path(source).name)
+            path.write_bytes((p / source).read_bytes())
+            templates[source] = str(path)
+        opts = dict(paths=[str(p)], controls={str(p): authority},
+                    sources={str(p): dict(templates=templates)}, **{"from": "lisa"})
         mid = self.f("project.migrate", **opts)[0]["id"]
         self.assertFalse(updates or pipeline)
         self.assertEqual(self.f.fail("project.migrate", apply=mid), "AUTHORITY_UNAVAILABLE")
         self.assertEqual(state["writer"], "none")
         self.assertEqual(dispatch("lisa", 7), 409)
         self.assertEqual(dispatch("none", 8), 409)
+        # Three concurrent changes against one plan, restored independently.
+        package = p / "package.json"
+        original = package.read_bytes()
+        package.write_bytes(original + b" ")
+        hook = p / ".husky/pre-commit"
+        hook.write_text("#!/bin/sh\necho extra\n")
+        hook.chmod(0o755)
+        state["checks"].append("new-required")
+        edited = hashes(p)
+        self.assertEqual(self.f.fail("project.migrate", resume=mid), "WRITER_DRIFT")
+        state["checks"].pop()
+        self.assertEqual(self.f.fail("project.migrate", resume=mid), "CONTROL_DRIFT")
+        self.assertEqual(hashes(p), edited)
+        package.write_bytes(original)
+        self.assertEqual(self.f.fail("project.migrate", resume=mid), "CONTROL_DRIFT")
+        hook.unlink()
+        package.write_bytes(original + b" ")
+        self.assertEqual(self.f.fail("project.migrate", resume=mid), "CONTROL_DRIFT")
+        self.assertEqual(package.read_bytes(), original + b" ")
+        package.write_bytes(original)
+        installed = p / "node_modules/lisa/package.json"
+        previous = installed.read_bytes()
+        installed.write_bytes(previous + b" ")
+        self.assertEqual(self.f.fail("project.migrate", resume=mid), "VERSION_DRIFT")
+        installed.write_bytes(previous)
+        self.assertEqual(updates, [["none", 8]])
+        self.assertFalse(pipeline or launched)
         self.assertEqual(self.f.fail("project.migrate", resume=mid), "AUTHORITY_UNAVAILABLE")
         self.assertEqual(dispatch("millwright", 9), 204)
         self.assertEqual(dispatch("lisa", 7), 409)
@@ -223,13 +259,37 @@ class Boundary(unittest.TestCase):
         active = self.f("project.migrate", resume=mid)
         self.assertEqual(self.f("project.migrate", resume=mid), active)
         self.assertEqual(dispatch("millwright", 9), 204)
-        self.assertEqual(self.f("project.migrate", rollback=mid)["phase"], "rolled_back")
+        installed.write_bytes(previous + b" ")
+        self.assertEqual(self.f.fail("project.migrate", rollback=mid), "VERSION_DRIFT")
+        self.assertEqual(state["writer"], "millwright")
+        installed.write_bytes(previous)
+        reverted = self.f("project.migrate", rollback=mid)
+        self.assertEqual(reverted["phase"], "rolled_back")
+        self.assertEqual(self.f("project.migrate", rollback=mid), reverted)
+        self.assertEqual(self.f("project.migrate", apply=mid), reverted)
         self.assertEqual(dispatch("millwright", 9), 409)
         self.assertEqual(dispatch("lisa", 11), 204)
         self.assertEqual(dispatch("lisa", 11, "after"), 204)
         self.assertEqual(updates, [["none", 8], ["millwright", 9], ["none", 10], ["lisa", 11]])
         self.assertEqual({p.name: p.read_text() for p in receipts.iterdir()}, dict(deploy="millwright", after="lisa"))
-        detail(writers=updates, jobs=pipeline, reinstall=active["shadow"]["reinstall"])
+        # Retry from the restored generation, including a stale submission
+        # and a replay of a job that finished before the rollback.
+        new = self.f("project.migrate", **opts)[0]["id"]
+        self.assertNotEqual(new, mid)
+        again = self.f("project.migrate", apply=new)
+        self.assertEqual(again["phase"], "active")
+        self.assertEqual(dispatch("lisa", 11, "retired"), 409)
+        self.assertEqual(dispatch("millwright", 13), 204)
+        self.assertEqual(dispatch("millwright", 13, "fresh"), 204)
+        self.assertEqual(self.f("project.migrate", resume=new), again)
+        self.assertEqual(updates[4:], [["none", 12], ["millwright", 13]])
+        self.assertEqual(len(submissions), 11)
+        self.assertEqual(launched, [("deploy", "millwright", 9), ("after", "lisa", 11),
+                                    ("fresh", "millwright", 13)])
+        self.assertEqual({p.name: p.read_text() for p in receipts.iterdir()},
+                         dict(deploy="millwright", after="lisa", fresh="millwright"))
+        detail(writers=updates, jobs=pipeline, submissions=submissions, launched=launched,
+               reinstall=active["shadow"]["reinstall"])
 
     def test_two_factories(self):
         f, other = self.f, Factory(self.p / "b")
