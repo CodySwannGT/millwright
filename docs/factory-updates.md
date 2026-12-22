@@ -18,7 +18,7 @@ These commands talk to the updater itself, so they also work after a rollback to
 
 ## What happens on the factory
 
-The controller schedules a systemd user timer whose name starts with `millwright-updates-`. About every 15 minutes it looks up the newest release on GitHub.
+The controller schedules a systemd user timer whose name starts with `millwright-updates-`. About every 15 minutes it looks up the newest release on GitHub. Only the installation that the controller's service runs is updated. A second one started with the same `MW_HOME` is left alone.
 
 1. The manifest must carry a signature from a key this factory already trusts, and must not be older than the installed release.
 2. A factory with application backups needs one from the last day. At least 2 GiB must be free.
