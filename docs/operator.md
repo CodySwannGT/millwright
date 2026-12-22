@@ -107,6 +107,10 @@ If disconnected during creation, preserve the registry and rerun deploy with the
 
 [Configure encrypted off-host backups and run an isolated restore](factory-recovery.md) before enrolling valuable work. A local timer, a version in object storage, a tested restore and a successful reboot each have separate evidence.
 
+## Automatic updates
+
+A Linux factory installs each new published Millwright release by itself, after qualifying it beside the running one. [Read the state or turn this off](factory-updates.md) with `millwright factory updates forge`.
+
 ## Optional private access
 
 After the first live status, a new or running AWS factory with access off can [add private SSH, Rex and Tailscale](factory-access.md). Start with `millwright factory example access` and preview with `millwright factory access forge --config access.json`. Skip this when using unattended enrollment at first boot.

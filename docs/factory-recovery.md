@@ -70,7 +70,7 @@ DOCKERFILE
 image_id=$(docker image inspect --format '{{.Id}}' millwright-rehearsal:local)
 ```
 
-Have an existing timer or scheduler run the following on an approved cadence, serialized with upgrades and other backups. Supply the registered controller UUID, pinned image ID and public recipient from trusted configuration. Use an existing owner-only output directory on encrypted storage, outside `MW_HOME`. Give every invocation a fresh file name.
+Have an existing timer or scheduler run the following on an approved cadence, serialized with manual upgrades and other backups. An [automatic update](factory-updates.md) waits for a running drill. Supply the registered controller UUID, pinned image ID and public recipient from trusted configuration. Use an existing owner-only output directory on encrypted storage, outside `MW_HOME`. Give every invocation a fresh file name.
 
 ```sh
 set -eu

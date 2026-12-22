@@ -121,6 +121,7 @@ CHECKS = {
     "converse": "Check the agent login, its Rex session and one verified test question.",
     "claude_session": "Check the Rex session named claude. The owner signs in there.",
     "codex_session": "Check the Rex session named codex. The owner signs in there.",
+    "updates": "Read factory updates NAME for the installed and newest release and what holds an update back.",
     "claude": "Check the Claude Code login and separately verify the authorized worker profile.",
     "codex": "Check the Codex login and separately verify the authorized worker profile.",
     "autonomous": "Review commissioning prerequisites and delegation before enabling automation.",

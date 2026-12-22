@@ -53,6 +53,8 @@ def plan(path, c):
                  installer=sha((SCRIPTS / "release.py").read_bytes() + (SCRIPTS / "provision.py").read_bytes()),
                  resources=["Latest signed stable package at the selected remote path", "User service and data home"],
                  permissions=["Named SSH account with private host key verification and controller owner access"])
+    p["updates"] = ("A Linux x86-64 host that trusts the public signing key installs each new Millwright release by "
+                    "itself. Turn this off with factory updates NAME --off.")
     return dict(p, plan_sha256=sha(encode(p)))
 
 
@@ -83,17 +85,21 @@ def deploy(path, c, p):
 
 
 def remote(c, receipt, payload):
-    require(receipt["config"] == sha(encode(c)), "deployment_config_changed")
     arg = base64.b64encode(encode(payload)).decode()
     require(len(arg) < 12000, "operation_too_large")
+    return host(c, receipt, "python3 -IB {prefix}/current/scripts/factory_host.py " + arg)
+
+
+def host(c, receipt, command):
+    """Run one fixed command as the controller owner on the deployed host. It prints JSON."""
+    require(receipt["config"] == sha(encode(c)), "deployment_config_changed")
     if c["provider"] == "ssh":
-        command = shlex.join(["env", "MW_HOME=" + c["home"], "python3", "-IB",
-                              c["prefix"] + "/current/scripts/factory_host.py", arg])
-        return json.loads(ssh(c, command))
+        command = command.format(prefix=shlex.quote(c["prefix"]))
+        return json.loads(ssh(c, shlex.join(["env", "MW_HOME=" + c["home"], "sh", "-c", command])))
     command = ("cd /srv/millwright/account && runuser -u millwright -- env HOME=/srv/millwright/account "
                "MW_HOME=/srv/millwright/home PATH=/usr/local/bin:/usr/bin:/bin "
                "XDG_RUNTIME_DIR=/run/user/$(id -u millwright) "
-               "python3 -IB /srv/millwright/platform/current/scripts/factory_host.py " + arg)
+               + shlex.join(["sh", "-c", command.format(prefix="/srv/millwright/platform")]))
     return cloud.remote(c, receipt, command)
 
 
@@ -157,6 +163,15 @@ def observe(path, c):
                 owner="human", state="partial")
         elif key in data:
             add(key, data[key], "access_unconfirmed", "Check factory access, service status and private enrollment.")
+    import factory_updates
+    if "updates" not in data:
+        # The active release does not know about updates. The updater of a newer one can still be running.
+        try:
+            data["updates"] = factory_updates.ask(c, receipt, "status")
+        except (Invalid, ValueError):
+            data["updates"] = dict(state="held", reason="check_failed")
+    ok, reason, step, owner, state, extra = factory_updates.readiness(path.name, data["updates"])
+    add("updates", ok, reason, step, owner, state, **extra)
     if c["provider"] == "aws":
         for key, ok, reason, step, owner, state, extra in factory_console.readiness(path.name, selected, data):
             add(key, ok, reason, step, owner, state, **extra)

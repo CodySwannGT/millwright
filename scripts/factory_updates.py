@@ -1,0 +1,90 @@
+"""Automatic Millwright updates on a deployed factory. On by default. The operator can turn them off."""
+
+from factory_common import encode, read, require, sha
+from factory_control import host
+
+EFFECTS = {
+    True: "Check for a new signed Millwright release about every 15 minutes and install it without asking. Each one "
+          "is qualified beside the running release first. Running work finishes before the switch. A release that "
+          "fails is rolled back and skipped. This also ends a hold left by a manual rollback.",
+    False: "Stay on the installed release until updates are turned on again or someone upgrades this factory. It "
+           "stops receiving fixes, including security fixes. An update already being installed finishes.",
+}
+HELD = {
+    "release_failed_here": "The newest release failed on this factory and was rolled back. The next one installs "
+                           "normally. Inspect the controller log before then.",
+    "pinned_by_rollback": "Someone rolled this factory back by hand. To follow releases again, preview factory "
+                          "updates {name} --on.",
+    "release_refused": "The newest release did not pass its checks beside the running one. It is tried again daily. "
+                       "Read journalctl --user -u 'millwright-updates*' on the host.",
+    "release_withdrawn": "The newest published release is older than one this factory refused. The next one installs "
+                         "normally.",
+    "backup_overdue": "Fix the application backup. Updates wait for one from the last day.",
+    "disk_low": "Free at least 2 GiB on the factory's data disk.",
+    "untrusted_signer": "This factory does not trust the published signing key. If it uses a private feed, turn "
+                        "updates off. Otherwise review the key before trusting it.",
+    "controller_silent": "The controller did not answer. If that lasts for half an hour, the update installs anyway, "
+                         "because it can be the repair. Check the controller service.",
+    "worker_unqualified": "The worker has not passed its check on the new release, so autonomous work does not start. "
+                          "It is repeated once, then daily. Run millwright commission --fresh on the host to see why.",
+    "check_failed": "Check outbound HTTPS from the host to github.com, then journalctl --user -u "
+                    "'millwright-updates*'.",
+    "update_overdue": "An update has waited for two days. Check for an attempt that never ends.",
+    "paused_during_update": "Someone changed the factory while an update had paused new work. Check its status, then "
+                            "run millwright resume on the host when work can start.",
+    "still_paused": "The controller did not answer when an update tried to end its pause. It tries again within half "
+                    "an hour. Check the controller service.",
+    "settings_unreadable": "The saved choice is damaged, so updates are stopped. Preview factory updates {name} with "
+                           "--on or --off again.",
+}
+STATES = {
+    "stopped": "Check the millwright-updates timer on the host. Restarting the controller schedules it again.",
+    "stale": "No check has finished for a day. Read journalctl --user -u 'millwright-updates*' on the host.",
+}
+
+
+def readiness(name, row):
+    """Return ok, reason, next step, owner, state and details. Off by choice never holds readiness back."""
+    if row["state"] == "missing":
+        return (False, "unsupported_release", "Upgrade this factory once. Later releases then install themselves.",
+                "agent", "partial", {})
+    extra = {k: row[k] for k in ("installed", "latest", "checked", "updated") if k in row}
+    state = row["state"]
+    if state in ("off", "unsupported"):
+        return False, dict(off="turned_off", unsupported="unsupported_host")[state], "", "none", "off", extra
+    if state in STATES:
+        return False, "updates_" + state, STATES[state], "agent", "partial", extra
+    if state == "held":
+        step = HELD.get(row["reason"], "Read journalctl --user -u 'millwright-updates*' on the host.")
+        owner = "human" if row["reason"] == "paused_during_update" else "agent"
+        return False, row["reason"], step.format(name=name), owner, "partial", extra
+    return True, "observed", "", "none", "ready", dict(extra, detail=state)
+
+
+def ask(c, receipt, action):
+    """Talk to the updater itself. It stays in place when the active release is older or its controller is down."""
+    return host(c, receipt, "for f in {prefix}/update.py {prefix}/current/scripts/update_host.py; do "
+                "if [ -f \"$f\" ]; then exec python3 -IB \"$f\" " + action + "; fi; done; "
+                "if [ \"$(uname -sm)\" = 'Linux x86_64' ]; then echo '{{\"state\": \"missing\"}}'; "
+                "else echo '{{\"state\": \"unsupported\"}}'; fi")
+
+
+def updates(path, c, a):
+    receipt = read(path / "deployment.json")
+    require(receipt["config"] == sha(encode(c)) and receipt["name"] == path.name and receipt.get("controller"),
+            "run_factory_status")
+    require(a.approve is None or a.on or a.off, "choose_on_or_off")
+    if not (a.on or a.off):
+        return dict(name=path.name, updates=ask(c, receipt, "status"))
+    plan = dict(name=path.name, controller=receipt["controller"], instance=receipt["instance"], updates=a.on,
+                effect=EFFECTS[a.on])
+    digest = sha(encode(plan))
+    if a.approve is None:
+        return dict(proposal=plan, plan_sha256=digest)
+    require(a.approve == digest, "approval_mismatch")
+    state = ask(c, receipt, "status")["state"]
+    require(state != "missing", "upgrade_factory_first")
+    require(state != "unsupported", "unsupported_host")
+    result = ask(c, receipt, "on" if a.on else "off")
+    require(result["enabled"] is a.on, "updates_unconfirmed")
+    return dict(name=path.name, updates=result, next=f"Run millwright factory status {path.name}.")

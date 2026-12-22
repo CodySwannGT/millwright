@@ -80,6 +80,13 @@ def observe(config):
     if config.get("rex"):
         data["rex"] = bool(shutil.which("rex") and subprocess.run(
             ["rex", "server", "status"], timeout=10, capture_output=True).returncode == 0)
+    import update_host
+    try:
+        data["updates"] = update_host.status(update_host.find())
+    except Exception:
+        data["updates"] = dict(state="held", reason="check_failed")  # Never lose the rest of the report over this.
+    if instance.get("paused") and data["updates"].get("pause") == instance["rev"]:
+        data["health"] = not any(x[0] != "backup_overdue" for x in alerts)  # An update pauses new work for a moment.
     if config.get("console") or config.get("direct_sessions"):
         import console_host
         choices = dict(options=config.get("console"), direct=config.get("direct_sessions", ()))

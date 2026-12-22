@@ -908,7 +908,14 @@ def handle(c, op, a):
             readiness.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
-            agents.qualified(c, "local")
+            try:
+                agents.qualified(c, "local")
+            except Error as e:
+                # Keep what this tick did, such as recovered attempts and delivery receipts, and finish the job. An
+                # unfinished one stays an alert after the worker qualifies. Health names the reason until then.
+                c.call("schedule.record", dict(id=job, stage="empty", blocked=e.code))
+                c.commit()
+                raise
             import friction
             import delivery
 

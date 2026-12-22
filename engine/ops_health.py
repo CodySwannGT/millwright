@@ -8,7 +8,7 @@ import socket
 import stat
 from pathlib import Path
 
-from core import canonical, digest, now, require
+from core import canonical, digest, now, require, safe
 from ops import write
 
 DEFAULTS = dict(
@@ -165,7 +165,8 @@ def schedule(c, a):
         and (not rec or t >= rec["time"]) and 0 <= t <= now() + 60,
         "INVALID_TIME",
     )
-    job = c.put("schedule", a["id"], dict(stage=stage, time=t, due=due))
+    blocked = dict(blocked=safe(a["blocked"])) if stage == "empty" and "blocked" in a else {}
+    job = c.put("schedule", a["id"], dict(stage=stage, time=t, due=due, **blocked))
     policy = limits(c, {})
     if stage == "started" and a["id"].startswith("scheduler-"):
         pressure(c, policy, apply=True)
@@ -196,6 +197,7 @@ def investigate(c, policy, deep):
     latest = None
     terminals = 0
     last_terminal = None
+    blocked = None
     for r in runs:
         if any(type(r.get(k)) is not int or r[k] < 0 for k in ("due", "time")) or r["time"] > stamp + 60:
             alerts.append(["invalid_clock", r["id"]])
@@ -207,8 +209,12 @@ def investigate(c, policy, deep):
             # Context.all orders by insertion rowid. Updating the terminal record
             # replaces its row even when multiple jobs complete in one second.
             last_terminal = r
+            if r["id"].startswith("scheduler-"):
+                blocked = r.get("blocked")
         if r["id"].startswith("scheduler-") and (not latest or latest["time"] <= r["time"]):
             latest = r
+    if blocked:
+        alerts.append([blocked, "scheduler"])
     if policy["controller"] or c.need("system", "instance")["autonomous"]:
         if not online(c):
             alerts.append(["controller_disconnected"])

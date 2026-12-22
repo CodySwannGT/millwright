@@ -235,6 +235,9 @@ def automation(c, p):
     if not job or order(c, "schedule", job["id"]) <= order(c, "system", "instance"):
         check = result("unknown", "scheduler_unobserved", "agent",
                        "Inspect the next supervised tick under the current configuration.")
+    elif job.get("blocked"):
+        check = result("blocked", job["blocked"], "agent", "Run commission. No autonomous work starts before it passes.",
+                       **info)
     elif job["stage"] == "failed" or (job["stage"] not in ("success", "empty") and job["due"] < now()):
         check = result("blocked", "scheduler_failed", "agent", "Investigate the failed or overdue tick.", **info)
     elif job["stage"] not in ("success", "empty"):
