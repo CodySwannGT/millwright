@@ -100,7 +100,10 @@ def remote(c, receipt, payload):
 def probe(c, receipt, console=None):
     payload = {k: c[k] for k in ("slots", "agents", "projects", "routes")}
     if console:
-        payload["console"] = console
+        # Hosts on 1.37 reject unknown console choices but ignore a separate field.
+        from console_host import split
+        parts = split(console)
+        payload.update(dict(console=parts["options"]) if parts["options"] else {}, direct_sessions=parts["direct"])
     data = remote(c, receipt, dict(payload, op="status", rex=c.get("rex"), tailscale=bool(c.get("tailscaleParameter"))))
     require(data["instance"] == receipt.get("controller", data["instance"]), "changed_controller")
     if c["provider"] == "ssh":

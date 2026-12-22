@@ -9,7 +9,7 @@ Use this step after [factory deployment](operator.md#prepare-a-proposal) or on a
 | Private SSH from a tailnet | Add `tailscaleLogin` and `tailnet` |
 | Persistent Rex sessions over either SSH transport | Set `rex` to true |
 | A phone, tablet or second computer | Add a named entry to `deviceKeys` |
-| Watch the factory or ask it questions in Rex | Add the optional [factory console](factory-console.md) afterward |
+| Watch the factory, ask it questions or work on it in Rex | Add the optional [factory console](factory-console.md) afterward |
 
 The SSH owner is the controller account with Docker access. Treat that as host administration. Keep this key away from workers. Authorize the organization, plan, owner and devices before enrolling. Restrict peers to the necessary connection in the [tailnet policy](https://tailscale.com/docs/features/access-control). The component creates no EC2 resources. Network use and provider subscriptions can have costs.
 
@@ -71,6 +71,10 @@ ssh -F forge.ssh forge 'millwright --version'
 For [SSH through Session Manager](https://docs.aws.amazon.com/systems-manager/latest/userguide/session-manager-getting-started-enable-ssh-connections.html), substitute the approved instance ID for the IP and configure the documented `AWS-StartSSHSession` ProxyCommand with the same AWS profile and region. Verify the same host key.
 
 For Rex, make the alias available to OpenSSH with an explicit `Include` of that protected configuration or equivalent client settings. Verify `ssh -G forge` first. Use an unlocked key for the operator's noninteractive SSH connection. Do not forward the SSH agent. Test `rex --autostart=false -S ssh://forge whoami --json` and a disposable session from the [Rex client](https://www.superlogical.com/rex/docs/linux/remote-access). No model login or workload is needed. Rex uses local Unix socket forwarding. On Noble, disabling TCP forwarding globally also blocked the socket in a live test. The host restricts the shared OpenSSH destination list to the exact Rex socket. Check that a different key fails, `ssh -F forge.ssh -W 127.0.0.1:22 forge` fails, and the temporary session is gone.
+
+### Rex for Mac
+
+The app keeps its own list of hosts. A host added with `rex hosts add` works in a terminal and does not appear in the app. Open the command palette, choose **Add Remote Host** and enter `ssh://millwright@forge`, with the login name and your alias. The app uses the same OpenSSH configuration, so the pinned host key still applies.
 
 ## Add a phone or another device
 
