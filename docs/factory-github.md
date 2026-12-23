@@ -232,6 +232,32 @@ millwright github issue '{"id":"garden-web","number":17,"changes":{"state":"clos
 
 Review the revision and digest. Add `approve` with the exact `plan_sha256` to the edit request only within that authority. Sync again after the change. Check the external result after an uncertain write. To reconcile, supply the same approved operation with a fresh RPC request ID. Never invent another delivery key to resolve uncertainty.
 
+An owner can report a recurrence on an open, unlocked issue using the
+existing `issues` action. This adds no automatic reporting. Each write
+requires an approved preview. Use one stable event key per repository.
+A run and its attempt number make a useful key. Keep the text free of
+credentials and private logs.
+
+```sh
+millwright github comment '{"id":"garden-web","number":12,"key":"run-128-1","body":"The release check failed again on run 128."}'
+```
+
+Inspect the preview, then repeat with `approve` set to `plan_sha256`. The
+controller commits the intent, checks for a changed issue, posts once
+and verifies the exact text, event marker, issue and App on readback.
+The controller saves the returned comment ID before fetching the issue.
+The issue and comment IDs must be positive integers. Every listed comment
+must have a distinct ID and a readable text body to check for duplicates.
+A malformed ID or a different ID on readback prevents confirmation, even
+across restarts. If the reply is lost before the ID is saved, repeat
+the identical approved call. An existing intent allows only readback.
+GitHub can omit App attribution or return it as null. Even a successful
+post then stays unconfirmed. The same applies to missing, ambiguous or
+edited comments. Inspect the original comment and avoid a new key
+for that event, even if the first call timed out. Only one writer should
+own these reports. GitHub cannot atomically check issue state and append,
+and a separate controller or other writer can race this operation.
+
 Merge is a separate action. Use `millwright github merge --id garden-web --number 42 --method merge` for a preview while the verified attempt is still valid. Only an authorized owner can apply that plan with `--approve DIGEST`. Confirm current green checks, reviews, the protected base and both revisions. A merge can trigger deployment. The controller requires a matching publication and proof, then asks GitHub to merge the exact head. GitHub enforces the head SHA atomically. Issue revisions and the base branch can still change between readback and the write. Keep GitHub’s own merge protections in force.
 
 ### Confirm a downstream deployment

@@ -1,5 +1,7 @@
 """Mission readiness is a current evidence query. Only reconciliation creates work."""
 
+from collections import Counter
+
 import knowledge
 import standing
 from core import Error, canonical, digest, now, require, safe, uid
@@ -375,22 +377,49 @@ def schedule(c):
 
 
 def qualification_project(c, p):
-    # Commission records its disposable decision under the project ID. Follow
-    # indexed references, including on old installations with repeated probes.
-    if not p.get("managed"):
+    # Tie the disposable decision to the exact claim. Ticket causes change
+    # during recovery and can also be supplied by an operator.
+    if not p.get("managed") or p.get("tracker"):
         return False
     d = c.get("decision", p["id"], {})
-    if d.get("scope") != "disposable" or d.get("project") != p["id"]:
+    if d.get("scope") != "disposable" or d.get("project") != p["id"] or not isinstance(d.get("source"), str):
         return False
-    q = c.get("question", d.get("source"), {})
-    if q.get("evidence") != ["commission"] or len(q.get("tickets", [])) != 1:
+    q = c.get("question", d["source"], {})
+    ids = q.get("tickets")
+    if (q.get("evidence") != ["commission"] or not isinstance(ids, list)
+            or len(ids) != 1 or not isinstance(ids[0], str)):
         return False
-    t = c.get("ticket", q["tickets"][0], {})
-    return t.get("project") == p["id"] and t.get("cause") == "qualification"
+    t = c.get("ticket", ids[0], {})
+    if (t.get("project") != p["id"] or t.get("state") not in ("completed", "suspended")
+            or t.get("attempt") or t.get("tries") != 1 or not isinstance(t.get("last_attempt"), str)):
+        return False
+    a = c.get("attempt", t["last_attempt"], {})
+    # Restore can change a project's revision when relocating its mirrors.
+    if (a.get("ticket") != ids[0] or a.get("state") != t["state"]
+            or a.get("version") != t.get("version", 0)):
+        return False
+    if "commission" in a:
+        return a["commission"] is True
+    # Older workers recorded their proof bundle only on qualification finish.
+    proofs = t.get("proofs")
+    return (t.get("cause") == a.get("reason") == "qualification"
+            and isinstance(proofs, list) and bool(proofs)
+            and all(isinstance(r, dict) and isinstance(r.get("candidate"), str)
+                    and c.get("candidate", r["candidate"], {}).get("attempt") == a["id"] for r in proofs))
 
 
 def workloads(c):
-    return [p for p in c.all("project") if not qualification_project(c, p)]
+    projects = c.all("project")
+    probes = {p["id"] for p in projects if qualification_project(c, p)}
+    if not probes:
+        return projects
+    # A project that acquired real work must stay in the inventory.
+    counts = Counter(t["project"] for t in c.all("ticket"))
+    # An objective or a pending decision is itself a mission even without a declaration.
+    for kind in ("mission", "objective"):
+        probes.difference_update(m["project"] for m in c.all(kind))
+    probes.difference_update(q["project"] for q in c.all("question") if q["state"] == "pending")
+    return [p for p in projects if p["id"] not in probes or counts[p["id"]] != 1]
 
 
 def handle(c, op, a):

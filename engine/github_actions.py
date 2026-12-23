@@ -173,20 +173,96 @@ def issue(c, app, number):
     return item
 
 
+def public_text(value):
+    clean(value, limit=5000)
+    require(not delivery_checks.SECRET.search(value.encode())
+            and not re.search(r"github_pat_|gh[osru]_", value), "sensitive")
+
+
 def edit(item, changes):
     require(isinstance(changes, dict) and changes and set(changes) <= {"title", "body", "state"}
             and changes.get("state", "open") in ("open", "closed"), "github_changes")
     for field in ("title", "body"):
         if field in changes:
             value = changes[field]
-            clean(value, limit=5000)
-            require(not delivery_checks.SECRET.search(value.encode())
-                    and not re.search(r"github_pat_|gh[osru]_", value), "sensitive")
+            public_text(value)
             if field == "title":
                 require(value.strip() and len(value) <= 500 and len(value.splitlines()) == 1, "github_title")
     require(any(item[k] != v for k, v in changes.items()), "unchanged")
     return dict(revision=item["updated_at"], before=digest([item[k] for k in ("title", "body", "state")]),
                 state=changes.get("state", item["state"]), fields=sorted(changes), changes_sha256=digest(changes))
+
+
+def comment_view(c, app, number, marker):
+    item = issue(c, app, number)
+    require(type(item.get("id")) is int and item["id"] > 0 and type(item["number"]) is int, "github_target")
+    rows = pages(c, app, f"/issues/{number}/comments", "issues")
+    require(type(item.get("comments")) is int and item["comments"] == len(rows)
+            and all(isinstance(r, dict) and type(r.get("id")) is int and r["id"] > 0
+                    and isinstance(r.get("body"), str) for r in rows)
+            and len(rows) == len({r["id"] for r in rows}), "github_incomplete")
+    matches = [r for r in rows if marker in r["body"]]
+    return item, matches
+
+
+def comment(c, app, args, scope):
+    """One append per repository event. A missing response permits only readback."""
+    require(set(args) - {"approve"} == {"id", "number", "key", "body"}, "github_arguments")
+    text, number = args["body"], scope["number"]
+    public_text(text)
+    require(text.strip() and "\r" not in text and "mw-comment-" not in text, "github_arguments")
+    key = digest(["github.comment", app["repository_id"], safe(args["key"])])
+    marker = "mw-comment-" + key
+    payload = dict(body=text + "\n\n" + marker)
+    intent = digest([scope, payload])
+    prior = c.get("github_effect", key)
+    approval = args.get("approve")
+    if prior:
+        require(prior["intent"] == intent, "effect_conflict")
+        require(approval is None or approval == prior["approval"], "github_approval")
+        if prior["state"] == "confirmed" or approval is None:
+            return prior
+    else:
+        def plan():
+            item, matches = comment_view(c, app, number, marker)
+            require(not matches, "github_existing_comment")
+            require(item["state"] == "open" and item["locked"] is False, "github_closed")
+            return dict(scope=scope, item=item["id"], key=key, body_sha256=digest(text),
+                        before=digest([item[k] for k in ("title", "body", "updated_at", "comments")]))
+
+        preview = plan()
+        if approval is None:
+            return dict(preview, plan_sha256=digest(preview))
+        require(approval == digest(preview), "github_approval")
+        prior = c.put("github_effect", key, dict(scope, item=preview["item"], intent=intent,
+                      approval=approval, state="uncertain"), 0)
+        def checkpoint(effect):
+            c.commit()
+            require(c.need("github_app", app["id"]) == app and c.need("github_effect", key) == effect,
+                    "github_changed")
+
+        checkpoint(prior)
+        require(plan() == preview, "github_changed")
+        reply = github_app.api(c, app, "POST", f"/issues/{number}/comments", {"issues": "write"}, payload)
+        # A transport error leaves no acknowledgement. A returned but malformed
+        # receipt is conflicting evidence, never equivalent to a lost reply.
+        received = reply.get("id") if isinstance(reply, dict) else None
+        acknowledged = received if type(received) is int and received > 0 else None
+        prior = c.put("github_effect", key, dict(prior, acknowledged=acknowledged), prior["rev"])
+        checkpoint(prior)
+
+    item, matches = comment_view(c, app, number, marker)
+    require(item["id"] == prior["item"] and len(matches) == 1, "github_uncertain")
+    row, = matches
+    actor = row.get("performed_via_github_app")
+    user = row.get("user")
+    require(row["body"] == payload["body"]
+            and ("acknowledged" not in prior or row["id"] == prior["acknowledged"])
+            and row.get("issue_url") == item["repository_url"] + "/issues/" + str(number)
+            and isinstance(actor, dict) and type(actor.get("id")) is int and actor["id"] > 0
+            and actor["id"] == app["github"]["app_id"]
+            and isinstance(user, dict) and user.get("type") == "Bot", "github_uncertain")
+    return c.put("github_effect", key, dict(prior, state="confirmed", receipt=dict(comment=row["id"])), prior["rev"])
 
 
 def reconcile(c, app, effect, changes):
@@ -247,7 +323,7 @@ def delivered(c, app, args):
 
 def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
-    action = {"github.issue": "issues", "github.checks": "checks", "github.observe": "checks",
+    action = {"github.issue": "issues", "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
               "github.merge": "merge", "github.delivery": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
@@ -255,6 +331,8 @@ def handle(c, op, a):
         require(type(a.get("number")) is int and a["number"] > 0, "github_arguments")
         return delivered(c, app, a)
     extra = {"issues": {"changes", "approve"}, "checks": set(), "merge": {"method", "approve", "baseline"}}[action]
+    if op == "github.comment":
+        extra = {"key", "body", "approve"}
     if op == "github.observe":
         extra = {"record"}
     number = a.get("number")
@@ -267,6 +345,8 @@ def handle(c, op, a):
     changes, method = a.get("changes"), a.get("method", "merge")
     scope = dict(instance=c.instance, app=app["id"], revision=app["rev"], repository=app["repository"],
                  repository_id=app["repository_id"], operation=op, number=number)
+    if op == "github.comment":
+        return comment(c, app, a, scope)
     baseline = a.get("baseline")
     if "baseline" in a:
         require(isinstance(baseline, str) and re.fullmatch("[0-9a-f]{32}", baseline), "upstream_baseline")

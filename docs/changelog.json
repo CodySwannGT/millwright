@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.7", "date":"2026-12-23",
+      "audience":"operators",
+      "changes":[
+        {"id":"workload-inventory","title":"Distinguish interrupted worker checks from customer projects","body":"Workload lists can exclude a disposable qualification after its lease expires. Projects with additional tickets, a tracker, a mission, an objective or a pending decision stay visible. Older interrupted checks without clear evidence stay visible too."},
+        {"id":"issue-comment","title":"Verify a comment on an existing issue","body":"An owner with an issues-enabled GitHub App can preview and approve one comment on an open issue. Use a stable event key. After a lost reply, repeat the same approved operation to check the recipient without sending again. Missing or conflicting evidence leaves the comment unconfirmed."}
+      ]
+    },
+    {
       "version":"1.40.6", "date":"2026-12-23",
       "audience":"operators",
       "changes":[
