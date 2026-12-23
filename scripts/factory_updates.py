@@ -34,6 +34,17 @@ HELD = {
                             "run millwright resume on the host when work can start.",
     "still_paused": "The controller did not answer when an update tried to end its pause. It tries again within half "
                     "an hour. Check the controller service.",
+    "programs_edited": "The supervisor, its backup or the installer differs from the expected copy. It was kept. "
+                       "Check those files against the signed releases before resolving a pending restart.",
+    "supervisor_changed": "The installation changed during a supervisor restart. Preserve both copies and "
+                          "updates-seen.json. Follow Interrupted restarts in the factory updates guide.",
+    "release_drift": "The running release no longer matches its signed file list, so no supervisor or "
+                     "installer was copied from it. Updates still install.",
+    "supervisor_refused": "The new supervisor could not be confirmed. The previous copy runs again and the "
+                          "unconfirmed one is skipped. Read journalctl --user -u 'org.millwright.*' "
+                          "on the host.",
+    "supervisor_failed": "Neither the new nor the previous supervisor copy started the release again. Check the "
+                         "controller service on the host now.",
     "settings_unreadable": "The saved choice is damaged, so updates are stopped. Preview factory updates {name} with "
                            "--on or --off again.",
 }
