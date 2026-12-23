@@ -277,7 +277,10 @@ def handle(c, op, a):
         for app in c.all("github_app"):
             if app["project"] == project:
                 status = c.get("github_status", app["id"], {})
+                # Report the stored token ceiling, never the wider installation or a new probe.
+                granted = app["github"]["permissions"] if app["enabled"] else {}
                 bindings.append(dict(id=app["id"], repo=app["repo"], actions=app["actions"], enabled=app["enabled"],
+                                     revision=app["rev"], permissions=dict(granted),
                                      hosted=app.get("hosted", False),
                                      observed=status.get("updated"), last_probe=status.get("available"), **intake(app),
                                      fresh=0 <= now() - status.get("updated", 0) <= 3600

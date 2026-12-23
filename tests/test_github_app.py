@@ -61,6 +61,51 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_inventory_uses_the_binding_without_requesting_access(self):
+        self.cfg.update(actions=["fetch", "sync", "checks"], installation_permissions=dict(
+            contents="write", issues="write", pull_requests="write", checks="read", statuses="read", actions="read"))
+        app = self.authorize()
+        self.grant.reset_mock()
+        self.provider.reset_mock()
+        self.path.unlink()
+        c = self.c
+        before = c.db.total_changes
+        binding, = c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertEqual(c.db.total_changes, before)
+        self.assertEqual(binding["permissions"], dict(contents="read", issues="read", pull_requests="read",
+                                                      checks="read", statuses="read"))
+        self.assertEqual(binding["revision"], app["rev"])
+        for hidden in (self.secret, str(self.path), "installation_permissions", "installation_id", "gateway"):
+            self.assertNotIn(hidden, json.dumps(binding))
+        self.assertEqual(c.need("github_app", "source"), app)
+        # A different project cannot discover the binding.
+        c.call("project.create", dict(id="other"))
+        self.assertEqual(c.call("github.inventory", dict(project="other"))["bindings"], [])
+        with self.assertRaisesRegex(Error, "github_permissions"):
+            github_app.token(c, app, dict(contents="write"))
+        self.grant.assert_not_called()
+        self.provider.assert_not_called()
+
+    def test_inventory_separates_publication_from_other_permissions(self):
+        app = self.authorize()
+        c = self.c
+        self.grant.reset_mock()
+        self.provider.reset_mock()
+        binding, = c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertIn("publish", binding["actions"])
+        self.assertEqual(binding["permissions"]["contents"], "write")
+        self.assertNotIn("workflows", binding["permissions"])
+        with self.assertRaisesRegex(Error, "github_permissions"):
+            github_app.token(c, app, {"workflows": "write"})
+        proposal = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=proposal["plan_sha256"]))
+        off, = c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertFalse(off["enabled"])
+        self.assertEqual(off["permissions"], {})
+        self.assertGreater(off["revision"], binding["revision"])
+        self.grant.assert_not_called()
+        self.provider.assert_not_called()
+
     def test_setup_and_intake(self):
         app = self.authorize()
         c = self.c
@@ -186,6 +231,9 @@ class AppBinding(unittest.TestCase):
         self.assertFalse(c.call("github.status", {"id":"source"})["available"])
         status = readiness_operations.integration(c, c.need("project", "shop"), "source", "sync")[0]
         self.assertEqual(status["reason"], "github_unavailable")
+        binding, = c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertFalse(binding["last_probe"])
+        self.assertEqual(binding["permissions"]["contents"], "write")
         proposal = c.call("github.disable", dict(id="source"))
         with self.assertRaises(Error):
             c.call("github.disable", dict(id="source", approve="bad"))

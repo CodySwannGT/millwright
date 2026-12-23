@@ -193,8 +193,12 @@ def feedback(c, t):
     if not t.get("candidate"):
         return None
     proof = c.get("proof", t["candidate"])
-    if not proof or proof["passed"]:
+    if not proof or proof["passed"] or proof["state"] == "running":
         return None
+    if proof["state"] == "interrupted":
+        # Older controllers retained just the interruption on the candidate.
+        return dict(candidate=t["candidate"], run=proof["run"],
+                    reason=proof.get("reason", "interrupted"), failures=[])
     run = c.need("verification", proof["run"])
     review = run.get("review", {})
     failures = []

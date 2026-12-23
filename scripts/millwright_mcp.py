@@ -159,7 +159,9 @@ class Quality:
         **OBSERVATIONS,
         "mission_status": mission_tool(),
         "github_inventory": tool(
-            "github_inventory", "Read the selected project's GitHub App actions and last identity probe offline.", {}, True
+            "github_inventory",
+            "Read the selected project's GitHub App actions, permission limits and last identity probe offline.",
+            {}, True
         ),
         "intent_inspect": tool(
             "intent_inspect",

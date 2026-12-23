@@ -895,7 +895,7 @@ else:
         t = f("run", ticket=t["id"], until="commit")
         f("ticket.cancel", ticket=t["id"], expected=t["rev"], reason="new task mix")
         next_review = f("learning.scan")["evaluation"]
-        self.assertEqual(next_review["pairs"],16)
+        self.assertEqual(next_review["pairs"], 16, next_review)
         self.assertEqual(next_review["result"]["verdict"], "regression")
         lesson = f("record", kind="lesson", id="style")
         self.assertEqual((lesson["active"],lesson["decision"],lesson["uses"]),(True,"restore",1))

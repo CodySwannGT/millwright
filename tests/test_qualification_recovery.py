@@ -314,6 +314,35 @@ class QualificationRace(unittest.TestCase):
         self.assertEqual(self.c.all("reservation")[0]["status"], "settled")
         self.assertEqual(self.c.all("choice"), [])
 
+    def test_unavailable_executor_explains_partial_comparison(self):
+        import subprocess
+
+        # One complete pair and one unpaired result. Never grade the unpaired observation.
+        for detail, cause in (("timeout", subprocess.TimeoutExpired(["private"], 5)),
+                              ("os_error", OSError("private"))):
+            with self.subTest(detail=detail):
+                def stop(profile, case, *_):
+                    if self.execute.call_count == 4:
+                        raise Error("executor_unavailable", "private") from cause
+                    return dict(accepted=True, guardrails=True, regression=False, inputs=digest(case["input"]),
+                                budget=10, attempts=[2])
+                self.execute.reset_mock()
+                self.execute.side_effect = stop
+                c = self.c
+                c.call("learning.register", dict(id=detail, kind="route", ticket=self.args["ticket"],
+                       metric="distance", baseline="a", candidate="b", cases=self.args["cases"], until=now()+900))
+                record = c.call("learning.run", dict(id=detail))
+                self.assertEqual(record["result"], dict(verdict="unavailable", reason="executor_unavailable"))
+                self.assertEqual(record["pairs"], 1)
+                arm = "baseline" if self.execute.call_args.args[0]["id"] == "a" else "candidate"
+                self.assertEqual(record["interruption"], dict(cause=detail, arm=arm, attempted=4, planned=16))
+                self.assertNotIn("private", str(record))
+                self.assertEqual(c.need("suite", detail)["remaining"], 0)
+                self.assertIsNone(c.call("learning.scan", {})["evaluation"])
+                self.assertEqual(self.execute.call_count, 4)
+                self.assertFalse(c.all("choice"))
+                self.assertTrue(all(x["status"] == "settled" for x in c.all("reservation")))
+
     def test_ordinary_batch_keeps_its_next_run(self):
         def delay(peer):
             self.expire(peer)
