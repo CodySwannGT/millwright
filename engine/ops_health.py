@@ -52,32 +52,60 @@ def footprint(c):
     """Count private logical bytes without crossing symlinks or charging hard links twice."""
     usage, seen = {}, set()
 
-    def raise_os(error):
-        raise error
+    def visit(fd, area):
+        # Count files before descending so a hard link at the root retains
+        # its prior attribution. Open directories relative to the parent.
+        children = []
+        with os.scandir(fd) as entries:
+            for entry in entries:
+                if entry.is_dir(follow_symlinks=False):
+                    children.append(entry.name)
+                    continue
+                try:
+                    s = entry.stat(follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
+                if stat.S_ISREG(s.st_mode):
+                    key = (s.st_dev, s.st_ino)
+                    if key not in seen:
+                        seen.add(key)
+                        group = area or "authority"
+                        usage[group] = usage.get(group, 0) + s.st_size
+        return iter(children)
 
-    for root, _, names in os.walk(c.home, onerror=raise_os, followlinks=False):
-        folder = Path(root)
-        rel = folder.relative_to(c.home)
-        area = rel.parts[0] if rel.parts else "authority"
-        for name in names:
-            try:
-                s = (folder / name).lstat()
-            except FileNotFoundError:
-                continue
-            key = (s.st_dev, s.st_ino)
-            if stat.S_ISREG(s.st_mode) and key not in seen:
-                seen.add(key)
-                usage[area] = usage.get(area, 0) + s.st_size
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    stack = [(os.open(c.home, flags), None, None)]
+    try:
+        while stack:
+            fd, area, children = stack[-1]
+            if children is None:
+                children = visit(fd, area)
+                stack[-1] = fd, area, children
+            name = next(children, None)
+            if name is None:
+                stack.pop()
+                os.close(fd)
+            else:
+                # A vanished file can be log rotation. A missing subtree
+                # leaves the total unknown, just like a denied directory.
+                stack.append((os.open(name, flags, dir_fd=fd), area or name, None))
+    finally:
+        for fd, _, _ in reversed(stack):
+            os.close(fd)
     return usage
 
 
-def pressure(c, policy, apply=False, detailed=False):
-    alerts = []
+def measure(c):
     try:
-        usage = footprint(c) if policy["max_bytes"] or detailed else {}
+        return footprint(c), []
     except OSError:
-        usage = {}
-        alerts.append(["storage_measurement_unavailable"])
+        return {}, [["storage_measurement_unavailable"]]
+
+
+def pressure(c, policy, apply=False, detailed=False, measured=None):
+    if measured is None:
+        measured = measure(c) if policy["max_bytes"] or detailed else ({}, [])
+    usage, alerts = measured
     free = shutil.disk_usage(c.home).free
     if free < policy["disk_floor"]:
         alerts.append(["low_disk"])
@@ -193,12 +221,20 @@ def checksum(path):
 def investigate(c, policy, deep):
     alerts = []
     stamp = now()
-    runs = c.all("schedule")
+    # Order only row IDs before fetching the payloads. The primary key
+    # orders random job IDs, while a table scan also reads unrelated rows.
+    rows = c.db.execute(
+        "SELECT data FROM records WHERE rowid IN "
+        "(SELECT rowid FROM records WHERE kind='schedule') ORDER BY rowid"
+    )
+    runs = 0
     latest = None
     terminals = 0
     last_terminal = None
     blocked = None
-    for r in runs:
+    for row in rows:
+        runs += 1
+        r = json.loads(row[0])
         if any(type(r.get(k)) is not int or r[k] < 0 for k in ("due", "time")) or r["time"] > stamp + 60:
             alerts.append(["invalid_clock", r["id"]])
             continue
@@ -293,7 +329,7 @@ def investigate(c, policy, deep):
     for tool in ["git", "docker", "age", "openssl"]:
         if not shutil.which(tool):
             alerts.append(["missing_tool", tool])
-    return dict(alerts=alerts, last_scheduler_cycle=latest, runs=len(runs), terminal=terminals)
+    return dict(alerts=alerts, last_scheduler_cycle=latest, runs=runs, terminal=terminals)
 
 
 def monitor(c, op, a):
@@ -305,7 +341,21 @@ def monitor(c, op, a):
     if op == "health.refresh":
         require(set(a) <= {"deep"}, "USE_CONFIGURED_LIMITS")
     policy = limits(c, a)
-    space = pressure(c, policy, apply=op == "health.refresh", detailed=True)
+    measured = None
+    if op == "health" and getattr(c, "observe_storage", False) and not policy["max_bytes"]:
+        # The directory walk only reports usage. Keep the shared authority
+        # fence but let the scheduler write. Read the ledger and its matching
+        # telemetry together after reacquiring the transaction.
+        c.unlock()
+        try:
+            measured = measure(c)
+        finally:
+            c.lock()
+        require(c.need("system", "instance")["uuid"] == c.instance, "wrong_instance")
+        policy = limits(c, a)
+        if policy["max_bytes"] and not measured[1]:
+            measured = None  # A newly configured ceiling needs a synchronized measurement.
+    space = pressure(c, policy, apply=op == "health.refresh", detailed=True, measured=measured)
     report = investigate(c, policy, a.get("deep", False))
     report["alerts"].extend(space.pop("alerts"))
     report.update(storage=space, free=space["free"], policy=policy, time=now(), load=os.getloadavg())

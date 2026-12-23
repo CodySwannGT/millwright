@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from functools import cached_property
 from pathlib import Path
 
 import economy
@@ -143,7 +144,26 @@ def dependency(c, t, key):
     return None
 
 
-def blockers(c, t, admit=True, worker="local", *, comparison=False):
+class _QueueReads:
+    """Share record reads only within one queue scan. Never retain an eligibility decision."""
+
+    def __init__(self, c):
+        self.c = c
+
+    @cached_property
+    def questions(self):
+        return [q for q in self.c.all("question") if q["state"] == "pending"]
+
+    @cached_property
+    def active(self):
+        return [a for a in self.c.all("attempt") if a["state"] == "active"]
+
+    @cached_property
+    def running(self):
+        return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
+
+
+def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     reasons = []
     p = c.need("project", t["project"])
     s = c.need("system", "instance")
@@ -235,8 +255,9 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
             (policy.get("product") or policy.get("remote_checks") or policy.get("static_only") is True
              or t.get("prd"))):
         reasons.append("missing_check")
-    for q in c.all("question"):
-        if q["state"] == "pending" and t["id"] in q["tickets"]:
+    reads = reads or _QueueReads(c)
+    for q in reads.questions:
+        if t["id"] in q["tickets"]:
             reasons.append("question:" + q["id"])
     for dep in t.get("dependencies", []):
         problem = dependency(c, t, dep)
@@ -251,7 +272,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
     if t.get("tries", 0) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
-    active = [a for a in c.all("attempt") if a["state"] == "active"]
+    active = reads.active
     if not w["enabled"]:
         reasons.append("revoked")
     if t["role"] == "foreman" and worker != "local":
@@ -269,10 +290,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
     if len(active) >= s["slots"] - reserve:
         reasons.append("capacity")
-    if (
-        len([x for x in c.all("proof") if x["state"] == "running" and now() - x["updated"] < 600])
-        >= s["slots"]
-    ):
+    if sum(now() - updated < 600 for updated in reads.running) >= s["slots"]:
         reasons.append("ci_backpressure")
     for x in active:
         o = c.need("ticket", x["ticket"])
@@ -346,8 +364,8 @@ def order(c):
     return queue
 
 
-def explain(c, t, preview=False):
-    reasons = blockers(c, t)
+def explain(c, t, preview=False, *, reads=None):
+    reasons = blockers(c, t, reads=reads)
     route = None
     if not reasons and preview:
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
@@ -401,7 +419,8 @@ def claim(c, a, *, comparison=False):
     if a.get("ticket"):
         t = c.need("ticket", a["ticket"])
     else:
-        t = next((x for x in order(c) if not blockers(c, x, worker=worker)), None)
+        reads = _QueueReads(c)
+        t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
     reasons = blockers(c, t, worker=worker, comparison=comparison)
@@ -454,17 +473,36 @@ def claim(c, a, *, comparison=False):
     return slot
 
 
-def interrupt_check(c, t, slot, reason):
-    # Verification runs outside the writer lock. End only this attempt's
-    # unfinished check, without inferring a verdict or losing its run ID.
-    cid = t.get("candidate")
-    if not cid or c.get("candidate", cid, {}).get("attempt") != slot["id"]:
-        return
+def pending_check(c, t, slot, cid):
+    # A terminal attempt under explicit historical recovery is eligible
+    # only for the exact candidate still on its ticket.
+    current = slot["state"] == "active" and t.get("attempt") == slot["id"]
+    run = slot.get("direct_checks", {}).get(cid) if current else None
+    if not run and t.get("candidate") != cid:
+        return None
+    candidate = c.get("candidate", cid, {})
+    if candidate.get("attempt") != slot["id"] or candidate.get("ticket") != t["id"]:
+        return None
     proof = c.get("proof", cid)
-    if proof and proof["state"] == "running" and not proof["passed"]:
-        stopped = dict(proof, state="interrupted", passed=False, reason=reason, interrupted_at=now())
-        c.put("verification", proof["run"], stopped, 0)
-        c.put("proof", cid, stopped, proof["rev"])
+    if (not proof or proof.get("state") != "running" or proof.get("passed") is not False
+            or proof.get("verifier") != c.instance or proof.get("ticket") != t["id"]
+            or proof.get("project") != t["project"] or proof.get("candidate") != cid
+            or not proof.get("run") or (run is not None and proof["run"] != run)
+            or c.get("verification", proof["run"])):
+        return None
+    return proof
+
+
+def interrupt_check(c, t, slot, reason):
+    checks = set(slot.get("direct_checks", {})) if slot["state"] == "active" else set()
+    if t.get("candidate"):
+        checks.add(t["candidate"])
+    for cid in sorted(checks):
+        proof = pending_check(c, t, slot, cid)
+        if proof:
+            stopped = dict(proof, state="interrupted", passed=False, reason=reason, interrupted_at=now())
+            c.put("verification", proof["run"], stopped, 0)
+            c.put("proof", cid, stopped, proof["rev"])
 
 
 def finish(c, slot, state, why, **fields):
@@ -519,11 +557,12 @@ def queue_consultation(c, a, *, monitor=None, observation=None):
     profile = c.need("profile", a["profile"])
     require("foreman" in profile.get("roles", []) and profile["provider"] != "offline", "profile_denied")
     context = []
+    reads = _QueueReads(c)
     for key in a["tickets"]:
         t = c.need("ticket", key)
         require(t["project"] == a["project"], "scope")
         context.append(dict(id=t["id"], rev=t["rev"], title=t["title"], risk=t["risk"],
-                            acceptance=t["acceptance"], blockers=blockers(c, t), priority=t["priority"],
+                            acceptance=t["acceptance"], blockers=blockers(c, t, reads=reads), priority=t["priority"],
                             pins=knowledge.pins(c, t),
                             dependencies={dep: dependency(c, t, dep) for dep in t["dependencies"]}))
     if observation:
@@ -872,9 +911,10 @@ def handle(c, op, a):
     if op in ("status", "foreman", "explain"):
         if a.get("ticket"):
             return explain(c, c.need("ticket", a["ticket"]), preview=op == "explain" and c.role == "owner")
+        reads = _QueueReads(c)
         return dict(
             instance=c.need("system", "instance"),
-            queue=[explain(c, t) for t in order(c)],
+            queue=[explain(c, t, reads=reads) for t in order(c)],
             workers=c.all("worker"),
             now=now(),
         )
@@ -990,9 +1030,10 @@ def handle(c, op, a):
             delivery.expire_flags(c)
 
             eligible = []
+            reads = _QueueReads(c)
             for t in order(c):
                 closed = t["state"] in ("completed", "cancelled", "rejected")
-                reasons = [] if closed else blockers(c, t)
+                reasons = [] if closed else blockers(c, t, reads=reads)
                 friction.observe(c, t, reasons)
                 if not closed and not reasons:
                     eligible.append(t)

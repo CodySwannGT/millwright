@@ -915,7 +915,20 @@ def verify(c, a):
         cached=False,
         evidence=[],
     )
-    started_proof = c.put("proof", cid, run)
+    slot = c.need("attempt", cand["attempt"])
+    if old.get("state") == "running":
+        from work import pending_check
+
+        require(pending_check(c, t, slot, cid) == old, "busy")
+        stopped = dict(old, state="interrupted", passed=False, reason="superseded", interrupted_at=now())
+        c.put("verification", old["run"], stopped, 0)
+    if t.get("candidate") != cid or cid in slot.get("direct_checks", {}):
+        # A direct caller can check several candidates without promoting
+        # any of them to the ticket. Bind these runs to the active lease.
+        checks_by_candidate = dict(slot.get("direct_checks", {}))
+        checks_by_candidate[cid] = run["run"]
+        c.put("attempt", slot["id"], dict(slot, direct_checks=checks_by_candidate), slot["rev"])
+    started_proof = c.put("proof", cid, run, old.get("rev", 0))
     c.commit()
     try:
         require(not spec["conflicts"], "control_conflict", str(spec["conflicts"]))

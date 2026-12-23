@@ -69,7 +69,7 @@ def registry():
 
 
 class Context:
-    def __init__(self, home, request, init=False):
+    def __init__(self, home, request, init=False, *, snapshot=False):
         self.root, self.home, self.request = ROOT, home, request
         self.actor = self.role = "owner"
         self.instance = ""
@@ -83,6 +83,21 @@ class Context:
         path = home / "state.db"
         require(init or path.exists(), "setup_required")
         self.db = sqlite3.connect(path, timeout=45, isolation_level=None)
+        try:
+            self._open(init, snapshot)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        try:
+            self.db.close()
+        finally:
+            if getattr(self, "_writer_lock", None):
+                self._writer_lock.close()
+
+    def _open(self, init, snapshot):
+        home = self.home
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("pragma user_version").fetchone()[0]
         require(version in (0, 1, 2), "schema")
@@ -92,7 +107,19 @@ class Context:
                 self.db.executescript((ROOT / "engine" / "schema.sql").read_text())
             for name in ("repos", "intelligence", "artifacts", "workspaces", "keys", "logs"):
                 (home / name).mkdir(exist_ok=True)
-        self.db.execute("BEGIN IMMEDIATE")
+        # A pure owner read need not queue behind an unrelated write.
+        # Acquire the shared authority before pinning a WAL snapshot, then
+        # check retirement again under that lock. Legacy homes still use
+        # the normal writer transaction to enroll their authority.
+        self.snapshot = snapshot and not init and self.get("writer", "primary") is not None
+        if self.snapshot:
+            self.db.execute("PRAGMA query_only=ON")
+            self.fence()
+            self.db.execute("BEGIN")
+            require(not self.all("retirement"), "WRITER_FENCED")
+            require(self.get("writer", "primary"), "WRITER_AUTHORITY_OFFLINE")
+        else:
+            self.db.execute("BEGIN IMMEDIATE")
         s = self.get("system", "instance")
         if not s:
             require(init, "setup_required")

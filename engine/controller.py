@@ -66,7 +66,8 @@ def invoke(q):
         pressure = emergency(home, op)
         if pressure:
             return dict(r, result=pressure, next="Free unprotected storage and run health again.")
-    c = Context(home, req, op == "setup")
+    snapshot = not restricted and "request" not in q and op in ("record", "list")
+    c = Context(home, req, op == "setup", snapshot=snapshot)
     r.update(instance=c.instance)
     try:
         require(q.get("target", c.instance) == c.instance, "wrong_instance")
@@ -92,8 +93,10 @@ def invoke(q):
             )
             return json.loads(prev["response"])
         if op == "health" and "request" not in q and not a.get("heartbeat"):
+            c.observe_storage = not restricted and not a.get("deep") and "max_bytes" not in a and c.db.total_changes == 0
             return dict(r, result=c.call(op, a))
-        c.db.execute("insert into requests values(?,?,NULL)", (key, fp))
+        if not c.snapshot:
+            c.db.execute("insert into requests values(?,?,NULL)", (key, fp))
         result = c.call(op, a)
         if c.role == "inspector":
             result = access.filter_result(c, op, result)
@@ -104,7 +107,7 @@ def invoke(q):
         )
         if isinstance(result, dict):
             r["evidence"] = result.get("evidence", [])
-        if c.db.in_transaction:
+        if c.db.in_transaction and not c.snapshot:
             if (
                 op
                 in (
@@ -150,7 +153,7 @@ def invoke(q):
             r, ok=False, reason=e.code, message=str(e), next="Review status, inputs and governing revisions."
         )
     finally:
-        c.db.close()
+        c.close()
 
 
 if __name__ == "__main__":
