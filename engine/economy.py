@@ -161,11 +161,18 @@ def _available(c, t, policy):
 
 
 def _checkout_floor(c, t):
-    """Reject work before cloning if tracked blobs alone exceed the storage allowance."""
+    """Estimate the minimum size of files materialized for this attempt."""
     from knowledge import git
     if t.get("role") in ("evaluation", "foreman"):
         return 0
     p = c.need("project", t["project"])
+    if p.get("preserved_assets") or p.get("policy", {}).get("omit_private"):
+        # Use the same path, mode and object checks as sparse checkout. Measure
+        # the actual workspace separately after preparation and after edits.
+        import delivery_inputs
+
+        pins = {name: "refs/heads/" + p["branch"] for name in p["mirrors"]}
+        return sum(size for *_, size in delivery_inputs.entries(p, pins, git))
     size = 0
     for mirror in p.get("mirrors", {}).values():
         tree = git(mirror, "ls-tree", "-rzl", "refs/heads/" + p["branch"], binary=True)

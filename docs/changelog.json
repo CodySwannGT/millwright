@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.2", "date":"2026-12-23",
+      "audience":"operators",
+      "changes":[
+        {"id":"qualification-recovery","title":"See when a local comparison was interrupted","body":"After a lost caller’s lease expires, recovery settles the reservation and reports the interruption. Repeating the request returns its status. An owner can request one fresh comparison against the same cases. An interrupted improvement trial keeps completed cases and stops without spending again. Review and register scheduled casebooks again for the changed evaluator."},
+        {"id":"git-snapshots","title":"Keep Git housekeeping inside the write","body":"The factory now waits for automatic Git maintenance before returning from a write. This prevents background Git activity from changing files during a later backup or retirement check."},
+        {"id":"sparse-reservation","title":"Reserve space for the files a worker checks out","body":"A sparse workspace can start when its selected files fit, even if preserved assets would exceed the workspace limit. The factory still measures the checkout and later edits against that limit."}
+      ]
+    },
+    {
       "version":"1.40.1", "date":"2026-12-22",
       "audience":"operators",
       "changes":[

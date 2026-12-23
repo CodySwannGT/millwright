@@ -484,16 +484,30 @@ def _stop(c, p, reason):
     return _brief(c, c.put("improvement", p["id"], dict(p, state="unavailable", reason=reason), p["rev"]))
 
 
+def reconcile(c, p):
+    """A slice commits one running revision before releasing the writer lock."""
+    s = c.get("suite", p["id"])
+    if not s or p["state"] != "prepared":
+        return p
+    # A previous learning scan may already have written the interruption.
+    delta = s["rev"] - p["suite_revision"]
+    if (s["state"], delta) not in (("running", 1), ("interrupted", 2)):
+        return p
+    s = trials.reconcile_lease(c, s)
+    if s["state"] != "interrupted":
+        return p
+    return c.put("improvement", p["id"], dict(p, state="unavailable", reason="unconfirmed_attempt"), p["rev"])
+
+
 def _slice(c, p, automatic=False):
     import work
 
     require(p["state"] == "prepared", "closed")
+    current = reconcile(c, p)
+    if current["rev"] != p["rev"]:
+        return _brief(c, current)
     s = c.need("suite", p["id"])
-    if s["state"] == "running":
-        require(s["expires"] <= now(), "busy")
-        # An unacknowledged in-flight invocation may have consumed the last
-        # reservation. Keep the completed cases, never quietly buy a replay.
-        return _stop(c, p, "unconfirmed_attempt")
+    require(s["state"] != "running" or s["expires"] <= now(), "busy")
     if s["rev"] != p["suite_revision"] or s["state"] != "prepared":
         return _stop(c, p, "stale_suite")
     if p["grant"]["until"] <= now() + 5:
@@ -540,6 +554,9 @@ def _slice(c, p, automatic=False):
     ev = trials.run(
         c, dict(s, casebook=selected, state="ready"), judge_only=True, before_launch=before_launch
     )
+    current = reconcile(c, c.need("improvement", p["id"]))
+    if current["rev"] != p["rev"]:
+        return _brief(c, current)
     s = c.need("suite", p["id"])
     require(s.get("batch") == ev["id"], "stale_evaluation")
     p["batches"].append(ev["id"])

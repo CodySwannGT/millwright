@@ -6,12 +6,33 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
 from pathlib import Path
 
-from helper import BIN, Factory
+from helper import BIN, Factory, ROOT
+
+
+class SnapshotBoundary(unittest.TestCase):
+    def test_git_maintenance_cannot_outlive_the_writer(self):
+        # A snapshot can start immediately after a Git write. Check the effective
+        # policy instead of trying to catch a detached process in a tiny race.
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        sys.path.insert(0, str(ROOT / "engine"))
+        try:
+            from knowledge import git
+        finally:
+            sys.path.pop(0)
+        git(root, "init", "-b", "main")
+        for key in ("maintenance.autoDetach", "gc.autoDetach"):
+            git(root, "config", key, "true")
+            self.assertEqual(git(root, "config", "--bool", "--get", key), "false")
+        git(root, "commit", "--allow-empty", "-qm", "Before snapshot")
+        self.assertFalse((root / ".git/objects/maintenance.lock").exists())
 
 
 class BackupConcurrency(unittest.TestCase):

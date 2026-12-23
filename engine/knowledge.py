@@ -33,6 +33,12 @@ def git(path, *args, binary=False):
             "core.hooksPath=/dev/null",
             "-c",
             "core.fsmonitor=false",
+            # A backup or custody check may begin as soon as the writer
+            # returns. Keep automatic housekeeping within this Git command.
+            "-c",
+            "maintenance.autoDetach=false",
+            "-c",
+            "gc.autoDetach=false",
             "-c",
             "user.name=Millwright",
             "-c",

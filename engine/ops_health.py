@@ -255,6 +255,14 @@ def investigate(c, policy, deep):
             if (r.get("expires", 0) < stamp or not worker.get("enabled")
                     or worker.get("generation") != r.get("generation")):
                 alerts.append(["orphan_job", r["id"]])
+    for record in c.all("qualification"):
+        if record["state"] not in ("running", "interrupted"):
+            continue
+        suite = c.get("suite", record["suite"])
+        if (suite and suite["until"] > stamp and (record["state"] == "interrupted"
+                or suite["state"] == "interrupted"
+                or (suite["state"] == "running" and suite["expires"] <= stamp))):
+            alerts.append(["qualification_interrupted", record["id"]])
     for effect in c.all("effect"):
         if effect.get("state") == "uncertain":
             alerts.append(["effect_reconciliation", effect["id"]])

@@ -92,8 +92,10 @@ millwright improvement run --id "$ID" --expected "$REV"
   revision until the state leaves `prepared`. Stable request IDs protect
   against transport retries. After a session change continue with the first
   unfinished case. If the controller lost the receipt mid-execution, wait for
-  the lease to settle and inspect `recover`. An unconfirmed execution stops
-  the trial without silently repeating the work or refreshing its budget.
+  the lease to expire. A tick, `recover` or `learning.scan` records the plan
+  as `unavailable` with reason `unconfirmed_attempt`, even during a pause.
+  The interrupted case consumes its reservation. Completed batches stay on
+  the plan. No replay or extra budget is granted.
 * `automatic:true` allows one bounded slice on an idle, unpaused autonomous
   tick, with a one-minute cooldown across automatic interventions. Ordinary
   work takes priority. Manual operation still allows explicit runs. The

@@ -218,6 +218,10 @@ def register(c, a, *, diagnostic=False):
     sid = safe(a["id"])
     prev = c.get("suite", sid)
     require(not prev or prev["state"] != "running" or prev["expires"] <= now(), "busy")
+    if prev:
+        # An explicit retry must still refer to the original protected casebook and batch.
+        require(not any(sid in (q["suite"], q.get("retry_suite")) for q in c.all("qualification")),
+                "qualification_suite")
     return c.put(
         "suite",
         sid,
@@ -447,7 +451,16 @@ def run(c, s, judge_only=False, before_launch=None):
             cash=0,
         ),
     )
-    if c.need("suite", s["id"]).get("batch") == batch:
+    latest = c.need("suite", s["id"])
+    if judge_only:
+        # A parent can lose ownership while execute() is unlocked. Preserve
+        # the late observation but never reopen its interrupted comparison.
+        if latest["rev"] != s["rev"]:
+            return result
+        if failure and s["expires"] <= now():
+            c.put("suite", s["id"], dict(s, state="interrupted"), s["rev"])
+            return result
+    if latest.get("batch") == batch:
         done = not s["remaining"] or (
             s["kind"] == "experiment"
             and not failure
@@ -469,8 +482,42 @@ def run(c, s, judge_only=False, before_launch=None):
             ))
         if s.get("recurring"):
             s["clock"] = review_clock(c, s)
-        c.put("suite", s["id"], dict(s, state="finished" if done else "ready", due=next_due))
+        c.put("suite", s["id"], dict(s, state="finished" if done else "ready", due=next_due), latest["rev"])
     return result
+
+
+def reconcile_lease(c, suite):
+    """Settle an expired protected comparison without launching its replacement."""
+    if suite["state"] == "running" and suite["expires"] <= now():
+        suite = c.put("suite", suite["id"], dict(suite, state="interrupted"), suite["rev"])
+    if suite["state"] == "interrupted":
+        # A replay can beat the scheduler. Settle only this expired comparison,
+        # using the protected ticket and batch recorded before the first launch.
+        import work
+
+        for attempt in c.all("attempt"):
+            if attempt["state"] != "active" or attempt["expires"] > now():
+                continue
+            task = c.need("ticket", attempt["ticket"])
+            if (task.get("instrument") == "protected_comparison" and task["source"] == suite["batch"]
+                    and task.get("experiment") == suite["id"] and task["attempt"] == attempt["id"]):
+                work.finish(c, attempt, "suspended", "trial_lease_expired")
+                break
+    return suite
+
+
+def reconcile_parents(c):
+    import economy_exchange
+    import improvement
+
+    # Read unsettled parents only. A paused or busy tick still has to close
+    # expired comparisons, even when no new evaluation may start.
+    for kind, state, reconcile in (("qualification", "running", economy_exchange.reconcile),
+                                    ("improvement", "prepared", improvement.reconcile)):
+        rows = c.db.execute("SELECT data FROM records WHERE kind=? AND json_extract(data,'$.state')=?",
+                            (kind, state)).fetchall()
+        for row in rows:
+            reconcile(c, json.loads(row[0]))
 
 
 def covers(c, suite, at):

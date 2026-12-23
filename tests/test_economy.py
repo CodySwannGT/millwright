@@ -951,9 +951,13 @@ else:
                          **dict(args,ticket=other["id"],cases=equivalent))
         self.assertEqual(rejected["state"], "inconclusive")
         self.assertEqual(local("list", kind="choice"), [])
+        self.assertEqual(local.fail("learning.qualify", envelope=envelope, retry_suite=rejected["suite"],
+                                    **args), "stale_retry")
         adoption=local("learning.qualify",envelope=envelope,**args)
         self.assertEqual(adoption["state"], "accepted", adoption)
         self.assertEqual(local("learning.qualify",envelope=envelope,**args), adoption)
+        self.assertEqual(local.fail("learning.qualify", envelope=envelope, retry_suite=adoption["suite"],
+                                    **args), "stale_retry")
         self.assertEqual(local("claim",ticket=t["id"])["route"]["profile"], "sorted")
         local("ticket.cancel",ticket=t["id"],expected=2,reason="rehearse revocation")
         local("learning.pin",enabled=False,expected=1,**identity)

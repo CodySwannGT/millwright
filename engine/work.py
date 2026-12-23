@@ -659,7 +659,10 @@ def interrupted(c, t, slot, code, checkpoint):
 
 def recover(c):
     import agents
+    import economy_trials
 
+    # Reconcile lost comparisons even when paused or dispatch has first use of the slot.
+    economy_trials.reconcile_parents(c)
     recovered = []
     for x in c.all("attempt"):
         if x["state"] != "active":

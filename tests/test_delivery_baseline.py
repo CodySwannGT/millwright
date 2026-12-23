@@ -197,9 +197,40 @@ class Baseline(unittest.TestCase):
         self.assertEqual(result["tests"], [])
         self.assertIn("src/.env.stage", [v["path"] for v in result["findings"]])
 
+    def test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits(self):
+        # Identical blobs at two paths must not confer an exemption by object ID.
+        raw = "X" * 8192
+        for name in (".env.stage", "visible"):
+            (self.source / name).write_text(raw)
+        git(self.source, "add", ".")
+        git(self.source, "commit", "-qm", "shared blob")
+        self.oid = git(self.source, "rev-parse", "HEAD:.env.stage")
+        self.adopt()
+
+        def submit(ticket, limit):
+            self.f("ticket.submit", id=ticket, project="site", title=ticket, authorized=True,
+                   scope=["src/**"], acceptance=["Revised"], verification={"Revised": ["content"]},
+                   budget={"storage": limit})
+
+        submit("SMALL", len(raw))
+        self.assertEqual(self.f.fail("claim", ticket="SMALL"), "storage_budget")
+        self.assertFalse(self.f("workspace.list", ticket="SMALL"))
+        submit("FIT", len(raw) + 4096)
+        args = dict(ticket="FIT", attempt=self.f("claim", ticket="FIT")["id"])
+        work = Path(self.f("git.prepare", **args)["paths"]["src"])
+        self.assertFalse((work / ".env.stage").exists())
+        self.assertEqual((work / "visible").read_text(), raw)
+        (work / "visible").write_text(raw * 2)
+        self.assertEqual(self.f.fail("git.commit", **args), "storage_budget")
+        self.assertFalse(self.f("list", kind="candidate"))
+
     def test_private_pins_are_exact_and_cannot_hide_code(self):
         p = self.adopt(omit_private={"src/.env.stage": "0" * 40})
         self.assertEqual(self.f.fail("check.baseline", project="site"), "private_input_changed")
+        self.f("ticket.submit", id="STALE", project="site", title="Stale input", authorized=True,
+               scope=["src/**"], acceptance=["Revised"], verification={"Revised": ["content"]})
+        self.assertEqual(self.f.fail("claim", ticket="STALE"), "private_input_changed")
+        self.assertFalse(self.f("workspace.list", ticket="STALE"))
         policy = dict(p["policy"], omit_private={"src/text.md": git(self.source, "rev-parse", "HEAD:text.md")})
         self.f("project.policy", project="site", expected=p["rev"], policy=policy)
         self.assertEqual(self.f.fail("check.baseline", project="site"), "invalid_private_inputs")
