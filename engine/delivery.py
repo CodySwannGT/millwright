@@ -915,7 +915,7 @@ def verify(c, a):
         cached=False,
         evidence=[],
     )
-    c.put("proof", cid, run)
+    started_proof = c.put("proof", cid, run)
     c.commit()
     try:
         require(not spec["conflicts"], "control_conflict", str(spec["conflicts"]))
@@ -1016,6 +1016,7 @@ def verify(c, a):
                        "superseded", "stale_intent", "stale_policy")
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
+    require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")
     for test in run.get("tests", []):
         if test.get("cached"):
             c.read(test["log_ref"])

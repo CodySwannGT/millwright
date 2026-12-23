@@ -2,9 +2,12 @@
   "schema": 1,
   "history": [
     {
-      "version":"1.40.2", "date":"2026-12-23",
+      "version":"1.40.3", "date":"2026-12-23",
       "audience":"operators",
       "changes":[
+        {"id":"verification-interruption","title":"Recover a check interrupted by suspension","body":"A suspended attempt leaves an interrupted check with no passing verdict. A late result cannot replace it. Use recover to reconcile an older unfinished check when its local driver has stopped and the same candidate still belongs to that attempt."},
+        {"id":"permission-inventory","title":"Inspect GitHub App permission limits offline","body":"The project inventory shows the permissions configured for each enabled binding and its revision. Disabled bindings report no permissions. This check uses no credentials and does not test live access."},
+        {"id":"trial-interruption","title":"Diagnose a stopped comparison","body":"When the executor becomes unavailable, the evaluation records the affected arm and the number of attempted calls. It distinguishes a timeout from an operating system error without exposing command arguments. Incomplete pairs never count toward a verdict."},
         {"id":"qualification-recovery","title":"See when a local comparison was interrupted","body":"After a lost caller’s lease expires, recovery settles the reservation and reports the interruption. Repeating the request returns its status. An owner can request one fresh comparison against the same cases. An interrupted improvement trial keeps completed cases and stops without spending again. Review and register scheduled casebooks again for the changed evaluator."},
         {"id":"git-snapshots","title":"Keep Git housekeeping inside the write","body":"The factory now waits for automatic Git maintenance before returning from a write. This prevents background Git activity from changing files during a later backup or retirement check."},
         {"id":"sparse-reservation","title":"Reserve space for the files a worker checks out","body":"A sparse workspace can start when its selected files fit, even if preserved assets would exceed the workspace limit. The factory still measures the checkout and later edits against that limit."}

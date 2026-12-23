@@ -156,7 +156,11 @@ millwright integrations sync --id garden-web
 millwright git fetch --id garden-web --expected REMOTE_REVISION
 ```
 
-Read the revision with `millwright record --kind git_remote --id garden-web`. To publish, use an explicitly authorized ticket with `run --ticket TICKET --until verify`. Confirm that independent verification passed and the attempt is still current. The following call pushes only the verified agent branch and opens its PR. Review the result of both operations. Check the PR number on GitHub.
+Check each binding's `actions`, `permissions` and `revision` before selecting a route. The offline inventory shows the repository permissions the binding can request. Disabled bindings report an empty permission map. A live probe, ticket authorization and the remote's revision are separate checks. An installation shared across projects may have broader access.
+
+For example, `publish` supports a verified branch and PR but the App cannot write GitHub Actions workflows. When a route lacks a capability, check whether an existing authorized operator route covers the same repository, change and protections. Keep operator credentials outside the factory. Check for pending or completed effects before changing routes, preserve the verified base and patch, and read back the branch and PR. An available login alone grants no authority. Escalate any remaining gap in permission or budget before acting.
+
+Read the remote revision with `millwright record --kind git_remote --id garden-web`. To publish, use an explicitly authorized ticket with `run --ticket TICKET --until verify`. Confirm that independent verification passed and the attempt is still current. The following call pushes only the verified agent branch and opens its PR. Review the result of both operations. Check the PR number on GitHub.
 
 ```sh
 millwright git publish --id garden-web --candidate CANDIDATE --expected REMOTE_REVISION --route garden-web

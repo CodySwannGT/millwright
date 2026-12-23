@@ -444,6 +444,19 @@ def claim(c, a, *, comparison=False):
     return slot
 
 
+def interrupt_check(c, t, slot, reason):
+    # Verification runs outside the writer lock. End only this attempt's
+    # unfinished check, without inferring a verdict or losing its run ID.
+    cid = t.get("candidate")
+    if not cid or c.get("candidate", cid, {}).get("attempt") != slot["id"]:
+        return
+    proof = c.get("proof", cid)
+    if proof and proof["state"] == "running" and not proof["passed"]:
+        stopped = dict(proof, state="interrupted", passed=False, reason=reason, interrupted_at=now())
+        c.put("verification", proof["run"], stopped, 0)
+        c.put("proof", cid, stopped, proof["rev"])
+
+
 def finish(c, slot, state, why, **fields):
     t = c.need("ticket", slot["ticket"])
     x = c.need("attempt", slot["id"])
@@ -451,6 +464,7 @@ def finish(c, slot, state, why, **fields):
     if x.get("launching") and x.get("container"):
         import delivery_checks
         delivery_checks.remove(x["container"])
+    interrupt_check(c, t, x, why)
     usage = x.get("usage", {})
     route = economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"], outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
@@ -657,6 +671,38 @@ def interrupted(c, t, slot, code, checkpoint):
     return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
 
 
+def recover_checks(c):
+    # Older controllers could suspend the attempt without ending its check.
+    # Explicit recovery only. A live or ambiguous owner keeps the slot.
+    busy = {x["ticket"] for x in c.all("attempt") if x["state"] == "active" or x.get("launching")}
+    for proof in c.all("proof"):
+        if (proof["state"] != "running" or proof.get("passed") is not False
+                or proof.get("verifier") != c.instance or proof.get("candidate") != proof["id"]
+                or not proof.get("run") or c.get("verification", proof["run"])):
+            continue
+        t = c.get("ticket", proof.get("ticket"))
+        if (not t or t["state"] not in ("suspended", "refined") or t.get("attempt")
+                or t["id"] in busy or t.get("candidate") != proof["id"] or not t.get("last_attempt")):
+            continue
+        candidate = c.get("candidate", proof["id"])
+        if not candidate or candidate["ticket"] != t["id"] or candidate["attempt"] != t["last_attempt"]:
+            continue
+        slot = c.get("attempt", t["last_attempt"])
+        if (not slot or slot["ticket"] != t["id"] or slot["state"] != "suspended"
+                or slot.get("worker") != "local" or not slot.get("ended")
+                or not slot["started"] <= proof["start"] <= slot["ended"]):
+            continue
+        pid = slot.get("driver")
+        if type(pid) is not int or not 0 < pid < 2**31:
+            continue
+        try:
+            if alive(pid):
+                continue
+        except PermissionError:
+            continue
+        interrupt_check(c, t, slot, "driver_lost")
+
+
 def recover(c):
     import agents
     import economy_trials
@@ -675,9 +721,7 @@ def recover(c):
             if x.get("automatic") and not alive(x["driver"]):
                 if x.get("launching") or t["state"] == "implementing":
                     raise Error("launch_reconcile")
-                proof = c.get("proof", t.get("candidate"))
-                if proof and proof["state"] == "running":
-                    c.put("proof", proof["id"], dict(proof, state="interrupted", passed=False))
+                interrupt_check(c, t, x, "driver_lost")
                 try:
                     recovered.append(run(c, {"ticket": t["id"], "continue": x["fence"]}))
                 except Error as error:
@@ -873,6 +917,7 @@ def handle(c, op, a):
         recover(c)
         return r
     if op == "recover":
+        recover_checks(c)
         return recover(c)
     import agents
 

@@ -3,6 +3,7 @@
 import json
 import math
 import random
+import subprocess
 import time
 from pathlib import Path
 
@@ -393,6 +394,8 @@ def run(c, s, judge_only=False, before_launch=None):
     optional = [target_record["instruction"]] if s["kind"] == "guidance" else []
     parameter = {target_record["parameter"]: target_record["value"]} if s["kind"] == "experiment" else {}
     failure = None
+    diagnostics = {}
+    attempted = 0
     try:
         ordering = {digest(case["input"]): i for i, case in enumerate(cases)}
         for n in range(s["repeats"]):
@@ -408,6 +411,7 @@ def run(c, s, judge_only=False, before_launch=None):
                         before_launch()
                     c.unlock()
                     try:
+                        attempted += 1
                         obs = execute(
                             profiles[i],
                             case,
@@ -415,6 +419,15 @@ def run(c, s, judge_only=False, before_launch=None):
                             optional if i == 0 else [],
                             parameter if i == 1 else {},
                         )
+                    except Error as exc:
+                        if exc.code == "executor_unavailable":
+                            # Retain accounting for an incomplete pair without logging child input or output.
+                            cause = exc.__cause__
+                            reason = ("timeout" if isinstance(cause, subprocess.TimeoutExpired) else
+                                      "os_error" if isinstance(cause, OSError) else "unknown")
+                            diagnostics["interruption"] = dict(cause=reason, arm="candidate" if i else "baseline",
+                                                               attempted=attempted, planned=calls)
+                        raise
                     finally:
                         c.lock()
                     row["new" if i else "old"] = obs
@@ -449,6 +462,7 @@ def run(c, s, judge_only=False, before_launch=None):
             pairs=len(rows),
             seconds=time.monotonic() - started,
             cash=0,
+            **diagnostics,
         ),
     )
     latest = c.need("suite", s["id"])
