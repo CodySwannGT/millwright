@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.4", "date":"2026-12-23",
+      "audience":"operators",
+      "changes":[
+        {"id":"review-publication","title":"Stop at a verified pull request","body":"Before the first attempt, an owner can limit a ticket to review on a specific GitHub App binding. Preview and approve the exact publication while the lease is active. The controller checks the open request before releasing the slot. Review forecasts are reported separately from completion."},
+        {"id":"local-paths","title":"Use a long private home for local commands","body":"Local commands can run when the home path exceeds the Unix socket length limit and the socket entry is absent. An occupied path still blocks fallback. Use a short path for a running service."}
+      ]
+    },
+    {
       "version":"1.40.3", "date":"2026-12-23",
       "audience":"operators",
       "changes":[

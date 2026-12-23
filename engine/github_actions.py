@@ -150,6 +150,7 @@ def published(c, app, pr, baseline=None):
             and head == effect["sha"] == effect["receipt"] == candidate["pins"][app["repo"]]
             and candidate["bases"][app["repo"]] == pr["base"]["sha"], "github_publication")
     ticket, project, _, manifest, _, key = delivery.preflight(c, candidate, review=baseline is not None)
+    require(not ticket.get("review_target"), "git_review_only")
     proof = delivery.report(c, candidate["id"], key)
     require(proof["run"] == effect["proof"] and not proof.get("pending_prd"), "proof_required")
     verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid)

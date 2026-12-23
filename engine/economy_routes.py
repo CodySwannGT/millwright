@@ -21,8 +21,11 @@ def episodes(reservations, tickets, corrections, incidents):
         first = group[0]
         t = tickets[tid]
         adverse = tid in corrections or tid in incidents
-        complete = t["state"] == "completed" and not adverse
-        pending = not adverse and t["state"] not in ("completed", "cancelled", "rejected", "suspended")
+        # A review request and a completed release have different endpoints.
+        # Keep every debit, but never match either review outcome to release work.
+        review = bool(t.get("review_target"))
+        complete = not review and t["state"] == "completed" and not adverse
+        pending = review or (not adverse and t["state"] not in ("completed", "cancelled", "rejected", "suspended"))
         known = all(r.get("coverage") == "reported" and not r.get("unpriced") for r in group)
         repairs = defaultdict(float)
         for attempt in group[1:]:
@@ -30,7 +33,7 @@ def episodes(reservations, tickets, corrections, incidents):
                 repairs[attempt["profile"]] += attempt.get("equivalent", 0)
         yield dict(
             ticket=tid, profile=first["profile"], revision=first["profile_revision"],
-            comparable=first["comparable"], stratum=first.get("stratum"), attempts=len(group),
+            comparable=first["comparable"], stratum=None if review else first.get("stratum"), attempts=len(group),
             started=first["at"], peers=first.get("peers"),
             slot=first.get("slot_elapsed"),
             confirmed=bool(first.get("settings")) and all(

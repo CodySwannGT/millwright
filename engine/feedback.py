@@ -69,7 +69,9 @@ def external(c, tickets):
 
 
 def plan(c, t, a):
-    require(set(a) - {"expected"} == {"ticket", "revision", "profile", "probability", "tokens"}
+    endpoint = a.get("endpoint", "completion")
+    require(endpoint == ("review" if t.get("review_target") else "completion"), "invalid_prediction")
+    require(set(a) - {"expected", "endpoint"} == {"ticket", "revision", "profile", "probability", "tokens"}
             and type(a.get("expected", 0)) is int and not t["tries"] and t["state"] in ("submitted", "refined")
             and economy.numeric(a["probability"]) and a["probability"] <= 1
             and safe(a["profile"]) in economy._options(t), "invalid_prediction")
@@ -78,7 +80,7 @@ def plan(c, t, a):
     return c.put("prediction", t["id"], dict(project=t["project"], ticket=t["id"],
                  version=t.get("version", 0), profile=p["id"], profile_revision=p["rev"],
                  model=p.get("model"), effort=p.get("effort"), probability=a["probability"],
-                 tokens=a["tokens"]), a.get("expected", 0))
+                 tokens=a["tokens"], **({"endpoint": endpoint} if endpoint == "review" else {})), a.get("expected", 0))
 
 
 def prediction(c, t):
@@ -94,7 +96,8 @@ def coverage(c, project, sample):
     rows = c.db.execute("""
         SELECT t.id FROM records t WHERE t.kind='ticket'
         AND json_extract(t.data,'$.project')=? AND json_extract(t.data,'$.role')='implementation'
-        AND json_extract(t.data,'$.state') IN ('completed','suspended','cancelled','rejected')
+        AND (json_extract(t.data,'$.state') IN ('completed','suspended','cancelled','rejected')
+             OR json_extract(t.data,'$.review_handoff') IS NOT NULL)
         AND json_extract(t.data,'$.tries')>0 ORDER BY t.rowid DESC LIMIT ?""", (project, sample))
     selected = {r[0] for r in rows}
     if not selected:
@@ -119,11 +122,16 @@ def coverage(c, project, sample):
     return evidence
 
 
-def assess(row, items):
+def assess(row, items, ticket=None):
     first = min(items, key=lambda r: (r["ticket_revision"], r["at"]))
     plan = first.get("prediction")
     excluded = None
-    if row["unused"] or row["pending"]:
+    review = bool(plan and plan.get("endpoint") == "review")
+    handoff = ticket.get("review_handoff") if review else None
+    missed = review and ticket["state"] in ("cancelled", "suspended", "rejected")
+    if review and ticket.get("review_submission") and not handoff:
+        excluded = "review_unobserved"
+    elif row["unused"] or (row["pending"] and not (handoff or missed)):
         excluded = "pending_or_unused"
     elif not plan:
         excluded = "no_prediction"
@@ -141,6 +149,9 @@ def assess(row, items):
                  factory_tokens=sum(first["forecast"]["tokens"].values()),
                  equivalent_usd=row["cost"] if row["known"] else None,
                  probability=None, squared_error=None, error=None, factory=None)
+    if review:
+        success = bool(handoff) and handoff["attempt"] == first["id"] and not row["corrected"]
+        score["review_first_pass"] = None if excluded else success
     if not excluded:
         score.update(probability=plan["probability"], squared_error=(plan["probability"] - int(success)) ** 2)
         if measured:
@@ -156,25 +167,32 @@ def summarize(c, project, ticket=None):
     for r in c.all("reservation"):
         if r["project"] == project:
             attempts[r["ticket"]].append(r)
+    def assessment(row):
+        items = attempts[row["ticket"]]
+        reviewing = any((r.get("prediction") or {}).get("endpoint") == "review" for r in items)
+        return assess(row, items, c.need("ticket", row["ticket"]) if reviewing else None)
+
     if ticket is not None:
         require(c.need("ticket", safe(ticket))["project"] == project, "wrong_project")
         episode = next((e for e in episodes if e["ticket"] == ticket), None)
         return dict(project=project, ticket=ticket, grants_execution=False,
-                    execution=assess(episode, attempts[ticket]) if episode else None,
+                    execution=assessment(episode) if episode else None,
                     external=external(c, {ticket}))
     groups = defaultdict(list)
     omitted = defaultdict(int)
     for row in episodes:
-        item = assess(row, attempts[row["ticket"]])
+        item = assessment(row)
         if item["excluded"]:
             omitted[item["excluded"]] += 1
         else:
-            groups[row["profile"], row["revision"]].append(item)
-    results = []
-    for (profile, rev), group in sorted(groups.items()):
+            groups[row["profile"], row["revision"], "review_first_pass" in item].append(item)
+    results, reviews = [], []
+    for (profile, rev, review), group in sorted(groups.items()):
         observed = [v for v in group if v["error"] is not None]
-        results.append(dict(profile=profile, revision=rev, scored=len(group), measured=len(observed),
-            predicted=mean(v["probability"] for v in group), first_pass=mean(v["first_pass"] for v in group),
+        scores = reviews if review else results
+        endpoint = "review_first_pass" if review else "first_pass"
+        scores.append(dict(profile=profile, revision=rev, scored=len(group), measured=len(observed),
+            predicted=mean(v["probability"] for v in group), first_pass=mean(v[endpoint] for v in group),
             brier=mean(v["squared_error"] for v in group), repairs=sum(v["repaired"] for v in group),
             corrections=sum(v["corrected"] for v in group),
             planner_mae=mean(abs(v["error"]) for v in observed) if observed else None,
@@ -182,7 +200,7 @@ def summarize(c, project, ticket=None):
             underestimates=sum(v["error"] > 0 for v in observed),
             worst=max(group, key=lambda v: v["squared_error"])["ticket"]))
     return dict(tickets=len(episodes), unpriced_or_missing=sum(not row["known"] for row in episodes),
-                excluded=dict(omitted), forecasts=results, grants_execution=False,
+                excluded=dict(omitted), forecasts=results, review_forecasts=reviews, grants_execution=False,
                 independent=outcome_evidence.summary(c, project))
 
 

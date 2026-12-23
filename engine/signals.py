@@ -579,6 +579,10 @@ def send(c, r, action, key, b):
                 and applied["ref"] == "refs/heads/" + b["head"]
                 and b["base"] == c.need("github_app", r["id"])["branch"], "verified_publication_required")
         ticket, repo = check_pull_request(c, applied)
+        if ticket.get("review_target"):
+            plan = ticket.get("review_submission", {})
+            require(plan.get("publication") == key and plan["pull_request"] == eid
+                    and plan["disclosure"] == b and ticket["rev"] == plan["revision"] + 1, "review_changed")
         trailer = work_item(c, ticket, repo)
     path, body = outbound(r, action, b, eid)
     if trailer:
@@ -601,6 +605,9 @@ def send(c, r, action, key, b):
     c.commit()
     try:
         require(c.need("route", r["id"])["rev"] == r["rev"], "route_changed")
+        if r.get("github_app") and action == "pr" and ticket.get("review_target"):
+            from delivery import guard
+            require(guard(c, ticket["id"], ticket["attempt"]) == ticket, "review_changed")
         result = http(c, r, path, body, eid)
         if r["provider"] == "linear":
             record = result["data"]["issueCreate"]
@@ -610,6 +617,8 @@ def send(c, r, action, key, b):
             result = result["result"]
         receipt = next((result[k] for k in ("id", "key", "message_id", "ts") if k in result), None)
         require(receipt or action == "actions", "ambiguous")
+        if action == "pr" and r.get("github_app") and type(result.get("number")) is int:
+            intent["number"] = result["number"]
         return c.put(
             "effect",
             eid,

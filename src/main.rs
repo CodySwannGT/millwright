@@ -84,6 +84,15 @@ fn send(v: &Value) -> Result<Value> {
         {
             local(v)
         }
+        // A long private home can exceed sockaddr_un before connect even
+        // checks the filesystem. Only fall back for a genuinely absent entry.
+        Err(e)
+            if e.kind() == io::ErrorKind::InvalidInput
+                && fs::symlink_metadata(socket())
+                    .is_err_and(|err| err.kind() == io::ErrorKind::NotFound) =>
+        {
+            local(v)
+        }
         Err(e) => Err(e.into()),
     }
 }

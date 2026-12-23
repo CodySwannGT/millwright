@@ -105,6 +105,84 @@ def check_pull_request(c, effect):
     return ticket, remote["repo"]
 
 
+def review_target(c, ticket, target):
+    """Bind the review destination before any attempt spends its reservation."""
+    import github_app
+    import scopes
+
+    require(isinstance(target, dict) and set(target) == {"remote", "revision", "route", "route_revision"}
+            and type(target["revision"]) == type(target["route_revision"]) == int, "review_target")
+    remote = c.need("git_remote", safe(target["remote"]))
+    route = c.need("route", safe(target["route"]))
+    require(ticket["scope"] and scopes.within(ticket["scope"], [remote["repo"] + "/**"])
+            and not ticket.get("prd") and ticket["project"] == route["project"] == remote["project"]
+            and remote["rev"] == target["revision"] and "publish" in remote["actions"]
+            and route["rev"] == target["route_revision"] and "pr" in route["actions"]
+            and route["enabled"] and route["provider"] == "github"
+            and remote.get("github_app") == route.get("github_app") == route["id"] == remote["id"]
+            and remote["url"].removesuffix(".git").endswith("/" + route["target"]), "review_target")
+    app = github_app.binding(c, remote)
+    source = github_app.repository(c.need("project", ticket["project"]), remote["repo"])
+    require(app["repo"] == remote["repo"] and app["repository"] == route["target"] == source["repo"]
+            and app["repository_id"] == source["id"] and app["branch"] == source["branch"]
+            and "publish" in app["actions"], "review_target")
+    return app
+
+
+def review_plan(c, a, t, cand, proof, app, eid, body):
+    """Pin this attempt and disclosure before the first possible remote write."""
+    require(c.actor == c.role == "owner" and set(a) - {"approve", "previous"} ==
+            {"id", "route", "candidate", "expected"}, "authority")
+    require(t["state"] == "integrating" and t["candidate"] == cand["id"]
+            and not proof.get("pending_prd") and proof["plan"].get("review_only"), "review_proof")
+    submitted = t.get("review_submission")
+    plan = dict(instance=c.instance, ticket=t["id"], revision=t["rev"] - int(bool(submitted)),
+                attempt=t["attempt"], candidate=cand["id"], proof=proof["run"], target=t["review_target"],
+                repository=app["repository"], repository_id=app["repository_id"], previous=a.get("previous", ""),
+                head=cand["pins"][app["repo"]], base=cand["bases"][app["repo"]], disclosure=body,
+                publication=eid, pull_request=digest([c.instance, a["route"], "pr", eid]))
+    plan["plan_sha256"] = digest(plan)
+    require(not submitted or submitted == plan, "review_changed")
+    return plan
+
+
+def confirm_review(c, plan, push, pr):
+    """Credit only a fresh, exact recipient witness. Keep a lost witness unscored."""
+    import github_actions
+    import work
+
+    route = c.need("route", plan["target"]["route"])
+    number = pr.get("number")
+    require(push["id"] == plan["publication"] and push["state"] == "confirmed"
+            and push["receipt"] == push["sha"] == plan["head"] and push["proof"] == plan["proof"]
+            and push["candidate"] == plan["candidate"] and push["ticket"] == plan["ticket"]
+            and pr["project"] == route["project"] and pr["revision"] == route["rev"]
+            and pr["route"] == route["id"] and pr["action"] == "pr" and pr["id"] == plan["pull_request"]
+            and pr["state"] == "delivered" and type(number) is int and number > 0
+            and type(pr["receipt"]) is int and pr["fingerprint"] == digest(plan["disclosure"]), "review_evidence")
+    ticket = c.need("ticket", plan["ticket"])
+    require(ticket.get("review_submission") == plan and ticket["rev"] == plan["revision"] + 1, "review_changed")
+    app = review_target(c, ticket, plan["target"])
+    live = github_actions.pull(c, app, number)
+    head, base = live["head"], live["base"]
+    require(live["id"] == pr["receipt"] and live["state"] == "open" and live["draft"] is False
+            and live["auto_merge"] is None and (head.get("repo") or {}).get("id") == app["repository_id"]
+            and head["sha"] == plan["head"] and base["sha"] == plan["base"]
+            and isinstance(live.get("body"), str), "review_request")
+    sent = dict(head=head["ref"], base=base["ref"], title=live["title"], body=live["body"].replace("\r\n", "\n"))
+    require(pr["precondition"] == digest(["/repos/" + route["target"] + "/pulls", sent]), "review_disclosure")
+    check_pull_request(c, push)
+    receipt = dict(plan, number=number, item=pr["receipt"])
+    work.finish(c, work.current(c, ticket["id"]), "observing", "awaiting external review",
+                hold=True, authorized=False, review_handoff=receipt)
+    return receipt
+
+
+def pull_body(t, p, cand, proof, target):
+    return dict(title=t["id"] + " " + t["title"], head=target[11:], base=p["branch"],
+                body=canonical(delivery.disclosure(t, p, cand, proof)))
+
+
 def handle(c, op, a):
     ident = safe(a["id"])
     if op == "git.connect":
@@ -159,12 +237,26 @@ def handle(c, op, a):
                    remote_revision=r["rev"], ref=ref, pin=observed))
         return result
     cand = c.need("candidate", a["candidate"])
+    ticket = c.need("ticket", cand["ticket"])
+    if done := ticket.get("review_handoff"):
+        require(c.actor == c.role == "owner" and done["candidate"] == cand["id"]
+                and done["target"]["remote"] == ident and a.get("route") == done["target"]["route"]
+                and done["previous"] == a.get("previous", "") and done["plan_sha256"] == a.get("approve"),
+                "review_approval")
+        return dict(push=c.need("git_effect", done["publication"]), pull_request=c.need("effect", done["pull_request"]),
+                    review_handoff=done)
+    require(ticket.get("review_target") or "approve" not in a, "review_target")
     t, p2, _, manifest, _, key = delivery.preflight(c, cand, review=True)
     require(p2["id"] == p["id"] and repo in cand["changed"], "repository")
+    if target_review := t.get("review_target"):
+        app = review_target(c, t, target_review)
+        require(ident == target_review["remote"] and a.get("route") == target_review["route"]
+                and set(cand["changed"]) == {repo}, "review_target")
     upstream = manifest["reconciliation"].get("upstream", {})
     if repo in upstream:
         require(upstream[repo]["remote"] == ident, "wrong_upstream")
     proof = delivery.report(c, cand["id"], key)
+    target = "refs/heads/agent/" + safe(t["id"])
     # Check the disclosure and destination before exposing even a mature branch.
     if a.get("route"):
         from signals import clean
@@ -173,15 +265,24 @@ def handle(c, op, a):
                 and route["project"] == p["id"] and route["provider"] == "github"
                 and route["enabled"] and "pr" in route["actions"]
                 and r["url"].removesuffix(".git").endswith("/" + route["target"]), "route")
-        detail = canonical(delivery.disclosure(t, p, cand, proof))
-        clean(detail, limit=5000)
+        body = pull_body(t, p, cand, proof, target)
+        clean(body["body"], limit=5000)
         clean(t["id"] + " " + t["title"])
-    target = "refs/heads/agent/" + safe(t["id"])
     prior = a.get("previous", "")
     require(not prior or re.fullmatch(r"[a-f0-9]{40,64}", prior), "expected_ref")
     expected = cand["pins"][repo]
     eid = digest([c.instance, ident, r["rev"], target, expected])
     effect = c.get("git_effect", eid)
+    if target_review:
+        plan = review_plan(c, a, t, cand, proof, app, eid, body)
+        if "approve" not in a:
+            return plan
+        require(a["approve"] == plan["plan_sha256"], "review_approval")
+        require(bool(effect) == bool(t.get("review_submission")), "effect_conflict")
+        if not effect:
+            check_bases(c, r, p["branch"], cand, upstream)
+            require(head(c, r, target) == prior, "stale_remote")
+            c.put("ticket", t["id"], dict(t, review_submission=plan), t["rev"])
     if effect:
         require(effect["prior"] == prior, "effect_conflict")
     else:
@@ -220,16 +321,10 @@ def handle(c, op, a):
     if effect["state"] != "confirmed":
         effect = c.put("git_effect", eid, dict(effect, state="confirmed", receipt=expected))
     if a.get("route"):
-        args = dict(
-            route=a["route"],
-            action="pr",
-            key=eid,
-            body=dict(
-                title=t["id"] + " " + t["title"],
-                head=target[11:],
-                base=p["branch"],
-                body=detail,
-            ),
-        )
-        return dict(push=effect, pull_request=c.call("integrations.send", args))
+        args = dict(route=a["route"], action="pr", key=eid, body=body)
+        result = dict(push=effect, pull_request=c.call("integrations.send", args))
+        if target_review:
+            c.commit()  # Preserve the recipient response even if the independent read fails.
+            result["review_handoff"] = confirm_review(c, plan, effect, result["pull_request"])
+        return result
     return effect
