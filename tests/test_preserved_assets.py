@@ -86,7 +86,7 @@ class PreservedAssets(unittest.TestCase):
                                 authorized=True, pins=result["sources"]), "git_review_only")
         f("ticket.submit", id="CHANGE", project="sample", title="Edit title", authorized=True,
           acceptance=["Updated"], verification={"Updated": {"path": "sample/title", "equals": "after\n"}},
-          scope=["sample/**"])
+          scope=["sample/**"], budget={"storage": 1 << 20})
         args = dict(ticket="CHANGE", attempt=f("claim", ticket="CHANGE")["id"])
         work = Path(f("git.prepare", **args)["paths"]["sample"])
         self.assertFalse((work / "media").exists())

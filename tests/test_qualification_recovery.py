@@ -1,0 +1,334 @@
+"""Exercise expiration through the transactional store without a two-minute clock wait."""
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from helper import ROOT
+
+sys.path.insert(0, str(ROOT / "engine"))
+from core import Context, Error, digest, now
+import economy
+import economy_exchange as exchange
+sys.path.pop(0)
+
+
+def setUpModule():
+    # Keep lazy engine imports scoped to this module's tests.
+    directory = str(ROOT / "engine")
+    sys.path.insert(0, directory)
+    unittest.addModuleCleanup(sys.path.remove, directory)
+
+
+class QualificationRecovery(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        c = self.c = Context(Path(tmp.name) / "instance", "local", init=True)
+        self.addCleanup(c._writer_lock.close)
+        self.addCleanup(c.db.close)
+        self.ticket = dict(project="lab", state="submitted", scope=["app/**"], profiles=["a","b"], acceptance=["all"])
+        c.put("ticket", "t", self.ticket)
+        self.args = dict(envelope={"data": {}}, baseline="a", candidate="b", cases=[1], ticket="t")
+        self.token = digest([self.args["envelope"], digest([economy._class(self.ticket), "implementation"])])
+        c.put("suite", "s", dict(kind="route", batch="batch", until=now()+120, state="running", expires=now()+90, casebook=digest([1]),
+                                 baseline="a", candidate="b", due=now()+90))
+        c.put("qualification", self.token, dict(state="running", suite="s", ticket="t"))
+        # Only the signature check is stubbed. Real distribution and trust are
+        # exercised through the installed binary in ProtectedTrials.test_distribution.
+        pin = patch.object(exchange, "verify", return_value={"rev": 1})
+        self.pin = pin.start()
+        self.addCleanup(pin.stop)
+
+    def test_replay_fences_expired_lease(self):
+        c = self.c
+        live = exchange.qualify(c, self.args)
+        self.assertEqual(live["state"], "running")
+        with patch("time.time", return_value=now()+100):
+            stopped = exchange.qualify(c, self.args)
+        self.assertEqual(stopped["state"], "interrupted")
+        self.assertEqual(c.need("suite","s")["state"], "interrupted")
+        self.assertEqual(exchange.qualify(c, self.args), stopped)
+        self.assertEqual(c.all("choice"), [])
+        self.assertEqual(c.all("attempt"), [])
+        with self.assertRaises(Error):
+            c.put("qualification", self.token, dict(live, state="accepted"), live["rev"])
+
+    def test_scheduler_and_explicit_retry(self):
+        c = self.c
+        # Also repair legacy records whose suite was already swept before upgrade.
+        c.put("suite", "s", dict(c.need("suite","s"), state="interrupted"))
+        c.call("learning.scan", {})
+        old = c.need("qualification", self.token)
+        self.assertEqual(old["state"], "interrupted")
+        for retry, cases, reason in [("other", [1], "stale_retry"), ("s", [2], "changed_retry")]:
+            with self.assertRaises(Error) as exc:
+                exchange.qualify(c, dict(self.args, retry_suite=retry, cases=cases))
+            self.assertEqual(exc.exception.code, reason)
+        self.pin.return_value = {"rev": 3}
+        with self.assertRaises(Error) as exc:
+            exchange.qualify(c, dict(self.args, retry_suite="s"))
+        self.assertEqual(exc.exception.code, "publisher_changed")
+        self.assertEqual(c.need("qualification", self.token), old)
+        self.assertEqual(c.all("choice"), [])
+
+    def test_missing_comparison_does_not_block_recovery(self):
+        self.c.delete("suite", "s")
+        self.c.call("recover", {})
+        result = self.c.need("qualification", self.token)
+        self.assertEqual((result["state"], result["reason"]), ("unavailable", "missing_trial"))
+        self.assertEqual(self.c.all("choice"), [])
+
+    def test_lost_retry_is_terminal(self):
+        c = self.c
+        prior = c.need("qualification", self.token)
+        c.put("qualification", self.token, dict(prior, retry_suite="initial"))
+        with patch("time.time", return_value=now()+100):
+            final = exchange.qualify(c, dict(self.args, retry_suite="initial"))
+        self.assertEqual((final["state"], final["retry_remaining"]), ("interrupted", 0))
+        with self.assertRaises(Error) as exc:
+            exchange.qualify(c, dict(self.args, retry_suite="s"))
+        self.assertEqual(exc.exception.code, "retry_exhausted")
+        self.assertEqual(c.all("choice"), [])
+
+
+class QualificationRace(unittest.TestCase):
+    """Interleave a second writer while the real evaluator releases its lock."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name) / "factory"
+        self.c = c = self.connection("original", True)
+        c.call("project.create", dict(id="lab"))
+        stamp = now()
+        for alias in ("a", "b"):
+            c.call("profile.put", dict(id=alias, provider="external", model=alias,
+                image=exchange.economy_trials.checks.PYTHON, authorized=True,
+                expires=stamp+3600, argv=["python3", "-V"]))
+        ticket = c.call("ticket.submit", dict(project="lab", title="Find a route",
+            profiles=["a", "b"], scope=["app/**"], acceptance=["all stops"], authorized=False))
+        self.args = dict(ticket=ticket["id"], baseline="a", candidate="b",
+            cases=[dict(input=[[0,0],[i,2],[1,1]]) for i in range(2,6)],
+            envelope=dict(data=dict(issued=stamp, expires=stamp+1800,
+                baseline=exchange.fingerprint(c, "a"), candidate=exchange.fingerprint(c, "b"))))
+        c.put("publisher", "pub", dict(enabled=True))
+        self.entered = False
+        self.clock = self.enterContext(patch("time.time", return_value=stamp))
+        self.enterContext(patch.object(exchange, "verify", lambda ctx, _: ctx.need("publisher", "pub")))
+        self.execute = self.enterContext(patch.object(exchange.economy_trials, "execute", side_effect=self.child))
+
+    def connection(self, request, init=False):
+        c = Context(self.home, request, init=init)
+        self.addCleanup(c._writer_lock.close)
+        self.addCleanup(c.db.close)
+        return c
+
+    def child(self, profile, case, *_):
+        if not self.entered:
+            self.entered = True
+            peer = self.connection("peer")
+            self.original = peer.all("suite")[0]
+            try:
+                self.interleave(peer)
+            finally:
+                peer.unlock()
+        return dict(accepted=True, guardrails=True, regression=False, inputs=digest(case["input"]),
+                    budget=10, attempts=[8 if profile["id"] == "a" else 2])
+
+    def expire(self, peer):
+        self.clock.return_value = self.original["expires"]
+        peer.call("recover", {})
+
+    def test_recovery_before_late_reply(self):
+        self.interleave = self.expire
+        result = self.c.call("learning.qualify", self.args)
+        self.assertEqual(result["state"], "interrupted")
+        self.assertEqual(self.c.need("suite", self.original["id"])["state"], "interrupted")
+        self.assertEqual(self.c.all("choice"), [])
+        self.assertEqual(self.c.all("reservation")[0]["status"], "settled")
+        self.assertEqual(self.execute.call_count, 1)
+
+    def test_replacement_before_late_reply(self):
+        def replace(peer):
+            self.expire(peer)
+            self.replacement = peer.call("learning.qualify", dict(self.args, retry_suite=self.original["id"]))
+        self.interleave = replace
+        result = self.c.call("learning.qualify", self.args)
+        self.assertEqual(result, self.replacement)
+        self.assertEqual(result["state"], "accepted")
+        self.assertEqual(self.c.need("suite", self.original["id"])["state"], "interrupted")
+        self.assertEqual([x["evaluation"] for x in self.c.all("choice")], [result["evaluation"]])
+        self.assertEqual([x["status"] for x in self.c.all("reservation")], ["settled", "settled"])
+        self.assertFalse(self.c.need("ticket", self.args["ticket"])["authorized"])
+        self.assertEqual(self.c.call("learning.qualify", self.args), result)
+        self.assertEqual(self.execute.call_count, 17)
+
+    def test_revoke_and_reenable_during_trial(self):
+        def revoke(peer):
+            peer.put("publisher", "pub", dict(enabled=False), 1)
+            peer.put("publisher", "pub", dict(enabled=True), 2)
+        self.interleave = revoke
+        result = self.c.call("learning.qualify", self.args)
+        self.assertEqual(result["state"], "superseded")
+        self.assertEqual(self.c.all("choice"), [])
+        self.assertEqual(self.execute.call_count, 1)
+
+    def test_late_reply_before_scheduler(self):
+        def delay(peer):
+            self.clock.return_value = self.original["expires"]
+        self.interleave = delay
+        result = self.c.call("learning.qualify", self.args)
+        self.assertEqual((result["state"], result["retry_remaining"]), ("interrupted", 1))
+        self.assertIn(["qualification_interrupted", result["id"]], self.c.call("health", {})["alerts"])
+        old = self.c.need("suite", result["suite"])
+        with self.assertRaisesRegex(Error, "qualification_suite"):
+            self.c.call("learning.register", dict(id=old["id"], expected=old["rev"], kind="route",
+                ticket=self.args["ticket"], metric="distance", until=old["until"],
+                baseline="a", candidate="b", cases=self.args["cases"]))
+        self.assertEqual(self.c.need("suite", old["id"]), old)
+        self.assertEqual(self.c.all("choice"), [])
+        self.assertEqual(self.c.call("learning.qualify", self.args), result)
+        self.assertEqual(self.execute.call_count, 1)
+
+    def test_dead_caller_without_scheduler(self):
+        # The comparison committed its reservation before losing the client.
+        # No scheduler or unrelated recovery request should be needed to free that slot.
+        self.execute.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            self.c.call("learning.qualify", self.args)
+        self.c.db.rollback()
+        self.c.lock()
+        first = self.c.all("suite")[0]
+        self.clock.return_value = first["expires"] + 3
+        result = self.c.call("learning.qualify", self.args)
+        self.assertEqual(result["state"], "interrupted")
+        old = self.c.all("reservation")[0]
+        self.assertEqual(old["status"], "settled")
+        self.assertEqual(old["debit"]["experiments"], 1)
+        self.assertGreaterEqual(old["debit"]["seconds"], first["expires"] - old["at"])
+        self.assertEqual(self.c.all("evaluation"), [])
+        self.assertEqual(self.c.all("choice"), [])
+        self.entered = True
+        self.execute.side_effect = self.child
+        retry = dict(self.args, retry_suite=first["id"])
+        fresh = self.c.call("learning.qualify", retry)
+        self.assertEqual(fresh["state"], "accepted")
+        self.assertEqual(self.c.call("learning.qualify", retry), fresh)
+        self.assertEqual(self.c.need("reservation", old["id"]), old)
+        self.c.call("ticket.revise", dict(ticket=self.args["ticket"], expected=1, changes=dict(risk="changed")))
+        with self.assertRaisesRegex(Error, "changed_work_class"):
+            self.c.call("learning.qualify", self.args)
+        self.assertEqual(len(self.c.all("reservation")), 2)
+        self.assertEqual(self.execute.call_count, 17)
+
+    def test_recovery_during_pause_and_lost_retry(self):
+        self.execute.side_effect = SystemExit
+        args = self.args
+        for remaining in (1, 0):
+            with self.assertRaises(SystemExit):
+                self.c.call("learning.qualify", args)
+            self.c.db.rollback()
+            self.c.lock()
+            live = self.c.all("qualification")[0]
+            suite = self.c.need("suite", live["suite"])
+            self.clock.return_value = suite["expires"]
+            self.c.call("pause", dict(expected=self.c.need("system", "instance")["rev"]))
+            self.c.call("tick", {})
+            stopped = self.c.need("qualification", live["id"])
+            self.assertEqual((stopped["state"], stopped["retry_remaining"]), ("interrupted", remaining))
+            self.assertTrue(self.c.need("system", "instance")["paused"])
+            self.assertEqual(self.c.call("learning.qualify", args), stopped)
+            self.c.call("resume", dict(expected=self.c.need("system", "instance")["rev"]))
+            args = dict(self.args, retry_suite=suite["id"])
+        with self.assertRaisesRegex(Error, "retry_exhausted"):
+            self.c.call("learning.qualify", args)
+        self.assertEqual(self.c.all("choice"), [])
+        self.assertEqual(self.c.all("evaluation"), [])
+        self.assertEqual([r["status"] for r in self.c.all("reservation")], ["settled", "settled"])
+        alert = ["qualification_interrupted", live["id"]]
+        self.assertIn(alert, self.c.call("health", {})["alerts"])
+        self.clock.return_value = suite["until"]
+        self.assertNotIn(alert, self.c.call("health", {})["alerts"])
+        self.assertEqual(self.execute.call_count, 2)
+
+    def intervention(self):
+        import metrics
+
+        c = self.c
+        metrics.advance(c)
+        c.commit()
+        ref = next(x["ref"] for x in c.call("improvement.next", dict(project="lab"))["signals"]
+                   if x["metric"] == "ticket.created")
+        args = dict(project="lab", ticket=self.args["ticket"], metric="ticket.created", ref=ref,
+                    hypothesis="Sort the stops", baseline="a", candidate="b", score="distance",
+                    grant=dict(until=now()+1800, automatic=True, pilot=False, seconds=180),
+                    cases=self.args["cases"])
+        preview = c.call("improvement.plan", args)
+        plan = c.call("improvement.plan", dict(args, approve=preview["digest"]))
+        return dict(id=plan["id"], expected=plan["rev"])
+
+    def test_pending_slice_after_restart(self):
+        c = self.c
+        request = self.intervention()
+        self.entered = True
+        first = c.call("improvement.run", request)
+        self.assertEqual(first["completed"], 1)
+        request["expected"] = first["rev"]
+        self.execute.side_effect = SystemExit
+        with self.assertRaises(SystemExit):
+            c.call("improvement.run", request)
+        c.db.rollback()
+        c.lock()
+        live = c.need("suite", request["id"])
+        self.clock.return_value = live["expires"] + 1
+        c.call("pause", {})
+        c.call("tick", {})
+        stopped = c.need("improvement", request["id"])
+        self.assertEqual(stopped["state"], "unavailable")
+        self.assertEqual(stopped["reason"], "unconfirmed_attempt")
+        self.assertEqual(len(stopped["batches"]), 1)
+        self.assertEqual(c.need("suite", request["id"])["state"], "interrupted")
+        c.call("learning.scan", {})
+        self.assertEqual(c.need("improvement", request["id"]), stopped)
+        self.assertEqual([r["status"] for r in c.all("reservation")], ["settled", "settled"])
+        with self.assertRaisesRegex(Error, "closed"):
+            c.call("improvement.run", dict(request, expected=stopped["rev"]))
+        self.assertEqual(len(c.all("evaluation")), 1)
+        self.assertEqual(self.execute.call_count, 5)
+        self.assertEqual(c.all("choice"), [])
+
+    def test_scan_before_late_slice(self):
+        def scan(peer):
+            self.clock.return_value = self.original["expires"]
+            peer.call("learning.scan", {})
+            self.stopped = peer.need("improvement", self.original["id"])
+        self.interleave = scan
+        result = self.c.call("improvement.run", self.intervention())
+        self.assertEqual(result["reason"], "unconfirmed_attempt")
+        self.assertEqual(self.c.need("improvement", result["id"]), self.stopped)
+        self.assertEqual(self.c.need("suite", result["id"])["state"], "interrupted")
+        self.assertEqual(result["completed"], 0)
+        self.assertEqual(self.execute.call_count, 1)
+        self.assertEqual(self.c.all("reservation")[0]["status"], "settled")
+        self.assertEqual(self.c.all("choice"), [])
+
+    def test_ordinary_batch_keeps_its_next_run(self):
+        def delay(peer):
+            self.expire(peer)
+        self.interleave = delay
+        c = self.c
+        base = dict(id="ordinary", kind="route", ticket=self.args["ticket"], metric="distance",
+                    baseline="a", candidate="b", cases=self.args["cases"], until=now()+900,
+                    runs=2, interval=60)
+        c.call("learning.register", base)
+        failed = c.call("learning.run", dict(id="ordinary"))
+        self.assertEqual(failed["result"]["verdict"], "unavailable")
+        suite = c.need("suite", "ordinary")
+        self.assertEqual((suite["state"], suite["remaining"]), ("ready", 1))
+        self.clock.return_value = suite["due"]
+        self.assertIsNotNone(c.call("learning.scan", {})["evaluation"])
+        self.assertIsNone(c.call("learning.scan", {})["evaluation"])
+        self.assertEqual(c.need("suite", "ordinary")["state"], "finished")
+        self.assertEqual(len(c.all("reservation")), 2)

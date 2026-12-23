@@ -540,7 +540,9 @@ def review_guidance(c):
 
 def maintain(c):
     import economy
+    import economy_trials
 
+    economy_trials.reconcile_parents(c)
     groups = {(x["profile"], x["comparable"]): x for x in c.all("reservation") if x["status"] == "settled"}
     for x in groups.values():
         economy.calibrate(c, x)
@@ -568,7 +570,6 @@ def maintain(c):
                         if e.code not in ("protected_commitment", "trial_limit", "delegation_required",
                                            "plateau", "guardrail", "objective_met", "observation_required", "protected_objective"):
                             raise
-    import economy_trials
 
     return dict(
         lessons=len(c.all("lesson")), experiments=len(c.all("experiment")), evaluation=economy_trials.due(c)

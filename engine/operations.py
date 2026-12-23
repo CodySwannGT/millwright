@@ -27,7 +27,7 @@ ECONOMY_EXCHANGE = {
     "learning.pin": "public,enabled,expected — grant or withdraw subscriber trust",
     "learning.approve": "proposal,evaluation,expected — approve independently evaluated generic improvement",
     "learning.export": "proposal,expected — sign a minimal route recommendation",
-    "learning.qualify": "envelope,ticket,baseline,candidate,cases — validate and run new local trials",
+    "learning.qualify": "envelope,ticket,baseline,candidate,cases, optional retry_suite for an interrupted trial — validate and run new local trials",
 }
 
 ECONOMY_LEARN = {

@@ -92,33 +92,86 @@ def verify(c, envelope):
         pub, message, sig = [Path(tmp) / name for name in ("key","message","signature")]
         pub.write_text(pin["public"])
         message.write_text(canonical(data))
-        sig.write_bytes(base64.b64decode(envelope["signature"], validate=True))
+        raw = base64.b64decode(envelope["signature"], validate=True)
+        # Use the publisher's canonical wire representation for replay identity.
+        require(base64.b64encode(raw).decode() == envelope["signature"], "invalid_envelope")
+        sig.write_bytes(raw)
         rc, _ = cmd("openssl","pkeyutl","-verify","-pubin","-rawin","-inkey",str(pub),
                     "-sigfile",str(sig),"-in",str(message),check=False)
         require(rc == 0, "bad_signature")
     return pin
 
 
+def reconcile(c, record):
+    """Fence a lost caller with the same deadline as its protected comparison."""
+    if record["state"] != "running":
+        return record
+    suite = c.get("suite", record["suite"])
+    if not suite or suite["state"] not in ("running", "interrupted"):
+        return c.put("qualification", record["id"],
+                     dict(record, state="unavailable", reason="missing_trial", retry_remaining=0),
+                     record["rev"])
+    suite = economy_trials.reconcile_lease(c, suite)
+    if suite["state"] == "interrupted":
+        return c.put("qualification", record["id"],
+                     dict(record, state="interrupted", reason="trial_lease_expired",
+                          batch=suite["batch"], retry_remaining=0 if record.get("retry_suite") else 1),
+                     record["rev"])
+    return record
+
+
 def qualify(c, a):
     import economy
 
-    require(set(a) == {"ticket","envelope","baseline","candidate","cases"}, "protected_evaluation")
+    require(set(a) - {"retry_suite"} == {"ticket","envelope","baseline","candidate","cases"},
+            "protected_evaluation")
+    retry = a.get("retry_suite")
+    require("retry_suite" not in a or isinstance(retry, str) and retry, "invalid_retry")
     envelope = a["envelope"]
     pin = verify(c, envelope)
     data = envelope["data"]
     ticket = c.need("ticket", a["ticket"])
     key = digest([economy._class(ticket),ticket.get("role","implementation")])
     token = digest([envelope, key])
-    if prior := c.get("qualification", token):
-        return prior
+    recommendation = digest(envelope)
+    prior = c.get("qualification", token)
+    if prior:
+        prior = reconcile(c, prior)
+        if retry is None or retry == prior.get("retry_suite"):
+            return prior
+        require(prior["state"] == "interrupted" and retry == prior["suite"], "stale_retry")
+        require(not prior.get("retry_suite"), "retry_exhausted")
+        old = c.need("suite", retry)
+        require(old.get("batch") == prior["batch"], "changed_retry")
+        # Legacy running records did not store the publisher revision. Never
+        # resurrect one across a trust change or let a retry select a new book.
+        require(prior.get("trust", 1) == pin["rev"], "publisher_changed")
+        require(ticket["id"] == prior["ticket"] and old["casebook"] == digest(a["cases"])
+                and all(a[k] == old[k] for k in ("baseline", "candidate")), "changed_retry")
+    else:
+        require(retry is None, "stale_retry")
+        require(not any(q["ticket"] == ticket["id"] and q.get("recommendation") == recommendation
+                        for q in c.all("qualification")), "changed_work_class")
     for k in ("baseline","candidate"):
         require(a[k] in economy._options(ticket) and fingerprint(c, a[k]) == data[k], "incompatible_profile")
     current = c.get("choice",key,{})
     require(data["issued"] > current.get("endorsed",-1), "older_recommendation")
     s = economy_trials.register(c, dict(id=uid(), ticket=ticket["id"], baseline=a["baseline"],
         candidate=a["candidate"], cases=a["cases"], kind="route", metric="distance", until=data["expires"]))
-    c.put("qualification",token,dict(state="running",suite=s["id"],ticket=ticket["id"]))
-    result = economy_trials.run(c,s,judge_only=True)
+    running = c.put("qualification", token, dict(state="running", suite=s["id"], ticket=ticket["id"],
+                    recommendation=recommendation, trust=pin["rev"], retry_suite=retry), prior["rev"] if prior else 0)
+
+    def check_trust():
+        require(c.need("publisher", pin["id"])["rev"] == pin["rev"], "publisher_changed")
+
+    result = economy_trials.run(c, s, judge_only=True, before_launch=check_trust)
+    # The evaluator releases the write lock around each child process.
+    # A late caller may no longer own this qualification or its route.
+    latest = c.need("qualification", token)
+    if latest["rev"] != running["rev"]:
+        return latest
+    if c.need("suite", s["id"])["state"] == "interrupted":
+        return reconcile(c, latest)
     winner = result["result"]["verdict"] == "accepted"
     fresh = (c.need("publisher",pin["id"])["rev"] == pin["rev"] and now()<data["expires"]
              and c.get("choice",key,{}).get("rev") == current.get("rev"))
@@ -128,8 +181,8 @@ def qualify(c, a):
             until=data["expires"], publisher=pin["id"], trust=pin["rev"], endorsed=data["issued"],
             evaluation=result["id"], result=result["result"], project=ticket["project"],
             comparable=economy._class(ticket), baseline=a["baseline"], pins=s["profiles"], stage="pilot"))
-    return c.put("qualification",token,dict(state=state,ticket=ticket["id"],suite=s["id"],
-                 evaluation=result["id"],signer=pin["id"],choice=key,evidence=result["evidence"]))
+    return c.put("qualification", token, dict(running, state=state, evaluation=result["id"],
+                 signer=pin["id"], choice=key, evidence=result["evidence"]), running["rev"])
 
 
 def handle(c, op, a):
