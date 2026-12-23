@@ -29,6 +29,18 @@ attempt sequence, measured worker totals and any exclusion. A positive
 `error` means actual tokens exceeded the planner estimate. The signed
 `factory` error uses the factory estimate. Both use the same disjoint categories.
 
+For work scoped to a [review request](factory-github.md#stop-at-a-verified-review-request),
+set `endpoint` to `review` on the prediction before claiming the ticket.
+This predicts a confirmed handoff of the first attempt's verified head.
+The ticket report shows `review_first_pass`. A pending review leaves the
+ordinary completion result open. The project reports `review_forecasts`
+separately, so a successful publication cannot improve a route's acceptance
+rate. Review assignments retain their costs but do not enter matched
+release comparisons. A submission without a current recipient witness
+is excluded as `review_unobserved`, even after cancellation. Cancellation
+before submission misses the review endpoint. Historical predictions
+retain their original endpoint.
+
 The project report groups scored predictions by initial profile revision. A Brier
 score is the mean squared error of the predicted probability against zero or
 one. Lower is better. Late incidents and receipts can change a result. Compare

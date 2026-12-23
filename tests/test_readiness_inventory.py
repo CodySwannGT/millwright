@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sqlite3
+from contextlib import closing
 import subprocess
 import unittest
 
@@ -78,7 +79,7 @@ class Inventory(unittest.TestCase):
         self.assertEqual(self.check()["state"], "ready")
         # Reproduce a cache from another installed platform and then a pre-inventory index.
         home = self.f.home
-        with sqlite3.connect(home / "state.db") as db:
+        with closing(sqlite3.connect(home / "state.db")) as db, db:
             sql = "update records set data=? where kind='index' and id='factory'"
             idx = json.loads(db.execute("select data from records where kind='index'").fetchone()[0])
             data = json.loads((home / "artifacts" / idx["readiness"]).read_bytes())

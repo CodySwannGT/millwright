@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sqlite3
+from contextlib import closing
 import tempfile
 import time
 import unittest
@@ -44,7 +45,7 @@ class DeliveryFreshness(unittest.TestCase):
 
     def change(self, kind, row, **changes):
         # Simulate age or damaged local metadata without changing activation order.
-        with sqlite3.connect(self.f.home / "state.db") as db:
+        with closing(sqlite3.connect(self.f.home / "state.db")) as db, db:
             cursor = db.execute("update records set data=? where kind=? and id=?",
                                 (json.dumps(dict(row, **changes)), kind, row["id"]))
             self.assertEqual(cursor.rowcount, 1)

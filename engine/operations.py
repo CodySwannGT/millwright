@@ -57,7 +57,7 @@ ECONOMY_LEARN = {
 PUBLICATION = {
     "git.connect": "Register private Git boundary {id,project,repo,url,credential?,actions,expected?,zero_charge}",
     "git.fetch": "Observe remote branch {id,expected}, advance private mirror only by fast-forward",
-    "git.publish": "Publish verified ticket branch {id,candidate,expected,previous?,route?}",
+    "git.publish": "Publish verified branch, preview review-only work {id,candidate,expected,previous?,route?,approve?}",
 }
 
 GITHUB_APP = {
@@ -147,7 +147,7 @@ IMPROVEMENT = {
 
 FEEDBACK = {
     "feedback.usage": "Append disjoint external counters {ticket,stage,stream,model,start,end}",
-    "feedback.plan": "Predict first-pass success before claim {ticket,revision,profile,probability,tokens,expected?}",
+    "feedback.plan": "Predict first-pass success before claim {ticket,revision,profile,probability,tokens,expected?,endpoint?}",
     "feedback.report": "Measure observed calibration, repair and coverage gaps {project,ticket?}",
     "handoff.note": "Append a safe decision or observation {ticket,revision,kind,summary,evidence,session,share?}",
     "handoff.packet": "Reconstruct a ticket snapshot for a fresh session {ticket}",

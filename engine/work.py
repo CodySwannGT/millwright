@@ -29,6 +29,7 @@ def check_attempt_limit(limit, used=0):
 def submit(c, a, *, monitor=None, release=None, instrument=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
+    require(not {"review_target", "review_submission", "review_handoff"} & a.keys(), "review_requires_revision")
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
     # Source connectors have their own stable delivery IDs. Free-form requests
     # must agree on the whole instruction, authority and dependencies.
@@ -161,6 +162,15 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False):
         reasons.append("held")
     if not t.get("authorized"):
         reasons.append("authorization")
+    if admit and t.get("review_submission"):
+        reasons.append("review_submitted")
+    if target := t.get("review_target"):
+        from publication import review_target
+
+        try:
+            review_target(c, t, target)
+        except Error:
+            reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
     if t.get("experiment") and t.get("authorized"):
@@ -601,6 +611,8 @@ def run(c, a):
             if a.get("until") == "verify":
                 return t
         if t["state"] == "integrating":
+            if t.get("review_target"):
+                return t
             if c.need("proof", t["candidate"]).get("pending_prd"):
                 c.call("git.land", dict(args, defer_release=True))
                 return c.need("ticket", tid)
@@ -665,6 +677,7 @@ def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
     retry = (code == "stale_intent" and checkpoint and t["state"] == "integrating"
+             and not t.get("review_submission")
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
@@ -721,6 +734,9 @@ def recover(c):
             if x.get("automatic") and not alive(x["driver"]):
                 if x.get("launching") or t["state"] == "implementing":
                     raise Error("launch_reconcile")
+                if t["state"] == "integrating" and t.get("review_target"):
+                    # The driver has finished. Only a live owner publication can advance this attempt.
+                    continue
                 interrupt_check(c, t, x, "driver_lost")
                 try:
                     recovered.append(run(c, {"ticket": t["id"], "continue": x["fence"]}))
@@ -791,6 +807,10 @@ def handle(c, op, a):
             allowed = "acceptance verification dependencies rules authorized risk value recovery priority budget".split()
         elif t["role"] == "implementation" and c.actor == c.role == "owner":
             allowed.append("max_attempts")
+            if "review_target" in changes:
+                require(not t.get("experiment") and not t.get("instrument") and not t.get("prd")
+                        and (not t["tries"] or t.get("review_target")), "protected")
+                allowed.append("review_target")
         if t.get("external"):
             allowed.remove("priority")
         if t.get("prd"):

@@ -2,6 +2,7 @@
 
 import copy
 import sqlite3
+from contextlib import closing
 import time
 import unittest
 
@@ -223,7 +224,7 @@ class Observations(unittest.TestCase):
         self.assertFalse(replies[4]["result"]["structuredContent"]["grants_execution"])
         self.assertEqual(replies[5]["error"]["code"], -32602)
         self.assertEqual(f("audit.verify"), audit)
-        with sqlite3.connect(f.home / "observations.sqlite") as db:
+        with closing(sqlite3.connect(f.home / "observations.sqlite")) as db, db:
             db.execute("UPDATE cursor SET head='invalid'")
         self.assertEqual(self.query()["stats"]["count"], 1)
 

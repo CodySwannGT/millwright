@@ -173,6 +173,48 @@ When upstream work has landed outside the factory, run `git fetch` through Millw
 
 Look for `review_only` in the check plan and PR disclosure. It means the candidate can be published for review while factory landing and release stay blocked. Missing or changed fetch evidence leaves unaccounted history blocked with `untracked_commit`.
 
+### Stop at a verified review request
+
+An owner can limit an implementation to review before the first attempt. Set
+`review_target` in `ticket.revise` alongside the authorized scope, tests and
+budget. Use the remote and PR route of the same approved GitHub App binding.
+Pin both revisions.
+
+```json
+{"review_target":{"remote":"garden-web","revision":2,"route":"garden-web","route_revision":2}}
+```
+
+The scope must fit that one repository. A PRD or a release assignment
+cannot use this endpoint. Submit the request without execution authority,
+then revise it. A review target on submission is an error. After an
+unsuccessful check, an owner can refresh the same binding's revisions
+before publication.
+
+Run the ticket. It stops after verification. While the lease is active,
+request a preview using the current remote revision and verified candidate.
+
+```sh
+millwright git publish '{"id":"garden-web","route":"garden-web","expected":2,"candidate":"CANDIDATE"}'
+```
+
+Inspect the destination, disclosure, proof, head and base. To approve, repeat
+the call with `approve` set to its `plan_sha256`. Only a review assignment
+uses this two-step form. The controller records the intent before pushing,
+sends the PR and reads it back while the lease is still valid. It requires
+the open request on the same repository with the exact revisions and
+disclosure, ready for review with automatic merge off.
+
+A confirmed `review_handoff` releases the slot, holds the ticket in
+`observing` and withdraws execution authority. Read the ticket after a lost
+reply. With the same active lease, repeat only the identical approved call.
+A delivered request is read back without a second POST. An uncertain send,
+a moved base or an expired lease can leave a `review_submission` without a
+witness. Reconcile externally. An expired attempt cannot be revived or
+charged a second reservation for this request. An upstream dependency
+still needs landed evidence. Review acceptance, integration, deployment
+and user outcomes need their own evidence and authority. Use a separate
+assignment for follow-up work.
+
 ### Verify an upstream base for a protected pull request
 
 For a single-repository change on independently maintained history, use `millwright check baseline --project garden` after a verified fetch. Inspect the passing measurement for the exact base commits and all registered local checks. When the candidate has its own successful proof, publication and independent review, request a preview with `millwright github merge --id garden-web --number 42 --baseline BASELINE_ID`. Inspect the measured pins, upstream history digest, prior release, publication, head, check results and reviews. To authorize just that plan repeat the command with `--approve DIGEST`.

@@ -270,5 +270,13 @@ def amend(c, t, changes):
             t["verification"] = {name: v for name, v in t["verification"].items()
                                  if name in changes["acceptance"] and not t.get("source_changed")}
         t.pop("source_changed", None)
+    require(not t.get("review_submission"), "protected")
+    if "review_target" in changes or (t.get("review_target") and "scope" in changes):
+        from publication import review_target
+
+        proposed = dict(t, **changes)
+        review_target(c, proposed, proposed["review_target"])
+        if t["tries"]:
+            require(proposed["review_target"]["remote"] == t["review_target"]["remote"], "protected")
     t.update(changes)
     validate(t)

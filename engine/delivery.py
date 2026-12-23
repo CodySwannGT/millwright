@@ -621,7 +621,7 @@ def resolved_plan(c, p, t, candidate=None):
     spec.update(drivers=checks.driver_digest(), pins=candidate["pins"], version_clients=[], python=sys.version,
                 staged="scope and private file checks", release="signed readback",
                 target=p["policy"].get("remote_target", {}).get("origin", "local"))
-    if spec.get("preserved_assets"):
+    if spec.get("preserved_assets") or t.get("review_target"):
         spec.update(release="disabled", target="Git review only", review_only=True)
     spec["acceptance"] = ticket_refinement.plan(c, p, t)
     knowledge.bind_checks(c, t, spec, p["policy"])
@@ -802,7 +802,7 @@ def validate_source(c, cand, t, p):
 def preflight(c, cand, *, review=False):
     t = guard(c, cand["ticket"], cand["attempt"])
     p = c.need("project", t["project"])
-    require(review or not p.get("preserved_assets"), "git_review_only")
+    require(review or not (p.get("preserved_assets") or t.get("review_target")), "git_review_only")
     validate_source(c, cand, t, p)
     spec, manifest, history = recipe(c, cand, p, t, review=review)
     key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
