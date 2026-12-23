@@ -33,11 +33,19 @@ jobs:
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
           python3 -IB scripts/quality_gate.py "$GITHUB_WORKSPACE"
+          # Use the same age tools as installed Linux acceptance, without a system install.
+          tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$tools/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $tools/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$tools/age.deb" "$tools"
+          export PATH="$tools/usr/bin:$PATH"
+          age-keygen --version
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
-            test_accept_build test_dispatch test_qualification_recovery test_local_rpc test_health_history test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_github_app test_verification_work test_factory test_lisa test_enroll test_preserved_assets test_enroll_inventory test_enroll_github \
+            test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_local_rpc test_health_history test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_github_app test_verification_work test_factory test_lisa test_enroll test_preserved_assets test_enroll_inventory test_enroll_github \
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \

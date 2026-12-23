@@ -457,6 +457,8 @@ def claim(c, a, *, comparison=False):
             route=route,
             context=c.blob(canonical(knowledge.brief(c, t, t["role"])).encode()),
             ticket_revision=t["rev"],
+            # Record the origin of a qualification independently of how its lease ends.
+            **({"commission": True} if getattr(c, "qualifying_ticket", None) == t["id"] else {}),
             runtime=digest(Path(__file__).read_bytes()),
         ),
     )
