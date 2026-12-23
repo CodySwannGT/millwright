@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.8", "date":"2026-12-23",
+      "audience":"operators",
+      "changes":[
+        {"id":"supervisor-refresh","title":"Existing factories run the current supervisor and installer","body":"Updates now copy the supervisor and installer from the release that runs healthy on the factory, only while its signed file list matches. A copy edited by hand or replaced with a link is kept and reported as programs_edited. An older supervisor is restarted once, only while new work is paused and nothing runs, and counts as replaced only when the same process serves the release at two checks. A copy that does not start is put back at once and not tried again."},
+        {"id":"rollback-refused","title":"A refused rollback no longer stops the supervisor","body":"When the installer refuses a rollback, for example because the release already replaced a failed one, the supervisor starts the same release again instead of exiting."}
+      ]
+    },
+    {
       "version":"1.40.7", "date":"2026-12-23",
       "audience":"operators",
       "changes":[

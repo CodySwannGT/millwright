@@ -49,6 +49,7 @@ class Runtime(unittest.TestCase):
         self.assertIn("Turn findings into fixes", charter)
         self.assertIn("Track unresolved findings across releases", charter)
         self.assertIn("Respect explicit review-only tasks", charter)
+        self.assertIn("Do not ask the human to approve a design", charter)
 
         self.assertIn("Delegated ownership", charter)
         self.assertIn("Humans set the mission, values, resource limits and boundaries", charter)

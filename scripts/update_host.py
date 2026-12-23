@@ -4,7 +4,11 @@
 The installer in recovery.py stays the only program that verifies and activates a package. The supervisor switches
 the controller and goes back to the last healthy release when the new one fails. This program pauses new work
 around both and can always tell its own pause from a person's, so an interrupted update never leaves the factory
-paused. It is copied beside them, so it keeps working after a rollback and does not depend on the controller."""
+paused. It is copied beside them, so it keeps working after a rollback and does not depend on the controller.
+
+The installer and the supervisor are copied beside the releases too. A copy that never changes would keep every
+existing factory on the recovery code of its first installation, so this program replaces both with the copies of the
+release that runs healthy here, and restarts the supervisor while new work is paused and nothing runs."""
 
 import fcntl
 import hashlib
@@ -35,6 +39,7 @@ OVERDUE = 2 * 86400
 SILENCE = 1800
 DRAIN = 600
 RETRY = 86400
+STEADY = 20
 KEEP = 14 * 86400
 LONGEST = 2 * 3600
 BACKUP_AGE = 26 * 3600
@@ -42,6 +47,8 @@ FREE = 2 * 1024**3
 LIMIT = 256 * 1024**2
 PROC = Path("/proc")
 ABANDONED = set()
+# Pause, resume and worker checks need the instance revision and pause flag only.
+INSTANCE = ("record", "--kind", "system", "--id", "instance")
 FAILED = (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError)
 
 
@@ -155,6 +162,349 @@ def ensure(prefix):
     return True
 
 
+# The programs beside the releases and their source in a release.
+PROGRAMS = (("recovery.py", "scripts/release.py"), ("supervise.py", "scripts/supervise.py"))
+
+
+def checksum(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def inventory(root):
+    """The digest of a release tree, computed as the installer does. A link anywhere refuses the release."""
+    rows = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_symlink():
+            raise ValueError("link_in_release")
+        if path.is_file():
+            rows[str(path.relative_to(root))] = [checksum(path.read_bytes()), bool(path.stat().st_mode & 0o111)]
+    return checksum(json.dumps(rows, sort_keys=True, separators=(",", ":")).encode())
+
+
+def known(prefix, name, source, data, seen):
+    """Whether a copy beside the releases came from a release or from this program, so replacing it loses no edit."""
+    digest = checksum(data)
+    if digest == seen.get("programs", {}).get(name):
+        return True
+    for release in (prefix / "versions").iterdir():
+        try:
+            if not (release / source).is_symlink() and checksum((release / source).read_bytes()) == digest:
+                return True
+        except OSError:
+            pass
+    return False
+
+
+def refresh(prefix, install, seen, installer_only=False):
+    """Place the installer and supervisor of the healthy running release beside the releases. Return what changed.
+
+    Both copies come from a release tree that still matches its signed inventory, both are checked before either is
+    written, and an edited copy is never replaced. Each step can be repeated, so an interrupted refresh finishes on the
+    next check. Never from a release that a rollback left pinned, and never a supervisor that failed to start here."""
+    active = install.get("active")
+    if not active or active != install.get("healthy") or install.get("pinned") or install.get("switch"):
+        return []
+    refused = set(seen.get("supervisor", {}).get("refused", []))
+    root = prefix / "versions" / active
+    planned = []
+    for name, source in PROGRAMS:
+        if installer_only and name == "supervise.py":
+            continue
+        new, old = root / source, prefix / name
+        data = new.read_bytes() if new.is_file() and not new.is_symlink() else None
+        if old.is_symlink() or old.exists() and not old.is_file():
+            raise Held("programs_edited")  # Someone chose another copy or file for it. Keep their choice.
+        current = old.read_bytes() if old.is_file() else None
+        if name == "supervise.py" and current is not None and checksum(current) in refused:
+            # Do not save a refused copy as the next release's fallback.
+            raise Held("supervisor_changed")
+        if data is None or data == current or checksum(data) in refused:
+            continue
+        try:
+            compile(data, str(old), "exec")
+        except (SyntaxError, ValueError):
+            raise Held("release_drift") from None
+        if current is not None and not known(prefix, name, source, current, seen):
+            raise Held("programs_edited")
+        planned.append((name, data, current))
+    if not planned:
+        return []
+    try:
+        signed = not root.is_symlink() and inventory(root) == install["versions"][active]["files"]
+    except (OSError, ValueError, KeyError, TypeError):
+        signed = False
+    if not signed:
+        raise Held("release_drift")
+    for name, data, _ in planned:
+        write(prefix / (name + ".next"), data)
+    for name, data, current in planned:
+        if current is not None:
+            write(prefix / (name + ".previous"), current)
+            if name == "supervise.py":
+                intend(prefix, seen, active, checksum(data), checksum(current))
+        (prefix / (name + ".next")).replace(prefix / name)
+        seen.setdefault("programs", {})[name] = checksum(data)
+    record(prefix, seen)
+    return [name for name, _, _ in planned]
+
+
+def started(pid):
+    """When a process started, in seconds since the epoch, or None."""
+    try:
+        ticks = int((PROC / pid / "stat").read_text().rpartition(")")[2].split()[19])
+        boot = next(int(line.split()[1]) for line in (PROC / "stat").read_text().splitlines()
+                    if line.startswith("btime "))
+        return boot + ticks / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError, StopIteration):
+        return None
+
+
+def main_process():
+    pid = systemctl("show", "-p", "MainPID", "--value", controller_unit().name) or ""
+    if pid.isdigit() and int(pid) > 0:
+        since = started(pid)
+        if since is not None:
+            return pid, since
+
+
+def placed(copy):
+    # The staged file can predate the process. On Linux a rename changes ctime but keeps mtime.
+    info = copy.stat()
+    return max(info.st_ctime, info.st_mtime)
+
+
+def supervisor(prefix, process=None):
+    """Whether the supervisor process that runs now loaded the copy beside the releases.
+
+    A newer supervisor names its code, process and start. An older one cannot, so it counts only if it started after
+    the copy was placed. A marker or PID alone can be left over from a process that has ended."""
+    try:
+        process = process or main_process()
+        if not process:
+            return False
+        pid, since = process
+        copy = prefix / "supervise.py"
+        marker = json.loads((prefix / ".supervisor.json").read_bytes()) if (prefix / ".supervisor.json").is_file() \
+            else {}
+        if marker.get("pid") == int(pid) and marker.get("started") == round(since, 2):
+            return marker.get("sha256") == checksum(copy.read_bytes())
+        return since > placed(copy)
+    except (OSError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def confirmed(prefix, active, limit=300, steady=None):
+    """The supervisor runs the copy beside the releases and serves the active release, in the same process at two
+    checks some time apart. One that started and then ended, or restarts again and again, does not count."""
+    deadline, first, steady = time.monotonic() + limit, None, STEADY if steady is None else steady
+    while time.monotonic() <= deadline:
+        process = main_process()
+        if (process and supervisor(prefix, process) and serving(prefix, process[0]) == active
+                and main_process() == process):
+            if first and first[0] == process and time.monotonic() - first[1] >= steady:
+                return True
+            if not first or first[0] != process:
+                first = (process, time.monotonic())
+        else:
+            first = None
+        time.sleep(5)
+    return False
+
+
+def idle(prefix):
+    """Whether the controller says that nothing runs. Any missing answer means no."""
+    attempts, suites = (ask(prefix, "list", "--kind", kind) for kind in ("attempt", "suite"))
+    return not (any(x.get("state") == "active" for x in attempts)
+                or any(x.get("state") == "running" and x.get("expires", 0) > time.time() for x in suites)
+                or occupied(prefix))
+
+
+def held_for_restart(prefix, seen):
+    """Pause new work and see the pause take effect. Unlike an update, a restart of the same release repairs nothing,
+    so a controller that does not answer is never treated as quiet here. A pause made by someone else is kept."""
+    instance = ask(prefix, *INSTANCE)
+    if not instance["paused"]:
+        seen["paused"] = instance["rev"] + 1
+        record(prefix, seen)
+        try:
+            ask(prefix, *pausing(instance["rev"]))
+        except Refused:
+            del seen["paused"]
+            record(prefix, seen)
+            return False
+    instance = ask(prefix, *INSTANCE)
+    return instance["rev"] if instance["paused"] and instance["rev"] == seen.get("paused", instance["rev"]) else None
+
+
+def still_held(prefix, rev):
+    """The pause seen before is still the latest change. Read again right before an effect."""
+    instance = ask(prefix, *INSTANCE)
+    return instance["paused"] and instance["rev"] == rev
+
+
+def supervisor_copy(path):
+    if path.is_symlink() or not path.is_file():
+        raise Held("programs_edited")
+    return path.read_bytes()
+
+
+def stopped(prefix):
+    """A failed unit with no process can take its previous program even when there is no controller to ask."""
+    unit = controller_unit().name
+    return (systemctl("show", "-p", "ActiveState", "--value", unit) == "failed"
+            and systemctl("show", "-p", "MainPID", "--value", unit) == "0" and not requests(prefix))
+
+
+def fallback(prefix, seen):
+    state = seen["supervisor"]
+    if state.get("phase") == "restart" and state["starting"] != state["previous"]:
+        state["refused"] = sorted(set(state.get("refused", [])) | {state["starting"]})
+    state["phase"] = "fallback"
+    record(prefix, seen)
+
+
+def intend(prefix, seen, active, target, previous):
+    state = seen.setdefault("supervisor", {})
+    state.update(starting=target, previous=previous, release=active, phase="place", at=int(time.time()))
+    record(prefix, seen)
+
+
+def completed(prefix, seen, ok):
+    state = seen["supervisor"]
+    target, phase = state.pop("starting"), state.pop("phase", None)
+    if not ok:
+        state["failed"] = dict(sha256=state["previous"], at=int(time.time()))
+    record(prefix, seen)
+    if not ok:
+        raise Held("supervisor_failed")
+    if phase == "fallback" and target != state["previous"]:
+        if target in state.get("refused", []):
+            raise Held("supervisor_refused")
+        return "waiting"  # The prior unit failed before this copy was tried.
+    return "current"
+
+
+def restart_action(prefix, install, revision, restoring):
+    failed = restoring and stopped(prefix)
+    try:
+        if not failed and (revision is None or not idle(prefix) or not still_held(prefix, revision)):
+            return None
+    except FAILED:
+        return None
+    if not settings(prefix)["enabled"] or load(prefix / "install.json", {}) != install:
+        return None
+    # Starting a failed unit must not stop a process that has just come back.
+    return ("start", "--job-mode=fail") if failed else ("restart",)
+
+
+def renew(prefix, seen, install):
+    """Keep the intended supervisor, previous bytes and refusal across interrupted restarts."""
+    state = seen.get("supervisor", {})
+    backup, copy = prefix / "supervise.py.previous", prefix / "supervise.py"
+    active, name = install["active"], controller_unit().name
+    pending = state.get("starting")
+    if pending and state.get("release") != active:
+        # A repair or rollback superseded the old restart. Never replay it against another installation.
+        raise Held("supervisor_changed")
+    if (pending and state.get("phase") == "place" and pending != state.get("previous")
+            and checksum(supervisor_copy(copy)) == state.get("previous")
+            and checksum(supervisor_copy(backup)) == state["previous"]
+            and checksum(supervisor_copy(prefix / "supervise.py.next")) == pending):
+        # The recorded placement stopped before the atomic rename. Verify the source again.
+        state["interrupted"] = state.pop("starting")
+        pending = None
+    if not pending:
+        refresh(prefix, install, seen)
+        state = seen.get("supervisor", {})
+        pending = state.get("starting")
+        if not pending and (not backup.is_file() or supervisor(prefix)):
+            return "current"
+    if install.get("healthy") != active or install.get("pinned"):
+        raise Held("supervisor_changed")
+    current = checksum(supervisor_copy(copy))
+    previous = checksum(supervisor_copy(backup))
+    restoring = bool(pending and state.get("phase") == "fallback")
+    if previous in state.get("refused", []):
+        raise Held("programs_edited")
+    if pending:
+        if previous != state["previous"] or not (current == pending or restoring and current == previous):
+            raise Held("programs_edited")
+        # The check can die with the restart, before recording the failed unit.
+        # A missing answer alone never establishes this.
+        if not restoring and stopped(prefix):
+            fallback(prefix, seen)
+            restoring = True
+        if (not restoring or current == previous) and supervisor(prefix):
+            # An interrupted restart may have succeeded. Require the same steady readback as the first run.
+            if not confirmed(prefix, active):
+                return "waiting"
+            if checksum(supervisor_copy(copy)) != current or load(prefix / "install.json", {}) != install:
+                raise Held("supervisor_changed")
+            return completed(prefix, seen, True)
+    failed = state.get("failed", {})
+    cooling = failed.get("sha256") if failed.get("at", 0) > time.time() - RETRY else None
+    if cooling == (previous if restoring else current):
+        raise Held("supervisor_failed")
+    rev = None
+    if not (restoring and stopped(prefix)):
+        try:
+            if not idle(prefix):
+                return "waiting"
+            rev = held_for_restart(prefix, seen)
+        except FAILED:
+            return "waiting"
+        if rev is None:
+            return "waiting"
+    if not pending:
+        intend(prefix, seen, active, current, previous)
+        state = seen["supervisor"]
+    while True:
+        if restoring and cooling == previous:
+            raise Held("supervisor_failed")
+        if not restoring or current == previous:
+            # Linux rounds boot time down to seconds and process start to ticks. Give even a
+            # markerless supervisor a strictly later start, then run all dispatch guards.
+            age = time.time() - placed(copy)
+            if age < 0:
+                return "waiting"
+            gap = 1 + 1 / os.sysconf("SC_CLK_TCK") - age
+            if gap > 0:
+                time.sleep(gap)
+        fresh = not restoring and state.get("phase") != "restart"
+        if fresh:
+            state["phase"] = "restart"
+            record(prefix, seen)
+        action = None
+        try:
+            allowed = restart_action(prefix, install, rev, restoring)
+            if not allowed:
+                return "waiting"
+            prior = supervisor_copy(backup)
+            if checksum(supervisor_copy(copy)) != current or checksum(prior) != previous:
+                raise Held("programs_edited")
+            action = allowed
+        finally:
+            if fresh and not action:
+                # The final guards prevented dispatch. Do not blame a subsequent failure on this copy.
+                state["phase"] = "place"
+                record(prefix, seen)
+        if restoring and current != previous:
+            write(copy, prior)
+            current = seen.setdefault("programs", {})["supervise.py"] = previous
+            record(prefix, seen)
+            continue  # Recheck activity, the pause and both files after replacement.
+        systemctl(*action, name)
+        ok = confirmed(prefix, active)
+        if ok or restoring or current == previous:
+            break
+        # Refuse the failed bytes before replacing them or attempting another restart.
+        fallback(prefix, seen)
+        restoring = True
+    if checksum(supervisor_copy(copy)) != current or load(prefix / "install.json", {}) != install:
+        raise Held("supervisor_changed")
+    return completed(prefix, seen, ok)
+
+
 def withdraw():
     # An update already being installed finishes. Stopping it halfway would only add a recovery.
     if (folder() / unit()).exists() and not systemctl("disable", "--now", unit()):
@@ -208,7 +558,11 @@ def ask(prefix, *args, timeout=90):
     if not data["ok"]:
         # Any other failure leaves open what happened, for example while another operation holds the records.
         raise (Refused if data.get("reason") == "stale_revision" else ValueError)(data.get("reason"))
-    return data["result"]
+    result = data["result"]
+    if args == INSTANCE and (not isinstance(result, dict) or type(result.get("paused")) is not bool
+                             or type(result.get("rev")) is not int or result["rev"] < 1):
+        raise ValueError("invalid_instance")
+    return result
 
 
 def reach(prefix, seen, *args, default=None):
@@ -216,7 +570,8 @@ def reach(prefix, seen, *args, default=None):
 
     Each question has its own clock, and an answer to it ends that clock. So a busy controller that misses one answer
     now and then never counts as broken, and one that answers everything except a single question does."""
-    question = args[2] if args[0] == "list" else args[0]
+    # Preserve the existing silence clock across an upgrade from a full status read.
+    question = "status" if args == INSTANCE else args[2] if args[0] == "list" else args[0]
     asked, silent, answered = seen.setdefault("asked", {}), seen.setdefault("silent", {}), True
     try:
         return ask(prefix, *args)
@@ -236,9 +591,10 @@ def reach(prefix, seen, *args, default=None):
             silent.pop(question, None)
 
 
-def serving(prefix):
+def serving(prefix, pid=None):
     """The release the supervisor is running now. It can differ from the installed one until work has finished."""
-    pid = systemctl("show", "-p", "MainPID", "--value", controller_unit().name) or ""
+    if pid is None:
+        pid = systemctl("show", "-p", "MainPID", "--value", controller_unit().name) or ""
     try:
         for child in Path(f"/proc/{int(pid)}/task/{int(pid)}/children").read_text().split():
             found = re.fullmatch(re.escape(str(prefix)) + "/versions/([a-f0-9]{64})/bin/millwright",
@@ -319,8 +675,8 @@ def made(prefix, rev):
 
 def pause(prefix, seen):
     """Stop new work, unless the operator already did. Return False if the factory changed at that moment."""
-    instance = reach(prefix, seen, "status", default={}).get("instance")
-    if instance and not instance["paused"]:
+    instance = reach(prefix, seen, *INSTANCE)
+    if instance is not None and not instance["paused"]:
         seen["paused"] = instance["rev"] + 1
         record(prefix, seen)
         try:
@@ -336,7 +692,7 @@ def resume(prefix, seen):
     """End our own pause. Return False if someone changed the factory in the meantime and must decide."""
     if "paused" not in seen:
         return True
-    instance = ask(prefix, "status")["instance"]
+    instance = ask(prefix, *INSTANCE)
     if not instance["paused"] and seen["paused"] == instance["rev"] + 1:
         # The pause got no answer and could still arrive. Repeating it settles that, because the late copy then
         # only gets the first result.
@@ -366,7 +722,7 @@ def qualify(prefix, seen, active):
     The same applies after a rollback. A check on the newer release does not count on the older one."""
     if seen.get("workers") == active and "qualify" not in seen:
         return True
-    if ask(prefix, "status")["instance"]["paused"]:
+    if ask(prefix, *INSTANCE)["paused"]:
         return True
     now = int(time.time())
     workers = {w["id"]: w for w in ask(prefix, "list", "--kind", "worker") if w["enabled"]}
@@ -481,6 +837,47 @@ def settle(prefix, digest, limit=300):
     return True
 
 
+def registered_supervisor(prefix, install, prior):
+    for digest, info in install["versions"].items():
+        if not re.fullmatch("[a-f0-9]{64}", digest) or not info.get("files"):
+            continue
+        root = prefix / "versions" / digest
+        try:
+            if (not root.is_symlink() and supervisor_copy(root / "scripts/supervise.py") == prior
+                    and inventory(root) == info["files"]):
+                return True
+        except (OSError, Held, ValueError):
+            continue
+    return False
+
+
+def before_repair(prefix, seen, install):
+    """An eligible repair can supersede an unconfirmed restart after the ordinary drain.
+
+    Keep the previous program for the switch. Never promote an unconfirmed copy to a fallback or infer failure.
+    """
+    state = seen["supervisor"]
+    current, prior = prefix / "supervise.py", supervisor_copy(prefix / "supervise.py.previous")
+    previous = checksum(prior)
+    digest = checksum(supervisor_copy(current))
+    if digest != previous and (state.get("release") != install["active"] or install.get("pinned")):
+        raise Held("supervisor_changed")
+    if previous in state.get("refused", []) or digest not in (state["starting"], previous):
+        raise Held("programs_edited")
+    if "previous" not in state:
+        # An older intent cannot authorize a replacement. Only accept a known copy already restored by the owner.
+        if digest != previous or previous == state["starting"] or not registered_supervisor(prefix, install, prior):
+            raise Held("programs_edited")
+    elif previous != state["previous"]:
+        raise Held("programs_edited")
+    if digest != previous:
+        write(current, prior)
+    seen.setdefault("programs", {})["supervise.py"] = previous
+    state["interrupted"] = state.pop("starting")
+    state.pop("phase", None)
+    record(prefix, seen)
+
+
 def advance(prefix, seen):
     """Bring this factory to the newest release. Return what happened, or raise Held."""
     install = load(prefix / "install.json", {})
@@ -488,11 +885,25 @@ def advance(prefix, seen):
         raise Held("switch_in_progress")
     if serving(prefix) not in (None, install["active"]):
         return "switching"
+    # Restore a known-good program before a feed outage or another release can
+    # strand a refused one on disk. The feed still gets its own check and result.
+    state = seen.get("supervisor", {})
+    local = None
+    if state.get("starting") and (state.get("phase") == "fallback" or stopped(prefix)):
+        try:
+            local = renew(prefix, seen, install)
+        except Held as e:
+            local = e
     released(prefix, install, seen)
     base, m, meta, signature = newest(install, seen)
-    if not judge(prefix, install, m, seen):
+    eligible = judge(prefix, install, m, seen)
+    if not eligible or (local and checksum(supervisor_copy(prefix / "supervise.py")) in state.get("refused", [])):
+        if isinstance(local, Held):
+            raise local
+        if local:
+            return local
         seen.pop("behind", None)
-        return "current"
+        return renew(prefix, seen, install)
     digest = m["sha256"]
     # One clock for being behind. Neither a newer release nor a failed check starts it again.
     since = seen.setdefault("behind", int(time.time()))
@@ -511,6 +922,13 @@ def advance(prefix, seen):
         return "off"
     if load(prefix / "install.json", {}) != install:
         return "waiting"
+    if state.get("starting"):
+        before_repair(prefix, seen, install)
+    else:
+        try:
+            refresh(prefix, install, seen, installer_only=True)
+        except (Held, OSError, ValueError) as e:
+            print("programs kept:", e, file=sys.stderr)  # The installed copies still install the release.
     with tempfile.TemporaryDirectory(dir=prefix, prefix="update-") as tmp:
         feed = Path(tmp)
         for name, data in (("stable.json", meta), ("stable.sig", signature), (digest + ".tar.gz", package)):

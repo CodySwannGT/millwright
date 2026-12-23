@@ -78,7 +78,7 @@ class Host(unittest.TestCase):
         self.rows, self.requests = dict(attempt=[], suite=[], backup=[], worker=[]), {}
         self.instance, self.trace, self.running = dict(rev=1, paused=False), [], None
         for mock in (patch.object(host, "ask", side_effect=self.answer), patch.object(host.time, "sleep"),
-                     patch.object(host, "serving", side_effect=lambda prefix: self.running or self.active())):
+                     patch.object(host, "serving", side_effect=lambda prefix, pid=None: self.running or self.active())):
             started = mock.start()
             self.addCleanup(mock.stop)
             self.ask = self.ask if hasattr(self, "ask") else started
@@ -90,6 +90,9 @@ class Host(unittest.TestCase):
         if op == "commission":
             self.trace.append("commission " + a[1])
             return self.commission(a[1])
+        if op == "record":
+            self.assertEqual(a, ("--kind", "system", "--id", "instance"))
+            return dict(self.instance)
         if op != "status":
             args = dict(zip(a[::2], a[1::2]))
             if args.get("--request") in self.requests:
@@ -367,14 +370,14 @@ class Host(unittest.TestCase):
         with patch.object(host, "PATIENCE", -1), patch.object(host, "DRAIN", 0.2), self.published():
             self.assertEqual((self.outcome(), self.calls()), ("draining", []))
             # The same for the question whose pause this is.
-            self.ask.side_effect = lambda prefix, op, *a, **kw: self.fail_status(op) or real(prefix, op, *a, **kw)
+            self.ask.side_effect = lambda prefix, op, *a, **kw: self.fail_on(op, "record") or real(prefix, op, *a, **kw)
             self.assertEqual((self.outcome(), self.calls()), ("still_paused", []))
             self.ask.side_effect, self.rows["attempt"] = real, []
             self.assertEqual((self.outcome(), self.calls()), ("updated", ["new"]))
         self.assertFalse(self.instance["paused"])
 
-    def fail_status(self, op):
-        if op == "status":
+    def fail_on(self, op, operation):
+        if op == operation:
             raise ValueError("operation_failed")
 
     def test_a_pause_is_ended_only_by_whoever_made_it(self):
@@ -422,6 +425,42 @@ class Host(unittest.TestCase):
         with self.published():
             self.outcome()
         self.assertTrue(self.instance["paused"])
+
+    def test_maintenance_does_not_depend_on_the_queue(self):
+        self.rows["worker"] = [dict(id="local", enabled=True, qualified=True, fingerprint=OLD)]
+
+        def answer(prefix, op, *a, **kw):
+            if op == "status":
+                raise ValueError("queue_unavailable")
+            return self.answer(prefix, op, *a, **kw)
+        self.ask.side_effect = answer
+        with self.published():
+            self.assertEqual((self.outcome(), self.trace), ("updated", ["pause", "resume", "commission local"]))
+        reads = [c.args[1:] for c in self.ask.call_args_list if c.args[1] in ("status", "record")]
+        self.assertEqual(reads, [("record", "--kind", "system", "--id", "instance")] * 3)
+
+    def test_first_malformed_result_counts_as_a_missed_answer(self):
+        for value in (None, {}, {"rev": True, "paused": False}, {"rev": 2, "paused": "no"}):
+            result = subprocess.CompletedProcess([], 0, stdout=json.dumps(dict(ok=True, result=value)))
+            with patch.object(host.subprocess, "run", return_value=result), self.subTest(value=value):
+                self.ask.side_effect = self.real_ask
+                seen = {}
+                with self.assertRaisesRegex(host.Held, "controller_silent"):
+                    host.pause(self.prefix, seen)
+                self.assertNotIn("paused", seen)
+
+    def test_maintenance_keeps_the_previous_instance_silence_clock(self):
+        old = int(time.time()) - 900
+        seen = dict(silent=dict(status=old), asked=dict(backup=True))
+        self.ask.side_effect = ValueError("controller_unavailable")
+        with self.assertRaisesRegex(host.Held, "controller_silent"):
+            host.pause(self.prefix, seen)
+        self.assertEqual(seen["silent"], {"status": old})
+        self.assertNotIn("paused", seen)
+        self.ask.side_effect = self.answer
+        self.instance["paused"] = True
+        self.assertTrue(host.pause(self.prefix, seen))
+        self.assertEqual((seen["silent"], self.trace), ({}, []))
 
     def test_checks_the_worker_again_on_the_new_release(self):
         self.rows["worker"] = [dict(id="local", enabled=True, qualified=True, fingerprint=OLD),
@@ -563,7 +602,7 @@ class Host(unittest.TestCase):
         with patch.object(host.time, "time", return_value=later), self.published(expires=later + 9e5):
             self.assertEqual((self.outcome(), self.calls()), ("controller_silent", []))
             # It answers questions and never pauses. That must not hold the update forever.
-            self.ask.side_effect = lambda prefix, op, *a, **kw: self.fail_status("status") if op == "pause" else \
+            self.ask.side_effect = lambda prefix, op, *a, **kw: self.fail_on(op, "pause") or \
                 real(prefix, op, *a, **kw)
             self.assertEqual((self.outcome(), self.calls()), ("controller_silent", []))
         with patch.object(host.time, "time", return_value=later + 2000), self.published(expires=later + 9e5):
@@ -940,7 +979,678 @@ class Host(unittest.TestCase):
             host.Secure().redirect_request(None, None, 302, "", {}, "http://example.com/x")
 
 
+    FIRST_SUPERVISOR = "print('first supervisor')\n"
+
+    def programs(self, supervisor="print('new supervisor')  # announces\n", installer=INSTALLER + "# new installer\n"):
+        """The release that runs here carries newer copies of the supervisor and the installer than the first one."""
+        first = self.prefix / "versions" / ("b" * 64) / "scripts"
+        first.mkdir(parents=True)
+        (first / "supervise.py").write_text(self.FIRST_SUPERVISOR)
+        (first / "release.py").write_text(INSTALLER)
+        (self.prefix / "supervise.py").write_text(self.FIRST_SUPERVISOR)
+        scripts = self.prefix / "versions" / OLD / "scripts"
+        (scripts / "supervise.py").write_text(supervisor)
+        (scripts / "release.py").write_text(installer)
+        self.seal()
+        # Boot time and a supervisor process that started at boot, long before any copy was placed.
+        (self.path / "proc/4242").mkdir(parents=True)
+        (self.path / "proc/stat").write_text("cpu 0\nbtime 1000\n")
+        (self.path / "proc/4242/stat").write_text("4242 (python3) S" + " 0" * 18 + " 0\n")
+        # A systemd whose restart starts the supervisor in the file now. A newer copy then says which it is.
+        fake = self.path / "fake_systemctl.py"
+        fake.write_text(f"""import hashlib, json, os, sys, time
+from pathlib import Path
+args = [a for a in sys.argv[1:] if a != "--user"]
+with open({str(self.log)!r}, "a") as f: f.write(" ".join(sys.argv[1:]) + "\\n")
+prefix, proc = Path({str(self.prefix)!r}), Path({str(self.path / "proc")!r})
+if args[:1] == ["show"]: print(4242)
+if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_text():
+    ticks = round((time.time() + 1 - 1000) * os.sysconf("SC_CLK_TCK"))
+    (proc / "4242/stat").write_text("4242 (python3) S" + " 0" * 18 + f" {{ticks}}\\n")
+    if "announces" in (prefix / "supervise.py").read_text():
+        code = hashlib.sha256((prefix / "supervise.py").read_bytes()).hexdigest()
+        (prefix / ".supervisor.json").write_text(json.dumps(dict(sha256=code, pid=4242,
+                                                 started=round(1000 + ticks / os.sysconf("SC_CLK_TCK"), 2))))
+""")
+        (self.path / "bin/systemctl").write_text(f"#!/bin/sh\nexec {sys.executable} {fake} \"$@\"\n")
+        for change in (patch.object(host, "STEADY", 0),):
+            change.start()
+            self.addCleanup(change.stop)
+        return scripts
+
+    def seal(self):
+        """Sign the active release's tree as it is now."""
+        versions = host.load(self.prefix / "install.json", {})["versions"]
+        versions[OLD]["files"] = host.inventory(self.prefix / "versions" / OLD)
+        self.install(versions=versions)
+
+    def restarts(self):
+        return sum(" restart " in f" {line} " for line in self.log.read_text().splitlines()) if self.log.exists() else 0
+
+    def test_existing_factories_get_the_supervisor_and_installer_of_the_healthy_release(self):
+        scripts = self.programs()
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        for name, source in (("supervise.py", "supervise.py"), ("recovery.py", "release.py")):
+            self.assertEqual((self.prefix / name).read_bytes(), (scripts / source).read_bytes())
+        self.assertEqual((self.prefix / "supervise.py.previous").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.prefix / "recovery.py.previous").read_text(), INSTALLER)
+        # The running supervisor was the old copy, so it was started again while new work was paused.
+        self.assertEqual((self.restarts(), self.trace, self.instance["paused"]), (1, ["pause", "resume"], False))
+        self.assertTrue(host.supervisor(self.prefix))
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.restarts(), self.trace), (1, ["pause", "resume"]))
+
+    def test_the_supervisor_is_not_restarted_while_work_runs(self):
+        self.programs()
+        self.rows["attempt"] = [dict(state="active")]
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual((self.restarts(), self.trace), (0, []))
+        self.rows["attempt"] = []
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(self.restarts(), 1)
+
+    def test_a_silent_controller_never_counts_as_quiet_for_a_restart(self):
+        self.programs()
+        later = int(time.time()) + 10 * host.SILENCE
+        self.ask.side_effect = ValueError("unanswered")
+        for when in (time.time(), later, later + 100):
+            with patch.object(host.time, "time", return_value=when), self.published(sequence=0, expires=later + 9e5):
+                self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual(self.restarts(), 0)
+
+    def test_a_pause_that_is_not_seen_does_not_allow_a_restart(self):
+        self.programs()
+        real = self.answer
+        self.ask.side_effect = lambda prefix, op, *a, **kw: dict(rev=self.instance["rev"], paused=False) \
+            if op == "record" and "pause" in self.trace else real(prefix, op, *a, **kw)
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual(self.restarts(), 0)
+
+    def test_a_pause_of_the_operator_stays(self):
+        self.programs()
+        self.instance = dict(rev=5, paused=True)
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.restarts(), self.trace, self.instance), (1, [], dict(rev=5, paused=True)))
+
+    def test_a_supervisor_that_does_not_start_is_replaced_and_not_tried_again(self):
+        self.programs(supervisor="print('fails')\n")
+        with self.published(sequence=0), patch.object(host, "confirmed", side_effect=[False, True]):
+            self.assertEqual(self.outcome(), "supervisor_refused")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.instance["paused"]), (2, False))
+        for _ in range(2):
+            with self.published(sequence=0):
+                self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.trace), (2, ["pause", "resume"]))
+
+    def test_a_release_that_neither_copy_starts_is_not_restarted_every_check(self):
+        self.programs(supervisor="print('fails')\n")
+        with patch.object(host, "confirmed", return_value=False):
+            with self.published(sequence=0):
+                self.assertEqual(self.outcome(), "supervisor_failed")
+            with self.published(sequence=0):
+                self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.restarts(), self.instance["paused"]), (2, False))
+
+    def test_a_resume_while_the_checks_run_stops_the_restart(self):
+        self.programs()
+        real = self.answer
+
+        def answer(prefix, op, *a, **kw):
+            # Someone resumes the factory between our pause and the restart.
+            if op == "list" and "suite" in a and "pause" in self.trace and self.instance["paused"]:
+                self.instance = dict(rev=self.instance["rev"] + 1, paused=False)
+            return real(prefix, op, *a, **kw)
+        self.ask.side_effect = answer
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual((self.restarts(), self.instance["paused"]), (0, False))
+
+    def test_a_lost_answer_to_the_restart_does_not_cause_another(self):
+        self.programs()
+        real, answers = host.systemctl, []
+
+        def systemctl(*a):
+            out = real(*a)
+            if a[0] == "restart":
+                answers.append(out)
+                return None  # The restart happened, but its answer never arrived.
+            return out
+        with patch.object(host, "systemctl", side_effect=systemctl), self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(self.restarts(), 1)
+        self.assertTrue(host.supervisor(self.prefix))
+
+    def interrupt_restart(self, turn, before=False):
+        original = host.systemctl
+        def stop(*args):
+            kill = args[0] == "restart" and self.restarts() + 1 == turn
+            if kill and before:
+                raise SystemExit
+            answer = original(*args)
+            if kill:
+                raise SystemExit
+            return answer
+        with patch.object(host, "systemctl", side_effect=stop), self.assertRaises(SystemExit):
+            self.outcome()
+        self.assertIn("starting", host.history(self.prefix)["supervisor"])
+
+    def stop_before_replacement(self):
+        self.programs(supervisor="print('fails')\n")
+        store = host.record
+        def interrupt(prefix, seen):
+            store(prefix, seen)
+            if seen.get("supervisor", {}).get("refused"):
+                raise SystemExit
+        with self.published(sequence=0), patch.object(host, "confirmed", return_value=False), \
+                patch.object(host, "record", side_effect=interrupt), self.assertRaises(SystemExit):
+            self.outcome()
+        self.assertIn("fails", (self.prefix / "supervise.py").read_text())
+        self.assertEqual(self.restarts(), 1)
+
+    def test_pending_fallback_does_not_require_a_feed(self):
+        self.stop_before_replacement()
+        with patch.object(host, "fetch", side_effect=OSError("offline")):
+            self.assertEqual(self.outcome(), "check_failed")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.instance["paused"]), (2, False))
+        self.assertNotIn("starting", host.history(self.prefix)["supervisor"])
+
+    def test_pending_fallback_does_not_require_an_eligible_upgrade(self):
+        self.stop_before_replacement()
+        with self.published(), patch.object(host, "protected", return_value=False):
+            self.assertEqual(self.outcome(), "backup_overdue")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.calls()), (2, []))
+
+    def supersede(self, same, stopped=False):
+        if not stopped:
+            self.stop_before_replacement()
+        prior = self.prefix / "supervise.py.previous"
+        copy = self.prefix / "supervise.py"
+        rejected = copy.read_text()
+        def check():
+            self.assertEqual(copy.read_text(), self.FIRST_SUPERVISOR)
+        with self.published(during=check):
+            if stopped:
+                self.lost_first_restart("updated")
+            else:
+                self.assertEqual(self.outcome(), "updated")
+        # The fallback started one tick after the rename. Backdating the file would change its ctime.
+        hz = os.sysconf("SC_CLK_TCK")
+        ticks = int((copy.stat().st_ctime - 1000) * hz) + 1
+        (self.path / "proc/4242/stat").write_text("4242 (python3) S" + " 0" * 18 + f" {ticks}\n")
+        self.assertTrue(host.supervisor(self.prefix))
+        root = self.prefix / "versions" / NEW
+        scripts = root / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "supervise.py").write_text(rejected if same else "print('second fails')\n")
+        versions = host.load(self.prefix / "install.json", {})["versions"]
+        versions[NEW]["files"] = host.inventory(root)
+        self.install(versions=versions)
+        with self.published(), patch.object(host, "confirmed", side_effect=[False, True]):
+            self.assertEqual(self.outcome(), "current" if same else "supervisor_refused")
+        self.assertEqual((copy.read_text(), prior.read_text()), (self.FIRST_SUPERVISOR,)*2)
+        self.assertEqual(self.restarts(), (2 if same else 4) - int(stopped))
+
+    def test_following_release_contains_the_refused_program(self):
+        self.supersede(True)
+
+    def test_following_release_cannot_roll_back_to_the_refused_program(self):
+        self.supersede(False)
+
+    def lost_first_restart(self, outcome):
+        self.programs(supervisor="print('fails')\n")
+        with self.published(sequence=0):
+            self.interrupt_restart(1)
+        state = host.history(self.prefix)["supervisor"]
+        self.assertNotIn("refused", state)
+        original, answer, actions = host.systemctl, self.ask.side_effect, []
+
+        def control(*args):
+            if "ActiveState" in args:
+                return "active" if actions else "failed"
+            if "MainPID" in args and not actions:
+                return "0"
+            if args[0] == "start":
+                actions.append(args)
+                self.ask.side_effect = answer
+                return ""
+            return original(*args)
+
+        self.ask.side_effect = ValueError("unavailable")
+        with patch.object(host, "systemctl", side_effect=control), patch.object(host, "confirmed", return_value=True):
+            self.assertEqual(self.outcome(), outcome)
+        self.assertEqual(actions, [("start", "--job-mode=fail", host.controller_unit().name)])
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        after = host.history(self.prefix)["supervisor"]
+        self.assertIn(state["starting"], after["refused"])
+        self.assertNotIn("starting", after)
+
+    def test_first_restart_dies_before_refusal_and_feed_is_offline(self):
+        with patch.object(host, "fetch", side_effect=OSError("offline")):
+            self.lost_first_restart("check_failed")
+
+    def test_first_restart_dies_before_refusal_and_a_repair_arrives(self):
+        self.supersede(False, stopped=True)
+
+    def test_operator_restores_previous_after_a_pinned_rollback(self):
+        self.stop_before_replacement()
+        state = host.history(self.prefix)["supervisor"]
+        self.install(active=NEW, healthy=NEW, pinned=True, previous=OLD, sequence=2)
+        copy = self.prefix / "supervise.py"
+        with self.published("next", "2.0.1", 3):
+            self.assertEqual(self.outcome(), "pinned_by_rollback")
+            host.choose(self.prefix, True)
+            self.assertEqual(self.outcome(), "supervisor_changed")
+            self.assertEqual((self.restarts(), self.calls()), (1, []))
+            self.assertEqual(host.checksum(copy.read_bytes()), state["starting"])
+            host.choose(self.prefix, False)
+            copy.write_text(self.FIRST_SUPERVISOR)
+            host.choose(self.prefix, True)
+            self.assertEqual(self.outcome(), "updated")
+        after = host.history(self.prefix)["supervisor"]
+        self.assertNotIn("starting", after)
+        self.assertEqual(after["interrupted"], state["starting"])
+        self.assertEqual((self.restarts(), self.calls()), (1, ["next"]))
+
+    def test_an_unbound_restart_needs_verified_prior_bytes(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.interrupt_restart(1, before=True)
+        seen = host.history(self.prefix)
+        del seen["supervisor"]["release"], seen["supervisor"]["previous"]
+        host.record(self.prefix, seen)
+        with self.published():
+            self.assertEqual(self.outcome(), "supervisor_changed")
+            for name in ("supervise.py", "supervise.py.previous"):
+                (self.prefix / name).write_text("# operator copy")
+            self.assertEqual(self.outcome(), "programs_edited")
+            self.assertEqual((self.restarts(), self.calls()), (0, []))
+            for name in ("supervise.py", "supervise.py.previous"):
+                (self.prefix / name).write_text(self.FIRST_SUPERVISOR)
+            self.assertEqual(self.outcome(), "programs_edited")  # Same file in an unregistered tree.
+            versions = host.load(self.prefix / "install.json", {})["versions"]
+            root = self.prefix / "versions" / ("b" * 64)
+            versions["b" * 64] = dict(sequence=0, files=host.inventory(root))
+            self.install(versions=versions)
+            (root / "drift").touch()
+            self.assertEqual(self.outcome(), "programs_edited")
+            (root / "drift").unlink()
+            self.assertEqual(self.outcome(), "updated")
+        self.assertEqual((self.restarts(), self.calls()), (0, ["new"]))
+
+    def test_waiting_for_a_suite_preserves_the_confirmed_fallback_on_upgrade(self):
+        self.programs()
+        self.rows["suite"] = [dict(state="running", expires=time.time()+3600)]
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "waiting")
+        self.rows["suite"] = []
+        with self.published():
+            self.assertEqual(self.outcome(), "updated")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.prefix / "supervise.py.previous").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual(self.restarts(), 0)
+
+    def test_lost_after_restoring_the_previous_file_cannot_reinstall_the_candidate(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.interrupt_restart(1, before=True)
+        save = host.record
+        def stop(prefix, seen):
+            save(prefix, seen)
+            if seen.get("supervisor", {}).get("interrupted"):
+                raise SystemExit
+        with self.published():
+            with patch.object(host, "record", side_effect=stop), self.assertRaises(SystemExit):
+                self.outcome()
+            self.assertEqual(self.outcome(), "updated")
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.calls()), (0, ["new"]))
+
+    def test_intent_precedes_supervisor_placement(self):
+        self.programs()
+        save = host.record
+        def stop(prefix, seen):
+            save(prefix, seen)
+            if seen.get("supervisor", {}).get("starting"):
+                raise SystemExit
+        with self.published(sequence=0):
+            with patch.object(host, "record", side_effect=stop), self.assertRaises(SystemExit):
+                self.outcome()
+            self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(self.restarts(), 1)
+
+    def prior_unit_failed(self, wait, fail=False):
+        self.programs()
+        starts = []
+        original = host.systemctl
+        def control(*args):
+            if "ActiveState" in args:
+                return "failed"
+            if "MainPID" in args:
+                return "0"
+            if args[0] == "start":
+                starts.append((self.prefix / "supervise.py").read_text())
+                return ""
+            return original(*args)
+        with self.published(sequence=0):
+            if wait:
+                self.rows["suite"] = [dict(state="running", expires=time.time()+3600)]
+                self.assertEqual(self.outcome(), "waiting")
+                self.rows["suite"] = []
+            with patch.object(host, "systemctl", side_effect=control), patch.object(host, "confirmed", return_value=not fail):
+                for _ in range(3 if fail else 1):
+                    self.assertEqual(self.outcome(), "supervisor_failed" if fail else "waiting")
+            self.assertEqual(starts, [self.FIRST_SUPERVISOR])
+            self.assertFalse(host.history(self.prefix)["supervisor"].get("refused"))
+            if fail:
+                return
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(self.restarts(), 1)
+        self.assertIn("new supervisor", (self.prefix / "supervise.py").read_text())
+
+    def test_prior_unit_failed_before_placement(self):
+        self.prior_unit_failed(False)
+
+    def test_prior_unit_failed_while_waiting_for_work(self):
+        self.prior_unit_failed(True)
+
+    def test_failed_start_of_prior_unit_observes_its_own_cooldown(self):
+        self.prior_unit_failed(False, fail=True)
+
+    def test_known_cancellation_before_dispatch_does_not_count_as_a_restart(self):
+        self.programs()
+        save = host.record
+        def intervene(prefix, seen):
+            save(prefix, seen)
+            if seen.get("supervisor", {}).get("phase") == "restart":
+                self.rows["attempt"] = [dict(state="active")]
+        with patch.object(host, "record", side_effect=intervene), self.published(sequence=0):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual(self.restarts(), 0)
+        self.assertEqual(host.history(self.prefix)["supervisor"]["phase"], "place")
+        self.rows["attempt"] = []
+        with self.published(sequence=0), patch.object(host, "stopped", return_value=True), \
+                patch.object(host, "confirmed", return_value=True):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertFalse(host.history(self.prefix)["supervisor"].get("refused"))
+
+    def test_after_cooldown_an_identical_fallback_is_only_tried_once(self):
+        self.programs()
+        with self.published(sequence=0), patch.object(host, "supervisor", return_value=False), \
+                patch.object(host, "confirmed", return_value=False):
+            self.assertEqual(self.outcome(), "supervisor_failed")
+            prior = host.history(self.prefix)["supervisor"]["refused"]
+            with patch.object(time, "time", return_value=time.time()+host.RETRY+1):
+                self.assertEqual(self.outcome(), "supervisor_failed")
+                self.assertEqual(self.outcome(), "supervisor_failed")
+            self.assertEqual(self.restarts(), 3)
+            self.assertEqual(host.history(self.prefix)["supervisor"]["refused"], prior)
+
+    def test_drift_after_interruption_preserves_operator_edits(self):
+        self.stop_before_replacement()
+        prior = self.prefix / "supervise.py.previous"
+        prior.write_text("# operator choice")
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "programs_edited")
+        self.assertEqual((prior.read_text(), self.restarts()), ("# operator choice", 1))
+
+    def test_only_a_failed_unit_without_a_process_allows_a_start(self):
+        self.stop_before_replacement()
+        starts = []
+        original = host.systemctl
+        def control(*args):
+            if "MainPID" in args:
+                return pid
+            if "ActiveState" in args:
+                return state
+            if args[0] == "start":
+                starts.append(args)
+                return None
+            return original(*args)
+        self.ask.side_effect = ValueError("no controller")
+        install = host.load(self.prefix / "install.json", {})
+        with patch.object(host, "systemctl", side_effect=control), self.published(sequence=0):
+            for state, pid in (("inactive", "0"), ("failed", None), ("failed", "4242"), (None, "0")):
+                self.assertIsNone(host.restart_action(self.prefix, install, None, True))
+            state, pid = "failed", "0"
+            with patch.object(host, "requests", return_value={("4242", 1001.)}):
+                self.assertIsNone(host.restart_action(self.prefix, install, None, True))
+            with patch.object(host, "confirmed", return_value=True):
+                self.outcome()
+        self.assertEqual(starts, [("start", "--job-mode=fail", host.controller_unit().name)])
+        self.assertEqual(self.restarts(), 1)
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+
+    def test_interrupted_success_needs_steady_confirmation(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.interrupt_restart(1)
+            with patch.object(host, "confirmed", return_value=False):
+                self.assertEqual(self.outcome(), "waiting")
+            self.assertIn("starting", host.history(self.prefix)["supervisor"])
+            self.assertEqual(self.outcome(), "current")
+        self.assertNotIn("starting", host.history(self.prefix)["supervisor"])
+        self.assertEqual((self.restarts(), self.trace), (1, ["pause", "resume"]))
+
+    def test_staging_does_not_identify_a_process_that_predates_the_rename(self):
+        self.programs()
+        staged = self.prefix / "supervise.py.next"
+        staged.write_text("print('new supervisor')\n")
+        # Simulate the staged file waiting for placement while the old supervisor starts.
+        earlier = time.time() - 60
+        os.utime(staged, (earlier, earlier))
+        started = earlier + 30
+        staged.replace(self.prefix / "supervise.py")
+        self.assertFalse(host.supervisor(self.prefix, ("313", started)))
+
+    def test_a_quick_fallback_can_prove_the_older_supervisor_started_after_replacement(self):
+        self.programs(supervisor="print('fails')\n")
+        copy = self.prefix / "supervise.py"
+        # A legacy supervisor writes no marker. Linux reports whole boot seconds and clock ticks.
+        elapsed = []
+        clock = time.time
+
+        def confirm(prefix, active):
+            if copy.read_text() != self.FIRST_SUPERVISOR:
+                elapsed.clear()
+                return False
+            hz = os.sysconf("SC_CLK_TCK")
+            since = int((clock() + sum(elapsed) - .999) * hz) / hz
+            self.assertFalse(host.supervisor(prefix, ("313", copy.stat().st_mtime)))
+            return host.supervisor(prefix, ("313", since))
+
+        with self.published(sequence=0), patch.object(host, "confirmed", side_effect=confirm), \
+                patch.object(time, "sleep", side_effect=elapsed.append):
+            self.assertEqual(self.outcome(), "supervisor_refused")
+        self.assertEqual((self.restarts(), self.trace), (2, ["pause", "resume"]))
+
+    def test_work_arriving_during_the_start_time_gap_blocks_restart(self):
+        self.programs()
+
+        def arrival(delay):
+            self.rows["suite"] = [dict(state="running", expires=time.time() + 600)]
+
+        with self.published(sequence=0), patch.object(time, "sleep", side_effect=arrival):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual(self.restarts(), 0)
+        self.assertEqual(host.history(self.prefix)["supervisor"]["phase"], "place")
+
+    def test_interrupted_fallback_keeps_the_refusal(self):
+        scripts = self.programs(supervisor="print('fails')\n")
+        rejected = host.checksum((scripts / "supervise.py").read_bytes())
+        with self.published(sequence=0):
+            with patch.object(host, "confirmed", return_value=False):
+                self.interrupt_restart(2)
+            self.assertIn(rejected, host.history(self.prefix)["supervisor"]["refused"])
+            self.assertEqual(self.outcome(), "supervisor_refused")
+            self.assertEqual(self.outcome(), "current")
+        self.assertNotIn("starting", host.history(self.prefix)["supervisor"])
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual((self.restarts(), self.trace), (2, ["pause", "resume"]))
+
+    def test_interruption_before_restart_still_respects_running_work(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.interrupt_restart(1, before=True)
+            self.rows["suite"] = [dict(state="running", expires=time.time()+3600)]
+            self.assertEqual(self.outcome(), "waiting")
+            self.assertEqual(self.restarts(), 0)
+            self.rows["suite"] = []
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(self.restarts(), 1)
+
+    def test_steady_means_the_same_process_across_both_observations(self):
+        a, b = ("4242", 1001.), ("4242", 1002.)
+        for readings, expected in (([a, a, a, a], True), ([a, a, b, b], False),
+                                   ([a, b, a, b], False), ([None, None], False)):
+            sleeps = []
+            with self.subTest(readings=readings), patch.object(host, "main_process", side_effect=readings), \
+                    patch.object(host, "supervisor", return_value=True), \
+                    patch.object(time, "sleep", side_effect=sleeps.append), \
+                    patch.object(time, "monotonic", side_effect=lambda: sum(sleeps)):
+                self.assertIs(host.confirmed(self.prefix, OLD, limit=5, steady=1), expected)
+        for value in (None, "", "0", "unavailable"):
+            with patch.object(host, "systemctl", return_value=value):
+                self.assertIsNone(host.main_process())
+
+    def test_newer_repair_can_pass_an_interrupted_restart(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.interrupt_restart(1, before=True)
+        self.ask.side_effect = ValueError("controller unavailable")
+        with self.published():
+            self.outcome()
+            with patch.object(host, "SILENCE", -1):
+                self.outcome()
+        self.assertEqual(self.calls(), ["new"])
+        self.assertEqual(self.restarts(), 0)
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertNotIn("refused", host.history(self.prefix)["supervisor"])
+
+    def test_resume_and_work_during_confirmation_cancel_the_fallback(self):
+        self.programs()
+        def intervene(*args):
+            self.instance = dict(rev=self.instance["rev"] + 1, paused=False)
+            self.rows["attempt"] = [dict(state="active")]
+            return False
+        with self.published(sequence=0), patch.object(host, "confirmed", side_effect=intervene):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual((self.restarts(), self.trace), (1, ["pause"]))
+
+    def test_installation_drift_during_confirmation_stops_the_fallback(self):
+        self.programs()
+        def intervene(*args):
+            self.install(pinned=True)
+            return False
+        with self.published(sequence=0), patch.object(host, "confirmed", side_effect=intervene):
+            self.assertEqual(self.outcome(), "waiting")
+        self.assertEqual(self.restarts(), 1)
+
+    def test_a_failed_supervisor_stays_visible_without_more_restarts(self):
+        self.programs(supervisor="print('fails')\n")
+        with patch.object(host, "confirmed", return_value=False), patch.object(host, "supervisor", return_value=False):
+            for _ in range(3):
+                with self.published(sequence=0):
+                    self.assertEqual(self.outcome(), "supervisor_failed")
+        self.assertEqual((self.restarts(), self.instance["paused"]), (2, False))
+
+    def test_a_link_chosen_by_an_operator_is_kept(self):
+        self.programs()
+        chosen = self.path / "chosen.py"
+        chosen.write_text(INSTALLER + "# the operator's own\n")
+        (self.prefix / "recovery.py").unlink()
+        (self.prefix / "recovery.py").symlink_to(chosen)
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "programs_edited")
+        self.assertTrue((self.prefix / "recovery.py").is_symlink())
+        self.assertEqual((chosen.read_text().endswith("own\n"), self.restarts()), (True, 0))
+
+    def test_a_marker_left_by_an_ended_process_does_not_count(self):
+        self.programs()
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertTrue(host.supervisor(self.prefix))
+        # The same PID now belongs to a process that started later, without saying which copy it is.
+        stat = self.path / "proc/4242/stat"
+        ticks = int(stat.read_text().split()[-1]) + 500
+        stat.write_text("4242 (python3) S" + " 0" * 18 + f" {ticks}\n")
+        (self.prefix / "supervise.py").touch()
+        os.utime(self.prefix / "supervise.py", (time.time() + 3600, time.time() + 3600))
+        self.assertFalse(host.supervisor(self.prefix))
+
+    def test_programs_come_only_from_a_release_tree_that_matches_its_signature(self):
+        scripts = self.programs()
+        (scripts / "release.py").write_text(INSTALLER + "# changed after signing\n")
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "release_drift")
+        self.assertEqual(((self.prefix / "recovery.py").read_text(), self.restarts()), (INSTALLER, 0))
+        (scripts / "release.py").unlink()
+        (scripts / "release.py").symlink_to(self.prefix / "recovery.py")
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "release_drift")  # A link is never read or followed.
+        self.assertEqual(((self.prefix / "recovery.py").read_text(), self.restarts()), (INSTALLER, 0))
+
+    def test_an_edited_copy_is_kept(self):
+        self.programs()
+        (self.prefix / "recovery.py").write_text(INSTALLER + "# edited by hand\n")
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "programs_edited")
+        self.assertIn("edited by hand", (self.prefix / "recovery.py").read_text())
+        self.assertEqual((self.prefix / "supervise.py").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual(self.restarts(), 0)
+        # A release still installs with the copies that are there.
+        with self.published():
+            self.assertEqual(self.outcome(), "updated")
+
+    def test_an_interrupted_refresh_finishes_on_the_next_check(self):
+        scripts = self.programs()
+        real = host.write
+
+        def cut(path, data):
+            if path.name == "supervise.py.previous":
+                raise OSError("power lost")
+            real(path, data)
+        with patch.object(host, "write", side_effect=cut), self.published(sequence=0):
+            self.assertEqual(self.outcome(), "check_failed")
+        self.assertEqual((self.prefix / "recovery.py").read_bytes(), (scripts / "release.py").read_bytes())
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.prefix / "supervise.py").read_bytes(), (scripts / "supervise.py").read_bytes())
+        self.assertEqual((self.prefix / "supervise.py.previous").read_text(), self.FIRST_SUPERVISOR)
+        self.assertEqual(self.restarts(), 1)
+
+    def test_programs_never_come_from_a_release_a_rollback_left_pinned(self):
+        self.programs()
+        self.install(pinned=True, previous=NEW)
+        with self.published(sequence=0):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual((self.prefix / "recovery.py").read_text(), INSTALLER)
+        self.assertEqual((self.restarts(), self.trace), (0, []))
+
+    def test_the_next_release_is_installed_by_the_installer_of_the_healthy_one(self):
+        self.programs()
+        with self.published():
+            self.assertEqual(self.outcome(), "updated")
+        self.assertIn("# new installer", (self.prefix / "recovery.py").read_text())
+        self.assertEqual(self.calls(), ["new"])
+
 class Supervisor(unittest.TestCase):
+    def test_requires_a_real_pause_flag_and_revision(self):
+        for value in (None, {}, {"rev": True, "paused": False}, {"rev": 2, "paused": "no"}):
+            with patch.object(supervise, "call", return_value=value), self.subTest(value=value):
+                with self.assertRaisesRegex(ValueError, "invalid_instance"):
+                    supervise.instance("millwright")
+
     def test_a_controller_that_is_still_starting_is_resumed_later(self):
         with tempfile.TemporaryDirectory() as tmp:
             install, handlers, asked = Path(tmp, "install.json"), [], []
@@ -953,8 +1663,12 @@ class Supervisor(unittest.TestCase):
                     return dict(alerts=[], storage=dict(paused=False))
                 if op == "list":
                     return []
-                if op == "status" and instance["paused"] and asked.count("status") < 4:
-                    raise subprocess.CalledProcessError(1, "status")  # The new controller does not answer yet.
+                if op == "record":
+                    self.assertEqual(a, ("--kind", "system", "--id", "instance"))
+                    if instance["paused"] and asked.count("record") < 4:
+                        raise subprocess.CalledProcessError(1, "record")
+                    return dict(instance)
+                self.assertNotEqual(op, "status")
                 if op in ("pause", "resume"):
                     instance.update(rev=instance["rev"] + 1, paused=op == "pause")
                 return dict(instance=dict(instance), **instance)
@@ -969,6 +1683,61 @@ class Supervisor(unittest.TestCase):
                     patch.object(supervise, "call", side_effect=call), patch.object(supervise.time, "sleep", sleep):
                 supervise.supervise(tmp)
         self.assertEqual((instance["paused"], asked.count("resume")), (False, 1))
+        self.assertEqual(asked.count("record"), 4)
+
+    def test_a_refused_rollback_starts_the_release_again_without_exiting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "install.json").write_text(json.dumps(dict(active="old")))
+            Path(tmp, "recovery.py").write_text("import sys\nsys.exit('stale health report')\n")
+            handlers, started, slept = [], [], []
+
+            real = subprocess.Popen
+
+            def popen(args, **kw):
+                if args[0] == sys.executable:
+                    return real(args, **kw)  # The installer, which refuses.
+                started.append(args)
+                if len(started) > 2:
+                    handlers[-1](15, None)
+                return Mock(**{"poll.return_value": 1})  # The controller ends at once, so the release counts as failed.
+            with patch.object(supervise.signal, "signal", side_effect=lambda sig, f: handlers.append(f)), \
+                    patch.object(supervise.subprocess, "Popen", side_effect=popen), \
+                    patch.object(supervise.time, "sleep", side_effect=slept.append), patch("sys.stderr"):
+                supervise.supervise(tmp)
+            self.assertGreaterEqual(len(started), 2)
+            self.assertIn(supervise.RETRY, slept)
+            marker = json.loads(Path(tmp, ".supervisor.json").read_text())
+            self.assertEqual((marker["sha256"], marker["pid"]), (supervise.LOADED, os.getpid()))
+
+    def test_runs_a_new_copy_between_two_controller_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            copy = Path(tmp, "supervise.py")
+            copy.write_text("print('placed')\n")
+            with patch.object(supervise, "SOURCE", copy):
+                self.assertTrue(supervise.renewed())
+                copy.write_text("def (:\n")
+                self.assertFalse(supervise.renewed())
+                copy.write_bytes((ROOT / "scripts/supervise.py").read_bytes())
+                self.assertFalse(supervise.renewed())
+        self.assertFalse(supervise.RELOAD)  # Imported, as here, it never replaces the process that imported it.
+
+    def test_the_program_runs_its_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix, copy, launcher = Path(tmp), Path(tmp, "supervise.py"), Path(tmp, "launch.py")
+            copy.write_bytes((ROOT / "scripts/supervise.py").read_bytes())
+            (prefix / "install.json").write_text(json.dumps(dict(active="missing")))
+            # The supervisor loads, then the updater places a copy that only reports that it ran.
+            launcher.write_text(f"""import importlib.util, pathlib
+spec = importlib.util.spec_from_file_location("supervisor", {str(copy)!r})
+program = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(program)
+pathlib.Path({str(copy)!r}).write_text("import pathlib, sys\\npathlib.Path(sys.argv[1], 'replaced').touch()\\n")
+program.RELOAD = True
+program.supervise({str(prefix)!r})
+""")
+            subprocess.run([sys.executable, launcher], timeout=30, capture_output=True)
+            # It ran the replacement before starting any controller of the release.
+            self.assertTrue(Path(tmp, "replaced").exists())
 
 
 class Operator(unittest.TestCase):
