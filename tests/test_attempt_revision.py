@@ -253,3 +253,295 @@ class InterruptedVerification(unittest.TestCase):
         self.assertEqual(c.need("ticket", t["id"]), current)
         self.assertEqual(c.need("proof", proof["id"])["state"], "interrupted")
         self.assertFalse(c.need("verification", proof["run"])["passed"])
+
+    def test_finishing_a_direct_check_without_a_candidate_pointer(self):
+        c, t = self.c, self.ticket
+        # Like commission, the caller checks the exact candidate directly.
+        cid = self.direct()
+        pending = self.direct_interruption(cid)
+        t = c.need("ticket", t["id"])
+        self.assertEqual(pending["state"], "running")
+        c.call("recover", {})
+        self.assertEqual(c.need("proof", cid), pending)
+        c.call("ticket.hold", dict(self.key, expected=t["rev"], hold=True))
+        c.call("recover", {})
+        stopped = c.need("proof", cid)
+        self.assertEqual(stopped["state"], "interrupted")
+        self.assertEqual(stopped["run"], pending["run"])
+        self.assertFalse(c.need("verification", stopped["run"])["passed"])
+        self.assertNotIn("candidate", c.need("ticket", t["id"]))
+        c.call("recover", {})
+        self.assertEqual(c.need("proof", cid), stopped)
+
+    def test_finish_does_not_take_another_attempts_checks(self):
+        c, t = self.c, self.ticket
+        proof = self.interrupt()
+        prior = c.need("candidate", t["candidate"])
+        for i, change in enumerate((dict(attempt="other"), dict(ticket="other"))):
+            cid = "unrelated-" + str(i)
+            c.put("candidate", cid, dict(prior, **change))
+            c.put("proof", cid, dict(proof, candidate=cid, run="run-" + cid))
+        c.call("ticket.hold", dict(self.key, expected=t["rev"], hold=True))
+        c.call("recover", {})
+        self.assertEqual(c.need("proof", t["candidate"])["state"], "interrupted")
+        for i in (0, 1):
+            cid = "unrelated-" + str(i)
+            self.assertEqual(c.need("proof", cid)["state"], "running")
+            self.assertIsNone(c.get("verification", "run-" + cid))
+
+    def direct(self):
+        c, t = self.c, self.ticket
+        direct = dict(t, state="planning")
+        direct.pop("candidate")
+        c.put("ticket", t["id"], direct)
+        return t["candidate"]
+
+    def direct_interruption(self, cid):
+        from unittest.mock import patch as mock
+        import delivery_scope
+        with mock.object(delivery_scope, "execute", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.c.call("check.run", dict(candidate=cid))
+        return self.c.need("proof", cid)
+
+    def test_two_direct_candidates_finish_and_retry_cannot_replace_them(self):
+        from pathlib import Path
+        from unittest.mock import patch as mock
+        import delivery
+        from core import now, Error
+
+        c, t = self.c, self.ticket
+        first = self.direct_interruption(self.direct())
+        workspace = c.need("workspace", t["attempt"])
+        (Path(workspace["paths"]["site"]) / "readme").write_text("three\n")
+        other = c.call("git.commit", dict(ticket=t["id"], attempt=t["attempt"]))
+        self.assertNotEqual(first["candidate"], other["id"])
+        with mock.object(delivery, "now", return_value=now() + 601):
+            second = self.direct_interruption(other["id"])
+        slot = c.need("attempt", t["attempt"])
+        self.assertEqual(slot["direct_checks"], {p["candidate"]: p["run"] for p in (first, second)})
+        prior = c.need("ticket", t["id"])
+        c.call("ticket.hold", dict(self.key, expected=prior["rev"], hold=True))
+        c.call("recover", {})
+        c.call("recover", {})
+        for pending in (first, second):
+            cid = pending["candidate"]
+            self.assertEqual(c.need("proof", cid)["state"], "interrupted")
+            self.assertFalse(c.need("verification", pending["run"])["passed"])
+            with self.assertRaisesRegex(Error, "stale_attempt"):
+                c.call("check.run", dict(candidate=cid))
+        self.assertEqual(c.need("ticket", t["id"])["tries"], 1)
+
+    def test_direct_check_cannot_settle_another_run_or_controller(self):
+        import work
+
+        c, t = self.c, self.ticket
+        pending = self.direct_interruption(self.direct())
+        slot = c.need("attempt", t["attempt"])
+        current = c.need("ticket", t["id"])
+        cid = pending["candidate"]
+        for changed in (dict(verifier="another"), dict(run="newer"), dict(candidate="other"),
+                        dict(ticket="other"), dict(state="passed", passed=True)):
+            with self.subTest(changed=changed):
+                proof = c.put("proof", cid, dict(pending, **changed))
+                work.interrupt_check(c, current, slot, "revoked")
+                self.assertEqual(c.need("proof", cid), proof)
+                self.assertFalse(c.get("verification", pending["run"]))
+        c.put("proof", cid, pending)
+        work.interrupt_check(c, dict(current, attempt=None), dict(slot, state="suspended"), "driver_lost")
+        self.assertEqual(c.need("proof", cid)["state"], "running")
+
+    def test_late_direct_check_after_interruption(self):
+        from unittest.mock import patch as mock
+        from core import Context, Error
+        import delivery_scope
+
+        c = self.c
+        cid = self.direct()
+        prior = c.need("ticket", self.ticket["id"])
+        def recover(*args):
+            other = Context(c.home, "suspend-direct")
+            try:
+                other.call("ticket.hold", dict(self.key, expected=prior["rev"], hold=True))
+                other.call("recover", {})
+                other.unlock()
+            finally:
+                other.db.close()
+                other._writer_lock.close()
+        with mock.object(delivery_scope, "execute", side_effect=recover):
+            with self.assertRaisesRegex(Error, "superseded"):
+                c.call("check.run", dict(candidate=cid))
+        proof = c.need("proof", cid)
+        self.assertEqual(proof["state"], "interrupted")
+        self.assertFalse(c.need("verification", proof["run"])["passed"])
+
+    def test_same_direct_check_superseded_then_selected(self):
+        from unittest.mock import patch as mock
+        import delivery
+        from core import now, Error
+
+        c, t = self.c, self.ticket
+        cid = self.direct()
+        first = self.direct_interruption(cid)
+        with self.assertRaisesRegex(Error, "busy"):
+            c.call("check.run", dict(candidate=cid))
+        self.assertEqual(c.need("proof", cid), first)
+        self.assertIsNone(c.get("verification", first["run"]))
+        current = c.need("ticket", t["id"])
+        selected = c.put("ticket", t["id"], dict(current, state="verifying", candidate=cid))
+        with mock.object(delivery, "now", return_value=now() + 601):
+            second = self.direct_interruption(cid)
+        retired = c.need("verification", first["run"])
+        self.assertEqual((retired["state"], retired["reason"]), ("interrupted", "superseded"))
+        self.assertFalse(retired["passed"])
+        self.assertNotEqual(second["run"], first["run"])
+        self.assertEqual(c.need("proof", cid), second)
+        c.call("ticket.hold", dict(self.key, expected=selected["rev"], hold=True))
+        c.call("recover", {})
+        self.assertEqual(c.need("verification", first["run"]), retired)
+        self.assertFalse(c.need("verification", second["run"])["passed"])
+        self.assertEqual(c.need("proof", cid)["state"], "interrupted")
+
+    def test_stale_ambiguous_check_is_not_replaced(self):
+        from unittest.mock import patch as mock
+        import delivery
+        from core import now, Error
+
+        c = self.c
+        cid = self.direct()
+        first = self.direct_interruption(cid)
+        for changed in (dict(verifier="other"), dict(candidate="other"), dict(ticket="other"),
+                        dict(run="other"), dict(project="other"), dict(run=None)):
+            with self.subTest(changed=changed), mock.object(delivery, "now", return_value=now() + 601):
+                altered = c.put("proof", cid, dict(first, **changed))
+                with self.assertRaisesRegex(Error, "busy"):
+                    c.call("check.run", dict(candidate=cid, fresh=True))
+                self.assertEqual(c.need("proof", cid), altered)
+                self.assertIsNone(c.get("verification", first["run"]))
+
+
+class QueueReads(unittest.TestCase):
+    def setUp(self):
+        import sys
+        import tempfile
+        from pathlib import Path
+        from helper import ROOT
+
+        sys.path.insert(0, str(ROOT / "engine"))
+        self.addCleanup(sys.path.pop, 0)
+        from core import Context
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        c = self.c = Context(root / "home", "initial", True)
+        self.addCleanup(c._writer_lock.close)
+        self.addCleanup(c.db.close)
+        c.call("project.create", dict(id="docs"))
+        for key in ("one", "two", "three", "four"):
+            c.call("ticket.submit", dict(id=key, title=key, project="docs", authorized=True,
+                   scope=["app/file"], acceptance=["updated"],
+                   verification={"updated": dict(path="app/file", equals="new")}))
+
+    def test_queue_preserves_reasons_and_reads_histories_once(self):
+        from unittest.mock import patch as mock
+        import work
+
+        c = self.c
+        c.put("attempt", "past", dict(state="completed"))
+        c.put("attempt", "live", dict(state="active", ticket="two", worker="local"))
+        c.put("proof", "past", dict(state="passed"))
+        stamp = c.put("proof", "inflight", dict(state="running"))["updated"]
+        c.put("question", "z", dict(state="pending", tickets=["one", "two"]))
+        c.put("question", "a", dict(state="pending", tickets=["one"]))
+        for age in (599, 600):
+            with mock("work.now", return_value=stamp + age):
+                expected = [work.explain(c, t) for t in work.order(c)]
+                for operation in ("status", "foreman"):
+                    with mock.object(c, "all", wraps=c.all) as reads:
+                        queue = c.call(operation, {})["queue"]
+                    self.assertEqual(queue, expected)
+                    reasons = {r["ticket"]: r["reasons"] for r in queue}
+                    self.assertEqual(reasons["one"], ["question:z", "question:a", *reasons["four"]])
+                    self.assertEqual(reasons["four"], ["worker_busy", "capacity"] +
+                                     (["ci_backpressure"] if age < 600 else []) + ["conflict:two"])
+                    for kind in ("proof", "attempt", "question"):
+                        self.assertEqual(sum(call.args == (kind,) for call in reads.call_args_list), 1, kind)
+
+    def test_same_transaction_never_reuses_eligibility(self):
+        from core import Error
+
+        c = self.c
+        self.assertTrue(all(r["eligible"] for r in c.call("status", {})["queue"]))
+        c.put("proof", "inflight", dict(state="running"))
+        with self.assertRaises(Error) as raised:
+            c.call("claim", dict(ticket="one"))
+        self.assertEqual(raised.exception.code, "ineligible")
+        self.assertTrue(all(r["reasons"] == ["ci_backpressure"] for r in c.call("status", {})["queue"]))
+        self.assertEqual(c.all("reservation"), [])
+        c.put("proof", "inflight", dict(state="passed"))
+        c.put("question", "q", dict(state="pending", tickets=["two"]))
+        rows = {r["ticket"]: r for r in c.call("status", {})["queue"]}
+        self.assertEqual(rows["two"]["reasons"], ["question:q"])
+        self.assertTrue(rows["one"]["eligible"])
+
+    def test_search_rechecks_selected_ticket_before_reservation(self):
+        from unittest.mock import patch as mock
+        from core import Error
+        import work
+
+        c = self.c
+        check = work.blockers
+
+        def start_proof_after_search(*args, **kwargs):
+            reasons = check(*args, **kwargs)
+            if not reasons:
+                c.put("proof", "inflight", dict(state="running"))
+            return reasons
+
+        with mock.object(work, "blockers", side_effect=start_proof_after_search):
+            with self.assertRaises(Error) as raised:
+                c.call("claim", {})
+        self.assertEqual(raised.exception.code, "ineligible")
+        self.assertEqual(c.all("attempt"), [])
+        self.assertEqual(c.all("reservation"), [])
+
+    def test_idle_dispatch_scans_proofs_once_and_keeps_friction(self):
+        from unittest.mock import patch as mock
+
+        c = self.c
+        c.put("system", "instance", dict(c.need("system", "instance"), autonomous=True))
+        c.put("proof", "inflight", dict(state="running"))
+        with mock("agents.qualified"), mock.object(c, "all", wraps=c.all) as reads:
+            self.assertEqual(c.call("tick", {})["state"], "idle")
+        self.assertEqual(sum(call.args == ("proof",) for call in reads.call_args_list), 1)
+        self.assertEqual(len(c.all("friction")), 4)
+        self.assertTrue(all(set(row["open"]) == {"verification"} for row in c.all("friction")))
+        self.assertEqual(c.all("attempt"), [])
+
+    def test_legacy_question_still_blocks_whole_ticket_id(self):
+        from core import Error
+
+        c = self.c
+        c.put("question", "legacy", dict(state="pending", tickets="one"))
+        rows = {r["ticket"]: r for r in c.call("status", {})["queue"]}
+        self.assertEqual(rows["one"]["reasons"], ["question:legacy"])
+        with self.assertRaises(Error) as raised:
+            c.call("claim", dict(ticket="one"))
+        self.assertEqual(raised.exception.code, "ineligible")
+        self.assertEqual(c.all("reservation"), [])
+
+    def test_decision_rejects_non_list_before_binding_any_ticket(self):
+        from core import Error
+
+        c = self.c
+        for key in "one":
+            c.call("ticket.submit", dict(id=key, title=key, project="docs"))
+        args = dict(project="docs", scope="app", rule="theme", audience=["owner"], question="Which?",
+                    fields=["color"], options=["blue"], recommendation="blue", evidence=["file"])
+        for targets in ("one", {"one": True}, ["one", 2]):
+            with self.assertRaises(Error) as raised:
+                c.call("decision.ask", dict(args, tickets=targets))
+            self.assertEqual(raised.exception.code, "invalid_tickets")
+            self.assertFalse(c.all("question"))
+            self.assertFalse(any(t["rules"] for t in c.all("ticket")))
+        answer = c.call("decision.ask", dict(args, tickets=["one"]))
+        self.assertEqual(answer["tickets"], ["one"])

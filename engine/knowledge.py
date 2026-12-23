@@ -507,6 +507,8 @@ def decision(c, op, a):
             "evidence",
         ):
             require(a.get(key), "missing_" + key)
+        require(isinstance(a["tickets"], list) and all(isinstance(t, str) and t for t in a["tickets"]),
+                "invalid_tickets")
         rule = safe(a["rule"])
         require("discovery" not in a and "partial" not in a, "invalid_fields")
         project = c.need("project", a["project"])
@@ -526,6 +528,7 @@ def decision(c, op, a):
         q = c.get("question", key)
         if q:
             require(q["audience"] == a["audience"], "audience")
+            require(isinstance(q["tickets"], list), "invalid_tickets")
         for id in a["tickets"]:
             t = c.need("ticket", id)
             require(t["project"] == a["project"], "scope")

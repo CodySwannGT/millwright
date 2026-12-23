@@ -2,9 +2,13 @@
   "schema": 1,
   "history": [
     {
-      "version":"1.40.4", "date":"2026-12-23",
+      "version":"1.40.6", "date":"2026-12-23",
       "audience":"operators",
       "changes":[
+        {"id":"controller-reads","title":"Keep owner reads responsive during work","body":"Owner list and record requests without a request ID can read the latest committed snapshot while a writer is busy. Supply a request ID when you need the original reply on retry."},
+        {"id":"health-observations","title":"Reduce contention during health checks","body":"Routine storage observations can release the database writer during a directory walk. Health checks still reconcile scheduler history with the telemetry log. Configured storage ceilings and automatic holds keep their synchronized checks."},
+        {"id":"queue-history","title":"Read shared history once per queue scan","body":"Status and dispatch reuse question, attempt and proof records within one scan. Millwright rechecks a selected ticket before reserving work. Send decision targets as a list of ticket IDs."},
+        {"id":"direct-recovery","title":"Record interrupted worker checks","body":"A direct check such as worker qualification can run before its ticket selects a candidate. When that attempt ends, Millwright records its unfinished checks as interrupted. Each run keeps its own receipt and earns no passing credit."},
         {"id":"review-publication","title":"Stop at a verified pull request","body":"Before the first attempt, an owner can limit a ticket to review on a specific GitHub App binding. Preview and approve the exact publication while the lease is active. The controller checks the open request before releasing the slot. Review forecasts are reported separately from completion."},
         {"id":"local-paths","title":"Use a long private home for local commands","body":"Local commands can run when the home path exceeds the Unix socket length limit and the socket entry is absent. An occupied path still blocks fallback. Use a short path for a running service."}
       ]
