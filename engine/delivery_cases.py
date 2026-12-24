@@ -3,7 +3,7 @@ import sys
 from collections import Counter, defaultdict
 
 import intent
-from core import digest, require, safe
+from core import Error, digest, require, safe
 
 
 def inventory(p, t):
@@ -129,30 +129,67 @@ def latest_base(c, project, pins):
     return None
 
 
-def repaired(c, run, rows):
-    """Only a named, fresh observation can demonstrate a transition for an unchanged file contract."""
-    ref = run["plan"].get("change_baseline")
+def change_blocker(c, project, rows):
+    """Avoid assigning a claimed repair before its named failure has been measured."""
+    links = [r["link"] for r in rows if r.get("must_change") and "link" in r]
+    if not links:
+        return None
+    import delivery
+
+    try:
+        ref = latest_base(c, project, delivery.heads(project))
+    except Error:
+        return "change_baseline_required"
     if not ref:
-        return False
+        return "change_baseline_required"
     base = c.need("check_baseline", ref)
-    if base["updated"] > run["start"]:
-        return False
+    for link in links:
+        old = single(base, link["check"])
+        if not old.get("comparison") or old.get("cached"):
+            return "change_baseline_required"
+        if (old["state"] != "failed" or old["rc"] != 1
+                or not set(old.get("case_results", {}).values()) <= {"passed", "failed"}
+                or any(item["state"] != "failed" for item in observe(base, link))):
+            return "change_not_reproduced"
+    return None
+
+
+def repaired(c, run, rows):
+    """Compare named observations. An explicit claim requires every listed case to improve."""
+    ref = run["plan"].get("change_baseline")
+    base = c.need("check_baseline", ref) if ref else None
+    if base and base["updated"] > run["start"]:
+        base = None
+    changed = False
     for row in rows:
+        required = row.get("must_change")
         cases = row.get("cases")
-        if not cases:
+        if not cases or (changed and not required):
             continue
         name = cases[0]["check"]
-        old, new = single(base, name), single(run, name)
-        if comparable(old, new):
+        old = single(base, name) if base else {}
+        new = single(run, name)
+        problem = comparable(old, new) if base else "change_baseline_required"
+        if problem:
+            if required:
+                row["change_problem"] = problem
             continue
         before, after = selectors(old), selectors(new)
+        fixed = []
         for case in cases:
             identity = before.get(case["case"])
             if (identity and identity == after.get(case["case"]) and case["state"] == "passed"
                     and old["case_results"][identity] == "failed"):
-                row["change"] = dict(baseline=ref, check=name, case=case["case"])
-                return True
-    return False
+                fixed.append(case["case"])
+        if required:
+            if len(fixed) != len(cases):
+                row["change_problem"] = "change_not_reproduced"
+                continue
+            row["change"] = dict(baseline=ref, check=name, cases=fixed)
+        elif fixed:
+            row["change"] = dict(baseline=ref, check=name, case=fixed[0])
+        changed = changed or bool(fixed)
+    return changed
 
 
 def reference(c, ref, p, cand, run):

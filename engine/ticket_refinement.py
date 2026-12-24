@@ -21,6 +21,10 @@ def validate(t):
             require(binding and all(isinstance(v, str) and v.strip() for v in binding)
                     and len(set(binding)) == len(binding), "invalid_verification")
             continue
+        if isinstance(binding, dict) and "must_change" in binding:
+            require(binding["must_change"] is True and not any(
+                t.get(key) for key in ("release_request", "instrument", "consultation")), "invalid_verification")
+            binding = {key: value for key, value in binding.items() if key != "must_change"}
         if isinstance(binding, dict) and set(binding) == {"check", "cases"}:
             names = binding["cases"]
             require(isinstance(binding["check"], str) and binding["check"].strip()
@@ -77,6 +81,8 @@ def plan(c, p, t, inventory=None):
         row = dict(index=index, checks=[])
         explicit = t.get("verification", {}).get(claim)
         policy = required.get(claim)
+        if isinstance(explicit, dict) and explicit.get("must_change"):
+            row["must_change"] = True
         if isinstance(policy, list):
             row["checks"].extend(policy)
         if isinstance(explicit, list):
@@ -88,7 +94,7 @@ def plan(c, p, t, inventory=None):
                 names[explicit["check"]] = Counter(inventory.get(explicit["check"], []))
         elif isinstance(explicit, dict):
             row.update(path=explicit["path"], assertion=digest(explicit),
-                       operator=next(k for k in explicit if k != "path"))
+                       operator=next(k for k in explicit if k not in ("path", "must_change")))
         if policy is None and explicit is None:
             if claim in ids:
                 row["checks"].append(claim)
@@ -117,6 +123,10 @@ def plan(c, p, t, inventory=None):
             problem = "check_unavailable"
         elif "link" in row and any(names[explicit["check"]][name] != 1 for name in explicit["cases"]):
             problem = "case_unavailable"
+        elif "link" in row and row.get("must_change") and not any(
+                check["id"] == explicit["check"] and check.get("compare_paths")
+                for check in p["policy"].get("checks", [])):
+            problem = "comparison_required"
         elif "path" in row and row["path"] in p["policy"].get("omit_private", {}):
             problem = "private_input"
         elif "path" in row and (row["path"].partition("/")[0] not in p["mirrors"]
@@ -187,6 +197,8 @@ def review(c, run, files, ticket, observed, before, authored):
     spec, summary = run["plan"], run["review"]
     summary["criteria"] = receipts(run, files, ticket, spec["acceptance"], observed)
     for item in summary["criteria"]:
+        if spec["acceptance"]["criteria"][item["index"]].get("must_change"):
+            item["must_change"] = True
         if "path" in item:
             claim = ticket["acceptance"][item["index"]]
             assertion = ticket["verification"][claim]
@@ -194,6 +206,8 @@ def review(c, run, files, ticket, observed, before, authored):
             item["matched"] = item["matched"] and matches(authored, assertion)
             if before is not None:
                 item["matched_before"] = matches(before, assertion)
+            if item.get("must_change") and item.get("matched_before") is not False:
+                item["change_problem"] = "already_matched" if before is not None else "missing_base"
     summary["companions"] = {}
     for tid, binding in spec["companions"].items():
         summary["companions"][tid] = receipts(run, files, c.need("ticket", tid), binding, observed)
@@ -205,8 +219,12 @@ def review(c, run, files, ticket, observed, before, authored):
             require(not any(item.get("matched") is False for item in evidence), "acceptance_mismatch")
         # A surviving companion is a preservation check. Only the primary
         # assignment must demonstrate a new result on this candidate.
-        if before is not None and not any(item.get("matched_before") is False for item in summary["criteria"]):
-            require(delivery_cases.repaired(c, run, summary["criteria"]), "acceptance_unchanged")
+        rows = summary["criteria"]
+        needs_change = before is not None and not any(row.get("matched_before") is False for row in rows)
+        if needs_change or any(row.get("must_change") and "cases" in row for row in rows):
+            changed = delivery_cases.repaired(c, run, rows)
+            require(changed or not needs_change, "acceptance_unchanged")
+        require(not any(row.get("change_problem") for row in rows), "acceptance_unchanged")
 
 
 def feedback(c, t):
@@ -223,12 +241,14 @@ def feedback(c, t):
     run = c.need("verification", proof["run"])
     review = run.get("review", {})
     failures = []
+    specific = any(row.get("change_problem") for row in review.get("criteria", []))
     for tid, rows in [(t["id"], review.get("criteria", [])), *review.get("companions", {}).items()]:
         for row in rows:
             if row.get("matched") is False or row.get("missing") or (
-                    proof.get("reason") == "acceptance_unchanged" and row.get("matched_before")):
-                failures.append(dict(ticket=tid, **{k: row[k] for k in
-                                     ("index", "path", "operator", "matched", "matched_before", "missing") if k in row}))
+                    proof.get("reason") == "acceptance_unchanged" and
+                    (row.get("change_problem") if specific else row.get("matched_before"))):
+                keys = ("index", "path", "operator", "matched", "matched_before", "missing", "change_problem")
+                failures.append(dict(ticket=tid, **{k: row[k] for k in keys if k in row}))
                 if len(failures) == 8:
                     break
         if len(failures) == 8:

@@ -250,8 +250,14 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             "/" in name and not any(fnmatchcase(repo, name.partition("/")[0]) for repo in p["mirrors"])
             for name in t["scope"]):
         reasons.append("invalid_scope")
-    if ticket_refinement.plan(c, p, t)["unresolved"]:
+    evidence = ticket_refinement.plan(c, p, t)
+    if evidence["unresolved"]:
         reasons.append("unverified_acceptance")
+    elif admit and t["state"] in CLAIMABLE and any(row.get("must_change") for row in evidence["criteria"]):
+        import delivery_cases
+
+        if problem := delivery_cases.change_blocker(c, p, evidence["criteria"]):
+            reasons.append(problem)
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
         if not knowledge.conforms(t, prd):
@@ -410,6 +416,10 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason in ("unverified_acceptance", "missing_acceptance", "missing_value", "missing_scope",
                         "source_changed", "invalid_scope"):
             wake.append("use ticket.refine to inspect the request and bind each outcome, then ticket.revise")
+        elif reason == "change_baseline_required":
+            wake.append("measure the current base with check.baseline and compare_paths")
+        elif reason == "change_not_reproduced":
+            wake.append("review the failing examples and separate changes from preservation in ticket.refine")
         elif reason == "missing_check":
             wake.append("register an independent check covering this scope")
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):

@@ -127,7 +127,24 @@ For an implementation with file assertions, at least one assertion must become t
 
 For a behavior change with an unchanged file guard, register a protected check with `compare_paths`, measure the base with `check.baseline` and link the relevant cases in the ticket. The latest measurement for the project must match the controller, project revision, policy and actual base. The proof pins its ID. Candidate verification needs a fresh result with the same test and comparable inputs. A failure in an unlinked example supplies no credit. Review the qualifying `change` in the criterion receipt. Unchanged companion tickets still establish preservation only.
 
-If verification reports `acceptance_unchanged`, inspect `matched_before`. Strengthen the assertion to cover the requested effect, or measure the real failing behavior and link it. Repeat verification with fresh checks if a cached result prevented comparison.
+Use `must_change: true` on a file assertion or a named case binding when that criterion must show a new result of its own. For example, changing the contact number must not get credit for fixing Saturday bookings. Split intended changes from preserved behavior, even when they share a check.
+
+```json
+{
+  "acceptance": ["Accept Saturday bookings", "Keep Sunday closed", "Show the new phone number"],
+  "verification": {
+    "Accept Saturday bookings": {"check":"appointments","cases":["opens","last_minute"],"must_change":true},
+    "Keep Sunday closed": {"check":"appointments","cases":["sunday"]},
+    "Show the new phone number": {"path":"site/contact.txt","contains":"555-0123","must_change":true}
+  }
+}
+```
+
+* The owner measures a protected check with `check.baseline` before assigning a named change. Include every implementation input that may vary in `compare_paths`. Keep tests and independent reference data fixed. Missing comparison support returns `comparison_required`. An absent or stale baseline blocks assignment with `change_baseline_required`. If the named failures are unconfirmed, inspect `change_not_reproduced` before revising the claim.
+* Every marked case must fail on the pinned base and pass in a comparable fresh run. The controller runs the marked check again even if a component result exists. Read the baseline, check and list of cases in `change`. Keep a separate protected check for the instant bookings must stop. A first and a last available minute alone cannot establish the closing boundary or every minute between them.
+* A marked file assertion must be false on the original source and true on both the authored source and the final candidate. This comparison happens at verification. A different new fact cannot substitute for the requested one. A later ticket carrying forward the contribution must preserve it without repeating the change. Omit the flag on preservation. The only accepted value is the JSON boolean `true`. An existing-source release cannot request this flag.
+
+If verification reports `acceptance_unchanged`, inspect `matched_before` and any per-criterion `change_problem`. Strengthen the assertion to cover the requested effect, or measure the real failing behavior and link it. Repeat verification with fresh checks if a cached result prevented comparison.
 
 An owner can use `release.request` to publish existing, explicitly pinned sources. Custom assertions on that request must still match the approved source and the candidate artifact. The controller checks the pins and requires no source edit.
 

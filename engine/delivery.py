@@ -627,7 +627,9 @@ def resolved_plan(c, p, t, candidate=None):
         spec.update(release="disabled", target="Git review only", review_only=True)
     spec["acceptance"] = ticket_refinement.plan(c, p, t)
     rows = spec["acceptance"]["criteria"]
-    if not t.get("release_request") and any("path" in r for r in rows) and any("link" in r for r in rows):
+    linked = [r for r in rows if "link" in r]
+    mixed = linked and any("path" in r for r in rows)
+    if not t.get("release_request") and (mixed or any(r.get("must_change") for r in linked)):
         spec["change_baseline"] = delivery_cases.latest_base(c, p, candidate.get("bases", candidate["pins"]))
     knowledge.bind_checks(c, t, spec, p["policy"])
     if spec["outside_scope"]:

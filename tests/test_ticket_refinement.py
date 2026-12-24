@@ -322,6 +322,99 @@ class TicketRefinement(unittest.TestCase):
         self.assertEqual([r["matched_before"] for r in f("ticket.refine", **req)["evidence"]["criteria"]],
                          [False, True])
 
+    def test_each_requested_file_change_needs_its_own_evidence(self):
+        self.adopt()
+        f = self.f
+        hours, phone = "Post hours", "Post the new number"
+        goal = "old text, hours omitted\n"
+        changes = [patch("guide.txt", "old\n", goal) + patch("other", "protected\n", "555-0100\n")]
+        bindings = {hours: dict(path=self.path, contains="old", must_change=True),
+                    phone: dict(path="site/other", equals="555-0100\n", must_change=True)}
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=[hours, phone],
+              verification=bindings, edits=changes)
+        request = dict(ticket=t["id"])
+        brief = f("context", **request)["verification"]
+        self.assertTrue(all(row["must_change"] for row in brief))
+        self.assertEqual([row["operator"] for row in brief], ["contains", "equals"])
+        self.assertNotIn("555-0100", json.dumps(brief))
+        failed = f("run", **request)
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        self.assertEqual(f("list", kind="release"), [])
+        view = f("ticket.refine", **request)
+        self.assertEqual([row["matched_before"] for row in view["evidence"]["criteria"]], [True, False])
+        self.assertEqual([row["index"] for row in view["prior_failure"]["failures"]], [0])
+        self.assertNotIn("555-0100", json.dumps(view["prior_failure"]))
+        bindings[hours] = dict(path=self.path, must_change=True, contains="10 to 2")
+        changes = [patch("guide.txt", "old\n", "10 to 2\n") + patch("other", "protected\n", "555-0100\n")]
+        f("ticket.revise", **request, expected=failed["rev"], changes=dict(verification=bindings, edits=changes))
+        self.assertEqual(f("run", **request)["state"], "completed")
+        self.assertEqual([row["matched_before"] for row in f("ticket.refine", **request)["evidence"]["criteria"]],
+                         [False, False])
+
+    def test_change_requires_an_implementation_and_comparable_cases(self):
+        f = self.f
+        check = dict(id="hours", cwd="site", cases=["weekend"], argv=["python3", "-ISc", "print('private')"])
+        p = self.adopt(checks=[check])
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=["open"])
+        req = dict(ticket=t["id"])
+        named = dict(check="hours", cases=["weekend"])
+        file = dict(path=self.path, contains="open")
+        for body in (named, file):
+            for value in (1, False, "true", ["weekend"], None):
+                change = dict(verification={"open": dict(body, must_change=value)})
+                self.assertEqual(f.fail("ticket.refine", **req, changes=change), "invalid_verification")
+            change = dict(verification={"open": dict(body, must_change=True, extra=True)})
+            self.assertEqual(f.fail("ticket.refine", **req, changes=change), "invalid_verification")
+            pins = {"site": git(f.home / "site", "rev-parse", "HEAD")}
+            self.assertEqual(f.fail("release.request", project="garden", expected=p["rev"], pins=pins,
+                                    authorized=True, acceptance=["open"],
+                                    verification={"open": dict(body, must_change=True)}), "invalid_verification")
+        view = f("ticket.refine", **req, changes=dict(verification={"open": dict(named, must_change=True)}))
+        self.assertEqual(view["unresolved"], [dict(index=0, reason="comparison_required")])
+        self.assertIn("unverified_acceptance", view["blockers"])
+        self.assertFalse(view["grants_execution"])
+        self.assertEqual(f("list", kind="reservation"), [])
+
+    def test_require_a_measured_failure_before_booking_a_named_change(self):
+        f = self.f
+        check = dict(id="calendar", cwd="site", cases=["saturday"], compare_paths=[self.path],
+                     argv=["python3", "-ISc", "print('private check')"])
+        self.adopt(checks=[check])
+        t = f("ticket.submit", **self.draft, acceptance=["open"], scope=[self.path], authorized=True,
+              verification={"open": dict(check="calendar", cases=["saturday"], must_change=True)})
+        req = dict(ticket=t["id"])
+        self.assertEqual(f("ticket.refine", **req)["blockers"], ["change_baseline_required"])
+        self.assertIn("check.baseline", f("explain", **req)["next"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        self.assertNotIn("private check", json.dumps(f("context", **req)))
+        preview = f("ticket.refine", **req, changes=dict(verification={
+            "open": dict(check="calendar", cases=["saturday"])}))
+        self.assertTrue(preview["implementation"]["ready"])
+        self.assertFalse(preview["grants_execution"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+
+    def test_preserve_a_previously_delivered_change(self):
+        self.adopt()
+        f = self.f
+
+        def add(word, before, after):
+            return f("ticket.submit", project="garden", title=word, authorized=True, scope=[self.path],
+                     acceptance=[word], verification={word: dict(path=self.path, contains=word, must_change=True)},
+                     edits=[patch("guide.txt", before, after)])["id"]
+
+        first = add("Visitors", "old\n", "Visitors\n")
+        older = f("run", ticket=first, until="verify")
+        f("git.land", candidate=older["candidate"], defer_release=True)
+        second = add("Hours", "Visitors\n", "Visitors\nHours\n")
+        done = f("run", ticket=second)
+        self.assertEqual(done["state"], "completed", done.get("cause"))
+        result, = f("check.show", candidate=done["candidate"])
+        companion, = result["review"]["companions"][first]
+        self.assertTrue(companion["matched"])
+        self.assertNotIn("matched_before", companion)
+        self.assertNotIn("must_change", companion)
+
     def test_owner_release_verifies_the_pinned_fact_without_requiring_a_source_edit(self):
         f = self.f
         project = self.adopt()
