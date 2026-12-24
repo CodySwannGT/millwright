@@ -1710,13 +1710,37 @@ class Supervisor(unittest.TestCase):
             self.assertEqual((marker["sha256"], marker["pid"]), (supervise.LOADED, os.getpid()))
 
     def test_a_starved_host_is_told_apart_from_a_busy_one(self):
-        # (seconds, all ticks, stolen ticks, stalled seconds)
-        self.assertTrue(supervise.starved((0, 1000, 0, 0), (20, 2000, 300, 1)))  # 30% stolen by a credit limit
-        self.assertTrue(supervise.starved((0, 1000, 0, 0), (20, 2000, 0, 12)))  # tasks waited 60% of the time
-        self.assertFalse(supervise.starved((0, 1000, 0, 0), (20, 2000, 100, 4)))  # busy, but served
-        self.assertFalse(supervise.starved((0, 1000, 0, None), (20, 2000, 100, None)))  # no pressure information
-        self.assertFalse(supervise.starved(None, (20, 2000, 900, 20)))  # no /proc, as on a Mac
-        self.assertFalse(supervise.starved((0, 1000, 0, 0), (20, 1000, 0, 0)))
+        # (seconds, all ticks, stolen ticks, stalled seconds, busy seconds, seconds the service used)
+        self.assertTrue(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 2000, 300, 1, 7, 6)))  # 30% stolen by a credit limit
+        self.assertTrue(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 2000, 0, 12, 20, 3)))  # others kept tasks waiting
+        self.assertFalse(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 2000, 100, 4, 20, 3)))  # busy, but served
+        self.assertFalse(supervise.starved((0, 1000, 0, None, 0, 0), (20, 2000, 100, None, 9, 3)))  # no pressure data
+        self.assertFalse(supervise.starved(None, (20, 2000, 900, 20, 20, 0)))  # no /proc, as on a Mac
+        self.assertFalse(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 1000, 0, 0, 0, 0)))
+
+    def test_a_release_that_uses_up_the_cpu_is_not_excused(self):
+        # Tasks waited 60% of the time, but the service itself kept the CPU busy: a spinning release.
+        self.assertFalse(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 2000, 0, 12, 20, 15)))
+        # Without knowing what the service used, waiting tasks could be its own.
+        self.assertFalse(supervise.starved((0, 1000, 0, 0, 0, None), (20, 2000, 0, 12, 20, None)))
+        # Time taken from the host is not the service's, whatever it used.
+        self.assertTrue(supervise.starved((0, 1000, 0, 0, 0, 0), (20, 2000, 400, 12, 6, 6)))
+
+    def test_reads_what_the_service_used_from_its_cgroup_or_its_process(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proc, cgroup = Path(tmp, "proc"), Path(tmp, "cgroup")
+            (proc / "7").mkdir(parents=True)
+            # utime, stime and the ended children's times, in clock ticks.
+            fields = ["S"] + ["0"] * 10 + ["100", "50", "30", "20"] + ["0"] * 5
+            (proc / "7/stat").write_text("7 (millwright) " + " ".join(fields) + "\n")
+            with patch.object(supervise, "PROC", proc), patch.object(supervise, "CGROUP", cgroup):
+                self.assertEqual(supervise.used(7), 200 / os.sysconf("SC_CLK_TCK"))
+                (proc / "7/cgroup").write_text("0::/system.slice/millwright.service\n")
+                (cgroup / "system.slice/millwright.service").mkdir(parents=True)
+                (cgroup / "system.slice/millwright.service/cpu.stat").write_text(
+                    "usage_usec 4500000\nuser_usec 4000000\n")
+                self.assertEqual(supervise.used(7), 4.5)
+                self.assertIsNone(supervise.used(8))
 
     def checks_before_rollback(self, starved):
         """How many failed health checks the supervisor makes before it rolls back the release."""
@@ -1805,6 +1829,9 @@ class Supervisor(unittest.TestCase):
         else:
             self.assertGreater(sample[1], 0)
             self.assertGreaterEqual(sample[2], 0)
+            self.assertGreaterEqual(sample[4], 0)
+            self.assertIsNone(sample[5])
+            self.assertGreaterEqual(supervise.cpu(os.getpid())[5], 0)  # What this process's service has used.
 
     def test_runs_a_new_copy_between_two_controller_runs(self):
         with tempfile.TemporaryDirectory() as tmp:

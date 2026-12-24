@@ -35,6 +35,10 @@ RETRY = 15
 STARVED_CHECKS = 30  # About ten minutes at one check every 20 seconds.
 STOLEN = 0.25  # Share of CPU time the hypervisor or a burst-credit limit took from this host.
 STALLED = 0.5  # Share of wall time in which runnable tasks waited for a CPU (Linux pressure stall information).
+# Tasks also wait when the controller itself spins, which is the release at fault. So waiting counts only while the
+# factory service, the controller with everything in its cgroup, used less than this share of the busy CPU.
+OTHERS = 0.5
+PROC, CGROUP = Path("/proc"), Path("/sys/fs/cgroup")
 RELOAD = False  # Only the program itself replaces its process, never code that imports it.
 
 
@@ -49,8 +53,24 @@ def started():
         return None
 
 
-def cpu():
-    """When, and how much CPU time this host had, lost to the hypervisor and spent waiting. None where there is no /proc."""
+def used(pid):
+    """CPU seconds the service around a process has used: its cgroup, or the process and its ended children."""
+    try:
+        line = next(x for x in (PROC / str(pid) / "cgroup").read_text().splitlines() if x.startswith("0::"))
+        stat = CGROUP / line[3:].lstrip("/") / "cpu.stat"
+        return next(int(x.split()[1]) for x in stat.read_text().splitlines() if x.startswith("usage_usec ")) / 1e6
+    except (OSError, ValueError, IndexError, StopIteration):
+        pass  # cgroup v1 or no cgroup file system.
+    try:
+        fields = (PROC / str(pid) / "stat").read_text().rpartition(")")[2].split()
+        return sum(int(x) for x in fields[11:15]) / os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def cpu(pid=None):
+    """When, and how much CPU time this host had, lost to the hypervisor, spent waiting, kept busy and used by the
+    service around pid. None where there is no /proc."""
     try:
         ticks = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
         if len(ticks) < 8:
@@ -61,17 +81,21 @@ def cpu():
         stalled = int(Path("/proc/pressure/cpu").read_text().split("\n", 1)[0].rpartition("total=")[2]) / 1e6
     except (OSError, ValueError):
         stalled = None  # Older kernels and some containers have no pressure information.
-    return time.monotonic(), sum(ticks), ticks[7], stalled
+    busy = (sum(ticks) - ticks[3] - ticks[4] - ticks[7]) / os.sysconf("SC_CLK_TCK")  # Not idle, iowait or stolen.
+    return time.monotonic(), sum(ticks), ticks[7], stalled, busy, None if pid is None else used(pid)
 
 
 def starved(before, after):
-    """Whether the host itself was short of CPU between two samples."""
+    """Whether the host itself was short of CPU between two samples, rather than the service using it up."""
     if before is None or after is None or after[1] <= before[1]:
         return False
-    stolen = (after[2] - before[2]) / (after[1] - before[1])
+    if (after[2] - before[2]) / (after[1] - before[1]) >= STOLEN:
+        return True  # Taken from the host. A spinning release can drain burst credits too, so the wait is limited.
     waited = after[0] - before[0]
-    stalled = (after[3] - before[3]) / waited if None not in (before[3], after[3]) and waited > 0 else 0
-    return stolen >= STOLEN or stalled >= STALLED
+    if None in (before[3], after[3], before[5], after[5]) or waited <= 0:
+        return False  # Without knowing who kept the CPU busy, waiting tasks could be this release's own.
+    busy, mine = after[4] - before[4], after[5] - before[5]
+    return (after[3] - before[3]) / waited >= STALLED and busy > 0 and mine < OTHERS * busy
 
 
 def note_starved(prefix, since, checks):
@@ -159,7 +183,7 @@ def supervise(prefix):
         child = subprocess.Popen([exe, "serve"])
         failures = waited = 0
         since = None
-        sample = cpu()
+        sample = cpu(child.pid)
         next_probe = time.monotonic() + 10
         unhealthy = False
         try:
@@ -176,7 +200,7 @@ def supervise(prefix):
                     except (subprocess.SubprocessError, ValueError, KeyError, OSError) as e:
                         failed = True
                         seen = [type(e).__name__]
-                    before, sample = sample, cpu()
+                    before, sample = sample, cpu(child.pid)
                     if not failed:
                         failures = waited = 0
                         if since is not None:
