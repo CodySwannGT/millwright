@@ -199,6 +199,29 @@ class GitHubActions(unittest.TestCase):
         self.assertFalse(self.invoke("checks")["ready"])
         self.assertFalse(self.writes)
 
+    def test_reconnected_merge_readback_needs_approved_identity_and_exact_head(self):
+        self.app = self.c.put("github_app", "website", dict(self.app, github=dict(app_id=31, installation_id=34)))
+        self.verified()
+        approved = self.invoke("merge")["plan_sha256"]
+        self.lose = True
+        with self.assertRaisesRegex(Error, "transport_lost"):
+            self.invoke("merge", approve=approved)
+        args = dict(kind="github_effect", effect=approved)
+        self.app = self.c.put("github_app", "website", dict(self.app, enabled=False))
+        with self.assertRaisesRegex(Error, "publication_disabled"):
+            self.c.call("effects.reconcile", args)
+        self.app = self.c.put("github_app", "website", dict(self.app, enabled=True, actions=["checks"]))
+        with self.assertRaisesRegex(Error, "effect_conflict"):
+            self.c.call("effects.reconcile", dict(args, method="squash"))
+        with patch.dict(self.pr["head"], sha="a"*40), self.assertRaisesRegex(Error, "github_uncertain"):
+            self.c.call("effects.reconcile", args)
+        with patch.dict(self.pr, merged=False), self.assertRaisesRegex(Error, "github_uncertain"):
+            self.c.call("effects.reconcile", args)
+        confirmed = self.c.call("effects.reconcile", args)
+        self.assertEqual(confirmed["receipt"]["commit"], "f"*40)
+        self.assertEqual(self.c.call("effects.reconcile", args), confirmed)
+        self.assertEqual(self.writes, [dict(sha=self.head, merge_method="merge")])
+
     def test_merge_rechecks_head_authority_and_recovers_lost_reply_once(self):
         self.verified()
         approved = self.invoke("merge")["plan_sha256"]

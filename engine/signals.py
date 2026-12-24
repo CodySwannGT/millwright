@@ -1104,6 +1104,9 @@ def handle(c, op, a):
         results = [ingest(c, route, x["id"], x["payload"], x.get("at", now())) for x in a.get("events", [a])]
         return results if op == "signals.batch" else results[0]
     if op == "effects.reconcile":
+        if a.get("kind", "effect") != "effect":
+            import publisher_recovery
+            return publisher_recovery.readback(c, a)
         e = c.need("effect", a["effect"])
         if e["state"] == "uncertain" and e["action"] == "issue":
             sync(c, c.need("route", e["route"]))

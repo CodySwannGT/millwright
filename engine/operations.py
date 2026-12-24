@@ -230,7 +230,7 @@ SIGNALS = {
     "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
     "integrations.test": "Check connection and authentication {id}",
     "integrations.send": "Request scoped outbound effect {route,key,action,body}",
-    "effects.reconcile": "Read back uncertain delivery {effect}",
+    "effects.reconcile": "Read back uncertain delivery {effect,kind?:effect|git_effect|github_effect,body?,changes?,method?}",
     "signals.accept": "Verify relay signature {route,envelope,signature}",
     "signals.local": "Ingest private event {project,id,payload}",
     "signals.batch": "Ingest local events {project,events:[{id,payload}]}",

@@ -251,7 +251,12 @@ def comment(c, app, args, scope):
         prior = c.put("github_effect", key, dict(prior, acknowledged=acknowledged), prior["rev"])
         checkpoint(prior)
 
-    item, matches = comment_view(c, app, number, marker)
+    return confirm_comment(c, app, prior, payload)
+
+
+def confirm_comment(c, app, prior, payload):
+    key, number = prior["id"], prior["number"]
+    item, matches = comment_view(c, app, number, "mw-comment-" + key)
     require(item["id"] == prior["item"] and len(matches) == 1, "github_uncertain")
     row, = matches
     actor = row.get("performed_via_github_app")

@@ -137,6 +137,40 @@ The owner cookie in writer.json references a private authority under the parent'
 
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
 
+### Recover a publication after restoring a controller
+
+Restore disables GitHub App bindings and Git remotes and keeps admissions
+paused. Inspect the restore receipt's `publications` list and any
+`publication_reconciliation` health alerts alongside the ordinary
+`uncertain` list. Each publication has a record kind and an ID. These
+cover the snapshot. Check for later activity separately before resuming.
+
+Reconnect the original destination explicitly. Use `git connect` with the
+restored revision for a standalone remote, or preview and reapply the
+[GitHub connection](factory-github.md) for the same repository, App and
+installation. Readback needs only `fetch` for a Git ref, `sync` for an
+issue or comment, or `checks` for a pull request. An owner can then run
+
+```sh
+millwright effects reconcile --kind git_effect --effect "$PUSH_ID"
+millwright effects reconcile --kind github_effect --effect "$MERGE_ID" --method squash
+```
+
+For a GitHub issue edit supply the original `changes` object in the JSON
+arguments. For an issue comment supply the original `body`. Supply the
+original merge method for a merge. The controller compares these inputs
+against the recorded intent. It reads the receiver and updates the
+local receipt only on a match. The operation sends no push, issue edit,
+comment or merge request. A confirmed merge can move its original
+integrating attempt into observation. It cannot restart a suspended
+attempt or establish a production result.
+
+A different branch head, a changed issue, a missing record or an
+unverifiable destination leaves the effect pending. Do not replay the
+write to resolve the uncertainty. Check the provider history and any
+independent receipts. Observing a matching ref establishes its current
+value. It does not prove who pushed it.
+
 ### Transfer and verify removal
 
 Drain active leases and stop automated services before transfer. Disable owned service units and end private network sessions. Check labels and paths before removing definitions. Revoke upstream permissions with the provider. Transfer only to an authorized recipient, using the recovery authority and the separately escrowed material described above.
