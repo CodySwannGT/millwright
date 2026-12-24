@@ -205,8 +205,8 @@ def review(c, run, files, ticket, observed, before, authored):
             require(not any(item.get("matched") is False for item in evidence), "acceptance_mismatch")
         # A surviving companion is a preservation check. Only the primary
         # assignment must demonstrate a new result on this candidate.
-        if before is not None:
-            require(any(not item["matched_before"] for item in summary["criteria"]), "acceptance_unchanged")
+        if before is not None and not any(item.get("matched_before") is False for item in summary["criteria"]):
+            require(delivery_cases.repaired(c, run, summary["criteria"]), "acceptance_unchanged")
 
 
 def feedback(c, t):

@@ -119,6 +119,14 @@ millwright ticket refine --ticket OFFER-8 --baseline "$BASELINE_ID"
 
 The scope is the named examples. A fix that accepts only ten items passes the boundary example and fails at eleven. Use the evidence to choose a discriminating follow-up when it matters. A comparison can never authorize execution or delivery. See the [blinded trials](improvement.md#what-did-case-evidence-change).
 
+## Distinguish a change from a preserved fact
+
+For an implementation with file assertions, at least one assertion must become true or a named example must move from failure to success. If the guide already says “Weekends closed”, the assertion that it contains “Weekends” proves no change. A green check that preserves the appointment notice cannot establish that the guide now shows opening hours.
+
+For a behavior change with an unchanged file guard, register a protected check with `compare_paths`, measure the base with `check.baseline` and link the relevant cases in the ticket. The latest measurement for the project must match the controller, project revision, policy and actual base. The proof pins its ID. Candidate verification needs a fresh result with the same test and comparable inputs. A failure in an unlinked example supplies no credit. Review the qualifying `change` in the criterion receipt. Unchanged companion tickets still establish preservation only.
+
+If verification reports `acceptance_unchanged`, inspect `matched_before`. Strengthen the assertion to cover the requested effect, or measure the real failing behavior and link it. Repeat verification with fresh checks if a cached result prevented comparison. A separately approved release of pinned sources can still verify existing behavior.
+
 ## Delivery and upgrades
 
 Inspect `check.show` for the candidate. Each run records `review.criteria` and any `review.companions`. A failed file assertion yields `acceptance_mismatch`. Read the failure index and operator, repair the implementation and verify again. The next agent brief carries a bounded failure summary without the expected bytes. A later ticket must preserve the evidence of every surviving contribution to the same release.

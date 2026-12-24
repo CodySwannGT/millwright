@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+import delivery_cases
 import delivery_checks as checks
 import delivery_environment
 import delivery_inputs
@@ -625,6 +626,9 @@ def resolved_plan(c, p, t, candidate=None):
     if spec.get("preserved_assets") or t.get("review_target"):
         spec.update(release="disabled", target="Git review only", review_only=True)
     spec["acceptance"] = ticket_refinement.plan(c, p, t)
+    rows = spec["acceptance"]["criteria"]
+    if not t.get("release_request") and any("path" in r for r in rows) and any("link" in r for r in rows):
+        spec["change_baseline"] = delivery_cases.latest_base(c, p, candidate.get("bases", candidate["pins"]))
     knowledge.bind_checks(c, t, spec, p["policy"])
     if spec["outside_scope"]:
         delivery_scope.check_documents(spec, t, candidate)
@@ -979,7 +983,7 @@ def verify(c, a):
         c.unlock()
         try:
             before = None
-            if assertions and all("path" in row and not row["checks"] for row in assertions):
+            if paths and not any(row.get("instrument") == "pinned_release" for row in assertions):
                 # Read only the selected base blobs outside the writer transaction.
                 before = delivery_inputs.source(p, cand["bases"], git, include=paths)
             path = c.home / "artifacts" / artifact

@@ -115,6 +115,46 @@ def comparable(old, new):
     return None
 
 
+def latest_base(c, project, pins):
+    """Pin the latest local measurement. Do not search older runs for a convenient failure."""
+    row = c.db.execute(
+        "select id from records where kind='check_baseline' and json_extract(data, '$.project')=? "
+        "order by rowid desc limit 1", (project["id"],)
+    ).fetchone()
+    if row:
+        base = c.need("check_baseline", row[0])
+        if (base.get("verifier") == c.instance and base.get("pins") == pins
+                and base.get("policy") == digest(project["policy"]) and base.get("revision") == project["rev"]):
+            return row[0]
+    return None
+
+
+def repaired(c, run, rows):
+    """Only a named, fresh observation can demonstrate a transition for an unchanged file contract."""
+    ref = run["plan"].get("change_baseline")
+    if not ref:
+        return False
+    base = c.need("check_baseline", ref)
+    if base["updated"] > run["start"]:
+        return False
+    for row in rows:
+        cases = row.get("cases")
+        if not cases:
+            continue
+        name = cases[0]["check"]
+        old, new = single(base, name), single(run, name)
+        if comparable(old, new):
+            continue
+        before, after = selectors(old), selectors(new)
+        for case in cases:
+            identity = before.get(case["case"])
+            if (identity and identity == after.get(case["case"]) and case["state"] == "passed"
+                    and old["case_results"][identity] == "failed"):
+                row["change"] = dict(baseline=ref, check=name, case=case["case"])
+                return True
+    return False
+
+
 def reference(c, ref, p, cand, run):
     """Accept only the actual base or an earlier attempt on this same ticket and base."""
     before = c.get("check_baseline", safe(ref)) or c.get("verification", ref)
