@@ -244,6 +244,53 @@ class AppBinding(unittest.TestCase):
                 c.call(op, {"id":"source", "expected":2})
         self.assertEqual(self.provider.call_count, 2)
 
+    def test_reports_require_separate_opt_in_with_no_edit_route(self):
+        with self.assertRaisesRegex(Error, "invalid_github_actions"):
+            self.c.call("github.setup", dict(self.cfg, actions=["reports"]))
+        cfg = dict(self.cfg, actions=["reports", "sync"])
+        plan = self.c.call("github.setup", cfg)
+        self.assertEqual(plan["github"]["permissions"], {"issues": "write"})
+        self.assertTrue(plan["report_writer"]["create"])
+        self.assertFalse(self.c.all("report_writer"))
+        self.assertFalse(self.grant.called or self.provider.called)
+        self.c.call("github.setup", dict(cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.c.need("route", "source")["actions"], ["sync"])
+        self.assertFalse(self.c.call("github.setup", cfg)["report_writer"]["create"])
+        for op in ("github.issue", "github.comment"):
+            with self.assertRaisesRegex(Error, "denied"):
+                self.c.call(op, dict(id="source", number=9))
+        args = dict(id="source", key="run-64", title="Build failure", body="Publish stopped")
+        path = "/repos/Shop/web"
+        rows = []
+        def receiver(method, target, body, headers):
+            self.assertEqual(headers["Authorization"], "Bearer " + self.secret)
+            if method == "GET" and target.startswith((path + "/issues?state=all&", path + "/issues?state=open&")):
+                result = rows
+            elif method == "GET" and target.startswith(path + "/labels?"):
+                result = [dict(id=47, name="agent work")]
+            elif method == "GET" and target == path + "/issues/9":
+                result, = rows
+            else:
+                self.assertEqual((method, target), ("POST", path + "/issues"))
+                data = json.loads(body)
+                self.assertEqual(data.pop("labels"), ["agent work"])
+                result = dict(id=151, number=9, repository_url="https://api.github.com" + path,
+                              labels=[dict(id=47, name="agent work")], state="open", user=dict(type="Bot"),
+                              performed_via_github_app=dict(id=12), **data)
+                rows.append(result)
+            self.response.read.return_value = json.dumps(result).encode()
+        self.provider.return_value.request.side_effect = receiver
+        preview = self.c.call("github.report", args)
+        self.assertEqual((preview["action"], rows), ("create", []))
+        receipt = self.c.call("github.report", dict(args, approve=preview["plan_sha256"]))
+        self.assertEqual(receipt["receipt"], dict(issue=151, number=9))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"issues": "write"})
+        self.assertEqual(len(rows), 1)
+        revoke = self.c.call("github.disable", dict(id="source"))
+        self.c.call("github.disable", dict(id="source", approve=revoke["plan_sha256"]))
+        with self.assertRaisesRegex(Error, "denied"):
+            self.c.call("github.report", args)
+
     def test_authority_and_identity(self):
         plan = self.c.call("github.setup", self.cfg)
         bad = dict(self.cfg, approve=plan["plan_sha256"])

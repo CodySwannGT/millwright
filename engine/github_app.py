@@ -10,20 +10,20 @@ from core import ROOT, Error, canonical, digest, now, require, safe
 from operations import GITHUB_APP as OPS
 
 ORIGIN = "https://api.github.com"
-ACTIONS = {"sync", "issues", "fetch", "publish", "checks", "merge"}
+ACTIONS = {"sync", "issues", "reports", "fetch", "publish", "checks", "merge"}
 
 
 def permissions(actions):
     require(isinstance(actions, list) and actions and all(isinstance(x, str) for x in actions)
             and len(actions) == len(set(actions)) and set(actions) <= ACTIONS
-            and ("issues" not in actions or "sync" in actions)
+            and (not {"issues", "reports"}.intersection(actions) or "sync" in actions)
             and ("publish" not in actions or "fetch" in actions)
             and ("merge" not in actions or {"publish", "checks"} <= set(actions)), "invalid_github_actions")
     result = {}
     if "checks" in actions:
         result.update(contents="read", pull_requests="read", checks="read", statuses="read")
     if "sync" in actions:
-        result["issues"] = "write" if "issues" in actions else "read"
+        result["issues"] = "write" if {"issues", "reports"}.intersection(actions) else "read"
     if "fetch" in actions:
         result["contents"] = "read"
     if "publish" in actions:
@@ -229,6 +229,9 @@ def plan(c, a):
                actions=sorted(a["actions"]), gateway=str(path), enabled=True,
                identity=gateway(path) if path.is_file() else None, **scope)
     proposal = dict(app, instance=c.instance, project_revision=p["rev"], expected=old.get("rev", 0))
+    if "reports" in app["actions"]:
+        import report_writer
+        proposal["report_writer"] = report_writer.registration(c, app)
     if old and intake(old) != intake(app):
         proposal["previous_intake"] = intake(old)
     return app, dict(proposal, plan_sha256=digest(proposal))
@@ -295,6 +298,9 @@ def handle(c, op, a):
         status = probe(c, app)
         saved = c.put("github_app", ident, app, proposal["expected"])
         bind(c, saved)
+        if "report_writer" in proposal:
+            import report_writer
+            report_writer.register(c, saved, proposal["report_writer"])
     else:
         saved = c.need("github_app", ident)
         require(saved["enabled"], "github_disabled")

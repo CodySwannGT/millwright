@@ -68,6 +68,8 @@ GITHUB_APP = {
 }
 
 GITHUB_ACTIONS = {
+    "github.reports": "Read pending incident reports and the confirmed count {id}",
+    "github.report": "Preview or report one incident on the matching issue {id,key,title,body,labels?,approve?}",
     "github.comment": "Preview or append an issue comment {id,number,key,body,approve?}",
     "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
     "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",

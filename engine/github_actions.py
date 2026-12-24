@@ -166,10 +166,13 @@ def published(c, app, pr, baseline=None):
 
 def issue(c, app, number):
     item = get(c, app, f"/issues/{number}", "issues")
-    require(item["number"] == number and "pull_request" not in item
-            and item["repository_url"] == "https://api.github.com/repos/" + app["repository"], "github_target")
+    require(isinstance(item, dict) and type(item.get("number")) is int and item["number"] == number
+            and "pull_request" not in item
+            and item.get("repository_url") == "https://api.github.com/repos/" + app["repository"], "github_target")
     if app.get("label"):
-        require(any(x["name"].casefold() == app["label"].casefold() for x in item["labels"]), "github_label")
+        require(isinstance(item.get("labels"), list)
+                and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in item["labels"])
+                and any(x["name"].casefold() == app["label"].casefold() for x in item["labels"]), "github_label")
     return item
 
 
@@ -323,10 +326,14 @@ def delivered(c, app, args):
 
 def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
-    action = {"github.issue": "issues", "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
+    action = {"github.report": "reports", "github.reports": "reports", "github.issue": "issues",
+              "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
               "github.merge": "merge", "github.delivery": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
+    if action == "reports":
+        import github_reports
+        return (github_reports.report if op == "github.report" else github_reports.pending)(c, app, a)
     if op == "github.delivery":
         require(type(a.get("number")) is int and a["number"] > 0, "github_arguments")
         return delivered(c, app, a)

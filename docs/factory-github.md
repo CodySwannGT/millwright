@@ -22,7 +22,7 @@ Set `project` and `repo` to the enrolled project and repository alias. Pick a fr
 | People and the factory share triage | `"issue_ownership":"shared"` |
 | Shared queue with a specific label | `"issue_ownership":"shared", "label":"agent ready"` |
 
-Shared intake uses `millwright` unless you select a different label. An existing `label` alone still selects shared intake. Choose a label that exists on the repository. The factory does not create it during setup. A sync reads open and closed issues and skips pull requests. With issue writes enabled, the factory also applies the selected label to issues it opens and checks it before editing. To keep the queue disconnected, omit `sync`, `issues`, `issue_ownership` and `label`. Intake by itself enables no scheduling, execution, publishing or merging.
+Shared intake uses `millwright` unless you select a different label. An existing `label` alone still selects shared intake. Choose a label that exists on the repository. The factory does not create it during setup. A sync reads open and closed issues and skips pull requests. With issue writes enabled, the factory also applies the selected label to issues it opens and checks it before editing. To keep the queue disconnected, omit `sync`, `issues`, `reports`, `issue_ownership` and `label`. Intake by itself enables no scheduling, execution, publishing or merging.
 
 ### Choose the primary queue
 
@@ -37,6 +37,7 @@ Existing connections keep their selection on upgrade and when both fields are om
 | `fetch` | Read source into the private mirror | Contents read |
 | `sync` | Read GitHub issues | Issues read |
 | `issues` | Create, edit, close and reopen issues | `sync` and Issues write |
+| `reports` | Report approved incidents with a persistent writer | `sync` and Issues write |
 | `publish` | Push a verified branch and open a PR | `fetch`, Contents write and Pull requests write |
 | `checks` | Inspect PR and check results | Contents, Pull requests, Checks and Commit statuses read |
 | `merge` | Request a protected merge after separate review | `publish` and `checks` |
@@ -220,6 +221,57 @@ assignment for follow-up work.
 For a single-repository change on independently maintained history, use `millwright check baseline --project garden` after a verified fetch. Inspect the passing measurement for the exact base commits and all registered local checks. When the candidate has its own successful proof, publication and independent review, request a preview with `millwright github merge --id garden-web --number 42 --baseline BASELINE_ID`. Inspect the measured pins, upstream history digest, prior release, publication, head, check results and reviews. To authorize just that plan repeat the command with `--approve DIGEST`.
 
 This path requires checks that the baseline can actually run. Missing local commands, remote or browser requirements, failed tests, stale inputs, changed bindings and replaced CI results invalidate approval. A lost acknowledgement calls for readback with the same approved arguments. A confirmed merge records the external commit separately. It grants no factory release credit or deployment receipt. Verify any downstream deployment independently.
+
+### Report an incident
+
+Only the controller owner can use this optional action. Use `["sync","reports"]`
+for issue intake and reporting without granting general edits. The App
+requires [Issues write](https://docs.github.com/en/rest/issues/issues#create-an-issue).
+The operator still has to establish that the failure happened, determine
+which approved caller owns it and stop competing writers before any cutover.
+No workflow, listener, scheduler or issue policy is installed by this option.
+
+Review `report_writer` in the setup preview. Applying the plan reserves the
+repository for that controller, connection and App installation in the
+[shared writer directory](ops.md). Keep this private directory on independent
+durable storage with working POSIX locks and sync. All possible replacements
+must see the same files. Preserve the log across upgrades, rollback,
+withdrawal and restore. Its size grows with reports. Disabling and
+reconnecting a binding does not transfer its reservation to another owner.
+
+Choose a stable event key from the source run and attempt. Keep it unchanged
+across retries and transfers. Supply public text only. For example, preview
+a report and inspect outstanding events with
+
+```sh
+millwright github report '{"id":"garden-web","key":"run-128-1","title":"Release failed","body":"Run 128 failed during publication.","labels":["bug"]}'
+millwright github reports --id garden-web
+```
+
+The preview shows `create` or `append`. Inspect the repository, selected
+issue number and body before applying the same inputs with `approve` set to
+`plan_sha256`. The controller matches an exact open issue title, skips pull
+requests and requires the shared intake label when configured. It checks
+closed history before creating or changing threads. Multiple open matches,
+an unreadable previous target, a locked thread or an exhausted page budget
+can block the report. Optional labels apply only at creation. They must
+already exist. Shared intake adds its label automatically.
+
+The writer records the intent before sending, then checks the response
+against a separate read of the marker, content, IDs and App attribution.
+Use a fresh RPC request ID with the same event and original approval to
+recover a lost response. An existing intent allows only readback. GitHub
+can omit App attribution. A crash before the write can also leave an
+uncertain event with no delivery. `github reports` lists unresolved keys as
+digests. A pending event blocks another report on that title. Reconcile
+with independent provider evidence and retain the original event.
+
+After a restore, reconnect the binding explicitly and inspect pending
+reports even if the snapshot predates the incident. Stop on a lost or
+rolled-back writer directory. The snapshot alone cannot establish that a
+report was never sent. GitHub offers no atomic title match and write.
+A different writer, an independent copy of the directory or simultaneous
+loss of both histories falls outside this protection.
 
 ### Manage issues and merges
 
