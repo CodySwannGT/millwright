@@ -3,7 +3,7 @@ import sys
 from collections import Counter, defaultdict
 
 import intent
-from core import Error, digest, require, safe
+from core import digest, require, safe
 
 
 def inventory(p, t):
@@ -129,17 +129,9 @@ def latest_base(c, project, pins):
     return None
 
 
-def change_blocker(c, project, rows):
+def change_blocker(c, project, pins, links):
     """Avoid assigning a claimed repair before its named failure has been measured."""
-    links = [r["link"] for r in rows if r.get("must_change") and "link" in r]
-    if not links:
-        return None
-    import delivery
-
-    try:
-        ref = latest_base(c, project, delivery.heads(project))
-    except Error:
-        return "change_baseline_required"
+    ref = latest_base(c, project, pins)
     if not ref:
         return "change_baseline_required"
     base = c.need("check_baseline", ref)

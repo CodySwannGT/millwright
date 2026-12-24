@@ -2,6 +2,8 @@
 
 import hashlib
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from helper import Factory
@@ -267,6 +269,8 @@ class TicketRefinement(unittest.TestCase):
         self.assertEqual(f.fail("claim", **req), "ineligible")
         f("ticket.revise", **req, expected=t["rev"], changes=dict(acceptance=["guide"]))
         self.assertTrue(f("explain", **req)["eligible"])
+        revised = dict(verification={"guide": dict(spec, must_change=True)})
+        self.assertEqual(f("ticket.refine", **req, changes=revised)["blockers"], ["change_already_matched"])
 
     def test_rough_request_proposes_existing_contract_without_authorizing_work(self):
         f = self.f
@@ -322,13 +326,83 @@ class TicketRefinement(unittest.TestCase):
         self.assertEqual([r["matched_before"] for r in f("ticket.refine", **req)["evidence"]["criteria"]],
                          [False, True])
 
+    def test_only_authorized_visible_files_can_be_change_preconditions(self):
+        f = self.f
+        site = f.home / "site"
+        repo(site, {"entry": "old", ".env.stage": "private", "clip.webm": "archive"})
+        policy = dict(static_only=True, allowed_scope=["site/entry", "site/novel/**"],
+                      omit_private={"site/.env.stage": git(site, "rev-parse", "HEAD:.env.stage")})
+        p = f("project.adopt", id="garden", repos={"site": str(site)}, policy=policy,
+              preserved_assets={"site": {"clip.webm": git(site, "rev-parse", "HEAD:clip.webm")}})
+
+        def assertion(path, text):
+            return dict(scope=[path], verification={"show": dict(path=path, contains=text, must_change=True)})
+
+        t = f("ticket.submit", **self.draft, acceptance=["show"], **assertion("site/entry", "old"))
+        req = dict(ticket=t["id"])
+        self.assertEqual(f("explain", **req)["reasons"], ["authorization"])
+        f("ticket.revise", **req, expected=t["rev"], changes=dict(authorized=True))
+        for name, reason in [("clip.webm", "preserved_asset"), (".env.stage", "private_input")]:
+            preview = f("ticket.refine", **req, changes=assertion("site/" + name, "x"))
+            self.assertEqual(preview["unresolved"], [dict(index=0, reason=reason)])
+            self.assertIn("scope_denied", preview["blockers"])
+        outside = assertion("site/blocked", "unknown")
+        self.assertEqual(f("ticket.refine", **req, changes=outside)["blockers"], ["scope_denied"])
+        self.assertEqual(f("explain", **req)["reasons"], ["change_already_matched"])
+        new = assertion("site/novel/guide", "new feature")
+        self.assertTrue(f("ticket.refine", **req, changes=new)["implementation"]["ready"])
+        # A missing mirror is not evidence of a missing feature. A fresh read can recover.
+        mirror = Path(p["mirrors"]["site"])
+        away = mirror.with_name("held-for-recovery")
+        mirror.rename(away)
+        try:
+            self.assertEqual(f("ticket.refine", **req, changes=new)["blockers"], ["change_source_unavailable"])
+            self.assertEqual(f.fail("claim", **req), "ineligible")
+            self.assertEqual(f("list", kind="reservation"), [])
+        finally:
+            away.rename(mirror)
+        self.assertTrue(f("ticket.refine", **req, changes=new)["implementation"]["ready"])
+
+    def test_a_contradictory_file_change_costs_no_assignment(self):
+        f = self.f
+        self.adopt(allowed_scope=["site/**"])
+        goal, change = "Use new hours", "weekends 10 to 2\n"
+
+        def marked(**op):
+            return {goal: dict(path=self.path, must_change=True, **op),
+                    "Contact": dict(path="site/other", equals="555-0100\n", must_change=True)}
+
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=[goal, "Contact"],
+              verification=marked(contains="old"),
+              edits=[patch("guide.txt", "old\n", change) + patch("other", "protected\n", "555-0100\n")])
+        req = dict(ticket=t["id"])
+        (f.home / "site" / "guide.txt").write_text(change)
+        for rule in [marked(contains="old"), marked(equals="old\n"),
+                     marked(sha256=hashlib.sha256(b"old\n").hexdigest())]:
+            verdict = f("ticket.refine", **req, changes=dict(verification=rule))
+            self.assertEqual(verdict["blockers"], ["change_already_matched"])
+            self.assertFalse(verdict["implementation"]["ready"])
+            self.assertNotIn(json.dumps("old"), json.dumps(verdict["criteria"]))
+        self.assertIn("ticket.refine", f("explain", **req)["next"])
+        self.assertEqual(f.fail("run", **req), "ineligible")
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        for kind in ("reservation", "workspace", "attempt", "release"):
+            self.assertEqual(f("list", kind=kind), [])
+        corrected = dict(verification=marked(equals=change))
+        self.assertTrue(f("ticket.refine", **req, changes=corrected)["implementation"]["ready"])
+        self.assertEqual(f("status", **req)["rev"], t["rev"])
+        f("ticket.revise", **req, expected=t["rev"], changes=corrected)
+        self.assertEqual(f("run", **req)["state"], "completed")
+        self.assertEqual([row["matched_before"] for row in f("ticket.refine", **req)["evidence"]["criteria"]],
+                         [False, False])
+
     def test_each_requested_file_change_needs_its_own_evidence(self):
         self.adopt()
         f = self.f
         hours, phone = "Post hours", "Post the new number"
-        goal = "old text, hours omitted\n"
-        changes = [patch("guide.txt", "old\n", goal) + patch("other", "protected\n", "555-0100\n")]
-        bindings = {hours: dict(path=self.path, contains="old", must_change=True),
+        goal = "starting text, hours omitted\n"
+        changes = [patch("guide.txt", "starting\n", goal) + patch("other", "protected\n", "555-0100\n")]
+        bindings = {hours: dict(path=self.path, contains="starting", must_change=True),
                     phone: dict(path="site/other", equals="555-0100\n", must_change=True)}
         t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=[hours, phone],
               verification=bindings, edits=changes)
@@ -337,17 +411,35 @@ class TicketRefinement(unittest.TestCase):
         self.assertTrue(all(row["must_change"] for row in brief))
         self.assertEqual([row["operator"] for row in brief], ["contains", "equals"])
         self.assertNotIn("555-0100", json.dumps(brief))
-        failed = f("run", **request)
+        # The mirror can advance after admission and before the workspace is anchored.
+        source = f.home / "site"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        remote = Path(tmp.name).resolve() / "upstream.git"
+        git(f.home, "clone", "-q", "--bare", "--no-local", str(source), str(remote))
+        f("git.connect", id="origin", project="garden", repo="site", actions=["fetch"],
+          url=str(remote), zero_charge=True)
+        slot = f("claim", **request)
+        (source / "guide.txt").write_text("starting\n")
+        git(source, "commit", "-am", "Upstream change")
+        git(source, "push", "-q", str(remote), "HEAD:main")
+        f("git.fetch", id="origin", expected=1)
+        failed = f("run", **request, **{"continue": slot["fence"]})
         self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
         self.assertEqual(f("list", kind="release"), [])
         view = f("ticket.refine", **request)
         self.assertEqual([row["matched_before"] for row in view["evidence"]["criteria"]], [True, False])
         self.assertEqual([row["index"] for row in view["prior_failure"]["failures"]], [0])
         self.assertNotIn("555-0100", json.dumps(view["prior_failure"]))
+        self.assertEqual(view["blockers"], ["change_already_matched"])
         bindings[hours] = dict(path=self.path, must_change=True, contains="10 to 2")
-        changes = [patch("guide.txt", "old\n", "10 to 2\n") + patch("other", "protected\n", "555-0100\n")]
+        changes = [patch("guide.txt", "starting\n", "10 to 2\n") + patch("other", "protected\n", "555-0100\n")]
         f("ticket.revise", **request, expected=failed["rev"], changes=dict(verification=bindings, edits=changes))
-        self.assertEqual(f("run", **request)["state"], "completed")
+        # The repaired proof authorizes review only. Upstream is still unrecognized for release.
+        repaired = f("run", **request, until="verify")
+        self.assertEqual(repaired["state"], "integrating")
+        self.assertEqual(f.fail("git.land", candidate=repaired["candidate"]), "untracked_commit")
+        self.assertEqual(f("list", kind="release"), [])
         self.assertEqual([row["matched_before"] for row in f("ticket.refine", **request)["evidence"]["criteria"]],
                          [False, False])
 

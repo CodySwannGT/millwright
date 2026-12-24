@@ -2,11 +2,12 @@
 
 import re
 from collections import Counter
+from subprocess import TimeoutExpired
 
 import delivery_cases
 import scopes
 import ticket_investigation
-from core import canonical, digest, require
+from core import Error, canonical, digest, require
 
 RELEASE = "Verify the pinned sources and read back the signed release"
 
@@ -111,6 +112,7 @@ def plan(c, p, t, inventory=None):
                         and any(claim in case.get("acceptance", []) for journey in suite.get("journeys", [])
                                 for case in journey.get("cases", []))):
                     row["prd"] = t["prd"]
+        repo, _, path = row.get("path", "").partition("/")
         if row["checks"]:
             row["coverage"] = "case" if "link" in row else "check"
         if not claim.strip():
@@ -129,8 +131,9 @@ def plan(c, p, t, inventory=None):
             problem = "comparison_required"
         elif "path" in row and row["path"] in p["policy"].get("omit_private", {}):
             problem = "private_input"
-        elif "path" in row and (row["path"].partition("/")[0] not in p["mirrors"]
-                               or not scopes.matches(row["path"], t["scope"])):
+        elif "path" in row and path in p.get("preserved_assets", {}).get(repo, {}):
+            problem = "preserved_asset"
+        elif "path" in row and (repo not in p["mirrors"] or not scopes.matches(row["path"], t["scope"])):
             problem = "assertion_outside_scope"
         elif row.get("operator") == "exists" and not row["checks"]:
             problem = "presence_only"
@@ -157,6 +160,30 @@ def matches(files, spec):
     return (spec.get("exists") is True or ("equals" in spec and data == spec["equals"].encode())
             or ("contains" in spec and spec["contains"].encode() in data)
             or ("sha256" in spec and digest(data) == spec["sha256"]))
+
+
+def change_blocker(c, project, ticket, rows):
+    """Check the pinned base only after the ticket passes authorization and scope."""
+    required = [row for row in rows if row.get("must_change")]
+    if not required:
+        return None
+
+    import delivery
+    import delivery_inputs
+
+    links = [r["link"] for r in required if "link" in r]
+    specs = [ticket["verification"][ticket["acceptance"][r["index"]]] for r in required if "path" in r]
+    try:
+        pins = delivery.heads(project)
+        if links and (problem := delivery_cases.change_blocker(c, project, pins, links)):
+            return problem
+        if specs:
+            files = delivery_inputs.source(project, pins, delivery.git, include={s["path"] for s in specs})
+            if any(matches(files, spec) for spec in specs):
+                return "change_already_matched"
+    except (Error, OSError, TimeoutExpired, ValueError):
+        return "change_source_unavailable"
+    return None
 
 
 def receipts(run, files, ticket, binding, observed):

@@ -253,11 +253,6 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     evidence = ticket_refinement.plan(c, p, t)
     if evidence["unresolved"]:
         reasons.append("unverified_acceptance")
-    elif admit and t["state"] in CLAIMABLE and any(row.get("must_change") for row in evidence["criteria"]):
-        import delivery_cases
-
-        if problem := delivery_cases.change_blocker(c, p, evidence["criteria"]):
-            reasons.append(problem)
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
         if not knowledge.conforms(t, prd):
@@ -327,6 +322,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             or scopes.overlaps(t["scope"], o["scope"])
         ):
             reasons.append("conflict:" + o["id"])
+    if not reasons and (problem := ticket_refinement.change_blocker(c, p, t, evidence["criteria"])):
+        reasons.append(problem)
     return reasons
 
 
@@ -416,6 +413,10 @@ def explain(c, t, preview=False, *, reads=None):
         elif reason in ("unverified_acceptance", "missing_acceptance", "missing_value", "missing_scope",
                         "source_changed", "invalid_scope"):
             wake.append("use ticket.refine to inspect the request and bind each outcome, then ticket.revise")
+        elif reason == "change_source_unavailable":
+            wake.append("restore readable pinned sources for the project before checking the change")
+        elif reason == "change_already_matched":
+            wake.append("use ticket.refine to distinguish new file changes from preservation")
         elif reason == "change_baseline_required":
             wake.append("measure the current base with check.baseline and compare_paths")
         elif reason == "change_not_reproduced":
