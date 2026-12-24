@@ -1709,6 +1709,75 @@ class Supervisor(unittest.TestCase):
             marker = json.loads(Path(tmp, ".supervisor.json").read_text())
             self.assertEqual((marker["sha256"], marker["pid"]), (supervise.LOADED, os.getpid()))
 
+    def test_a_starved_host_is_told_apart_from_a_busy_one(self):
+        # (seconds, all ticks, stolen ticks, stalled seconds)
+        self.assertTrue(supervise.starved((0, 1000, 0, 0), (20, 2000, 300, 1)))  # 30% stolen by a credit limit
+        self.assertTrue(supervise.starved((0, 1000, 0, 0), (20, 2000, 0, 12)))  # tasks waited 60% of the time
+        self.assertFalse(supervise.starved((0, 1000, 0, 0), (20, 2000, 100, 4)))  # busy, but served
+        self.assertFalse(supervise.starved((0, 1000, 0, None), (20, 2000, 100, None)))  # no pressure information
+        self.assertFalse(supervise.starved(None, (20, 2000, 900, 20)))  # no /proc, as on a Mac
+        self.assertFalse(supervise.starved((0, 1000, 0, 0), (20, 1000, 0, 0)))
+
+    def checks_before_rollback(self, starved):
+        """How many failed health checks the supervisor makes before it rolls back the release."""
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "install.json").write_text(json.dumps(dict(active="new")))
+            handlers, health, clock = [], [], [0.0]
+
+            def call(exe, op, *a):
+                self.assertEqual(op, "health")
+                health.append(op)
+                raise subprocess.TimeoutExpired("health", 45)
+
+            def tick():
+                clock[0] += 30
+                return clock[0]
+
+            def rollback(prefix, failed):
+                self.assertEqual(failed, "new")
+                handlers[-1](15, None)
+                return True
+            child = Mock(**{"poll.return_value": None})
+            with patch.object(supervise.signal, "signal", side_effect=lambda sig, f: handlers.append(f)), \
+                    patch.object(supervise.subprocess, "Popen", return_value=child), \
+                    patch.object(supervise, "call", side_effect=call), patch.object(supervise.time, "sleep"), \
+                    patch.object(supervise.time, "monotonic", tick), patch.object(supervise, "rollback", rollback), \
+                    patch.object(supervise, "cpu", return_value=(0, 0, 0, 0)), \
+                    patch.object(supervise, "starved", return_value=starved), patch("sys.stderr") as err:
+                supervise.supervise(tmp)
+            return len(health), "".join(c.args[0] for c in err.write.call_args_list)
+
+    def test_a_starved_host_does_not_roll_back_a_release_at_once(self):
+        self.assertEqual(self.checks_before_rollback(False)[0], 3)
+        checks, said = self.checks_before_rollback(True)
+        # A broken release on a starved host is still rolled back, only later.
+        self.assertEqual(checks, supervise.STARVED_CHECKS + 3)
+        self.assertIn("host starved, check not counted: TimeoutExpired", said)
+
+    def test_a_controller_that_ends_is_judged_at_once_on_a_starved_host(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "install.json").write_text(json.dumps(dict(active="new")))
+            handlers, rolled = [], []
+
+            def rollback(prefix, failed):
+                rolled.append(failed)
+                handlers[-1](15, None)
+                return True
+            with patch.object(supervise.signal, "signal", side_effect=lambda sig, f: handlers.append(f)), \
+                    patch.object(supervise.subprocess, "Popen", return_value=Mock(**{"poll.return_value": 1})), \
+                    patch.object(supervise.time, "sleep"), patch.object(supervise, "rollback", rollback), \
+                    patch.object(supervise, "starved", return_value=True):
+                supervise.supervise(tmp)
+        self.assertEqual(rolled, ["new"])
+
+    def test_reads_this_hosts_cpu_where_linux_offers_it(self):
+        sample = supervise.cpu()
+        if not Path("/proc/stat").exists():
+            self.assertIsNone(sample)
+        else:
+            self.assertGreater(sample[1], 0)
+            self.assertGreaterEqual(sample[2], 0)
+
     def test_runs_a_new_copy_between_two_controller_runs(self):
         with tempfile.TemporaryDirectory() as tmp:
             copy = Path(tmp, "supervise.py")

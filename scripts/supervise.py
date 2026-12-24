@@ -29,6 +29,11 @@ SOURCE = Path(__file__).resolve()
 LOADED = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
 MARKER = ".supervisor.json"
 RETRY = 15
+# A host that cannot give the controller CPU fails health checks whichever release runs, so a rollback there undoes a
+# good release. While the host is starved, failed checks wait, but only this many, so a broken release still goes.
+STARVED_CHECKS = 30  # About ten minutes at one check every 20 seconds.
+STOLEN = 0.25  # Share of CPU time the hypervisor or a burst-credit limit took from this host.
+STALLED = 0.5  # Share of wall time in which runnable tasks waited for a CPU (Linux pressure stall information).
 RELOAD = False  # Only the program itself replaces its process, never code that imports it.
 
 
@@ -41,6 +46,31 @@ def started():
         return round(boot + ticks / os.sysconf("SC_CLK_TCK"), 2)
     except (OSError, ValueError, IndexError, StopIteration):
         return None
+
+
+def cpu():
+    """When, and how much CPU time this host had, lost to the hypervisor and spent waiting. None where there is no /proc."""
+    try:
+        ticks = [int(x) for x in Path("/proc/stat").read_text().split("\n", 1)[0].split()[1:9]]
+        if len(ticks) < 8:
+            return None
+    except (OSError, ValueError):
+        return None
+    try:
+        stalled = int(Path("/proc/pressure/cpu").read_text().split("\n", 1)[0].rpartition("total=")[2]) / 1e6
+    except (OSError, ValueError):
+        stalled = None  # Older kernels and some containers have no pressure information.
+    return time.monotonic(), sum(ticks), ticks[7], stalled
+
+
+def starved(before, after):
+    """Whether the host itself was short of CPU between two samples."""
+    if before is None or after is None or after[1] <= before[1]:
+        return False
+    stolen = (after[2] - before[2]) / (after[1] - before[1])
+    waited = after[0] - before[0]
+    stalled = (after[3] - before[3]) / waited if None not in (before[3], after[3]) and waited > 0 else 0
+    return stolen >= STOLEN or stalled >= STALLED
 
 
 def announce(prefix):
@@ -113,7 +143,8 @@ def supervise(prefix):
         pinned = committed()
         exe = pinned / "bin/millwright"
         child = subprocess.Popen([exe, "serve"])
-        failures = 0
+        failures = waited = 0
+        sample = cpu()
         next_probe = time.monotonic() + 10
         unhealthy = False
         try:
@@ -125,11 +156,20 @@ def supervise(prefix):
                         health = call(exe, "health", "--controller")
                         faults = {"controller_disconnected", "missing_scheduler_proof", "stale_scheduler_proof"}
                         missing = sorted({a[0] for a in health["alerts"]} & faults)
-                        failures = failures + 1 if missing and not health["storage"]["paused"] else 0
+                        failed = bool(missing) and not health["storage"]["paused"]
                         seen = missing
                     except (subprocess.SubprocessError, ValueError, KeyError, OSError) as e:
-                        failures += 1
+                        failed = True
                         seen = [type(e).__name__]
+                    before, sample = sample, cpu()
+                    if not failed:
+                        failures = waited = 0
+                    elif waited < STARVED_CHECKS and starved(before, sample):
+                        # A starved host, not this release. An ended controller is still judged at once below.
+                        waited += 1
+                        print("host starved, check not counted:", ", ".join(seen), file=sys.stderr, flush=True)
+                    else:
+                        failures += 1
                     if failures >= 3:
                         # Kept apart from what the rollback does, which can refuse.
                         print("unhealthy after 3 checks:", ", ".join(seen), file=sys.stderr, flush=True)
