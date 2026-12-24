@@ -62,6 +62,7 @@ Discovery uses the client's authorized AWS CLI v2 identity. It reads the caller,
 | account, profile, region, az, vpc, subnet | An existing account, VPC and subnet in a commercial region. Provide outbound access to [host dependencies](aws-host.md). Automatic public IP allocation is refused. |
 | ami, instanceType, storageGiB | Official Canonical Ubuntu 24.04 x86-64 image, Nitro instance type and data volume size. The template adds a 60 GiB root volume. |
 | publicIpv4 | Defaults to false for private egress. For a low-cost host, explicitly enable this on the foundation and host. Requires a direct internet gateway route. The instance gets a temporary public address with zero inbound rules. |
+| cpuCredits | `standard` (default) or `unlimited`, for T3 and T3a hosts only. Unlimited avoids throttling at the baseline and bills CPU use above it. The plan shows the monthly ceiling, and the stack adds an alarm for charged surplus credits. |
 | bucket | An existing private same-account and same-region bucket permitting the scoped bundle upload with SSE-S3. Keep public access blocked. |
 | slots | Maximum concurrent work capacity. The agent should check this against memory, CPU and expected workloads. |
 | agents | Zero or more of `claude` and `codex`. AWS setup installs the selected host clients. Readiness checks for authorized, probed worker profiles separately. |

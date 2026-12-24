@@ -131,7 +131,18 @@ def address_price(c):
                  groupDescription="Hourly charge for In-use Public IPv4 Addresses")
 
 
-def estimate(c):
+# Published baseline per vCPU of T3 and T3a sizes. A host in unlimited mode pays for use above it.
+BASELINE = dict(nano=0.05, micro=0.10, small=0.20, medium=0.20, large=0.30, xlarge=0.40, **{"2xlarge": 0.40})
+
+
+def surplus(c, cpus):
+    """The most that unlimited CPU credits can add in 730 hours: every vCPU busy all month, less the baseline."""
+    family, size = c["instanceType"].split(".")
+    credit = price(c, "CPU Credits", "vCPU-Hours", operatingSystem="Linux", instance=family.upper())
+    return credit, round(730 * cpus * (1 - BASELINE[size]) * credit, 2)
+
+
+def estimate(c, cpus=None):
     disk = c["storageGiB"] + (0 if "githubParameter" in c or "peers" in c else 60)
     scope = (f"730 h Linux shared on-demand plus {disk} GiB single-AZ gp3. "
              "Excludes snapshots, traffic, NAT, S3, monitoring, agent usage, tax and discounts.")
@@ -141,8 +152,13 @@ def estimate(c):
     address = address_price(c) if c.get("publicIpv4") else 0
     if address:
         scope += " Includes 730 hours of in-use public IPv4."
-    return dict(scope=scope, hourly_usd=hourly, gib_month_usd=storage, ipv4_hourly_usd=address,
-                monthly_usd=round(730 * (hourly + address) + disk * storage, 2))
+    row = dict(scope=scope, hourly_usd=hourly, gib_month_usd=storage, ipv4_hourly_usd=address,
+               monthly_usd=round(730 * (hourly + address) + disk * storage, 2))
+    if c.get("cpuCredits") == "unlimited":
+        credit, most = surplus(c, cpus)
+        row.update(cpu_credit_vcpu_hour_usd=credit, surplus_ceiling_usd=most,
+                   scope=scope + f" Unlimited CPU credits add up to {most} USD when every vCPU stays busy all month.")
+    return row
 
 
 def target(c):
@@ -175,7 +191,7 @@ def target(c):
                 params[0].get("KeyId") in (None, "alias/aws/ssm"), "expected_ssm_secure_string_default_key")
         who["parameter_version"] = params[0]["Version"]
     return dict(**who, memory_mib=info["MemoryInfo"]["SizeInMiB"], cpus=info["VCpuInfo"]["DefaultVCpus"],
-                config=sha(encode(c)), estimate=estimate(c))
+                config=sha(encode(c)), estimate=estimate(c, info["VCpuInfo"]["DefaultVCpus"]))
 
 
 def inspect(path, c):
@@ -276,6 +292,7 @@ def synth(path, c):
     fields = {k: c[k] for k in ("account", "region", "vpc", "subnet", "az", "ami", "instanceType",
                                 "storageGiB", "bucket", "tailscaleParameter", "sshKey")}
     fields["publicIpv4"] = c.get("publicIpv4", False)
+    fields["cpuCredits"] = c.get("cpuCredits", "standard")
     template = render(path, "stack", dict(fields, name=path.name, sha256=digest, key=key))
     return dict(key=key, bundle=digest, package=meta["sha256"], signer=meta["signer"],
                 expires=meta["expires"], stack="millwright-" + path.name, **template)

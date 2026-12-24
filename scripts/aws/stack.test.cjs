@@ -150,6 +150,29 @@ test('reject scope expansion, unexpected secrets and shell metacharacters', () =
   }
 })
 
+test('unlimited CPU credits are opt-in for T3 and T3a and add only a surplus alarm', () => {
+  assert.deepEqual(synth({ ...cfg, cpuCredits: 'standard' }), stack)
+  for (const cpuCredits of [null, 'Unlimited', true, 'launch']) {
+    assert.throws(() => synth({ ...cfg, instanceType: 't3a.medium', cpuCredits }), /Invalid/)
+  }
+  // Only burstable families take the setting.
+  assert.throws(() => synth({ ...cfg, cpuCredits: 'unlimited' }), /Invalid/)
+  for (const instanceType of ['t3.small', 't3a.medium']) {
+    const standard = synth({ ...cfg, instanceType })
+    const expected = structuredClone(standard)
+    expected.Resources.Host.Properties.CreditSpecification = { CPUCredits: 'unlimited' }
+    expected.Resources.SurplusCredits = {
+      Type: 'AWS::CloudWatch::Alarm',
+      Properties: {
+        ComparisonOperator: 'GreaterThanThreshold', Dimensions: [{ Name: 'InstanceId', Value: { Ref: 'Host' } }],
+        EvaluationPeriods: 1, MetricName: 'CPUSurplusCreditsCharged', Namespace: 'AWS/EC2', Period: 3600,
+        Statistic: 'Sum', Threshold: 0, TreatMissingData: 'notBreaching'
+      }
+    }
+    assert.deepEqual(synth({ ...cfg, instanceType, cpuCredits: 'unlimited' }), expected)
+  }
+})
+
 test('public IPv4 is opt-in on the primary interface, T3 and T3a use standard credits', () => {
   assert.deepEqual(synth({ ...cfg, publicIpv4: false }), stack)
   for (const publicIpv4 of [null, 1, 'false', 'true']) {
