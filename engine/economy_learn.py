@@ -12,10 +12,10 @@ import standing
 from operations import ECONOMY_LEARN as OPS
 
 
-def outcome(c, o, experiment=None, *, history=False):
+def outcome(c, o, experiment=None, *, history=False, as_of=None):
     # Trials keep their own release lifetime. Expiring a monitoring window must
     # never erase an attributed guardrail violation or a late refund.
-    at = now()
+    at = now() if as_of is None else as_of
     rolling = None if experiment or history else o.get("standing")
     end = at - o["window"]
     start = end - rolling["seconds"] if rolling else None

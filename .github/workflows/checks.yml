@@ -49,7 +49,7 @@ jobs:
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
-            test_ci_outcomes test_standing_outcomes test_outcome_samples \
+            test_ci_outcomes test_standing_outcomes test_outcome_samples test_discovery \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \
             test_ushr_host.UshrHost.test_private_session_observations test_operator_agent test_embedded \
             test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \

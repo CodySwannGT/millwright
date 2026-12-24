@@ -109,15 +109,58 @@ def instrumentation(c, p, need, observe):
     return check
 
 
+def protected_comparisons(c, objectives, needs, observe):
+    """A protection requests observation. It need not declare a proxy or authorize work."""
+    declared = {(n["id"], n["outcome"]) for n in needs if n["kind"] == "proxy"}
+    populations = {}
+
+    def members(o, measurement):
+        if o["id"] not in populations:
+            populations[o["id"]] = population(c, o, measurement)
+        return populations[o["id"]]
+
+    def compare(left, key):
+        right = objectives.get(key)
+        info = dict(id=left["id"], outcome=key, declared=(left["id"], key) in declared)
+        pair = [left, right] if right and right.get("standing") else [left]
+        rows = [observe(o) for o in pair]
+        info.update(revisions=[o["rev"] for o in pair], states=[r["state"] for r in rows])
+        # Keep immediate safety evidence visible even when attribution is incomplete.
+        if "guardrail" in info["states"]:
+            return dict(info, state="guardrail")
+        if info["states"] != ["measured", "measured"]:
+            return dict(info, state="incomplete")
+        info.update(statistics=[r["standing"]["statistic"] for r in rows],
+                    different_sources=left["source"] != right["source"])
+        if (left["metric"] == right["metric"] or any(o.get("weighted") for o in pair)
+                or any(left[k] != right[k] for k in ("cohort", "denominator", "window"))
+                or left["standing"]["seconds"] != right["standing"]["seconds"]):
+            return dict(info, state="incomparable")
+        a, b = [members(o, r) for o, r in zip(pair, rows)]
+        info.update(only_id=len(a-b), only_outcome=len(b-a), overlap=len(a & b))
+        if not a or a != b:
+            return dict(info, state="population_gap")
+        gains = [outcomes.gain(o, r["estimate"], o["baseline"]) for o, r in zip(pair, rows)]
+        change = "no_decline" if gains[1] >= 0 else "opposing" if gains[0] > 0 else "decline"
+        if not standing.numeric(right) and right["baseline"] <= 1:
+            # Baseline-equivalent events in this observed group. Never convert a mean or percentile to people.
+            info["shortfall"] = max(0, -gains[1]) * len(b)
+        return dict(info, state="measured", relative_to_baseline=change, estimates=[r["estimate"] for r in rows],
+                    gains=gains, start_exclusive=rows[0]["standing"]["start_exclusive"],
+                    end_inclusive=rows[0]["standing"]["end_inclusive"])
+
+    return [compare(objectives[name], key) for name in sorted(objectives)
+            for key in sorted(objectives[name].get("standing", {}).get("protect", []))]
+
+
 def discover(c, p, observe):
     project = p["id"]
     signals = Counter((s["route"], s.get("metric"), s.get("disposition")) for s in c.all("signal")
                       if s.get("project") == project)
     needs = [n for m in c.all("mission") if m["project"] == project and m["active"] for n in m["needs"]]
     objectives = []
-    for o in c.all("objective"):
-        if o["project"] != project:
-            continue
+    definitions = {o["id"]: o for o in c.all("objective") if o["project"] == project}
+    for o in definitions.values():
         check, = outcomes.assess(c, p, dict(kind="objective", id=o["id"]), observe)
         objectives.append(dict(id=o["id"], revision=o["rev"], metric=o["metric"], source=o["source"],
                                denominator=o["denominator"], state=check["state"], reason=check["reason"],
@@ -137,6 +180,7 @@ def discover(c, p, observe):
                 signals=[dict(route=k, metric=m, disposition=d, events=n) for (k,m,d), n in signals.most_common(50)],
                 truncated=len(signals) > 50, paths=[n for n in needs if n["kind"] == "path"],
                 comparisons=[dict(n, **proxy(c, p, n, observe)) for n in needs if n["kind"] == "proxy"],
+                protected_comparisons=protected_comparisons(c, definitions, needs, observe),
                 next="Review uncovered populations and potential proxies. Validate intent before setting a target."
                 if objectives else "Inventory sources and propose a product outcome, denominator and harm check.",
                 grants_execution=False)

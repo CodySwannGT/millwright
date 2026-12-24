@@ -429,7 +429,8 @@ def handle(c, op, a):
         import feedback_readiness
         import readiness_outcomes
         require(set(a) == {"project"}, "invalid_scope")
-        return feedback_readiness.discover(c, c.need("project", safe(a["project"])), readiness_outcomes.measurements(c))
+        project = c.need("project", safe(a["project"]))
+        return feedback_readiness.discover(c, project, readiness_outcomes.measurements(c, as_of=now()))
     if op == "mission.portfolio":
         require(set(a) <= {"owner"} and a.get("owner", "human") in ("human", "agent"), "invalid_owner")
         owner = a.get("owner", "human")

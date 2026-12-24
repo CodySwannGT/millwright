@@ -7,14 +7,14 @@ import standing
 from economy_learn import gain, outcome
 
 
-def measurements(c):
+def measurements(c, *, as_of=None):
     """Share the indexed result across all missions in this read."""
     cache = {}
 
     def observe(o, experiment=None):
         key = o["id"], o["rev"], experiment and experiment["id"]
         if key not in cache:
-            cache[key] = outcome(c, o, experiment)
+            cache[key] = outcome(c, o, experiment, as_of=as_of)
         return cache[key]
 
     return observe
