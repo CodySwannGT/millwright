@@ -6,10 +6,8 @@ import io
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import select
-import signal
 import socket
 import subprocess
 import sys
@@ -259,7 +257,7 @@ class View(Base):
     def test_sessions_survive_a_failed_reading(self):
         self.controller()
         host.home()
-        program = [sys.executable, "-c", "import sys,time; sys.path.insert(0,sys.argv[1]); import console_host as h; "
+        program = [sys.executable, "-B", "-c", "import sys,time; sys.path.insert(0,sys.argv[1]); import console_host as h; "
                    "held = h.hold('observe', 2); print('up', flush=True); time.sleep(60)", str(ROOT / "scripts")]
 
         def start():
@@ -491,14 +489,27 @@ class Direct(Base):
 
     def terminal(self, current="/none"):
         """Run the session program for Claude in a terminal of its own, with a chosen active release."""
-        pid, terminal = pty.fork()
-        if not pid:
-            os.umask(0o077)
-            signal.signal(signal.SIGINT, signal.SIG_DFL)  # A test run in the background ignores it.
-            os.execv(sys.executable, [sys.executable, "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); "
-                     "import console_agent as a, console_host as h; h.PATH = sys.argv[2] + ':' + h.PATH; "
-                     "h.CURRENT = h.Path(sys.argv[3]); a.main('claude')", str(ROOT / "scripts"), str(self.tools), str(current)])
+        # The suite may be threaded. Acquire the controlling terminal inside a fresh interpreter.
+        terminal, slave = os.openpty()
         self.addCleanup(os.close, terminal)
+        program = """
+import os, signal, sys
+os.login_tty(os.dup(0))
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+sys.path.insert(0, sys.argv[1])
+import console_agent as agent, console_host as host
+host.PATH = sys.argv[2] + ":" + host.PATH
+host.CURRENT = host.Path(sys.argv[3])
+agent.main("claude")
+"""
+        try:
+            process = subprocess.Popen([sys.executable, "-IB", "-c", program, str(ROOT / "scripts"),
+                                        str(self.tools), str(current)],
+                                       stdin=slave, stdout=slave, stderr=slave, umask=0o077)
+        finally:
+            os.close(slave)
+        self.addCleanup(process.wait)
+        self.addCleanup(process.kill)
         self.seen = b""
 
         def until(count, text=b"Press Enter"):
@@ -510,7 +521,7 @@ class Direct(Base):
                     except OSError:
                         break
             self.assertEqual(self.seen.count(text), count, self.seen)
-        return pid, terminal, until
+        return process, terminal, until
 
     def pump(self, terminal, seconds):
         """Let the program run while reading its output. macOS holds a program back until someone does."""
@@ -519,7 +530,7 @@ class Direct(Base):
             if select.select([terminal], [], [], 0.05)[0]:
                 self.seen += os.read(terminal, 4096)
 
-    def finish(self, pid, terminal):
+    def finish(self, process, terminal):
         """Wait for the program to end. macOS waits for unread output before it lets one exit."""
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
@@ -528,11 +539,8 @@ class Direct(Base):
                     self.seen += os.read(terminal, 4096)
                 except OSError:
                     pass
-            ended, status = os.waitpid(pid, os.WNOHANG)
-            if ended:
-                return os.waitstatus_to_exitcode(status)
-        os.kill(pid, signal.SIGKILL)
-        os.waitpid(pid, 0)
+            if process.poll() is not None:
+                return process.returncode
         self.fail("still running")
 
     def test_runs_in_a_real_terminal(self):
@@ -545,7 +553,7 @@ class Direct(Base):
         self.select("claude")
         (self.path / "operator").mkdir()
         (self.path / "operator/CLAUDE.md").write_text("mine")
-        pid, terminal, until = self.terminal()
+        process, terminal, until = self.terminal()
         until(1)
         self.assertIn(b"\x1b[?1049l", self.seen)
         # Anything the agent left in its scope has been stopped before the operator is asked.
@@ -558,7 +566,7 @@ class Direct(Base):
         os.write(terminal, b"\x03")  # Ctrl-C asks again. Only a working terminal turns it into a signal.
         until(3)
         os.write(terminal, b"\x04")
-        self.assertEqual(self.finish(pid, terminal), 0)
+        self.assertEqual(self.finish(process, terminal), 0)
         ran = (self.path / "ran").read_text().splitlines()
         self.assertEqual(ran, [f"{self.path}/operator --user --scope --quiet --collect "
                                "--unit=millwright-claude-session.scope -p MemoryMax=25% -p OOMPolicy=continue "
@@ -686,25 +694,25 @@ class Direct(Base):
             self.select("claude")
             current.unlink(missing_ok=True)
             current.symlink_to(new)
-            pid, terminal, until = self.terminal(current)
+            process, terminal, until = self.terminal(current)
             until(1, b"opened")
             withdraw()
-            self.finish(pid, terminal)
+            self.finish(process, terminal)
             lock = host.hold("claude_session", 2)  # A child that is just starting can share it for a moment.
             self.assertTrue(lock)
             lock.close()
             with self.assertRaises(ProcessLookupError):
                 os.kill(int((self.path / "pid").read_text()), 0)
             # A session that Rex only starts now finds the same answer and opens nothing.
-            pid, terminal, _ = self.terminal(current)
-            self.assertEqual(self.finish(pid, terminal), 0)
+            process, terminal, _ = self.terminal(current)
+            self.assertEqual(self.finish(process, terminal), 0)
             self.assertNotIn(b"opened", self.seen)
 
     def test_an_update_can_be_skipped(self):
         self.tool("systemd-run", 'case "$*" in *update.scope*) exec sleep 60;; esac; echo opened >> "$HOME/ran"')
         self.own()
         self.select("claude")
-        pid, terminal, until = self.terminal()
+        process, terminal, until = self.terminal()
         until(1, b"to skip")
         self.pump(terminal, 0.5)
         for _ in range(12):  # Pressed again while the version is checked and while the agent closes.
@@ -720,7 +728,7 @@ class Direct(Base):
         self.pump(terminal, 1.5)
         self.assertEqual((self.path / "ran").read_text(), "opened\n")
         os.write(terminal, b"\x04")
-        self.assertEqual(self.finish(pid, terminal), 0)
+        self.assertEqual(self.finish(process, terminal), 0)
 
     def test_opens_nothing_it_may_not_or_cannot_confirm(self):
         shown = []
