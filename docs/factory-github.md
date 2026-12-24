@@ -274,6 +274,21 @@ Some checks apply only to particular changes. GitHub [can accept skipped or neut
 
 Inspect the setup preview and authorize its digest. Omitting this field on a later update preserves the binding. To remove all pins, explicitly supply an empty object and review the previous pins in the new preview. This policy grants no additional GitHub permissions. A repository file alone cannot set or relax it.
 
+### Require a specific Actions step
+
+A successful job can contain a skipped check. To require specific steps in a GitHub Actions job, pin its check and issuing App with `required_success`, then list the exact step names. For example, if the observed App ID is 15368 and the check is named `CI / browser`, add these fields to the binding.
+
+```json
+{
+  "required_success": {"CI / browser": 15368},
+  "required_steps": {"CI / browser": ["Run browser tests", "Compare screenshots"]}
+}
+```
+
+With checks enabled, this adds [Actions read](https://docs.github.com/en/rest/actions/workflow-jobs#get-a-job-for-a-workflow-run) to the preview. Keep the installation and its operation grants consistent. Only enable it where authorized. Omitting a previously supplied step policy preserves it, including while checks are disabled. Set `required_steps` to an empty object in the approved replacement to remove all step requirements.
+
+The controller reads the named jobs from the enrolled repository. It binds the check, workflow run, attempt, job, commit and unique step numbers in `step_proofs`. Each named step must complete successfully. A missing or ambiguous result keeps the check in `unproven`. Provider errors stop the read. The controller rechecks pinned evidence before a merge request. GitHub enforces its own branch protections at merge. Step names are not proof of script content, coverage or outcome. Keep independent verification for those properties.
+
 ### Merge a verified change
 
 Merge is a separate action. Use `millwright github merge --id garden-web --number 42 --method merge` for a preview while the verified attempt is still valid. Only an authorized owner can apply that plan with `--approve DIGEST`. Confirm current green checks, reviews, the protected base and both revisions. A merge can trigger deployment. The controller requires a matching publication and proof, then asks GitHub to merge the exact head. GitHub enforces the head SHA atomically. Issue revisions and the base branch can still change between readback and the write. Keep GitHub’s own merge protections in force.

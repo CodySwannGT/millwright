@@ -208,9 +208,31 @@ def required_success(value):
     return dict(value)
 
 
+def required_steps(value, protection):
+    """Optional evidence about particular jobs. Keep unrelated checks on Checks read only."""
+    from signals import clean
+
+    require(isinstance(value, dict) and value.keys() <= protection.keys(), "invalid_github_evidence")
+    for name, steps in value.items():
+        require(isinstance(steps, list) and 0 < len(steps) <= 24 and all(
+            isinstance(s, str) and 0 < len(s) <= 255 and clean(s) == s for s in steps
+        ) and len(set(steps)) == len(steps), "invalid_github_evidence")
+    return {name: sorted(value[name]) for name in sorted(value)}
+
+
+def evidence_policy(config, old, grants):
+    """Use the same authorization preview in registration and controller setup."""
+    positive = required_success(config.get("required_success", old.get("required_success", {})))
+    steps = required_steps(config.get("required_steps", old.get("required_steps", {})), positive)
+    if steps and "checks" in config["actions"]:
+        grants["actions"] = "read"
+    return positive, steps
+
+
 def plan(c, a):
     keys = {"id", "project", "repo", "app_id", "installation_id", "gateway", "operation", "actions"}
-    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership", "hosted", "installation_permissions", "required_success"}, "invalid_github_config")
+    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership", "hosted", "installation_permissions",
+                                            "required_success", "required_steps"}, "invalid_github_config")
     p = c.need("project", safe(a["project"]))
     source = repository(p, safe(a["repo"]))
     for key in ("app_id", "installation_id"):
@@ -226,9 +248,12 @@ def plan(c, a):
     scope = issue_scope(p, a, old)
     # A token rotation or temporarily disabling checks must not drop a review requirement.
     previous = old.get("required_success", {})
-    protection = required_success(a.get("required_success", previous))
+    protection, steps = evidence_policy(a, old, grants)
     if protection:
         scope["required_success"] = protection
+    prior_steps = old.get("required_steps", {})
+    if steps:
+        scope["required_steps"] = steps
     primary = p.get("tracker") == ident
     if a.get("hosted", primary):
         require((primary or not p.get("tracker")) and "sync" in a["actions"], "authority_conflict")
@@ -249,6 +274,8 @@ def plan(c, a):
     proposal = dict(app, instance=c.instance, project_revision=p["rev"], expected=old.get("rev", 0))
     if protection != previous:
         proposal["previous_required_success"] = previous
+    if steps != prior_steps:
+        proposal["previous_required_steps"] = prior_steps
     if old and intake(old) != intake(app):
         proposal["previous_intake"] = intake(old)
     return app, dict(proposal, plan_sha256=digest(proposal))
@@ -303,6 +330,7 @@ def handle(c, op, a):
                                      revision=app["rev"], permissions=dict(granted),
                                      hosted=app.get("hosted", False),
                                      required_success=app.get("required_success", {}),
+                                     required_steps=app.get("required_steps", {}),
                                      observed=status.get("updated"), last_probe=status.get("available"), **intake(app),
                                      fresh=0 <= now() - status.get("updated", 0) <= 3600
                                      and status.get("binding_revision") == app["rev"]))

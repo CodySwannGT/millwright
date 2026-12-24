@@ -78,6 +78,36 @@ class AppBinding(unittest.TestCase):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(Error, "invalid_github_evidence"):
                 self.c.call("github.setup", dict(self.cfg, required_success=wrong))
 
+    def test_declare_required_job_steps(self):
+        self.cfg.update(required_success={"tests": 29}, required_steps={"tests": ["Check output"]})
+        plan = self.c.call("github.setup", self.cfg)
+        self.assertFalse(self.provider.called or self.grant.called)
+        self.assertEqual(plan["github"]["permissions"]["actions"], "read")
+        narrow = dict(plan["github"]["permissions"])
+        del narrow["actions"]
+        with self.assertRaisesRegex(Error, "invalid_github_permissions"):
+            self.c.call("github.setup", dict(self.cfg, installation_permissions=narrow))
+        self.c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"actions": "read"})
+        with self.assertRaisesRegex(Error, "github_permissions"):
+            github_app.token(self.c, self.c.need("github_app", "source"), {"actions": "write"})
+        old = self.cfg.pop("required_steps")
+        current, = self.c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertEqual(current["required_steps"], old)
+        keep = self.c.call("github.setup", self.cfg)
+        self.assertEqual(keep["required_steps"], old)
+        reset = self.c.call("github.setup", dict(self.cfg, required_steps={}))
+        self.assertEqual(reset["previous_required_steps"], old)
+        self.assertNotIn("actions", reset["github"]["permissions"])
+        self.assertNotEqual(reset["plan_sha256"], keep["plan_sha256"])
+        off = self.c.call("github.setup", dict(self.cfg, actions=["sync", "fetch"]))
+        self.assertEqual(off["required_steps"], old)
+        self.assertNotIn("actions", off["github"]["permissions"])
+        for bad in (None, [], {"extra": ["Step"]}, {"tests": True}, {"tests": [""]}, {"tests": []},
+                    {"tests": ["Bad "]}, {"tests": ["duplicate", "duplicate"]}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(Error, "invalid_github_evidence"):
+                self.c.call("github.setup", dict(self.cfg, required_steps=bad))
+
     def test_inventory_uses_the_binding_without_requesting_access(self):
         self.cfg.update(actions=["fetch", "sync", "checks"], installation_permissions=dict(
             contents="write", issues="write", pull_requests="write", checks="read", statuses="read", actions="read"))

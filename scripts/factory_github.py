@@ -37,19 +37,20 @@ def options(cmds):
 
 def configuration(path, manifest):
     data = read(path)
-    require(isinstance(data, dict) and set(data) <= EXAMPLE.keys() | {"label", "issue_ownership", "hosted", "installation_permissions", "required_success"}
+    require(isinstance(data, dict) and set(data) <= EXAMPLE.keys() | {"label", "issue_ownership", "hosted", "installation_permissions",
+                                                      "required_success", "required_steps"}
             and "actions" in data and (manifest or EXAMPLE.keys() <= set(data)), "invalid_github_config")
     sys.path.insert(0, str(SCRIPTS.parent / "engine"))
     from core import Error
-    from github_app import installation_pin, issue_scope, permissions, required_success
+    from github_app import evidence_policy, installation_pin, issue_scope, permissions
     try:
         grants = permissions(data["actions"])
     except (Error, TypeError, ValueError):
         raise Invalid("invalid_github_actions") from None
     try:
         issue_scope({}, data, {})
+        evidence_policy(data, {}, grants)
         installation_pin(data, grants)
-        required_success(data.get("required_success", {}))
     except Error as exc:
         raise Invalid(exc.code) from None
     if not manifest:

@@ -54,6 +54,9 @@ class GitHubActions(unittest.TestCase):
                 return copy.deepcopy(self.issue)
             if path == "/pulls/42":
                 return copy.deepcopy(self.pr)
+            if path == "/actions/jobs/58":
+                self.assertEqual(permissions, {"actions": "read"})
+                return copy.deepcopy(self.job)
             if path == "/branches/main":
                 return self.branch
             for suffix, data, field in [
@@ -228,6 +231,79 @@ class GitHubActions(unittest.TestCase):
         self.runs.remove(job)
         self.assertEqual(self.invoke("checks")["unproven"], ["review"])
         self.assertEqual(self.writes, [])
+
+    def require_step(self):
+        self.app = self.c.put("github_app", "website", dict(self.app, required_success={"tests": 29},
+                              required_steps={"tests": ["Run tests", "Compare output"]}))
+        url = "https://github.com/team/web/actions/runs/15/job/58"
+        self.runs[0].update(app={"id": 29, "slug": "github-actions"}, details_url=url)
+        self.job = dict(id=58, run_id=15, run_attempt=2, name="tests", html_url=url,
+                        check_run_url="https://api.github.com/repos/team/web/check-runs/1",
+                        head_sha=self.head, status="completed", conclusion="success",
+                        steps=[dict(name=name, status="completed", conclusion="success", number=i)
+                               for i, name in enumerate(["Run tests", "Compare output", PRIVATE], 1)])
+
+    def test_job_success_does_not_prove_a_required_step(self):
+        self.verified()
+        self.require_step()
+        ready = self.invoke("checks")
+        self.assertTrue(ready["ready"])
+        review = self.invoke("merge")["plan_sha256"]
+        original = self.job["steps"]
+        for changed in [original[:1], original + [dict(original[1], number=9)],
+                        [dict(original[0], number=2), *original[1:]],
+                        *[[dict(original[0], conclusion=x), *original[1:]] for x in ("skipped","failure","neutral")],
+                        [dict(original[0], status="queued"), *original[1:]]]:
+            self.job["steps"] = changed
+            with self.subTest(steps=changed):
+                held = self.invoke("checks")
+                self.assertFalse(held["ready"])
+                self.assertEqual(held["unproven"], ["tests"])
+                with self.assertRaisesRegex(Error, "not_ready"):
+                    self.invoke("merge", approve=review)
+        self.job["steps"] = original
+        self.job["run_attempt"] += 1
+        self.assertNotEqual(self.invoke("checks")["checks_sha256"], ready["checks_sha256"])
+        with self.assertRaisesRegex(Error, "github_approval"):
+            self.invoke("merge", approve=review)
+        self.assertFalse(self.writes)
+
+    def test_step_rechecked_on_final_read_with_no_upstream_baseline(self):
+        self.verified()
+        self.require_step()
+        approval = self.invoke("merge")["plan_sha256"]
+
+        def provider(*args, **kwargs):
+            response = self.provider(*args, **kwargs)
+            if args[3] == "/actions/jobs/58" and self.c.all("github_effect"):
+                response["steps"][0]["conclusion"] = "skipped"
+            return response
+
+        with patch.object(actions.github_app, "api", side_effect=provider):
+            with self.assertRaisesRegex(Error, "github_changed"):
+                self.invoke("merge", approve=approval)
+        self.assertFalse(self.writes)
+
+    def test_job_must_belong_to_the_check(self):
+        self.require_step()
+        good = copy.deepcopy(self.job)
+        for key, value in {"html_url": "https://github.com/elsewhere", "run_id": 9, "run_attempt": True,
+                           "check_run_url": "https://api.github.com/repos/team/web/check-runs/2",
+                           "name": "other", "id": 8, "head_sha": self.base, "status": "queued",
+                           "conclusion": "neutral", "steps": None}.items():
+            self.job = dict(good, **{key: value})
+            with self.subTest(key=key):
+                self.assertFalse(self.invoke("checks")["ready"])
+        self.job = good
+        self.runs[0]["details_url"] = "https://github.com/another/web/actions/runs/15/job/58"
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.runs[0]["details_url"] = good["html_url"]
+        with patch.object(actions, "job_proof", side_effect=Error("http_403")):
+            with self.assertRaisesRegex(Error, "http_403"):
+                self.invoke("merge")
+        self.runs.append(dict(self.runs[0], id=4))
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.assertFalse(self.writes)
 
     def test_classic_qualification_and_untrusted_check_metadata(self):
         self.branch["protection"] = {"required_status_checks": {

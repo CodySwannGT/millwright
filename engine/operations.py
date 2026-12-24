@@ -62,7 +62,7 @@ PUBLICATION = {
 
 GITHUB_APP = {
     "github.inventory": "Read local App binding health, actions and permission limits {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,required_success?,approve?}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,required_success?,required_steps?,approve?}",
     "github.status": "Request a fresh GitHub App repository identity check {id}",
     "github.disable": "Plan or disable one binding and its routes {id,approve?}",
 }
