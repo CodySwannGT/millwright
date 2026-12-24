@@ -66,7 +66,8 @@ def invoke(q, *, timer=False):
         pressure = emergency(home, op)
         if pressure:
             return dict(r, result=pressure, next="Free unprotected storage and run health again.")
-    snapshot = not restricted and "request" not in q and op in ("record", "list")
+    storage_preview = op == "workspace.storage" and "approve" not in a
+    snapshot = not restricted and "request" not in q and (op in ("record", "list") or storage_preview)
     c = Context(home, req, op == "setup", snapshot=snapshot)
     r.update(instance=c.instance)
     try:

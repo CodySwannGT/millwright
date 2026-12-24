@@ -792,6 +792,9 @@ def handle(c, op, a):
         return profile
     if op.startswith("worker."):
         return remote(c, op, a)
+    if op == "workspace.storage":
+        import workspace_storage
+        return workspace_storage.change(c, a)
     if op == "workspace.recover":
         import workspace_recovery
         return workspace_recovery.rebuild(c, a)

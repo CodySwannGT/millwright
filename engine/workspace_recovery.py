@@ -70,6 +70,7 @@ def rebuild(c, a):
     require(c.role == c.actor == "owner" and set(a) <= {"attempt", "checkpoint", "approve"}, "denied")
     attempt, key = safe(a["attempt"]), a.get("checkpoint")
     w = c.need("workspace", attempt)
+    require(not w.get("storage"), "workspace_compact")
     job = c.need("attempt", attempt)
     ticket = c.need("ticket", w["ticket"])
     require(job["state"] != "active" and not ticket.get("attempt") and not w.get("removed"), "workspace_busy")

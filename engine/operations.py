@@ -211,6 +211,7 @@ AGENTS = {
     "profile.probe": "Check native login status in authorized Docker account {id}",
     "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
     "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
+    "workspace.storage": "Verify compact or expanded settled checkout {attempt,mode,reserve?,approve?}",
     "workspace.recover": "Preview or rebuild missing settled checkouts {attempt,checkpoint?,approve?}",
     "workspace.list": "Inspect attempt locations {ticket?}",
     "logs": "Read scoped journal {attempt}",

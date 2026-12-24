@@ -153,6 +153,24 @@ Use the preview's plan digest only for the reviewed repair. The operation writes
 
 Omit the checkpoint only when that attempt has none. Review the resulting commit pins and the risk of unsaved changes. This path reconstructs the permitted committed files. Uncommitted edits remain unknown. Missing Git metadata, an edited sibling checkout or a partial directory needs separate investigation. Never clear an existing path to force the repair. After interruption, inspect the saved receipt and preview again. Verify each worktree, the new encrypted backup and a restore before relying on it.
 
+### Keep a settled checkout in its Git mirror
+
+A closed ticket can have an unmerged candidate. Its working files may duplicate bytes the controller already retains in the candidate's Git objects. Use the private owner interface to preview one settled attempt. It requires a completed, cancelled or rejected ticket, no hold or claim, a settled reservation, local objects, the original branch and a matching index. Every visible file and executable bit must match the permitted candidate. Private omissions stay omitted. Untracked files, ignored additions, stashes or edited sources stop the operation. Never use this for user-maintained folders, local attributes or timestamps. The recoverable unit is the controller's Git checkout.
+
+```sh
+millwright workspace storage --attempt "$ATTEMPT" --mode compact --reserve "$SPARE_BYTES"
+millwright workspace storage --attempt "$ATTEMPT" --mode compact --reserve "$SPARE_BYTES" --approve "$PLAN"
+millwright record --kind workspace_storage --id "$ATTEMPT"
+```
+
+Inspect the ticket, candidate pins, source digest, revision, allocated bytes and cost of re-expansion first. Supply the exact plan digest only within your existing authority. The optional reserve in bytes can raise the project disk floor. Retain a verified independent backup. Count no space as free until you remeasure. Keep room to expand the required checkouts before a downgrade. A complete site restore still needs all workspaces at full size.
+
+Compaction removes only byte-matched working copies. It keeps the Git link, branch, index, checkpoint, evidence and project unchanged. Raw Git status can show absent files. The controller blocks ordinary checkout operations on that workspace. Do not stage the apparent deletions. To recover the files, preview with `--mode expanded` and apply the new digest. This reads the local candidate objects without contacting the origin. The complete checkout must pass the same comparison. Use `git.prune` only for its existing landed-work purpose.
+
+After a lost reply check the workspace and last receipt. A committed intent can leave the workspace in `changing`. A fresh preview identifies the remaining files. Recheck the source and the reserve before approving completion or a return to the prior mode. A different plan needs a new request ID. Preserve unexpected files for investigation. Changing one checkout does not stop the scheduler. An overlapping snapshot can detect change and decline.
+
+An ordinary encrypted export includes complete permitted checkout files even for compact workspaces. Restoration verifies the working tree and resolves the storage marker. An older reader can restore the same files while leaving the marker in its record. After upgrading, a preview may report `restored`. Review and approve `expanded` to reconcile that record. Expand before switching a running controller to an older version.
+
 ### Transfer and verify removal
 
 Drain active leases and stop automated services before transfer. Disable owned service units and end private network sessions. Check labels and paths before removing definitions. Revoke upstream permissions with the provider. Transfer only to an authorized recipient, using the recovery authority and the separately escrowed material described above.

@@ -354,8 +354,13 @@ def capture_workspaces(c, staging, workspaces, copies):
     for w in workspaces:
         if w.get("removed"):
             continue
-        delivery.validate(w)
-        files = agents.workspace_tree(w)
+        saved = None
+        if w.get("storage"):
+            import workspace_storage
+            files, saved = workspace_storage.archive(c, w)
+        else:
+            delivery.validate(w)
+            files = agents.workspace_tree(w)
         for repo, path in w["paths"].items():
             src = Path(path)
             require(src.resolve() == c.home / "workspaces" / w["id"] / repo, "UNSAFE_WORKSPACE")
@@ -378,12 +383,15 @@ def capture_workspaces(c, staging, workspaces, copies):
                     copies[relpath] = seen[content]
                     continue
                 seen[content] = relpath
-            data = src.read_bytes()
+            data = saved[name][1] if saved is not None else src.read_bytes()
             require(digest(data) == expected, "WORKSPACE_DRIFT")
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             dest.chmod(0o700 if executable else 0o600)
-        require(agents.workspace_tree(w) == files, "WORKSPACE_DRIFT")
+        if saved is None:
+            require(agents.workspace_tree(w) == files, "WORKSPACE_DRIFT")
+        else:
+            workspace_storage.inspect(c, w, files, saved)
         hashes[w["id"]] = digest(files)
     return hashes
 
@@ -416,8 +424,13 @@ def relocate_workspaces(c, meta):
             write(gitfile, "gitdir: " + str(new_dir) + "\n")
             write(link, str(gitfile) + "\n")
             checksums[repo] = digest(gitfile.read_bytes())
-        w = c.put("workspace", w["id"], dict(w, metadata=checksums))
-        delivery.validate(w)
+        w = dict(w, metadata=checksums)
+        if w.get("storage"):
+            import workspace_storage
+            w = workspace_storage.relocated(c, w, meta["workspaces"][w["id"]])
+        w = c.put("workspace", w["id"], w)
+        if not w.get("storage"):
+            delivery.validate(w)
         require(digest(agents.workspace_tree(w)) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
 
 

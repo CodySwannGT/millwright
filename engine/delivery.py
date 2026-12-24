@@ -136,6 +136,7 @@ def changed_paths(base, root):
 
 
 def validate(w, pins=None):
+    require(not w.get("storage"), "workspace_compact")
     for n, path in w["paths"].items():
         gitfile = Path(path) / ".git"
         require(
