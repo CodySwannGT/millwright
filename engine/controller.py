@@ -8,7 +8,7 @@ import json
 from core import Context, Error, canonical, catalog, digest, require, safe, uid
 
 
-def invoke(q):
+def invoke(q, *, timer=False):
     op = q["op"]
     a = q.get("args", {})
     require(isinstance(a, dict) and q.get("schema") == 1, "schema")
@@ -97,6 +97,8 @@ def invoke(q):
             return dict(r, result=c.call(op, a))
         if not c.snapshot:
             c.db.execute("insert into requests values(?,?,NULL)", (key, fp))
+        if timer and op == "tick" and not restricted and "request" not in q and "target" not in q and not a:
+            c.poll = q["poll"] if isinstance(q.get("poll"), dict) else {}
         result = c.call(op, a)
         if c.role == "inspector":
             result = access.filter_result(c, op, result)
@@ -160,7 +162,7 @@ if __name__ == "__main__":
     os.umask(0o077)
     try:
         q = json.load(sys.stdin)
-        print(canonical(invoke(q)))
+        print(canonical(invoke(q, timer=sys.argv[1:] == ["--service-poll"])))
     except Exception as e:
         if os.environ.get("MW_DEBUG"):
             import traceback

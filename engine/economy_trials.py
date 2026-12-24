@@ -531,6 +531,7 @@ def reconcile_parents(c):
         rows = c.db.execute("SELECT data FROM records WHERE kind=? AND json_extract(data,'$.state')=?",
                             (kind, state)).fetchall()
         for row in rows:
+            c.wake_by(0)
             reconcile(c, json.loads(row[0]))
 
 

@@ -71,6 +71,8 @@ def registry():
 class Context:
     def __init__(self, home, request, init=False, *, snapshot=False):
         self.root, self.home, self.request = ROOT, home, request
+        self.poll = None
+        self.recheck = 0
         self.actor = self.role = "owner"
         self.instance = ""
         if init:
@@ -133,6 +135,10 @@ class Context:
             )
         self.instance = s["uuid"]
         self.fence()
+
+    def wake_by(self, deadline):
+        """Time-sensitive work bounds how long an unchanged idle observation can be reused."""
+        self.recheck = min(self.recheck, deadline)
 
     def fence(self):
         from ops_writer import fence

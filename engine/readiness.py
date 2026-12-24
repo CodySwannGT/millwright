@@ -348,6 +348,7 @@ def schedule(c):
     if not watches:
         return
     watch = min(watches, key=lambda w: w["due"])
+    c.wake_by(watch["due"])
     if watch["due"] > now():
         return
     project = watch["id"]

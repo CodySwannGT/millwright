@@ -940,11 +940,16 @@ def poll(c):
         if not r["enabled"]:
             continue
         prior = c.get("sync", r["id"], {})
-        if r.get("interval") and now() >= max(prior.get("retry", 0), prior.get("updated", 0) + r["interval"]):
+        due = max(prior.get("retry", 0), prior.get("updated", 0) + r["interval"]) if r.get("interval") else None
+        if due is not None:
+            c.wake_by(due)
+        if due is not None and now() >= due:
             if "sync" in r["actions"]:
                 sync(c, r)
             elif "relay" in r["actions"]:
                 relay(c, r)
+        if r["provider"] in CHAT and "notify" in r["actions"]:
+            c.wake_by(0)  # A recipient can become available independently of local changes.
         if r["provider"] in CHAT and "notify" in r["actions"] and r.get("preference") == "digest":
             # Freeze eligible references per day and route revision before any network operation.
             day = str(now() // 86400)

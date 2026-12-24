@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.10", "date":"2026-12-24",
+      "audience":"operators",
+      "changes":[
+        {"id":"idle-poll","title":"Record fewer empty scheduler cycles","body":"With automatic dispatch off, a quiet service can reuse its last empty check for up to 15 seconds. Each poll checks storage pressure. Journal changes, known deadlines and active work bring the next check forward. A wait leaves the last completed check and heartbeat unchanged."},
+        {"id":"retired-evidence","title":"Separate old commissioning evidence from active health alerts","body":"Health reports show aged evidence from retired commissioning runs under historical after checking its origin, terminal results and files. Active dependencies, missing files and damaged evidence still raise alerts."}
+      ]
+    },
+    {
       "version":"1.40.9", "date":"2026-12-24",
       "audience":"operators",
       "changes":[
