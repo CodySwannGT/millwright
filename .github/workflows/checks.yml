@@ -47,7 +47,7 @@ jobs:
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
             test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_github_app test_verification_work test_factory test_lisa test_enroll test_preserved_assets test_enroll_inventory test_enroll_github \
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_infrastructure \
-            test_gateway_oidc test_gateway_link test_gateway_cloud \
+            test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_aws \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
             test_ci_outcomes test_standing_outcomes test_outcome_samples \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \

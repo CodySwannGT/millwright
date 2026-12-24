@@ -73,7 +73,30 @@ def main():
             cmd.add_argument("--config", type=Path)
         if action == "serve":
             cmd.add_argument("--approve", required=True)
+    export = actions.add_parser("aws-client", allow_abbrev=False, help="Export one approved public AWS client binding")
+    export.add_argument("--home", type=Path, required=True)
+    export.add_argument("--subject", required=True)
+    export.add_argument("--approve", required=True)
+    profiles = actions.add_parser("aws-profile", allow_abbrev=False, help="Render AWS config for one enrolled client")
+    profiles.add_argument("--remote", type=Path, required=True)
+    profiles.add_argument("--executable", type=Path, help="Stable absolute path to this installation's binary")
+    process = actions.add_parser("aws-credentials", allow_abbrev=False, help="AWS credential_process only")
+    process.add_argument("--remote", type=Path, required=True)
+    process.add_argument("--operation", required=True)
+    process.add_argument("--pin", required=True)
     args = parser.parse_args()
+    if args.command in ("aws-profile", "aws-credentials"):
+        import gateway_aws
+        try:
+            if args.command == "aws-profile":
+                print(gateway_aws.profiles(args.remote, args.executable))
+            else:
+                print(gateway_aws.process(args.remote, args.operation, args.pin))
+        except Exception:
+            # No diagnostics from a credential helper may contain provider data.
+            print("AWS gateway unavailable or binding invalid", file=sys.stderr)
+            sys.exit(1)
+        return
     if args.command == "mcp":
         serve(Server(Client(args.remote or args.socket), "millwright-gateway", VERSION))
         return
@@ -83,7 +106,10 @@ def main():
         import gateway_host as host
         home = args.home
         require(home.is_absolute() and home.resolve() == home, "absolute_private_home_required")
-        if args.command == "init":
+        if args.command == "aws-client":
+            import gateway_aws
+            value = gateway_aws.bundle(home, args.subject, args.approve)
+        elif args.command == "init":
             value = host.init(home)
         elif args.command == "identity":
             import gateway_remote

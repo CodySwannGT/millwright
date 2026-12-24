@@ -6,6 +6,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import signal
 import socket
 import ssl
@@ -38,8 +39,11 @@ def certificate(pem):
 
 def identity(home):
     home.mkdir(mode=0o700)
+    # Distinct subjects let OpenSSL select the correct self-signed certificate
+    # when multiple devices connect. Authorization still compares exact DER.
+    subject = "/CN=millwright-client-" + secrets.token_hex(16)
     run(["openssl", "req", "-newkey", "rsa:3072", "-nodes", "-x509", "-sha256", "-days", "365",
-         "-subj", "/CN=millwright-client", "-addext", "basicConstraints=critical,CA:FALSE",
+         "-subj", subject, "-addext", "basicConstraints=critical,CA:FALSE",
          "-addext", "extendedKeyUsage=clientAuth", "-keyout", home / "client.key", "-out", home / "client.pem"],
         "client_identity_unavailable", stdin=subprocess.DEVNULL)
     return dict(kind="mtls", certificate=(home / "client.pem").read_text())
@@ -150,10 +154,11 @@ def job_token(audience):
             return token
 
 
-def exchange(path, request):
+def exchange(path, request, *, config=None):
     import gateway_host
     try:
-        config = read(path)
+        if config is None:
+            config = read(path)
         base = {"address", "port", "certificate", "subject", "kind"}
         job = config["kind"] == "github"
         require(job or config["kind"] == "mtls", BAD)

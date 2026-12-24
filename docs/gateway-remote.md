@@ -6,6 +6,8 @@ Use the [local socket](credential-gateway.md) for an isolated local workload. Fo
 
 Use the smallest credential that does the work. Prefer the GitHub job's own [limited token](https://docs.github.com/en/actions/security-for-github-actions/security-guides/automatic-token-authentication) for GitHub operations. For AWS tools use a separate, scoped [OIDC role](https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-in-aws) with a verified audience and subject, short session and protected workflow. Keep cloud deployment permission separate from this read gateway. An existing runner registration key stays with the CI administrator. Ordinary reads never export credentials. The optional [GitHub App issuer](factory-github.md) can return a short-lived, single-repository installation token exclusively to its dedicated mTLS controller. CI identities and ordinary clients cannot call that operation.
 
+A separate [AWS role issuer](aws-profiles.md) can use the same private TLS protocol for trusted operator devices. It accepts only dedicated mTLS clients and never shares a policy with these reads or CI.
+
 ## 1. Establish identities
 
 For an independent host, follow the [gateway setup](credential-gateway.md) through signing and binding. On the gateway, use the service account to generate a server identity in its private home. Skip this step on the managed AWS host. Pin the public certificate on the clients through a trusted channel.

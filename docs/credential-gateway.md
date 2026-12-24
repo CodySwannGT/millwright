@@ -6,6 +6,8 @@ Use a [local broker](ops.md#secret-enrollment) when the controller is already tr
 
 For a shared gateway across a factory and CI, use [private TLS and GitHub Actions identities](gateway-remote.md). See [optional AWS deployment](gateway-aws.md) and [private links](gateway-link.md). The following setup is for a local workload socket.
 
+For a trusted operator that needs AWS CLI or SDK access, use a [dedicated AWS role issuer](aws-profiles.md). Keep its identities, listener and policy separate from read-only workloads.
+
 ## Establish the boundary
 
 - Use one dedicated, trusted gateway OS account per client. Protect its installed programs, PATH, TLS roots, configuration, temporary storage, logs and process environment. Use encrypted storage outside repositories, worker mounts and factory backups. Keep the account independent of worker administration, Docker control and CI. Run the gateway without elevated privileges.
