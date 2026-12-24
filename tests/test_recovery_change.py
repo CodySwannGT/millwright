@@ -329,6 +329,156 @@ class Change(unittest.TestCase):
         self.assertEqual(self.commands.count("upgrade"), 1)
 
 
+    def staging(self):
+        return dict(scratch=dict(directory="/mnt/spare/frozen", device=901, inode=78, limit=1 << 26, reserve=1 << 29),
+                    data_device=902, output_inode=87, material=1 << 25, data_reserve=1 << 30,
+                    data_filesystem=1001, scratch_filesystem=1002)
+
+    def staged(self, spec, digest=None, *, reset=False):
+        return recovery.schedule(self.path, self.cfg, self.receipt, self.recipient, digest,
+                                 staging=spec, reset_staging=reset)
+
+    def test_storage_proposal_binds_bounds_and_requires_a_working_schedule(self):
+        spec = self.staging()
+        req = self.staged(spec)
+        self.assertEqual(req["proposal"]["change"]["staging"], spec)
+        self.assertNotEqual(self.schedule()["plan_sha256"], req["plan_sha256"])
+        with self.assertRaisesRegex(Invalid, "approval_mismatch"):
+            self.staged(dict(spec, material=spec["material"] + 1), req["plan_sha256"])
+        with self.assertRaises(Invalid):
+            self.staged(spec, reset=True)
+        for bad in (dict(data_device=True), dict(unknown=1), dict(output_inode=-1), dict(material=0),
+                    dict(data_device=901), dict(scratch_filesystem=1001), dict(data_filesystem=False),
+                    dict(scratch_filesystem=2**64), dict(data_reserve=2**63-1), dict(scratch=dict(spec["scratch"], directory="/mnt/../home")),
+                    dict(scratch=dict(spec["scratch"], limit=5*1024**3))):
+            with self.subTest(bad=bad), self.assertRaises(Invalid):
+                self.staged({**spec, **bad})
+        self.file.unlink()
+        with self.assertRaises(Invalid):
+            self.staged(spec)
+        self.assertEqual(self.commands, [])
+
+    def test_check_storage_before_replacement_and_retain_the_original_on_refusal(self):
+        spec = self.staging()
+        req = self.staged(spec)
+        self.producer = recovery.scripts(spec)["produce.py"]
+        with patch.object(host, "usable", return_value=False) as probe:
+            result = self.staged(spec, req["plan_sha256"])
+        self.assertEqual(result, dict(state="unchanged", reason="staging_unavailable",
+                                      next="Check the storage configuration and preview a new change."))
+        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertNotIn("pending_change", read(self.file))
+        self.assertNotEqual(req["plan_sha256"], self.staged(spec)["plan_sha256"])
+
+    def test_staging_lost_reply_reconciles_without_removing_the_policy(self):
+        spec = self.staging()
+        req = self.staged(spec)
+        self.producer = recovery.scripts(spec)["produce.py"]
+        self.fault = "after"
+        with patch.object(host, "usable", return_value=True) as probe:
+            with self.assertRaisesRegex(Invalid, "unknown"):
+                self.staged(spec, req["plan_sha256"])
+            self.assertTrue(self.schedule()["pending_readback"])
+            with self.assertRaises(Invalid):
+                self.staged(None, reset=True)
+            self.assertEqual(self.schedule(req["plan_sha256"])["state"], "installed")
+            self.assertEqual(probe.call_count, 1)
+        self.assertEqual(req, self.schedule())
+        self.assertEqual(self.commands.count("upgrade"), 1)
+        self.assertEqual(self.target.read_bytes(), self.producer)
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.version = self.upload["version"] = "two"
+        self.upload["updated"] = read(self.file)["cutover"] + 1
+        self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.assertEqual(self.schedule(), req)
+        revert = self.staged(None, reset=True)
+        self.assertNotEqual(req["plan_sha256"], revert["plan_sha256"])
+        self.fault = None
+        self.producer = recovery.scripts()["produce.py"]
+        with patch.object(host, "usable", return_value=True):
+            result = self.staged(None, revert["plan_sha256"], reset=True)
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(self.target.read_bytes(), self.producer)
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+
+    def test_reverse_a_pending_activation_before_a_fresh_export_without_reporting_readiness(self):
+        spec = self.staging()
+        req = self.staged(spec)
+        self.producer = recovery.scripts(spec)["produce.py"]
+        with patch.object(host, "usable", return_value=True):
+            self.staged(spec, req["plan_sha256"])
+            self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+            with self.assertRaises(Invalid):
+                self.staged(dict(spec, output_inode=9))
+            self.producer = recovery.scripts()["produce.py"]
+            revert = self.staged(None, reset=True)
+            self.assertTrue(revert["proposal"]["change"]["withdraw_staging"])
+            with self.assertRaisesRegex(Invalid, "approval_mismatch"):
+                self.staged(None, req["plan_sha256"], reset=True)
+            result = self.staged(None, revert["plan_sha256"], reset=True)
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(self.target.read_bytes(), self.producer)
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.assertIsNone(recovery.last_drill(self.path, self.receipt))
+        self.version = self.upload["version"] = "different"
+        self.upload["updated"] = read(self.file)["cutover"] + 1
+        self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
+
+    def test_refuse_an_unsafe_return_and_reconcile_a_lost_rollback_reply_once(self):
+        spec = self.staging()
+        first = self.staged(spec)
+        self.producer = recovery.scripts(spec)["produce.py"]
+        with patch.object(host, "usable", return_value=True):
+            self.staged(spec, first["plan_sha256"])
+        installed = self.target.read_bytes()
+        self.producer = recovery.scripts()["produce.py"]
+        revert = self.staged(None, reset=True)
+        with patch.object(host, "usable", return_value=False) as probe:
+            refusal = self.staged(None, revert["plan_sha256"], reset=True)
+        self.assertEqual(refusal["state"], "unchanged")
+        self.assertEqual(probe.call_args.kwargs["return_plan"], spec)
+        self.assertEqual(installed, self.target.read_bytes())
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+        again = self.staged(None, reset=True)
+        self.assertNotEqual(revert["plan_sha256"], again["plan_sha256"])
+        self.fault = "after"
+        with patch.object(host, "usable", return_value=True) as probe:
+            with self.assertRaises(Invalid):
+                self.staged(None, again["plan_sha256"], reset=True)
+            self.assertTrue(self.schedule()["pending_readback"])
+            with self.assertRaises(Invalid):
+                self.staged(spec)
+            result = self.schedule(again["plan_sha256"])
+        self.assertEqual(probe.call_count, 1)
+        self.assertEqual(result["state"], "installed")
+        self.assertEqual(self.commands.count("upgrade"), 3)
+        self.assertEqual(self.target.read_bytes(), self.producer)
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.upload["updated"] = read(self.file)["cutover"] + 1
+        self.assertFalse(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.upload["version"] = self.version = "restored"
+        self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
+
+    def test_only_the_proposed_producer_runs_as_the_controller_account_for_the_probe(self):
+        spec = self.staging()
+        policy = dict(spec, scratch=dict(spec["scratch"], directory="/mnt/spare/quoted ' and spaces"))
+        files = recovery.scripts(policy)
+        content = files["produce.py"]
+        compile(content, "producer", "exec")
+        self.assertNotIn(policy["scratch"]["directory"].encode(), content)
+        self.assertEqual(files["upload.py"], recovery.scripts()["upload.py"])
+        cfg = dict(recipient=self.recipient, controller=self.receipt["controller"])
+        for code, message, ok in ((0, b"ready\n", True), (1, b"ready\n", False), (0, b"", False)):
+            with patch.object(host.subprocess, "run", return_value=subprocess.CompletedProcess([], code, message)) as probe:
+                self.assertEqual(host.usable(content, cfg), ok)
+            command, = probe.call_args.args
+            self.assertEqual(command[:4], ["runuser", "-u", "millwright", "--"])
+            self.assertEqual(command[-3:], [self.recipient, self.receipt["controller"], "--probe"])
+            self.assertEqual(probe.call_args.kwargs["input"], content)
+            self.assertNotIn(self.old, content)
+
+
 class Invocation(unittest.TestCase):
     def test_dispatched_id_can_only_poll_the_original_request(self):
         events = []

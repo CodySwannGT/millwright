@@ -32,7 +32,7 @@ millwright factory status forge
 
 The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
 
-A failed backup command can leave a complete encrypted file. The producer preserves that file and stops before rotating copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
+A failed backup command can leave a complete encrypted file. An unconfirmed export remains in place and cannot displace older copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
 
@@ -45,6 +45,50 @@ Apply only that exact proposal through the same `--approve` interface. The opera
 A result of `installed` records the last known versions through an idle observation after replacement. A timer activation that raced the replacement might still have used the older program. The next successful readiness check must match a different version with an export time after that observation. An earlier version cannot earn restore credit under the new approval.
 
 If the response is lost, keep the pending registry record. With `pending_readback` set, the same approval checks the original command and installation without requesting another replacement. A confirmed busy refusal and a separate verification of the original installation leave it current. Obtain a fresh preview before another attempt. If it still sees the prior version, preserve the registry and inspect the original command and host before further maintenance. Never remove an uncertain intent to force a second replacement.
+
+### Move the scheduled snapshot to a separate disk
+
+This optional producer upgrade works with an existing verified AWS recovery schedule and a Linux controller supporting `backup.staged` with material limits and `backup.receipt`. It moves the anonymous temporary tar file to the designated filesystem. All retained archives and the incoming encrypted output stay on the original volume. The recipient, system timer, root uploader and four-copy retention policy stay in place. The isolated restore rehearsal has its own budget.
+
+Verify both encrypted filesystems and the host inventory under existing authority. Pin the directory and file identities again after a move, restore or remount. Use dedicated private directories owned by the controller account. Keep the input JSON with the operator. An example for a small fixture follows. Replace every identity and size with current measurements and reviewed limits.
+
+```json
+{
+  "scratch": {
+    "directory": "/mnt/recovery/frozen",
+    "device": 901,
+    "inode": 78,
+    "limit": 67108864,
+    "reserve": 536870912
+  },
+  "data_device": 902,
+  "data_filesystem": 1001,
+  "scratch_filesystem": 1002,
+  "output_inode": 87,
+  "material": 33554432,
+  "data_reserve": 1073741824
+}
+```
+
+The `scratch` fields follow the [owner storage plan](ops.md). Use the backups directory's device and inode for `data_device` and `output_inode`. Obtain each filesystem ID from Python's `os.statvfs(path).f_fsid`. Both device and filesystem IDs must differ across volumes. Keep the staging and backup directories private, with mode 0700.
+
+Use bytes for every limit and reserve. Budget the database copy, unique draft files, restore metadata, directories, filesystem overhead and growth in `material`. The controller charges files rounded to filesystem blocks and at least one block per directory. Extra metadata, the journal and concurrent activity also need space. Keep `data_reserve` free beyond the estimated material and the new encrypted output. Count all retained copies. The output allowance is the tar limit plus two percent rounded up and 16 MiB. It must fit a single 5 GiB upload. Free space checks cannot reserve capacity against independent writers.
+
+Preview `millwright factory recovery forge --recipient "$recipient" --staging-plan "$file"`. Review the storage change and program digests. Supply the exact approval only under existing authority. Before replacement the proposed producer runs a probe under the controller account. It checks the existing controller and paths, observes free space and tries a small unnamed allocation. Only an actual export exercises the full allocation. Recheck the next remote version and restore it.
+
+An ordinary recovery command retains the selected plan. To return temporary storage to the controller volume, use `--reset-staging` in place of `--staging-plan` and review the new proposal. The return probe budgets the full tar, material and output on the original filesystem using the previous plan. Before the first staged export, a withdrawal requires a verified earlier object and a healthy archive service. Readiness still requires a new version after reversal.
+
+#### Interrupted export
+
+The staged producer persists a single request in `.pending-staged-export` in the backups directory. The controller's owner-only `backup.receipt` operation accepts an object containing the original `op`, `request` and `args`. It checks the original request fingerprint, cached response, current record and matching event. This operation reads the ledger only. It cannot verify the file, upload or restore.
+
+An authorized operator can check a pending file locally using the verified, installed producer under the controller account. Pass the existing public recipient and controller ID. Do this only with the matching approved program and configuration.
+
+```sh
+/usr/bin/python3 -IB /opt/millwright-recovery/produce.py "$recipient" "$controller" --inspect-pending
+```
+
+This inspection checks the ledger, local file, recipient, checksum and plan. It leaves the marker in place. The producer removes the marker before returning a file to the uploader. If a later scheduled run confirms an interrupted local export, it keeps that generation under the normal rotation policy and creates a fresh file for the new period. An explicit refusal before publication with no output leaves the next period available. An unknown outcome blocks further exports and replacement. Preserve the marker and archives. Independently verify the original receipt and any remote object before intervention. Never submit another request to resolve an uncertain result.
 
 ## Restore enrolled repositories
 

@@ -7,6 +7,35 @@ import stat
 from core import Error, require
 
 
+class Material:
+    """Charge the copied database, unique drafts and metadata before writing them."""
+
+    def __init__(self, root, plan):
+        require(isinstance(plan, dict) and set(plan) == {"limit", "reserve"}
+                and all(type(n) is int and 0 < n < 2**63 for n in plan.values()), "INVALID_MATERIAL")
+        self.root, self.plan = root, plan
+        fs = os.statvfs(root)
+        self.block = fs.f_frsize
+        require(self.block > 0, "MATERIAL_CAPACITY")
+        self.used = self.block
+        self.parents = {root}
+        self.check(plan["limit"])
+
+    def charge(self, path, size):
+        parent = path.parent
+        require(parent.is_relative_to(self.root), "INVALID_MATERIAL")
+        while parent not in self.parents:
+            self.parents.add(parent)
+            self.used += self.block
+            parent = parent.parent
+        self.used += ((size + self.block - 1) // self.block) * self.block
+        require(self.used <= self.plan["limit"], "MATERIAL_LIMIT")
+
+    def check(self, extra=0):
+        fs = os.statvfs(self.root)
+        require(fs.f_bavail * fs.f_frsize >= self.plan["reserve"] + extra, "MATERIAL_CAPACITY")
+
+
 def check_plan(home, plan):
     require(isinstance(plan, dict) and set(plan) == {"directory", "device", "inode", "limit", "reserve"}
             and isinstance(plan["directory"], str) and "\x00" not in plan["directory"]

@@ -14,7 +14,17 @@ from helper import BIN, ROOT, Factory
 # Deliver a real command, then discard the acknowledgement or substitute an earlier one.
 CLIENT = '''#!/usr/bin/env python3
 import json, os, pathlib, subprocess, sys
-result = subprocess.check_output([os.environ["ACTUAL"], *sys.argv[1:]])
+data = sys.stdin.buffer.read() if sys.argv[1] == "rpc" else None
+result = subprocess.check_output([os.environ["ACTUAL"], *sys.argv[1:]], input=data)
+if data:
+    op = json.loads(data)["op"]
+    if op == "backup.staged":
+        with pathlib.Path("count").open("a") as f:
+            f.write("1")
+        if os.environ["INTERRUPT"] in ("lost", "uncertain"):
+            sys.exit(75)
+    if op == "backup.receipt" and os.environ["INTERRUPT"] == "uncertain":
+        sys.exit(75)
 if sys.argv[1] == "backup":
     with pathlib.Path("count").open("a") as f:
         f.write("1")
@@ -214,3 +224,100 @@ class Producer(unittest.TestCase):
         self.assertEqual(fifth.returncode, 0, fifth.stderr)
         self.assertIn("preserved for inspection", fifth.stderr)
         self.intact(5)
+
+    def test_pending_staged_backup_blocks_an_unrelated_scheduled_export(self):
+        pending = self.backups / ".pending-staged-export"
+        pending.write_bytes(b"uncertain")
+        self.assertNotEqual(self.deliver("initial").returncode, 0)
+        self.assertEqual(pending.read_bytes(), b"uncertain")
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_probe_never_produces_an_ordinary_backup(self):
+        script = ROOT / "scripts/aws_backup.py"
+        instance = self.controller("status")["instance"]["uuid"]
+        env = dict(self.env, INTERRUPT="initial")
+        args = [sys.executable, "-IB", script, self.public, instance]
+        probe = subprocess.run([*args, "--probe"], env=env, capture_output=True, cwd=self.root, timeout=10)
+        self.assertEqual((probe.returncode, probe.stdout), (0, b"ready\n"))
+        for invalid in ([*args, "--check"], [*args, "--probe", "extra"]):
+            result = subprocess.run(invalid, env=env, capture_output=True, cwd=self.root, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_return_probe_counts_the_original_tar_without_opening_the_old_mount(self):
+        script = ROOT / "scripts/aws_backup.py"
+        instance = self.controller("status")["instance"]["uuid"]
+        args = [sys.executable, "-IB", script, self.public, instance, "--probe"]
+        stat = self.backups.stat()
+        fs = os.statvfs(self.backups)
+        policy = dict(scratch=dict(directory="/not-mounted", limit=4 << 20), material=2 << 20,
+                      data_reserve=1 << 20, data_filesystem=fs.f_fsid,
+                      data_device=stat.st_dev, output_inode=stat.st_ino)
+        for valid in (True, False):
+            if not valid:
+                policy["data_reserve"] = fs.f_frsize * fs.f_bavail
+            result = subprocess.run([*args, json.dumps(policy)], env=dict(self.env, INTERRUPT="initial"),
+                                    capture_output=True, cwd=self.root, timeout=10)
+            self.assertEqual(result.returncode == 0, valid, result.stderr)
+            self.assertEqual(result.stdout, b"ready\n" if valid else b"")
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_staged_receiver_confirms_only_the_saved_request(self):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import factory_recovery
+        instance = self.controller("status")["instance"]["uuid"]
+        base = self.backups.stat()
+        fs = os.statvfs(self.backups)
+        spec = dict(material=2 << 20, data_reserve=1 << 20, data_filesystem=fs.f_fsid,
+                    data_device=base.st_dev, output_inode=base.st_ino)
+        second = Path("/dev/shm")
+        supported = (sys.platform == "linux" and second.is_dir() and second.stat().st_dev != base.st_dev
+                     and os.statvfs(second).f_fsid != fs.f_fsid)
+        if supported:
+            folder = Path(self.enterContext(tempfile.TemporaryDirectory(dir=second))).resolve()
+            other = folder.stat()
+            device, inode, system = other.st_dev, other.st_ino, os.statvfs(folder).f_fsid
+        else:
+            folder = self.root / "unavailable"
+            device, inode, system = base.st_dev + 1, 1, fs.f_fsid + 1
+        spec.update(scratch=dict(directory=str(folder), device=device, inode=inode, limit=4 << 20,
+                                 reserve=1 << 20), scratch_filesystem=system)
+        program = factory_recovery.scripts(spec)["produce.py"]
+        marker = self.backups / ".pending-staged-export"
+
+        def deliver(mode, *flags):
+            return subprocess.run([sys.executable, "-IB", "-", self.public, instance, *flags], input=program,
+                                  env=dict(self.env, INTERRUPT=mode), capture_output=True, cwd=self.root, timeout=60)
+
+        probe = deliver("initial", "--probe")
+        self.assertEqual(probe.returncode == 0, supported, probe.stderr)
+        self.assertFalse(self.controller("list", kind="backup"))
+        self.assertFalse(marker.exists())
+        if not supported:
+            self.assertNotEqual(deliver("initial").returncode, 0)
+            self.assertFalse(marker.exists())
+            self.assertEqual(list(self.backups.iterdir()), [])
+            return
+        one = deliver("lost")
+        self.assertEqual(one.returncode, 0, one.stderr)
+        self.assertFalse(marker.exists())
+        interrupted = deliver("uncertain")
+        self.assertNotEqual(interrupted.returncode, 0)
+        intent = marker.read_bytes()
+        self.assertNotEqual(deliver("uncertain").returncode, 0)
+        self.assertNotEqual(deliver("initial", "--probe").returncode, 0)
+        self.intact(2)
+        proof = json.loads(deliver("initial", "--inspect-pending").stdout)
+        self.assertEqual(proof["request"], json.loads(intent)["request"])
+        self.assertEqual(proof["state"], "confirmed_local")
+        self.assertEqual(marker.read_bytes(), intent)
+        three = deliver("initial")
+        self.assertEqual(three.returncode, 0, three.stderr)
+        self.assertNotEqual(proof["receipt"]["output"], json.loads(three.stdout)["output"])
+        self.assertFalse(marker.exists())
+        self.assertEqual(list(folder.iterdir()), [])
+        self.intact(3)

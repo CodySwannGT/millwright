@@ -345,7 +345,7 @@ BACKUP_DIRS = (
 )
 
 
-def capture_workspaces(c, staging, workspaces, copies):
+def capture_workspaces(c, staging, workspaces, copies, material=None):
     """Copy permitted drafts, preserving the Git index under repos and validating each link."""
     import agents
     import delivery
@@ -364,8 +364,11 @@ def capture_workspaces(c, staging, workspaces, copies):
             )
             require(not ignored, "PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY")
             copy = staging / "workspaces" / w["id"] / repo
+            gitfile = (src / ".git").read_bytes()
+            if material:
+                material.charge(copy / ".git", len(gitfile))
             copy.mkdir(parents=True, exist_ok=True)
-            (copy / ".git").write_bytes((src / ".git").read_bytes())
+            (copy / ".git").write_bytes(gitfile)
         for name, (expected, executable) in files.items():
             repo, rel = name.split("/", 1)
             src = Path(w["paths"][repo]) / rel
@@ -380,6 +383,8 @@ def capture_workspaces(c, staging, workspaces, copies):
                 seen[content] = relpath
             data = src.read_bytes()
             require(digest(data) == expected, "WORKSPACE_DRIFT")
+            if material:
+                material.charge(dest, len(data))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             dest.chmod(0o700 if executable else 0o600)
@@ -482,10 +487,39 @@ def backup_destinations(c, a, retire):
     return destinations
 
 
+def backup_receipt(c, a):
+    """Resolve an owner export from the ledger without opening files or dispatching another backup."""
+    from core import safe
+
+    require(set(a) == {"op", "request", "args"} and a["op"] in ("backup", "backup.staged")
+            and isinstance(a["args"], dict), "INVALID_BACKUP_QUERY")
+    original = safe(a["request"])
+    error = "UNCONFIRMED_BACKUP"
+    row = c.db.execute("select fingerprint,response from requests where id=?",
+                       (f"{c.role}/{c.actor}/{original}",)).fetchone()
+    require(row and row["response"] and row["fingerprint"] == digest([a["op"], a["args"], c.instance, c.role]), error)
+    try:
+        reply = json.loads(row["response"])
+    except ValueError:
+        raise Error(error) from None
+    require(isinstance(reply, dict) and reply.get("ok") is True and reply.get("request") == original
+            and reply.get("instance") == c.instance and reply.get("target") == a["op"], error)
+    record = reply.get("result")
+    require(isinstance(record, dict) and isinstance(record.get("id"), str)
+            and canonical(c.get("backup", record["id"])) == canonical(record), error)
+    events = c.db.execute("select kind,id,actor,at,data,prev,hash from events where kind='backup' and id=? limit 2",
+                          (record["id"],)).fetchall()
+    expected = dict(schema=1, request=original, instance=c.instance, body=record)
+    require(len(events) == 1 and events[0]["actor"] == c.actor and events[0]["data"] == canonical(expected)
+            and events[0]["hash"] == digest(events[0][:-1]), error)
+    return record
+
+
 def backup(c, a, retire=False, staged=False):
     import backup_storage
     import backup_snapshot
     import ops_retirement
+    require(staged or "material" not in a, "INVALID_MATERIAL")
     require(staged == ("scratch" in a) and not (staged and retire), "INVALID_SCRATCH")
     policy = None
     exported = {}
@@ -501,11 +535,18 @@ def backup(c, a, retire=False, staged=False):
     auth = json.loads(private(c.home / "writer.json"))
     with contextlib.ExitStack() as files, contextlib.ExitStack() as staging:
         p = Path(staging.enter_context(tempfile.TemporaryDirectory(dir=c.home)))
+        material = backup_storage.Material(p, a["material"]) if "material" in a else None
         with (
             contextlib.closing(sqlite3.connect(c.home / "state.db")) as src,
             contextlib.closing(sqlite3.connect(p / "state.db")) as dst,
         ):
+            if material:
+                pages = src.execute("pragma page_count").fetchone()[0]
+                size = pages * src.execute("pragma page_size").fetchone()[0]
+                material.charge(p / "state.db", size)
             src.backup(dst)
+            if material:
+                require((p / "state.db").stat().st_size == size, "MATERIAL_CHANGED")
             fenced = dst.execute("pragma user_version").fetchone()[0] == 2
             workspaces = c.all("workspace")
             if not retire:
@@ -522,22 +563,23 @@ def backup(c, a, retire=False, staged=False):
         else:
             snapshot = files.enter_context(backup_snapshot.FrozenTar(c.home))
         copies = {}
-        hashes = capture_workspaces(c, p, workspaces, None if retire else copies)
-        (p / "restore.json").write_text(
-            canonical(
-                dict(
-                    # Older readers ignore the SQLite version during restore. Fail before importing their records.
-                    schema=3 if fenced else 2 if copies else 1,
-                    instance=c.instance,
-                    workspaces=hashes,
-                    **({"copies": copies} if copies or fenced else {}),
-                    home=str(c.home),
-                    authority=auth["path"],
-                    retirement=policy,
-                    fence=digest(auth["token"]),
-                )
-            )
-        )
+        hashes = capture_workspaces(c, p, workspaces, None if retire else copies, material)
+        manifest = canonical(dict(
+            # Older readers ignore the SQLite version during restore. Fail before importing their records.
+            schema=3 if fenced else 2 if copies else 1,
+            instance=c.instance,
+            workspaces=hashes,
+            **({"copies": copies} if copies or fenced else {}),
+            home=str(c.home),
+            authority=auth["path"],
+            retirement=policy,
+            fence=digest(auth["token"]),
+        )).encode()
+        if material:
+            material.charge(p / "restore.json", len(manifest))
+        (p / "restore.json").write_bytes(manifest)
+        if material:
+            material.check()
         with tarfile.open(fileobj=snapshot, mode="w") as tf:
             for n in ("restore.json", "state.db"):
                 tf.add(p / n, n)
@@ -560,8 +602,12 @@ def backup(c, a, retire=False, staged=False):
         # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
             require(generations == backup_snapshot.inventory(c.home, BACKUP_DIRS), "SNAPSHOT_CHANGED")
+        if material:
+            material.check()
         staging.close()
         receipt = seal_snapshot(snapshot, destinations)
+        if material:
+            receipt["material"] = dict(plan=digest(a["material"]), bytes=material.used)
         if staged:
             receipt["scratch"] = dict(plan=digest(a["scratch"]), bytes=snapshot.tell())
     c.lock()
@@ -781,6 +827,8 @@ def handle(c, op, a):
         from ops_health import monitor
 
         return monitor(c, op, a)
+    if op == "backup.receipt":
+        return backup_receipt(c, a)
     if op in ("backup", "offboard", "backup.staged"):
         return backup(c, a, retire=op == "offboard", staged=op == "backup.staged")
     if op == "restore":

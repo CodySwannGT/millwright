@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 import sys
@@ -35,6 +36,19 @@ def idle():
                                     "--property=ActiveState", "--value"]).strip() == b"inactive"
 
 
+def usable(program, config, *, return_plan=None):
+    """Probe only the proposed producer, as the ordinary account, before atomic replacement."""
+    cmd = ["runuser", "-u", "millwright", "--", "env", "PATH=/usr/local/bin:/usr/bin:/bin",
+           "/usr/bin/python3", "-IB", "-", config["recipient"], config["controller"], "--probe"]
+    if return_plan is not None:
+        cmd.append(json.dumps(return_plan, separators=(",", ":"), sort_keys=True))
+    try:
+        p = subprocess.run(cmd, input=program, capture_output=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return p.returncode == 0 and p.stdout == b"ready\n"
+
+
 def run(stage, mode, expected):
     require(mode in ("status", "upgrade", "confirm") and BASE.resolve() == BASE and os.geteuid() == OWNER)
     directory = os.open(BASE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -63,6 +77,20 @@ def run(stage, mode, expected):
             return
         subprocess.run(status, check=True, stdout=subprocess.DEVNULL)
         desired = (stage / "next.py").read_bytes()
+        marker = b"\nSTAGING = json.loads(bytes.fromhex("
+        if marker in desired or marker in prior:
+            require(b'"--probe"' in desired)
+            previous = None
+            if marker not in desired:
+                # Only the literal policy on the already verified producer is data.
+                # Do not assume the original filesystem can still hold a full tar.
+                encoded = re.findall(rb'^STAGING = json.loads\(bytes.fromhex\("([0-9a-f]+)"\)\)$', prior, re.M)
+                require(len(encoded) == 1)
+                previous = json.loads(bytes.fromhex(encoded[0].decode("ascii")))
+                require(isinstance(previous, dict))
+            if not usable(desired, json.loads((stage / "config.json").read_bytes()), return_plan=previous):
+                print(json.dumps(dict(state="unavailable", prior=expected, target=hashlib.sha256(desired).hexdigest())))
+                return
         with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as output:
             temp = Path(output.name)
             try:

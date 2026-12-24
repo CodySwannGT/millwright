@@ -58,6 +58,7 @@ class Staging(unittest.TestCase):
             self.assertEqual(self.rpc(token=invite)["reason"], "denied")
             self.assertTrue(self.invoke(dict(schema=1, op="join", token=invite))["ok"])
             self.assertEqual(self.rpc(token=worker)["reason"], "denied")
+            self.assertEqual(self.rpc("backup.receipt", token=worker)["reason"], "denied")
         self.assertFalse(self.output.exists())
 
     def test_invalid_bounds_or_path(self):
@@ -226,6 +227,103 @@ class Staging(unittest.TestCase):
         self.assertEqual(self.rpc()["reason"], "SCRATCH_CHANGED")
         self.assertFalse(self.output.exists())
         self.closed()
+
+    def test_material_limit_before_draft_writes_and_final_reserve(self):
+        block = os.statvfs(self.home).f_frsize
+        spec = dict(limit=6*block, reserve=block)
+        budget = self.storage.Material(self.home, spec)
+        # One block each for the existing temporary directory and the two new parents.
+        budget.charge(self.home / "a" / "b" / "f", 2*block)
+        budget.charge(self.home / "a" / "b" / "g", 1)
+        self.assertEqual(budget.used, spec["limit"])
+        with self.assertRaisesRegex(self.error, "MATERIAL_LIMIT"):
+            budget.charge(self.home / "c", 1)
+        with patch.object(self.storage.os, "statvfs") as free:
+            free.return_value.f_bavail = 0
+            free.return_value.f_frsize = block
+            with self.assertRaisesRegex(self.error, "MATERIAL_CAPACITY"):
+                budget.check()
+        for bad in (dict(spec, limit=True), dict(spec, reserve=0), dict(spec, spare=1), {}):
+            with self.assertRaises(self.error):
+                self.storage.Material(self.home, bad)
+
+    def test_staged_only_material_budget_charges_database_before_scratch(self):
+        self.emulate_device()
+        self.args["material"] = dict(limit=8192, reserve=1)
+        self.assertEqual(self.rpc(request="small")["reason"], "MATERIAL_LIMIT")
+        self.create.assert_not_called()
+        del self.args["scratch"]
+        self.assertEqual(self.rpc("backup")["reason"], "INVALID_MATERIAL")
+        self.assertFalse(self.output.exists())
+
+    def test_export_receipt_read_only_by_request_even_after_other_traffic(self):
+        self.emulate_device()
+        key = self.root / "key"
+        subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
+        self.args["recipient"] = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
+        self.args["material"] = dict(limit=1 << 20, reserve=1 << 20)
+        original = dict(op="backup.staged", args=self.args, request="stable")
+        query = dict(schema=1, op="backup.receipt", args=original, target=self.instance)
+        self.assertEqual(self.invoke(query)["reason"], "UNCONFIRMED_BACKUP")
+        self.assertFalse(self.output.exists())
+        response = self.rpc(request="stable")
+        receipt = response["result"]
+        # Recording success can grow the live ledger. Measure the database in this export.
+        data = subprocess.check_output(["age", "-d", "-i", key, self.output])
+        block = os.statvfs(self.home).f_frsize
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+            sizes = [tar.getmember(name).size for name in ("state.db", "restore.json")]
+        expected = block + sum(((n + block - 1) // block) * block for n in sizes)
+        self.assertEqual(receipt["material"]["bytes"], expected)
+        self.assertLessEqual(receipt["material"]["bytes"], self.args["material"]["limit"])
+        with closing(sqlite3.connect(self.home / "state.db")) as db:
+            db.row_factory = sqlite3.Row
+            event = db.execute("select * from events where kind='backup'").fetchone()
+            self.assertEqual(event["id"], receipt["id"])
+            # Create other real ledger events without relying on the tail window.
+            import core
+            context = core.Context(self.home, "busy")
+            try:
+                for i in range(90):
+                    context.event("fixture", str(i), {})
+                context.unlock()
+            finally:
+                context.close()
+            before = list(db.iterdump())
+            self.output.unlink()
+            self.assertEqual(self.invoke(query)["result"], receipt)
+            self.assertFalse(self.output.exists())
+            self.assertEqual(self.allocate.call_count, 1)
+            self.assertFalse(self.invoke(dict(query, token="missing"))["ok"])
+            self.assertEqual(self.invoke(dict(query, target="other"))["reason"], "wrong_instance")
+            for wrong in (dict(request="unknown"), dict(op="backup"),
+                          dict(args=dict(self.args, output="other")),
+                          dict(args=dict(self.args, scratch=dict(self.plan, limit=10)))):
+                result = self.invoke(dict(query, args=dict(original, **wrong)))
+                self.assertEqual(result["reason"], "UNCONFIRMED_BACKUP")
+            self.assertEqual(list(db.iterdump()), before)
+            updates = [
+                "update events set hash='changed' where kind='backup'",
+                "update events set actor='other' where kind='backup'",
+                "delete from events where kind='backup'",
+                "insert into events(kind,id,actor,at,data,prev,hash) select kind,id,actor,at,data,prev,hash "
+                "from events where kind='backup'",
+                "update records set data='{}' where kind='backup'",
+                "update requests set response=NULL where id='owner/owner/stable'",
+                "update requests set response='{}' where id='owner/owner/stable'",
+            ]
+            for sql in updates:
+                with self.subTest(sql=sql):
+                    db.execute(sql)
+                    db.commit()
+                    self.assertEqual(self.invoke(query)["reason"], "UNCONFIRMED_BACKUP")
+                    db.execute("delete from events where kind='backup'")
+                    db.execute("insert into events values(?,?,?,?,?,?,?,?)", tuple(event))
+                    db.execute("update records set data=? where kind='backup'", (core.canonical(receipt),))
+                    db.execute("update requests set response=? where id='owner/owner/stable'",
+                               (core.canonical(response),))
+                    db.commit()
+                    self.assertEqual(self.invoke(query)["result"], receipt)
 
     @unittest.skipUnless(shutil.which("age-keygen"), "needs age")
     def test_two_receivers_identical_archive_replay_and_restore(self):

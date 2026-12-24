@@ -66,7 +66,7 @@ def invoke(q, *, timer=False):
         pressure = emergency(home, op)
         if pressure:
             return dict(r, result=pressure, next="Free unprotected storage and run health again.")
-    snapshot = not restricted and "request" not in q and op in ("record", "list")
+    snapshot = not restricted and "request" not in q and op in ("record", "list", "backup.receipt")
     c = Context(home, req, op == "setup", snapshot=snapshot)
     r.update(instance=c.instance)
     try:
@@ -136,6 +136,7 @@ def invoke(q, *, timer=False):
                     "record",
                     "explain",
                     "history",
+                    "backup.receipt",
                     "evidence",
                     "audit.verify",
                     "tick",
