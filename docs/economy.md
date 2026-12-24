@@ -44,6 +44,17 @@ Use `cost.routes` with `project`, `baseline` and `candidate` profile IDs. Option
 
 The comparison matches by work class, number of acceptance boundaries, required tools, scenario, quality threshold, mandatory controls, eligible routes and frozen pricing. In each overlapping group it weights both profiles by the smaller sample size. It excludes unsupported counterfactuals from the adjusted comparison and shows how many tickets could not be matched. It reports API equivalents per accepted ticket, with approximate two-standard-error intervals computed from ticket-level residuals. Unsettled outcomes or missing matched costs suppress that estimate. Sparse samples, correlated tickets and unrecorded differences between tasks can limit these inferences. Comparison alone cannot authorize promotion.
 
+Check `reservation_windows` before attributing a difference to a model. Workload or pricing conditions may have changed between batches. Within each matched group the report compares the first to last initial reservation timestamps for the two profiles. Each group contributes one to `strata` and its smaller sample size to `matched_per_arm` in exactly one category.
+
+| Category | Intersection of reservation ranges |
+|---|---|
+| `overlapping` | A span of positive duration |
+| `single_time` | One instant, including ties at the recorded clock precision |
+| `disjoint` | The two profiles received this work in separate periods |
+| `unknown` | At least one first reservation has an invalid timestamp |
+
+An initial reservation can be cancelled before execution. A later repair cannot extend the original range. Overlap alone gives no guarantee of simultaneous execution, equal difficulty or random assignment. This diagnostic preserves the cost comparison, protected trials and dispatch decisions.
+
 An accepted protected route comparison starts a bounded pilot. Until the first selected ticket completes with known usage, the preference is withheld on other work. The normal profile filters and ranking still apply. On the next scan or assignment the controller revisits the evidence and either adopts the preference or reverts after execution failure, a delayed defect, a reliable adverse cost comparison, expiration or changed profiles. Published endorsements also check publisher trust at assignment. Inspect `list` for kind `choice` for stage, watched tickets and comparison evidence.
 
 For a first assignment in adaptive mode, Millwright also checks the cost of accepted work before reserving a route. It compares only tickets with the current assignment's matching characteristics and current initial profile revisions. An inherited repair remains attributable to its first route. A changed repair profile revision suspends this adjustment. If an eligible rival reports more for its combined repairs on one ticket than its highest observed first attempt on matching tickets, Millwright also withholds the adjustment. This prevents an unusually large repair bill from steering assignments toward the repairer. All charges remain in the ledger and the comparison. This check cannot authenticate self-reported usage within the observed range. Each eligible route needs at least four comparable tickets, complete priced usage, resolved outcomes and an estimable interval. A cancelled local unmetered reservation without a workspace, launch or separate receipt still appears in accounting but supplies no execution evidence. A later receipt returns it to consideration. Costs are recomputed at assignment so corrections can remove the adjustment.
