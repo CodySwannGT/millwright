@@ -1745,6 +1745,10 @@ class Supervisor(unittest.TestCase):
                     patch.object(supervise, "cpu", return_value=(0, 0, 0, 0)), \
                     patch.object(supervise, "starved", return_value=starved), patch("sys.stderr") as err:
                 supervise.supervise(tmp)
+            if starved:
+                self.assertEqual(host.starvation(Path(tmp))["checks"], supervise.STARVED_CHECKS)
+            else:
+                self.assertFalse(Path(tmp, supervise.STARVED).exists())
             return len(health), "".join(c.args[0] for c in err.write.call_args_list)
 
     def test_a_starved_host_does_not_roll_back_a_release_at_once(self):
@@ -1753,6 +1757,30 @@ class Supervisor(unittest.TestCase):
         # A broken release on a starved host is still rolled back, only later.
         self.assertEqual(checks, supervise.STARVED_CHECKS + 3)
         self.assertIn("host starved, check not counted: TimeoutExpired", said)
+
+    def test_a_starved_host_is_reported_until_a_check_passes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp)
+            supervise.note_starved(prefix, time.time() - 60, 4)
+            seen = host.starvation(prefix)
+            self.assertEqual(seen["checks"], 4)
+            self.assertLessEqual(seen["since"], seen["last"])
+            self.assertIsNone(host.starvation(prefix, recent=-1))  # Long ago, so no longer reported.
+            supervise.note_starved(prefix, None, 0)
+            self.assertFalse((prefix / supervise.STARVED).exists())
+            self.assertIsNone(host.starvation(prefix))
+            for damaged in ("[]", "{}", '{"since": "x", "last": 1, "checks": 1}', "{"):
+                (prefix / supervise.STARVED).write_text(damaged)
+                self.assertIsNone(host.starvation(prefix))
+
+    def test_factory_status_names_a_starved_host(self):
+        self.assertTrue(operator.starvation(dict(state="current"))[0])
+        self.assertTrue(operator.starvation(dict(state="unsupported"))[0])
+        ok, reason, step, owner, state, extra = operator.starvation(
+            dict(state="current", starved=dict(since=100, last=200, checks=7)))
+        self.assertEqual((ok, reason, owner, state), (False, "host_starved", "agent", "partial"))
+        self.assertIn("costs money", step)
+        self.assertEqual(extra, dict(starved_since=100, starved_checks=7))
 
     def test_a_controller_that_ends_is_judged_at_once_on_a_starved_host(self):
         with tempfile.TemporaryDirectory() as tmp:

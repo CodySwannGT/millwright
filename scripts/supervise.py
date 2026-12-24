@@ -28,6 +28,7 @@ def instance(exe):
 SOURCE = Path(__file__).resolve()
 LOADED = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
 MARKER = ".supervisor.json"
+STARVED = ".starved.json"  # Read by the updater, so factory status can name a starved host.
 RETRY = 15
 # A host that cannot give the controller CPU fails health checks whichever release runs, so a rollback there undoes a
 # good release. While the host is starved, failed checks wait, but only this many, so a broken release still goes.
@@ -71,6 +72,19 @@ def starved(before, after):
     waited = after[0] - before[0]
     stalled = (after[3] - before[3]) / waited if None not in (before[3], after[3]) and waited > 0 else 0
     return stolen >= STOLEN or stalled >= STALLED
+
+
+def note_starved(prefix, since, checks):
+    """Say since when the host has been starved and how many failed checks waited, or that it no longer is."""
+    try:
+        if since is None:
+            (prefix / STARVED).unlink(missing_ok=True)
+            return
+        new = prefix / ("." + STARVED + ".new")
+        new.write_text(json.dumps(dict(since=round(since), last=round(time.time()), checks=checks)))
+        new.replace(prefix / STARVED)
+    except OSError:
+        pass  # Supervising matters more than the report.
 
 
 def announce(prefix):
@@ -144,6 +158,7 @@ def supervise(prefix):
         exe = pinned / "bin/millwright"
         child = subprocess.Popen([exe, "serve"])
         failures = waited = 0
+        since = None
         sample = cpu()
         next_probe = time.monotonic() + 10
         unhealthy = False
@@ -164,9 +179,14 @@ def supervise(prefix):
                     before, sample = sample, cpu()
                     if not failed:
                         failures = waited = 0
+                        if since is not None:
+                            since = None
+                            note_starved(prefix, None, 0)
                     elif waited < STARVED_CHECKS and starved(before, sample):
                         # A starved host, not this release. An ended controller is still judged at once below.
                         waited += 1
+                        since = since or time.time()
+                        note_starved(prefix, since, waited)
                         print("host starved, check not counted:", ", ".join(seen), file=sys.stderr, flush=True)
                     else:
                         failures += 1
