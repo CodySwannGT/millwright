@@ -189,13 +189,14 @@ def commit(c, a):
             )
             item = Path(path) / filename
             require(not checks.PRIVATE.search(filename), "private_file", filename)
-            if item.exists():
-                require(
-                    not item.is_symlink()
-                    and not checks.SECRET.search(item.read_bytes()),
-                    "private_file",
-                    filename,
-                )
+            require(not item.is_symlink(), "private_file", filename)
+            if item.is_dir():
+                # A deleted file can now be a directory. New children have their own
+                # scope and content checks. Do not admit a tracked directory entry.
+                staged = git(path, "ls-files", "-z", "--", ":(literal)" + filename, binary=True)
+                require(filename.encode() not in staged.split(b"\0"), "private_file", filename)
+            elif item.exists():
+                require(item.is_file() and not checks.SECRET.search(item.read_bytes()), "private_file", filename)
         if names:
             changed[n] = names
     require(changed, "no_change")
