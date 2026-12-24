@@ -183,6 +183,83 @@ class GitHubActions(unittest.TestCase):
         self.assertFalse(self.invoke("checks")["ready"])
         self.assertEqual(self.writes, [])
 
+    def test_optional_green_cannot_replace_the_only_required_check(self):
+        self.runs.append(dict(self.runs[0], id=2, name="message delivered"))
+        self.statuses.append(dict(id=7, context="preview", state="success"))
+        for conclusion in ("skipped", "neutral"):
+            self.runs[0]["conclusion"] = conclusion
+            report = self.invoke("checks")
+            self.assertFalse(report["ready"])
+            self.assertFalse(report["positive"])
+            self.assertEqual(report[conclusion], ["tests"])
+            with self.assertRaisesRegex(Error, "not_ready"):
+                self.invoke("merge")
+        self.rules.clear()
+        self.assertTrue(self.invoke("checks")["ready"])
+        self.assertEqual(self.writes, [])
+
+    def test_independent_success_is_bound_to_the_controller_and_provider(self):
+        self.verified()
+        self.app = self.c.put("github_app", "website", dict(self.app, required_success={"review": 29}))
+        self.rules[0]["parameters"]["required_status_checks"].append(dict(context="review", integration_id=29))
+        job = dict(self.runs[0], id=3, name="review", app={"id": 29}, conclusion="skipped",
+                   output={"summary": PRIVATE})
+        self.runs += [job, dict(job, id=4, app={"id": 30}, conclusion="success")]
+        self.statuses.append(dict(id=5, context="review", state="success"))
+        for verdict in ("skipped", "neutral"):
+            job["conclusion"] = verdict
+            view = self.invoke("checks")
+            self.assertFalse(view["ready"])
+            self.assertTrue(view["positive"])
+            self.assertEqual(view["unproven"], ["review"])
+            self.assertEqual(view[verdict], ["review"])
+            with self.assertRaisesRegex(Error, "not_ready"):
+                self.invoke("merge")
+        job["conclusion"] = "success"
+        self.assertEqual(self.invoke("checks")["unproven"], [])
+        key = self.invoke("merge")["plan_sha256"]
+        self.runs.append(dict(job, id=6))
+        self.assertFalse(self.invoke("checks")["ready"])
+        self.runs.pop()
+        job["conclusion"] = "skipped"
+        with self.assertRaisesRegex(Error, "not_ready"):
+            self.invoke("merge", approve=key)
+        self.rules.clear()
+        self.runs.remove(job)
+        self.assertEqual(self.invoke("checks")["unproven"], ["review"])
+        self.assertEqual(self.writes, [])
+
+    def test_classic_qualification_and_untrusted_check_metadata(self):
+        self.branch["protection"] = {"required_status_checks": {
+            "contexts": ["tests"], "checks": [{"context": "tests", "app_id": 1}]}}
+        self.runs[0].update(app={"id": 1}, conclusion="skipped")
+        self.runs.append(dict(self.runs[0], id=2, app={"id": 2}, conclusion="success"))
+        self.statuses.append(dict(id=3, context="tests", state="success"))
+        self.assertFalse(self.invoke("checks")["positive"])
+        self.runs[0].update(app={"id": True}, conclusion="success")
+        with self.assertRaisesRegex(Error, "github_check_source"):
+            self.invoke("checks")
+        self.runs[0].update(app={"id": 1})
+        self.runs.append(dict(self.runs[0], id=4, name="risk-scan", conclusion="skipped"))
+        result = self.invoke("checks")
+        self.assertTrue(result["ready"])
+        self.assertNotIn("risk-scan", str(result))
+        self.assertIn("redacted", result["skipped"][0])
+        self.assertFalse(self.writes)
+
+    def test_a_real_required_success_can_coexist_with_optional_coverage(self):
+        self.runs.append(dict(self.runs[0], id=2, name="optional", conclusion="skipped"))
+        self.runs[0].update(app={"id": 9})
+        report = self.invoke("checks")
+        self.assertTrue(report["ready"])
+        self.assertEqual(report["skipped"], ["optional"])
+        self.runs[0]["app"]["id"] = 12
+        self.assertNotEqual(report["checks_sha256"], self.invoke("checks")["checks_sha256"])
+        self.runs[0].update(name="different")
+        self.statuses.append(dict(id=9, context="tests", state="success"))
+        self.assertTrue(self.invoke("checks")["ready"])
+        self.assertFalse(self.writes)
+
     def test_label_and_source_restrictions(self):
         self.app = self.c.put("github_app", "website", dict(self.app, label="selected"))
         self.issue["labels"] = [dict(name="operations")]

@@ -34,6 +34,96 @@ class SnapshotBoundary(unittest.TestCase):
         git(root, "commit", "--allow-empty", "-qm", "Before snapshot")
         self.assertFalse((root / ".git/objects/maintenance.lock").exists())
 
+    def test_frozen_tar_releases_consumed_space_and_preserves_bytes(self):
+        import io
+        import tarfile
+
+        sys.path.insert(0, str(ROOT / "engine"))
+        try:
+            from backup_snapshot import FrozenTar
+        finally:
+            sys.path.pop(0)
+
+        def archive(target):
+            with tarfile.open(fileobj=target, mode="w") as tar:
+                for i in range(48):
+                    info = tarfile.TarInfo(str(i))
+                    info.size = 777
+                    tar.addfile(info, io.BytesIO(bytes([i]) * info.size))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            reference = io.BytesIO()
+            archive(reference)
+            with FrozenTar(tmp) as snapshot:
+                snapshot.part_size = 2048
+                archive(snapshot)
+                self.assertEqual(len(snapshot.parts), 16)
+                self.assertEqual(snapshot.tell(), len(reference.getvalue()))
+                self.assertTrue(all(f.tell() == 2048 for f in snapshot.parts[:-1]))
+                self.assertEqual(list(Path(tmp).iterdir()), [])
+
+                class Target(io.BytesIO):
+                    def write(stream, data):
+                        # Each part in this fixture fits in a single read.
+                        self.assertEqual(sum(f.closed for f in snapshot.parts), stream.count)
+                        stream.count += 1
+                        return super().write(data)
+
+                out = Target()
+                out.count = 0
+                snapshot.drain(out)
+                self.assertTrue(all(f.closed for f in snapshot.parts))
+                self.assertEqual(out.getvalue(), reference.getvalue())
+
+            with self.assertRaisesRegex(OSError, "output"):
+                with FrozenTar(tmp) as broken:
+                    broken.part_size = 2048
+                    archive(broken)
+                    class Full:
+                        def write(self, data):
+                            raise OSError("output")
+                    broken.drain(Full())
+            self.assertTrue(all(f.closed for f in broken.parts))
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
+    def test_incomplete_frozen_data_cannot_be_published(self):
+        import io
+        from unittest.mock import patch
+
+        sys.path.insert(0, str(ROOT / "engine"))
+        try:
+            from backup_snapshot import FrozenTar
+            from core import Error
+        finally:
+            sys.path.pop(0)
+
+        class ShortOutput:
+            def write(self, data):
+                return len(data) - 1
+
+        with tempfile.TemporaryDirectory() as tmp:
+            for failure in ("early_end", "short_write"):
+                with self.subTest(failure=failure):
+                    with self.assertRaises(Error) as caught:
+                        with FrozenTar(tmp) as tar:
+                            tar.part_size = 512
+                            tar.write(bytes(2049))
+                            if failure == "early_end":
+                                tar.parts[-1].truncate(0)
+                                tar.drain(io.BytesIO())
+                            else:
+                                tar.drain(ShortOutput())
+                    self.assertEqual(caught.exception.code, "INCOMPLETE_SNAPSHOT")
+                    self.assertTrue(all(f.closed for f in tar.parts))
+            with self.assertRaises(OSError):
+                with FrozenTar(tmp) as tar:
+                    tar.part_size = 512
+                    tar.write(bytes(512))
+                    with patch.object(tempfile, "TemporaryFile", side_effect=OSError("full")):
+                        tar.write(b"x")
+            self.assertTrue(tar.parts[0].closed)
+            self.assertEqual(list(Path(tmp).iterdir()), [])
+
 
 class BackupConcurrency(unittest.TestCase):
     def setUp(self):

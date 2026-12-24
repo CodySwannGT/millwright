@@ -130,6 +130,14 @@ class GithubGateway(unittest.TestCase):
             github.issue(APP, {"contents": "read"}, "key", self.end - 60)
         api.assert_not_called()
 
+    def test_issuance_boundary_is_strict(self):
+        with patch.object(time, "time", return_value=1000):
+            github.require_window(4601)
+            for expiry in (4599, 4600):
+                with patch.object(github, "_jwt") as signer, self.assertRaises(github.PolicyExpiring):
+                    github.issue(APP, {"contents": "read"}, "key", expiry)
+                signer.assert_not_called()
+
     def test_https_rejects_redirects_and_invalid_responses(self):
         for status, response in [(302, b"{}"), (200, b'{"token":0,"token":1}'), (200, b"{}" + b" " * 262144)]:
             with patch.object(github.http.client, "HTTPSConnection") as client:
@@ -198,6 +206,13 @@ class GithubGateway(unittest.TestCase):
                             dict(REQUEST, permissions=dict(actions="read")), dict(REQUEST, extra=1)]:
                     self.assertEqual(worker.handle(req), dict(ok=False, reason="gateway_denied"))
                 vault.assert_not_called()
+                # A valid policy can no longer cover another installation token.
+                with patch.object(time, "time", return_value=self.end):
+                    self.assertEqual(worker.handle(REQUEST), dict(ok=False, reason="gateway_github_policy_expiring"))
+                    self.assertEqual(worker.handle(dict(REQUEST, project="other")),
+                                     dict(ok=False, reason="gateway_denied"))
+                    self.assertEqual(host.inspect(home, "source")["data"]["result"], "unavailable")
+                    vault.assert_not_called()
                 with patch.object(github, "_api", side_effect=[self.installation, self.minted]) as api:
                     channel.sendall(encode(worker.handle(frame["request"])) + b"\n")
             self.assertEqual(reply.result(), dict(ok=True, result=dict(token=self.token, expires=self.end)))

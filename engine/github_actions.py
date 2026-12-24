@@ -50,6 +50,43 @@ def pull(c, app, number):
     return pr
 
 
+def reported_name(name):
+    try:
+        return clean(name)
+    except Error:
+        return "[redacted check " + digest(name)[:12] + "]"
+
+
+def check_evidence(app, required, runs, statuses):
+    """Separate a result GitHub accepts from a successful run of the intended check."""
+    by_source = {}
+    green = {x["context"] for x in statuses if x["state"] == "success"}
+    successful = set()
+    for job in runs:
+        source = (job.get("app") or {}).get("id")
+        require(source is None or type(source) is int and source > 0, "github_check_source")
+        key = (job["name"], source)
+        ok = job["status"] == "completed" and job["conclusion"] == "success"
+        by_source.setdefault(key, []).append(ok)
+        if ok:
+            successful.add(key)
+            green.add(key[0])
+    # If GitHub requires specific checks, an unrelated successful job is not evidence for them.
+    # Classic protection duplicates some app-bound names as unqualified contexts.
+    pinned = {(name, source) for name, source in required if source not in (None, -1)}
+    unqualified = {name for name, _ in required} - {name for name, _ in pinned}
+    positive = bool((successful & pinned) or (green & unqualified)) if required else bool(green)
+    # A pinned result must be unambiguous. Same-name statuses and other apps cannot fill it.
+    policy = github_app.required_success(app.get("required_success", {}))
+    unproven = [name for name, source in policy.items() if by_source.get((name, source)) != [True]]
+
+    def reported(outcome):
+        return sorted({reported_name(x["name"]) for x in runs if x["conclusion"] == outcome})
+
+    return dict(positive=positive, required_success=policy, unproven=sorted(unproven),
+                skipped=reported("skipped"), neutral=reported("neutral"))
+
+
 def checks(c, app, pr):
     head, base = commit(pr["head"]["sha"]), commit(pr["base"]["sha"])
     branch = quote(pr["base"]["ref"], safe="")
@@ -82,21 +119,22 @@ def checks(c, app, pr):
     blocked = [x["name"] for x in runs if x["status"] != "completed"
                or x["conclusion"] not in ("success", "neutral", "skipped")]
     blocked += [x["context"] for x in statuses if x["state"] != "success"]
-    positive = any(x["conclusion"] == "success" for x in runs) or any(x["state"] == "success" for x in statuses)
+    facts = check_evidence(app, required, runs, statuses)
     approvals = list(decisions.values()).count("APPROVED")
     ready = (pr["state"] == "open" and pr["draft"] is False and pr["merged"] is False
              and pr["mergeable"] is True and pr["mergeable_state"] == "clean" and target["protected"] is True
-             and positive and not blocked and not missing and approvals >= minimum
+             and facts["positive"] and not facts["unproven"] and not blocked and not missing and approvals >= minimum
              and "CHANGES_REQUESTED" not in decisions.values())
     # Bind the review to run identities too. A replaced green result requires fresh approval.
-    evidence = digest([sorted((x["id"], x["name"], x["conclusion"]) for x in runs),
+    evidence = digest([sorted((x["id"], x["name"], x["status"], x["conclusion"],
+                               (x.get("app") or {}).get("id")) for x in runs),
                        sorted((x["id"], x["context"], x["state"]) for x in statuses),
-                       [(x["id"], x["state"]) for x in reviews], rules, target.get("protection")])
+                       [(x["id"], x["state"]) for x in reviews], rules, target.get("protection"), facts["required_success"]])
     return dict(number=pr["number"], repository=app["repository"], head=head, base=base,
                 branch=pr["base"]["ref"], protected=target["protected"], mergeable_state=pr["mergeable_state"],
                 checks=len(runs), statuses=len(statuses), approvals=approvals, required_approvals=minimum,
                 changes_requested="CHANGES_REQUESTED" in decisions.values(), checks_sha256=evidence, ready=ready,
-                missing=[clean(n) for n in missing], blocked=[clean(n) for n in blocked])
+                missing=[reported_name(n) for n in missing], blocked=[reported_name(n) for n in blocked], **facts)
 
 
 def observe(c, app, number, record):

@@ -301,8 +301,12 @@ class Workload:
         separate = github and "github_provider" in self.policy
         provider = self.policy["github_provider" if separate else "provider"]
         slot = "github-access-token" if separate else "access-token"
+        expiring = False
         try:
             token = secret = None
+            if github:
+                # Avoid an unnecessary vault read. Recheck at issuance after any provider delay.
+                gateway_github.require_window(self.policy["expires"])
             if op["auth"] != "none":
                 token = protected(self.home / slot).decode().strip()
                 require(re.fullmatch(r"[!-~]+", token), "invalid_token")
@@ -316,6 +320,9 @@ class Workload:
                 outcome, fields = ("succeeded", {}) if op["auth"] == "verify" else fetch(op, secret, token)
                 result = dict(operation=operation, fields=fields)
             self.current(token, slot)
+        except gateway_github.PolicyExpiring:
+            expiring = True
+            outcome = "unavailable"
         except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
                 http.client.HTTPException, Error, Invalid):
             outcome = "unavailable"
@@ -327,6 +334,9 @@ class Workload:
             outcome, receipt = "unavailable", None
         with self.db:
             self.db.execute("UPDATE calls SET result=?, receipt=? WHERE seq=?", (outcome, receipt, seq))
+        if expiring and receipt:
+            # This detail is only for an authorized installation request. Keep receipt vocabulary stable.
+            return dict(ok=False, reason="gateway_github_policy_expiring")
         if outcome != "succeeded":
             return dict(ok=False, reason="gateway_" + outcome)
         return dict(ok=True, result=result)

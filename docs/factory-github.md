@@ -146,7 +146,15 @@ The App is independent of the runner. Leave GitHub-hosted Actions in place or co
 
 For a second repository in the same organization, add just that repository to the installation after approval. Enroll it, choose a new binding ID and operation, and review its own plan and policy. The same App, installation and Bitwarden key can serve many bindings. The reviewed App permissions must match the installation. Each token request further restricts permissions to the operation and repository ID. Separate Apps suit repositories that need different permission ceilings. Check the size of the reviewed gateway policy as the installation grows.
 
-A shared gateway can keep the signing project separate from its ordinary read vault. Set an additional top-level `github_provider` with the same Bitwarden configuration shape and its own project UUID. In this mode only App operations use the protected `github-access-token` file. The default provider still serves ordinary reads. Use a dedicated read-only machine account. On managed AWS use `millwright gateway aws enroll vault --github --approve "$POLICY_SHA256"` for that slot. Never substitute the ordinary vault token. Leave at least an hour on the policy because the issuer rejects tokens that would outlive it.
+A shared gateway can keep the signing project separate from its ordinary read vault. Set an additional top-level `github_provider` with the same Bitwarden configuration shape and its own project UUID. In this mode only App operations use the protected `github-access-token` file. The default provider still serves ordinary reads. Use a dedicated read-only machine account. On managed AWS use `millwright gateway aws enroll vault --github --approve "$POLICY_SHA256"` for that slot. Never substitute the ordinary vault token.
+
+### Plan for the last hour of a policy
+
+The issuer requires strictly more than 3,600 seconds of policy life. Subtract 3,600 from the policy's Unix `expires` timestamp to find the first second when new requests will be refused. The returned token must also fit within the policy after provider latency. A policy expiring at noon UTC stops covering new requests at 11:00 UTC, even if the gateway and its other operations are healthy. Plan a separately authorized successor before that cutoff or account for the interruption. Respect the end of any temporary grants.
+
+A matching controller and gateway report `github_policy_expiring` on an authorized sync request during this window. Older installations can report `github_credential_unavailable`. Verify the timing against the reviewed policy before attributing a generic error. The signed receipt still reports `unavailable`. A failed open-only sync preserves `open_only: true`, even before the first page. Full syncs omit the flag, as do older failure records. Treat missing scope on historical failures as unknown. A failed fetch supplies no trustworthy count.
+
+Check `health` for `sync_incomplete` on enabled routes and `integrations.status` for the last result and retry time. Respect backoff. A healthy process or a successful timer exit can coexist with an incomplete snapshot. Confirm a later complete sync with the requested scope and a fresh timestamp before relying on intake again.
 
 Run the following on the controller or through a trusted owner session. Choose only authorized steps. A manual sync creates unapproved tickets and leaves other trackers alone. Refresh before selecting work. Removing the selected label makes an existing ticket disputed.
 
@@ -257,6 +265,16 @@ edited comments. Inspect the original comment and avoid a new key
 for that event, even if the first call timed out. Only one writer should
 own these reports. GitHub cannot atomically check issue state and append,
 and a separate controller or other writer can race this operation.
+
+### Inspect required results
+
+`github checks` reports `skipped` and `neutral` check names separately from failures and missing checks. If a protected base requires checks, `positive` requires a successful result from at least one required context, including the specified GitHub App when pinned. An unrelated notification alone cannot qualify. With no named requirements the controller still needs a positive result.
+
+Some checks apply only to particular changes. GitHub [can accept skipped or neutral results](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches). For an indispensable result, the owner can add `"required_success": {"Independent review": 71}` to the GitHub setup JSON. Use the exact check name and numeric ID of the **reporting App**. This requires exactly one completed successful check run on the proposed head. A same-name status, another App or two competing runs leave the check in `unproven` and prevent merge. This proves the provider's reported disposition. Assess the actual review evidence separately.
+
+Inspect the setup preview and authorize its digest. Omitting this field on a later update preserves the binding. To remove all pins, explicitly supply an empty object and review the previous pins in the new preview. This policy grants no additional GitHub permissions. A repository file alone cannot set or relax it.
+
+### Merge a verified change
 
 Merge is a separate action. Use `millwright github merge --id garden-web --number 42 --method merge` for a preview while the verified attempt is still valid. Only an authorized owner can apply that plan with `--approve DIGEST`. Confirm current green checks, reviews, the protected base and both revisions. A merge can trigger deployment. The controller requires a matching publication and proof, then asks GitHub to merge the exact head. GitHub enforces the head SHA atomically. Issue revisions and the base branch can still change between readback and the write. Keep GitHub’s own merge protections in force.
 

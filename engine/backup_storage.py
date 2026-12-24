@@ -1,0 +1,102 @@
+"""A per-export, owner-pinned volume for the anonymous frozen tar."""
+import contextlib
+import os
+from pathlib import Path
+import stat
+
+from core import Error, require
+
+
+def check_plan(home, plan):
+    require(isinstance(plan, dict) and set(plan) == {"directory", "device", "inode", "limit", "reserve"}
+            and isinstance(plan["directory"], str) and "\x00" not in plan["directory"]
+            and all(type(plan[k]) is int and 0 < plan[k] < 2**63 for k in ("device", "inode", "limit", "reserve")),
+            "INVALID_SCRATCH")
+    path = Path(plan["directory"])
+    require(path.anchor == "/" and len(path.parts) > 1 and str(path) == plan["directory"]
+            and ".." not in path.parts and not path.is_relative_to(home) and not home.is_relative_to(path)
+            and plan["device"] != home.stat().st_dev, "INVALID_SCRATCH")
+    return path
+
+
+@contextlib.contextmanager
+def directory(path, plan):
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open("/", flags)
+    try:
+        for part in path.parts[1:]:
+            previous, fd = fd, os.open(part, flags, dir_fd=fd)
+            os.close(previous)
+        entry = os.fstat(fd)
+        require((entry.st_dev, entry.st_ino) == (plan["device"], plan["inode"])
+                and entry.st_uid == os.geteuid() and stat.S_IMODE(entry.st_mode) == 0o700, "SCRATCH_CHANGED")
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def space(fd, minimum):
+    usage = os.fstatvfs(fd)
+    require(usage.f_bavail * usage.f_frsize >= minimum, "SCRATCH_CAPACITY")
+
+
+def anonymous(directory_fd):
+    require(hasattr(os, "O_TMPFILE") and hasattr(os, "posix_fallocate"), "SCRATCH_UNAVAILABLE")
+    fd = os.open(".", os.O_TMPFILE | os.O_EXCL | os.O_RDWR | os.O_CLOEXEC, 0o600, dir_fd=directory_fd)
+    return os.fdopen(fd, "w+b")
+
+
+class Snapshot:
+    def __init__(self, stream, plan, path):
+        self.stream, self.plan, self.path = stream, plan, path
+        f = os.fstat(stream.fileno())
+        require(stat.S_ISREG(f.st_mode) and f.st_dev == plan["device"] and f.st_uid == os.geteuid()
+                and f.st_nlink == 0 and not f.st_mode & 0o077, "SCRATCH_CHANGED")
+
+    def reserve(self):
+        # Reserve space only after the controller releases its SQLite write transaction.
+        try:
+            os.posix_fallocate(self.stream.fileno(), 0, self.plan["limit"])
+        except OSError:
+            raise Error("SCRATCH_CAPACITY") from None
+        space(self.stream.fileno(), self.plan["reserve"])
+
+    def tell(self):
+        return self.stream.tell()
+
+    def write(self, data):
+        require(self.tell() + len(data) <= self.plan["limit"], "SCRATCH_LIMIT")
+        count = self.stream.write(data)
+        require(count == len(data), "INCOMPLETE_SNAPSHOT")
+        return count
+
+    def drain(self, target):
+        from backup_snapshot import drain_file
+        size = self.tell()
+        require(drain_file(self.finish(), target) == size, "INCOMPLETE_SNAPSHOT")
+
+    def finish(self):
+        size = self.tell()
+        require(size > 0, "SCRATCH_EMPTY")
+        self.stream.flush()
+        require(os.fstat(self.stream.fileno()).st_size >= size, "INCOMPLETE_SNAPSHOT")
+        self.stream.truncate(size)
+        try:
+            with directory(self.path, self.plan) as fd:
+                space(fd, self.plan["reserve"])
+        except OSError:
+            raise Error("SCRATCH_CHANGED") from None
+        return self.stream
+
+
+@contextlib.contextmanager
+def stage(home, plan):
+    path = check_plan(home, plan)
+    with contextlib.ExitStack() as stack:
+        try:
+            fd = stack.enter_context(directory(path, plan))
+            space(fd, plan["reserve"] + plan["limit"])
+            stream = stack.enter_context(anonymous(fd))
+        except OSError:
+            raise Error("SCRATCH_UNAVAILABLE") from None
+        yield Snapshot(stream, plan, path)

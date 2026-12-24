@@ -101,6 +101,8 @@ def gateway(path, request=None):
             return identity
         require(identity == request.pop("identity"), "gateway_identity_changed")
         reply = gateway_remote.exchange(path, request)
+        if reply == dict(ok=False, reason="gateway_github_policy_expiring"):
+            raise Error("github_policy_expiring")
         require(reply.get("ok") is True, "github_credential_unavailable")
         result = reply["result"]
         require(type(result["expires"]) is int and now() + 5 < result["expires"] <= now() + 3700
@@ -195,9 +197,20 @@ def intake(app):
     return dict(issue_ownership="shared" if app.get("label") else "factory", label=app.get("label"))
 
 
+def required_success(value):
+    """An owner can require actual successful check runs from named GitHub Apps."""
+    from signals import clean
+
+    require(isinstance(value, dict) and len(value) <= 100 and all(
+        isinstance(name, str) and 0 < len(name) <= 255 and name == clean(name)
+        and type(source) is int and 0 < source < 2**63 for name, source in value.items()
+    ), "invalid_github_evidence")
+    return dict(value)
+
+
 def plan(c, a):
     keys = {"id", "project", "repo", "app_id", "installation_id", "gateway", "operation", "actions"}
-    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership", "hosted", "installation_permissions"}, "invalid_github_config")
+    require(keys <= set(a) <= keys | {"approve", "label", "issue_ownership", "hosted", "installation_permissions", "required_success"}, "invalid_github_config")
     p = c.need("project", safe(a["project"]))
     source = repository(p, safe(a["repo"]))
     for key in ("app_id", "installation_id"):
@@ -211,6 +224,11 @@ def plan(c, a):
     ident = safe(a["id"])
     old = c.get("github_app", ident, {})
     scope = issue_scope(p, a, old)
+    # A token rotation or temporarily disabling checks must not drop a review requirement.
+    previous = old.get("required_success", {})
+    protection = required_success(a.get("required_success", previous))
+    if protection:
+        scope["required_success"] = protection
     primary = p.get("tracker") == ident
     if a.get("hosted", primary):
         require((primary or not p.get("tracker")) and "sync" in a["actions"], "authority_conflict")
@@ -229,6 +247,8 @@ def plan(c, a):
                actions=sorted(a["actions"]), gateway=str(path), enabled=True,
                identity=gateway(path) if path.is_file() else None, **scope)
     proposal = dict(app, instance=c.instance, project_revision=p["rev"], expected=old.get("rev", 0))
+    if protection != previous:
+        proposal["previous_required_success"] = previous
     if old and intake(old) != intake(app):
         proposal["previous_intake"] = intake(old)
     return app, dict(proposal, plan_sha256=digest(proposal))
@@ -282,6 +302,7 @@ def handle(c, op, a):
                 bindings.append(dict(id=app["id"], repo=app["repo"], actions=app["actions"], enabled=app["enabled"],
                                      revision=app["rev"], permissions=dict(granted),
                                      hosted=app.get("hosted", False),
+                                     required_success=app.get("required_success", {}),
                                      observed=status.get("updated"), last_probe=status.get("available"), **intake(app),
                                      fresh=0 <= now() - status.get("updated", 0) <= 3600
                                      and status.get("binding_revision") == app["rev"]))

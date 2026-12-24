@@ -62,7 +62,7 @@ PUBLICATION = {
 
 GITHUB_APP = {
     "github.inventory": "Read local App binding health, actions and permission limits {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,approve?}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,required_success?,approve?}",
     "github.status": "Request a fresh GitHub App repository identity check {id}",
     "github.disable": "Plan or disable one binding and its routes {id,approve?}",
 }
@@ -313,6 +313,7 @@ OPS = {
     "health": "Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}",
     "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
     "health.refresh": "Reconcile configured storage admission hold {deep?}",
+    "backup.staged": "Encrypted backup on Linux {recipient,output,scratch:{directory,device,inode,limit,reserve},rehearsal?}",
     "backup": "Consistent encrypted snapshot {recipient,output,[rehearsal:{recipient,output}]}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",

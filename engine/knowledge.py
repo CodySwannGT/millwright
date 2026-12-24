@@ -267,15 +267,17 @@ def adopt(c, op, a):
     if managed:
         require(branch == "main", "branch")
         dest = root / "app.git"
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as private:
+            td = Path(private) / "product"
             shutil.copytree(
                 c.root / "examples/product",
                 td,
-                dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__", "*.sqlite*"),
             )
+            # The installed example may be read-only. Only the private copy needs new files.
+            td.chmod(0o700)
             import embedded
-            embedded.seed(Path(td), c.root)
+            embedded.seed(td, c.root)
             git(td, "init", "-b", "main")
             git(td, "add", ".")
             git(td, "commit", "-qm", "Bootstrap sample product")

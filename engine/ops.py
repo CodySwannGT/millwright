@@ -425,7 +425,6 @@ def seal_snapshot(snapshot, destinations):
     """Compress once. Each encryptor sees the same bytes and only its own recipient."""
     with contextlib.ExitStack() as files:
         outputs = [files.enter_context(tempfile.NamedTemporaryFile(dir=path.parent)) for path, _ in destinations]
-        snapshot.seek(0)
         with contextlib.ExitStack() as processes:
             encryptors = [
                 processes.enter_context(subprocess.Popen(["age", "-r", recipient],
@@ -436,11 +435,11 @@ def seal_snapshot(snapshot, destinations):
             class Stream:
                 def write(self, data):
                     for process in encryptors:
-                        process.stdin.write(data)
+                        require(process.stdin.write(data) == len(data), "INCOMPLETE_SNAPSHOT")
                     return len(data)
 
             with gzip.GzipFile(fileobj=Stream(), mode="wb", compresslevel=1) as stream:
-                shutil.copyfileobj(snapshot, stream, 256 * 1024)
+                snapshot.drain(stream)
             for process in encryptors:
                 process.stdin.close()
             require(all(process.wait() == 0 for process in encryptors), "ENCRYPTION_FAILED")
@@ -461,16 +460,7 @@ def seal_snapshot(snapshot, destinations):
         return receipts[0]
 
 
-def backup(c, a, retire=False):
-    import backup_snapshot
-    import ops_retirement
-    policy = None
-    exported = {}
-    if retire:
-        require(c.instance == a["instance"], "INSTANCE_MISMATCH")
-        require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
-        policy = ops_retirement.plan(c, a)
-        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def backup_destinations(c, a, retire):
     dest = Path(a["output"]).resolve()
     require(not dest.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
     require(not dest.exists(), "EXPORT_OCCUPIED")
@@ -489,9 +479,28 @@ def backup(c, a, retire=False):
         require(not sibling.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
         require(sibling != dest and not sibling.exists(), "EXPORT_OCCUPIED")
         destinations.append((sibling, extra["recipient"]))
+    return destinations
+
+
+def backup(c, a, retire=False, staged=False):
+    import backup_storage
+    import backup_snapshot
+    import ops_retirement
+    require(staged == ("scratch" in a) and not (staged and retire), "INVALID_SCRATCH")
+    policy = None
+    exported = {}
+    if retire:
+        require(c.instance == a["instance"], "INSTANCE_MISMATCH")
+        require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
+        policy = ops_retirement.plan(c, a)
+        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    if staged:
+        backup_storage.check_plan(c.home, a["scratch"])
+    else:
+        destinations = backup_destinations(c, a, retire)
     auth = json.loads(private(c.home / "writer.json"))
-    with tempfile.TemporaryDirectory(dir=c.home) as tmp, tempfile.TemporaryFile(dir=c.home) as snapshot:
-        p = Path(tmp)
+    with contextlib.ExitStack() as files, contextlib.ExitStack() as staging:
+        p = Path(staging.enter_context(tempfile.TemporaryDirectory(dir=c.home)))
         with (
             contextlib.closing(sqlite3.connect(c.home / "state.db")) as src,
             contextlib.closing(sqlite3.connect(p / "state.db")) as dst,
@@ -505,6 +514,13 @@ def backup(c, a, retire=False):
                 generations = backup_snapshot.inventory(c.home, BACKUP_DIRS)
                 c.unlock()
             require(dst.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
+        if staged:
+            # Even opening a second filesystem can block. Keep every access after unlock.
+            destinations = backup_destinations(c, a, retire)
+            snapshot = files.enter_context(backup_storage.stage(c.home, a["scratch"]))
+            snapshot.reserve()
+        else:
+            snapshot = files.enter_context(backup_snapshot.FrozenTar(c.home))
         copies = {}
         hashes = capture_workspaces(c, p, workspaces, None if retire else copies)
         (p / "restore.json").write_text(
@@ -544,7 +560,10 @@ def backup(c, a, retire=False):
         # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
             require(generations == backup_snapshot.inventory(c.home, BACKUP_DIRS), "SNAPSHOT_CHANGED")
+        staging.close()
         receipt = seal_snapshot(snapshot, destinations)
+        if staged:
+            receipt["scratch"] = dict(plan=digest(a["scratch"]), bytes=snapshot.tell())
     c.lock()
     rec = c.put("backup", uid(), receipt)
     if retire:
@@ -626,13 +645,15 @@ def restore(c, a):
             data.seek(0)
             subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, check=True)
             require(os.fstat(data.fileno()).st_ctime_ns == changed, "BACKUP_MISMATCH")
-        with tarfile.open(p / "backup.tgz", "r:gz") as tf:
+        import backup_reader
+        with backup_reader.contents(p / "backup.tgz") as tf:
             for ent in tf:
                 path = Path(ent.name)
                 require(
                     path.parts[0] in (*BACKUP_DIRS, "state.db", "restore.json")
                     and ".." not in path.parts
-                    and ent.isfile(),
+                    and ent.isfile()
+                    and not ent.issparse(),
                     "INVALID_BACKUP",
                 )
                 file = p / path
@@ -760,8 +781,8 @@ def handle(c, op, a):
         from ops_health import monitor
 
         return monitor(c, op, a)
-    if op in ("backup", "offboard"):
-        return backup(c, a, op == "offboard")
+    if op in ("backup", "offboard", "backup.staged"):
+        return backup(c, a, retire=op == "offboard", staged=op == "backup.staged")
     if op == "restore":
         return restore(c, a)
     if op == "archive":

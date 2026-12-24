@@ -377,6 +377,11 @@ def investigate(c, policy, deep):
                         alerts.append(["unsafe_credential", r["id"]])
                 except OSError:
                     alerts.append(["missing_credential", r["id"]])
+    for route in c.all("route"):
+        if route.get("enabled") and "sync" in route["actions"]:
+            sync = c.get("sync", route["id"])
+            if sync and not sync.get("complete"):
+                alerts.append(["sync_incomplete", route["id"]])
     for r in c.all("attempt"):
         if r.get("state") == "active":
             worker = c.get("worker", r["worker"], {})

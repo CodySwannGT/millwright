@@ -30,9 +30,21 @@ millwright factory recovery forge --recipient "$recipient" --approve "$schedule_
 millwright factory status forge
 ```
 
-The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local exports retain four copies. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
+The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
+
+A failed backup command can leave a complete encrypted file. The producer preserves that file and stops before rotating copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
+
+## Update a scheduled producer
+
+An application upgrade leaves the installed backup programs in place. With the original operator registry, run `millwright factory status forge` to verify the approved schedule and its latest upload. Reuse the original recipient to preview `millwright factory recovery forge --recipient "$recipient"`. A producer change identifies the previous approval, previous producer, replacement and maintenance helper by digest. Schedule the change away from backups and rehearsals. Review the additional disk reads required to verify the older copies.
+
+Apply only that exact proposal through the same `--approve` interface. The operator checks the previous files and object, replaces one file while the archive service is idle, then independently checks the new installation. The timer, uploader, recipient and bucket stay in place. Verify the next scheduled export and rehearse a new restore before relying on the change. This operation covers the off-host archive service. A standalone first-boot user timer has its own installed copy.
+
+A result of `installed` records the last known versions through an idle observation after replacement. A timer activation that raced the replacement might still have used the older program. The next successful readiness check must match a different version with an export time after that observation. An earlier version cannot earn restore credit under the new approval.
+
+If the response is lost, keep the pending registry record. With `pending_readback` set, the same approval checks the original command and installation without requesting another replacement. A confirmed busy refusal and a separate verification of the original installation leave it current. Obtain a fresh preview before another attempt. If it still sees the prior version, preserve the registry and inspect the original command and host before further maintenance. Never remove an uncertain intent to force a second replacement.
 
 ## Restore enrolled repositories
 

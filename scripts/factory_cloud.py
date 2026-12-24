@@ -405,17 +405,28 @@ def snapshots(c, receipt):
                for s in result["Snapshots"])
 
 
-def remote(c, receipt, command):
+def remote(c, receipt, command, *, dispatched=None):
     confirm(c, receipt)
     run_id = aws(c, "ssm", "send-command", "--instance-ids", receipt["instance"], "--document-name",
                  "AWS-RunShellScript", "--parameters", encode({"commands": [command]}).decode(),
                  "--comment", "Millwright operator")["Command"]["CommandId"]
+    if dispatched:
+        dispatched(run_id)
+    return remote_result(c, receipt, run_id)
+
+
+def remote_result(c, receipt, run_id):
+    """Inspect an existing invocation. This path can never submit a command."""
+    row = remote_invocation(c, receipt, run_id)
+    require(row["Status"] == "Success", "ssm_operation_failed")
+    return json.loads(row["StandardOutputContent"])
+
+
+def remote_invocation(c, receipt, run_id):
     for _ in range(90):
         r = aws(c, "ssm", "get-command-invocation", "--command-id", run_id, "--instance-id",
                 receipt["instance"], absent=b"InvocationDoesNotExist")
-        if r:
-            if r["Status"] == "Success":
-                return json.loads(r["StandardOutputContent"])
-            require(r["Status"] in ("Pending", "InProgress", "Delayed"), "ssm_operation_failed")
+        if r and r["Status"] not in ("Pending", "InProgress", "Delayed"):
+            return r
         time.sleep(2)
     raise Invalid("ssm_outcome_unknown")

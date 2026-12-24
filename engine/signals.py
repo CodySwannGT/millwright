@@ -470,6 +470,7 @@ def sync(c, r, *, open_only=False):
             r["id"],
             dict(
                 complete=False,
+                **({"open_only": True} if open_only else {}),
                 reason=getattr(e, "code", "invalid_page"),
                 failures=failures,
                 retry=now() + max(getattr(e, "retry", 0), min(3600, 2 ** min(failures, 11))),

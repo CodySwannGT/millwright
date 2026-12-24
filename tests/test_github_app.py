@@ -61,6 +61,23 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_positive_results_are_an_explicit_binding_change(self):
+        self.cfg["required_success"] = {"✅ Reviewed": 32}
+        saved = self.authorize()
+        old = saved["required_success"]
+        self.assertEqual(old, self.cfg.pop("required_success"))
+        keep = self.c.call("github.setup", self.cfg)
+        self.assertEqual(keep["required_success"], old)
+        reset = self.c.call("github.setup", dict(self.cfg, required_success={}))
+        self.assertEqual(reset["previous_required_success"], old)
+        self.assertNotEqual(reset["plan_sha256"], keep["plan_sha256"])
+        with self.assertRaisesRegex(Error, "github_plan_changed"):
+            self.c.call("github.setup", dict(self.cfg, approve=reset["plan_sha256"]))
+        self.assertEqual(self.c.need("github_app", "source"), saved)
+        for wrong in (None, [], {"": 3}, {"extra ": 4}, {"review": False}, {"review": 0}, {"review": "3"}):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(Error, "invalid_github_evidence"):
+                self.c.call("github.setup", dict(self.cfg, required_success=wrong))
+
     def test_inventory_uses_the_binding_without_requesting_access(self):
         self.cfg.update(actions=["fetch", "sync", "checks"], installation_permissions=dict(
             contents="write", issues="write", pull_requests="write", checks="read", statuses="read", actions="read"))
@@ -105,6 +122,47 @@ class AppBinding(unittest.TestCase):
         self.assertGreater(off["revision"], binding["revision"])
         self.grant.assert_not_called()
         self.provider.assert_not_called()
+
+    def test_failed_sync_reports_scope_and_health_until_recovery(self):
+        self.authorize()
+        c = self.c
+        args = dict(id="source", open_only=True)
+        healthy = self.grant.return_value
+        alert = ["sync_incomplete", "source"]
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
+        self.grant.return_value = dict(ok=False, reason="gateway_github_policy_expiring")
+        sync = c.call("integrations.sync", args)
+        self.assertFalse(sync["complete"])
+        self.assertTrue(sync["open_only"])
+        self.assertEqual(sync["reason"], "github_policy_expiring")
+        self.assertEqual(sync["failures"], 1)
+        self.assertGreater(sync["retry"], sync["updated"])
+        for key in ("count", "cursor", "excluded_closed"):
+            self.assertNotIn(key, sync)
+        self.assertIn(alert, c.call("health", {})["alerts"])
+        self.assertEqual(c.call("integrations.status", {})[0]["health"], "incomplete")
+        # Never reflect arbitrary responses into durable records.
+        self.grant.return_value = dict(ok=False, reason=self.secret)
+        failed = c.call("integrations.sync", dict(id="source"))
+        self.assertFalse(failed["complete"])
+        self.assertNotIn("open_only", failed)
+        self.assertEqual(failed["reason"], "github_credential_unavailable")
+        self.assertEqual(failed["failures"], 2)
+        self.assertNotIn(self.secret, json.dumps(failed))
+        self.grant.return_value = healthy
+        self.response.read.return_value = b"[]"
+        restored = c.call("integrations.sync", args)
+        self.assertTrue(restored["complete"] and restored["open_only"])
+        self.assertEqual(restored["failures"], 0)
+        self.assertNotIn("reason", restored)
+        self.assertNotIn("retry", restored)
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
+        # Preserve visibility for old records without a scope. Retiring a route clears the alert.
+        c.put("sync", "source", dict(complete=False, failures=1))
+        self.assertIn(alert, c.call("health", {})["alerts"])
+        off = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=off["plan_sha256"]))
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
 
     def test_setup_and_intake(self):
         app = self.authorize()
