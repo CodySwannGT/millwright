@@ -140,6 +140,7 @@ def validate(w, pins=None):
         gitfile = Path(path) / ".git"
         require(
             not Path(path).is_symlink()
+            and gitfile.is_file()
             and not gitfile.is_symlink()
             and digest(gitfile.read_bytes()) == w["metadata"][n],
             "workspace_changed",

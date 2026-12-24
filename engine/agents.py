@@ -50,9 +50,15 @@ def tree(paths, blobs=False, c=None, limit=96 << 20):
 
 
 def snapshot(c, t, x):
+    from delivery import validate
+
     w = c.need("workspace", x["id"])
+    require(all(Path(path).resolve() == c.home / "workspaces" / w["id"] / repo
+                for repo, path in w["paths"].items()), "workspace_changed")
+    validate(w)
     files = workspace_tree(w, c=c)
     require(files == workspace_tree(w), "changing_workspace")
+    validate(w)
     return c.put(
         "checkpoint",
         uid(),
@@ -786,6 +792,9 @@ def handle(c, op, a):
         return profile
     if op.startswith("worker."):
         return remote(c, op, a)
+    if op == "workspace.recover":
+        import workspace_recovery
+        return workspace_recovery.rebuild(c, a)
     if op == "workspace.list":
         return [w for w in c.all("workspace") if not a.get("ticket") or a["ticket"] == w["ticket"]]
     if op == "preview":

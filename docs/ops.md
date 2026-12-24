@@ -137,6 +137,22 @@ The owner cookie in writer.json references a private authority under the parent'
 
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
 
+### Recover a missing controller checkout
+
+Losing a whole controller checkout can prevent new backups, even after a draft was saved. A worker can also lose its own source copy. For a worker loss alone use normal suspension and reassignment. Keep the last verified backup.
+
+For a missing controller checkout, inspect the attempt, its ticket, the workspace and its checkpoint. Let the attempt settle first. On a stopped worker, revoke that worker and reconcile the attempt with `recover`. Check its reservation. From the private owner interface, preview the repair and compare the missing repositories, source, pins, digest and revision with your records.
+
+```sh
+millwright workspace recover --attempt "$ATTEMPT" --checkpoint "$CHECKPOINT"
+millwright workspace recover --attempt "$ATTEMPT" --checkpoint "$CHECKPOINT" --approve "$PLAN"
+millwright record --kind workspace_recovery --id "$ATTEMPT"
+```
+
+Use the preview's plan digest only for the reviewed repair. The operation writes whole absent directories, preserves the existing Git registration and refuses drift. It leaves ticket state, holds, assignments, revisions of the ticket and publication unchanged. It cannot establish whether other edits existed after the checkpoint. An earlier version could record an empty checkpoint if the whole directory vanished during suspension. Investigate unexpected deletions before using a saved tree.
+
+Omit the checkpoint only when that attempt has none. Review the resulting commit pins and the risk of unsaved changes. This path reconstructs the permitted committed files. Uncommitted edits remain unknown. Missing Git metadata, an edited sibling checkout or a partial directory needs separate investigation. Never clear an existing path to force the repair. After interruption, inspect the saved receipt and preview again. Verify each worktree, the new encrypted backup and a restore before relying on it.
+
 ### Transfer and verify removal
 
 Drain active leases and stop automated services before transfer. Disable owned service units and end private network sessions. Check labels and paths before removing definitions. Revoke upstream permissions with the provider. Transfer only to an authorized recipient, using the recovery authority and the separately escrowed material described above.
