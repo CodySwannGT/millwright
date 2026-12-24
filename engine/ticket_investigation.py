@@ -130,6 +130,33 @@ def witnessed(c, t, episode):
             and signal.get("at") == episode["at"])
 
 
+def missing_inputs(c, t):
+    """Which literal file requirements exist only in the incident's private verifier?"""
+    import knowledge
+
+    literals = {}
+    for index, claim in enumerate(t["acceptance"]):
+        spec = t.get("verification", {}).get(claim)
+        if isinstance(spec, dict) and ("equals" in spec or "contains" in spec):
+            literals[index] = spec.get("equals", spec.get("contains"))
+    if not literals:
+        return []
+    # Use only the fields in the work brief and governing answers. The raw
+    # report, proposed values and the verification plan are not instructions.
+    given = [t.get("value"), t.get("instructions")]
+    for key in t.get("rules", []):
+        decision = knowledge.governing(c, key, t["project"])
+        if decision and isinstance(decision.get("answer"), dict):
+            given.extend(decision["answer"].values())
+    missing = []
+    for index, literal in literals.items():
+        quoted = json.dumps(literal, ensure_ascii=False)
+        if not any(isinstance(field, str) and ((literal and literal in field) or quoted in field)
+                   for field in [t["acceptance"][index], *given]):
+            missing.append(index)
+    return missing
+
+
 def current(c, p, t):
     episode = episode_for(c, t)
     summary = None

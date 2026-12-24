@@ -239,6 +239,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("reconciliation")
         if episode and isinstance(t.get("value"), str) and t["value"].strip() == t["title"].strip():
             reasons.append("missing_value")
+        if episode and ticket_investigation.missing_inputs(c, t):
+            reasons.append("missing_outcome_input")
     if t.get("source_changed"):
         reasons.append("source_changed")
     if any(not name.strip() or not name.isprintable() or "\\" in name
@@ -401,6 +403,8 @@ def explain(c, t, preview=False, *, reads=None):
     for reason in reasons:
         if reason.startswith(("decision:", "question:")):
             wake.append("governing answer")
+        elif reason == "missing_outcome_input":
+            wake.append("use ticket.refine to locate missing copy, supply approved text or bind a behavior check")
         elif reason.startswith("unbound_intent:"):
             wake.append("link governing rule or narrow scope")
         elif reason in ("unverified_acceptance", "missing_acceptance", "missing_value", "missing_scope",

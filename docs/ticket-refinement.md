@@ -15,6 +15,8 @@ Reporters can provide a short title or send a supported signal. For example, a m
 
 For an advisory feed, use the generic signal adapter with the CVE identifier as the entire `subject` and an actionable state such as `open`. The brief retains a well-formed identifier. The reporter supplies a lead. Applicability to the project's actual dependencies still requires evidence.
 
+For a signal-generated incident, a file check can accidentally hide the requested wording from the worker. For example, “show Saturday hours” does not tell the agent which hours to publish. If a `contains` or `equals` assertion requires literal text, put the approved text in the matching criterion, value, instructions or a governing answer. A quoted JSON string also works for text containing line breaks. The controller never copies expected bytes out of an assertion. `missing_outcome_input` blocks implementation and `implementation.missing_inputs` gives the zero-based criterion indexes. Leave an unknown schedule open for investigation. For private examples or results the agent should derive independently, use a registered behavior check. Literal presence alone cannot establish that the wording is correct.
+
 If a project already knows the desired behavior, its owner can add a mapping under `review` in the project policy. This example assumes a registered check named `weekend-hours` with `compare_paths` containing `site/guide.txt`.
 
 ```json

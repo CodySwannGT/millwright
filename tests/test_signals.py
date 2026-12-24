@@ -613,8 +613,9 @@ class Routes(unittest.TestCase):
         self.assertIn("missing_value", f("explain", **req)["reasons"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
         self.assertFalse(f("list", kind="reservation"))
+        self.assertIn("missing_outcome_input", f("explain", **req)["reasons"])
         saved = f("ticket.revise", **req, expected=incomplete["rev"], changes=dict(
-            value="Patients see a warning while booking is slow", instructions="Reproduce on the booking form"))
+            value="Patients see 'Booking is delayed' while booking is slow", instructions="Reproduce on the booking form"))
         self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
         brief = f("context", **req)
         self.assertEqual(brief["work"]["value"], saved["value"])

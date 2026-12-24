@@ -265,6 +265,7 @@ def inspect(c, a):
     return dict(project=p["id"], ticket=t["id"], revision=t["rev"], source=t["source"],
                 external=t.get("external"), tracker_revision=t.get("tracker_revision"),
                 investigation=investigation, implementation=dict(ready=admission["eligible"], blockers=reasons,
+                    missing_inputs=ticket_investigation.missing_inputs(c, t) if "missing_outcome_input" in reasons else [],
                     preview=bool(changes), worker="local"),
                 value=t["value"], dependencies=t["dependencies"], rules=t["rules"], risk=t["risk"],
                 budget=t["budget"], recovery=t["recovery"], instructions=t.get("instructions"),

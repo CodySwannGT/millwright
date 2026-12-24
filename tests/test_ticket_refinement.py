@@ -439,6 +439,61 @@ class TicketRefinement(unittest.TestCase):
         self.assertEqual(stored["verification"][0]["operator"], "contains")
         self.assertTrue(f("audit.verify")["head"])
 
+    def test_incident_cannot_hide_the_requested_copy_in_a_private_check(self):
+        self.adopt()
+        f = self.f
+        text = "Saturday 10 am to 2 pm"
+        notice = "Sunday closed"
+        event = f("signals.local", project="garden", id="timing", payload=dict(
+            subject="hours", state="alarm", trace="report", description=text, instructions=text))
+        req = dict(ticket=event["ticket"])
+        spec = dict(value="Visitors see weekend opening hours", scope=[self.path, "site/other"],
+                    acceptance=["Saturday hours", notice], instructions="Reproduce on the guide",
+                    verification={"Saturday hours": dict(path=self.path, contains=text),
+                                  notice: dict(path="site/other", equals=notice)})
+        t = f("ticket.revise", **req, expected=f("status", **req)["rev"], changes=dict(spec, authorized=True))
+        view = f("ticket.refine", **req)
+        self.assertTrue(view["investigation"]["ready"])
+        self.assertEqual(view["implementation"]["blockers"], ["missing_outcome_input"])
+        self.assertEqual(view["implementation"]["missing_inputs"], [0])
+        self.assertNotIn(text, json.dumps(view))
+        self.assertNotIn(text, json.dumps(f("context", **req)))
+        self.assertFalse(f("explain", **req)["eligible"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        change = dict(instructions="Publish the confirmed schedule: " + text)
+        self.assertTrue(f("ticket.refine", **req, changes=change)["implementation"]["ready"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        f("ticket.revise", **req, expected=t["rev"], changes=change)
+        attempt = f("claim", **req)
+        brief = json.loads((f.home / "artifacts" / attempt["context"]).read_bytes())
+        self.assertIn(text, brief["work"]["instructions"])
+        self.assertNotIn(text, json.dumps(brief["verification"]))
+
+    def test_incident_copy_tracks_the_governing_answer_and_exact_line_endings(self):
+        self.adopt()
+        f = self.f
+        text = "Samedi 10 h à 14 h\n"
+        event = f("signals.local", project="garden", id="notice", payload=dict(subject="copy", state="alarm"))
+        req = dict(ticket=event["ticket"])
+        q = f("decision.ask", project="garden", tickets=[event["ticket"]], rule="hours", scope="guide",
+              fields=["copy"], audience=["owner"], question="Which hours?", options=[text, "Closed"],
+              recommendation=text, evidence=["notice"])
+        d = f("decision.answer", question=q["id"], expected=q["rev"], answer={"copy": text})
+        f("ticket.revise", **req, expected=f("status", **req)["rev"], changes=dict(
+            scope=[self.path], authorized=True, value="Show the approved hours", rules=["hours"],
+            acceptance=["Guide matches hours"], verification={"Guide matches hours": dict(path=self.path, equals=text)}))
+        self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
+        self.assertEqual(f("context", **req)["intent"][0]["answer"]["copy"], text)
+        f("decision.revise", rule="hours", expected=d["rev"], answer={"copy": text.rstrip()})
+        view = f("ticket.refine", **req)
+        self.assertEqual(view["implementation"]["missing_inputs"], [0])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        preview = f("ticket.refine", **req, changes=dict(instructions=json.dumps(text, ensure_ascii=False)))
+        self.assertEqual(preview["implementation"]["missing_inputs"], [])
+        self.assertFalse(f("ticket.refine", **req)["implementation"]["ready"])
+
     def test_advisory_id_survives_generic_intake_without_free_form_content(self):
         f = self.f
         self.adopt()
