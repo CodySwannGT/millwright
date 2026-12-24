@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.9", "date":"2026-12-24",
+      "audience":"operators",
+      "changes":[
+        {"id":"cpu-credits","title":"Let burstable AWS factory hosts use unlimited CPU credits","body":"Set cpuCredits to unlimited for a T3 or T3a host to avoid throttling at its baseline. AWS bills CPU use above the baseline. The plan states the most this can add in a month, and the stack adds an alarm when surplus credits are charged. The default stays standard, and existing configurations are unchanged."}
+      ]
+    },
+    {
       "version":"1.40.8", "date":"2026-12-23",
       "audience":"operators",
       "changes":[

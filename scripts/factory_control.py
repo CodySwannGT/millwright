@@ -23,6 +23,7 @@ def plan(path, c):
         p["target"] = {k: c[k] for k in ("account", "profile", "region", "subnet", "vpc", "az", "ami",
                                           "bucket", "instanceType", "storageGiB", "tailscaleParameter")}
         p["target"]["publicIpv4"] = c.get("publicIpv4", False)
+        p["target"]["cpuCredits"] = c.get("cpuCredits", "standard")
         p["ssh_key_sha256"] = sha(c["sshKey"].encode()) if c["sshKey"] else None
         p["backup_recipient"] = c["backupRecipient"] or None
         p["resources"] = [c["instanceType"] + " private EC2, no inbound rules or public IP, outbound via subnet",
@@ -32,6 +33,9 @@ def plan(path, c):
                           "Non-root owner service, Docker and manual dispatch"]
         if c.get("publicIpv4"):
             p["resources"][0] = c["instanceType"] + " EC2 with ephemeral public IPv4, no inbound rules"
+        if c.get("cpuCredits") == "unlimited":
+            p["resources"][0] += ", unlimited CPU credits billed above the baseline"
+            p["resources"].append("Alarm when surplus CPU credits are charged, without a notification target")
         p["permissions"] = ["Create stack with IAM roles, EC2, lifecycle snapshots and alarm",
                             "Upload one installation object and read this account's target metadata",
                             "Host can read that object, signal stack, describe volumes and use SSM channels",

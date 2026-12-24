@@ -109,13 +109,18 @@ def valid(pattern, v):
     return isinstance(v, str) and re.fullmatch(pattern, v) and ".." not in v
 
 
+def burstable(instance_type):
+    """T3 and T3a, the burstable x86 Nitro families the host template supports."""
+    return bool(re.fullmatch(r"t3a?\.[a-z0-9]+", instance_type))
+
+
 def example(provider):
     if provider == "ssh":
         return dict(provider="ssh", host="acme-factory", hostname="acme", **SSH,
                     trust="/absolute/path/to/trust.pem", **COMMON)
     return dict(provider="aws", account="123456789012", region="us-east-1", vpc="vpc-0123456789abcdef0",
                 subnet="subnet-0123456789abcdef0", az="us-east-1a", ami="ami-0123456789abcdef0",
-                bucket="acme-private-installers", publicIpv4=False, **AWS, **COMMON)
+                bucket="acme-private-installers", publicIpv4=False, cpuCredits="standard", **AWS, **COMMON)
 
 
 def validate(config):
@@ -123,10 +128,15 @@ def validate(config):
     aws = config["provider"] == "aws"
     c = {**COMMON, **(AWS if aws else SSH), **config}
     fields = example(c["provider"])
-    if aws and "publicIpv4" not in c:
-        fields.pop("publicIpv4")  # Preserve previous registration hashes.
+    for optional in ("publicIpv4", "cpuCredits"):
+        if aws and optional not in c:
+            fields.pop(optional)  # Preserve previous registration hashes.
     require(c.keys() == fields.keys(), "unexpected_or_missing_config_fields")
     require(type(c.get("publicIpv4", False)) is bool, "invalid_public_ipv4")
+    # Unlimited lets a burstable host use more than its baseline and bills the surplus. Only T3 and T3a burst here.
+    require(c.get("cpuCredits", "standard") in ("standard", "unlimited"), "invalid_cpu_credits")
+    require(c.get("cpuCredits", "standard") == "standard" or burstable(c.get("instanceType", "")),
+            "cpu_credits_need_burstable_instance")
     require(type(c["slots"]) is int and 1 <= c["slots"] <= 128, "invalid_slots")
     for group in ("agents", "projects", "routes"):
         items = c[group]

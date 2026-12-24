@@ -26,7 +26,9 @@ function validate(p) {
   for (const [key, rule] of Object.entries(fields)) {
     if (typeof p?.[key] !== 'string' || !rule.test(p[key])) throw Error('Invalid ' + key)
   }
-  if (Object.keys(p).length !== Object.keys(fields).length + 3 || typeof p.publicIpv4 !== 'boolean' ||
+  if (Object.keys(p).length !== Object.keys(fields).length + 4 || typeof p.publicIpv4 !== 'boolean' ||
+      !['standard', 'unlimited'].includes(p.cpuCredits) ||
+      (p.cpuCredits === 'unlimited' && !/^t3a?\./.test(p.instanceType)) ||
       !Number.isInteger(p.storageGiB) || p.storageGiB < 20 || p.storageGiB > 16384 ||
       p.az.slice(0, -1) !== p.region || /^(cn-|us-gov-|us-iso)/.test(p.region) ||
       p.tailscaleParameter.length > 950 || /^\/(aws|ssm)/i.test(p.tailscaleParameter) ||
@@ -120,7 +122,7 @@ function snapshots(stack, p, volume, marker) {
 }
 
 function synth(input) {
-  const p = { publicIpv4: false, ...input }
+  const p = { publicIpv4: false, cpuCredits: 'standard', ...input }
   validate(p)
   const outdir = fs.mkdtempSync(path.join(os.tmpdir(), 'millwright-cdk-'))
   try {
@@ -155,7 +157,7 @@ function synth(input) {
     // Bootstrap installs the supplied key for the restricted account only. Leave the AMI account keyless.
     const host = new ec2.CfnInstance(stack, 'Host', {
       imageId: p.ami, instanceType: p.instanceType, availabilityZone: p.az,
-      creditSpecification: /^t3a?\./.test(p.instanceType) ? { cpuCredits: 'standard' } : undefined,
+      creditSpecification: /^t3a?\./.test(p.instanceType) ? { cpuCredits: p.cpuCredits } : undefined,
       networkInterfaces: [{ deviceIndex: '0', subnetId: p.subnet, groupSet: [sg.attrGroupId],
         associatePublicIpAddress: p.publicIpv4, deleteOnTermination: true }],
       iamInstanceProfile: profile.ref,
@@ -170,6 +172,12 @@ function synth(input) {
       namespace: 'AWS/EC2', metricName: 'StatusCheckFailed', statistic: 'Maximum',
       dimensions: [{ name: 'InstanceId', value: host.ref }], period: 300, evaluationPeriods: 2,
       threshold: 1, comparisonOperator: 'GreaterThanOrEqualToThreshold', treatMissingData: 'breaching'
+    })
+    // Unlimited credits bill CPU use above the baseline. The alarm makes that visible where the status alarm is.
+    if (p.cpuCredits === 'unlimited') new cw.CfnAlarm(stack, 'SurplusCredits', {
+      namespace: 'AWS/EC2', metricName: 'CPUSurplusCreditsCharged', statistic: 'Sum',
+      dimensions: [{ name: 'InstanceId', value: host.ref }], period: 3600, evaluationPeriods: 1,
+      threshold: 0, comparisonOperator: 'GreaterThanThreshold', treatMissingData: 'notBreaching'
     })
     for (const [key, value] of Object.entries({
       InstanceId: host.ref, VolumeId: volume.ref, PrivateIp: host.attrPrivateIp

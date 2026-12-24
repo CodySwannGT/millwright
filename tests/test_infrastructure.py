@@ -6,11 +6,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 from helper import BIN, ROOT
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import account_factory
+import factory_cloud
 import factory_common
 import runner_host
 from factory_common import Invalid, encode, read, save, sha
@@ -74,15 +76,43 @@ class Infrastructure(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(Invalid):
                 runner_host.validate(invalid, "ci")
 
+    def test_unlimited_credits_state_the_most_they_can_add(self):
+        c = dict(factory_common.example("aws"), instanceType="t3a.medium", cpuCredits="unlimited", storageGiB=20)
+        prices = {"Compute Instance": 0.0376, "Storage": 0.08, "CPU Credits": 0.05}
+        asked = []
+
+        def price(c, family, unit, **fields):
+            asked.append((family, unit, fields))
+            return prices[family]
+        with unittest.mock.patch.object(factory_cloud, "price", side_effect=price):
+            row = factory_cloud.estimate(c, 2)
+            # Two vCPUs busy all month, less the 20 % baseline of each, at 0.05 USD per vCPU-hour.
+            self.assertEqual(row["surplus_ceiling_usd"], 58.4)
+            self.assertIn("58.4 USD", row["scope"])
+            self.assertIn(("CPU Credits", "vCPU-Hours", dict(operatingSystem="Linux", instance="T3A")), asked)
+            standard = factory_cloud.estimate(dict(c, cpuCredits="standard"), 2)
+        self.assertNotIn("surplus_ceiling_usd", standard)
+        self.assertEqual(standard["monthly_usd"], row["monthly_usd"])
+
     def test_account_and_foundation_boundaries(self):
         token = account_factory.request_token("f" * 64)
         self.assertLessEqual(len("012345678901-" + token), 64)
         self.assertEqual(token, account_factory.request_token("f" * 64))
         legacy = factory_common.example("aws")
         legacy.pop("publicIpv4")
-        self.assertEqual(factory_common.validate(legacy), legacy)
+        legacy.pop("cpuCredits")
+        self.assertEqual(factory_common.validate(legacy), legacy)  # An older configuration keeps its hash.
         with self.assertRaises(Invalid):
             factory_common.validate(dict(legacy, publicIpv4="false"))
+        burstable = dict(legacy, instanceType="t3a.medium")
+        for credits in ("standard", "unlimited"):
+            self.assertEqual(factory_common.validate(dict(burstable, cpuCredits=credits))["cpuCredits"], credits)
+        for invalid in (dict(burstable, cpuCredits="Unlimited"), dict(burstable, cpuCredits=True),
+                        dict(legacy, cpuCredits="unlimited"), dict(burstable, instanceType="t4g.medium",
+                                                                   cpuCredits="unlimited")):
+            with self.subTest(invalid=invalid), self.assertRaises(Invalid):
+                factory_common.validate(invalid)
+        self.assertEqual(factory_common.validate(dict(legacy, cpuCredits="standard"))["cpuCredits"], "standard")
         network = dict(profile="team", account="012345678901", region="us-east-1", az="us-east-1a")
         self.assertEqual(runner_host.validate(network, "foundation")["cidr"], "10.76.0.0/20")
         for cidr in ("0.0.0.0/0", "172.15.0.0/20", "10.0.2.0/20", "10.0.0.0/24"):
