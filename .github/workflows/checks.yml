@@ -76,7 +76,7 @@ jobs:
             test_authority.Authority.test_narrow test_signals.Routes.test_reconcile_description \
             test_control.Control.test_claim_race_hold_and_evidence test_signals.Routes.test_hosted \
             test_signals.Routes.test_hosted_intake test_signals.Routes.test_chat \
-            test_signals.Routes.test_mappings
+            test_signals.Routes.test_mappings test_signals.Routes.test_investigate_correlated_alerts_before_implementation
 
       - name: Verify optional infrastructure template offline after dependency installation
         working-directory: scripts/aws

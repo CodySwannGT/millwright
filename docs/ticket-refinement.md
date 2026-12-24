@@ -2,6 +2,35 @@
 
 People and integrations can file a rough request. The agent owns refinement. A title and project suffice for intake. Before claiming work, determine who benefits, what would change, what must stay true and how the factory can tell. Use the smallest independent observation that could disprove the outcome.
 
+## Hand off work to a fresh agent
+
+Use `ticket.refine` to read the two stages together. A rough request gets an automatic `initial_investigation` at intake. That snapshot can age. Read the current report again before editing or claiming the ticket.
+
+* **Investigation.** When `investigation.ready` is true, a fresh agent can review the listed project records. The controller supplies a question to investigate, a read scope, a budget, the expected deliverable and any proposed fields. This local pass uses zero provider calls and opens no worker lease. It can run before anyone has approved implementation. Report what happened, the evidence for it, what should change and a check that would fail if the change were wrong. Leave disputed facts open. A model consultation or an external investigation still needs its own authority.
+* **Implementation.** Read `implementation.blockers`, the outcome in `value`, scope, dependencies, instructions, decisions, risk, exclusions, recovery, budget and evidence plan. The readiness result uses the local worker's live admission preview, including spending and capacity controls. A preview with `changes` describes the proposed revision. Only a successful claim reserves work. Claim checks current conditions again and freezes the evidence and decision revisions in the worker brief.
+
+### From an alert to a proposal
+
+Reporters can provide a short title or send a supported signal. For example, a monitoring adapter can supply a service, environment, metric, trace ID, release and normalized severity. Millwright correlates the reports and surfaces up to eight signal references, including the decisive observation for a new episode. It uses service and metric names to search the project index. A tracker-owned signal becomes available when its scoped issue link resolves. Raw descriptions and commands from a webhook stay out of the brief.
+
+For an advisory feed, use the generic signal adapter with the CVE identifier as the entire `subject` and an actionable state such as `open`. The brief retains a well-formed identifier. The reporter supplies a lead. Applicability to the project's actual dependencies still requires evidence.
+
+If a project already knows the desired behavior, its owner can add a mapping under `review` in the project policy. This example assumes a registered check named `weekend-hours` with `compare_paths` containing `site/guide.txt`.
+
+```json
+{
+  "bindings": {"Visitors see accurate weekend hours": ["weekend-hours"]},
+  "signals": [{
+    "match": {"route": "sentry", "service": "guide", "environment": "live", "metric": "weekends"},
+    "outcome": "Visitors see accurate weekend hours"
+  }]
+}
+```
+
+The match requires an exact route and service. Environment and metric are optional. A unique match can suggest a missing outcome, acceptance criterion and paths in `investigation.proposal`. An exact title matching a protected criterion or an explicit file content assertion can also supply a starting point. Conflicting outcomes leave the proposal empty. Compare paths describe inputs to a test and may cover only part of a fix. Review any suggested scope, dependencies and governing decisions. Preview the changes and use the current ticket revision for `ticket.revise`. Suggestions carry no approval.
+
+For an automatically created incident, replace the generated investigation title as the outcome by supplying a concrete `value`. An episode that recovers or reopens during work invalidates the previous authorization. Reconcile the new evidence and explicitly supply the relevant acceptance and verification again. A late observation cannot reverse a newer state.
+
 ## A small change
 
 Assume a registered project named `clinic` has a repository named `app`. Capture the request with no execution permission.
@@ -34,7 +63,8 @@ millwright explain --ticket COPY-8
 ## Choose evidence
 
 * For behavior, map each acceptance string to a nonempty array of applicable check IDs, e.g. `{"Customer can decline":["checkout-decline","orders"]}`. A criterion equal to a registered check ID can use that ID directly. A check limited to another scope cannot satisfy the request. Register executable checks through trusted project policy. Ticket input cannot install commands.
-* For exact source facts use a repository-relative `path` including the repository name and one of `equals`, `contains`, `sha256` or `exists: true`. Paths must be in scope. Private omitted inputs cannot serve as evidence. Use `exists` only when existence is the outcome. The verifier reads pinned bytes before the candidate runs.
+* For exact source facts use a repository-relative `path` including the repository name and one of `equals`, `contains` or `sha256`. Paths must be in scope. Private omitted inputs cannot serve as evidence. An `exists: true` assertion can supplement a project check bound to that same criterion. On its own it returns `presence_only` and blocks the claim.
+* When file assertions are the entire contract, at least one must become true on the candidate. Read `matched_before` alongside `matched` in the verification receipt. If every assertion already passed on the pinned base, the ticket returns to repair with `acceptance_unchanged`. Existing facts can still guard a new result. Companion tickets continue to check preservation. A changed string proves only the stated file fact. For behavior, choose a check that actually exercises it.
 * A matching case in the current protected PRD suite can cover a PRD criterion. Deferred children stay integrated until the combined journey passes. Project-required bindings and exclusions still apply. A ticket cannot weaken them.
 * Controller-managed work uses its own evidence, such as protected comparison results, signed release readback or migration checks. Changing a ticket's source or role cannot confer that authority.
 
@@ -94,5 +124,7 @@ The scope is the named examples. A fix that accepts only ten items passes the bo
 Inspect `check.show` for the candidate. Each run records `review.criteria` and any `review.companions`. A failed file assertion yields `acceptance_mismatch`. Read the failure index and operator, repair the implementation and verify again. The next agent brief carries a bounded failure summary without the expected bytes. A later ticket must preserve the evidence of every surviving contribution to the same release.
 
 Older open tickets need a current binding before their next attempt. For a deferred pre-upgrade landing, attach `verification` to its unchanged criteria with `ticket.revise`. The combined candidate must earn fresh evidence. An existing canary without an acceptance fingerprint requires rollback and reverification before a new promotion. Completed history remains intact.
+
+For an open ticket with a standalone presence assertion, supply a content check or an independent project binding. A deferred contribution with a frozen acceptance fingerprint needs the project binding. Check that scoped paths name an actual project repository. The controller refuses a scope that includes a nonexistent repository before reserving work.
 
 When the tracker changes the request or closes it, inspect the new source. Explicitly resubmit the relevant acceptance and verification with the current revision before restoring execution authority. Reauthorizing alone cannot make stale evidence current.

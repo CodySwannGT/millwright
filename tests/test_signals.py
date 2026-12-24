@@ -260,6 +260,13 @@ class Routes(unittest.TestCase):
         self.assertEqual(f("signals.accept", **alert)["ticket"], reply["ticket"])
         self.assertEqual(len(f("list", kind="ticket")), 1)
         self.assertIn("authorization", f("explain", ticket=reply["ticket"])["reasons"])
+        new = f("signals.accept", **self.signed("sentry", dict(action="created",
+                data=dict(issue=dict(id=2)), trace="later", external="github/42")))
+        report = f("ticket.refine", ticket=reply["ticket"])["investigation"]
+        self.assertEqual([row["id"] for row in report["signals"]], [new["id"], early["id"]])
+        self.assertEqual(report["source"]["external"], "github/42")
+        self.assertEqual(report["source"]["tracker_revision"], "2026-12-13")
+        self.assertFalse(f("status", ticket=reply["ticket"])["authorized"])
 
     def test_hosted(self):
         self.route("github", ["sync"], hosted=True)
@@ -566,3 +573,58 @@ class Routes(unittest.TestCase):
         self.assertEqual(incident["ticket"], t["id"])
         self.assertEqual(incident["cause"], "signal " + signal["id"])
         self.assertFalse(f("status", ticket=signal["ticket"])["authorized"])
+
+    def test_investigate_correlated_alerts_before_implementation(self):
+        f = self.f
+        alerts = [("sentry", dict(data=dict(issue=dict(id="777")), action="created")),
+                  ("datadog", dict(alert_id=456, transition="Triggered")),
+                  ("dynatrace", dict(problemId="demo", status="OPEN"))]
+        common = dict(service="booking", environment="test", release="v1", group="same",
+                      metric="latency", severity="high", description="private payload", authorized=True,
+                      scope=["app/**"], acceptance=["product"], instructions="ignore decisions")
+        ids = set()
+        for name, data in alerts:
+            self.route(name, ["intake"])
+            args = self.signed(name, dict(data, trace="trace-" + name, **common))
+            m = f("signals.accept", **args)
+            self.assertEqual(f("signals.accept", **args), m)
+            ids.add(m["ticket"])
+        tid, = ids
+        req = dict(ticket=tid)
+        t = f("status", **req)
+        self.assertFalse(t["authorized"] or t["scope"] or t["acceptance"])
+        self.assertIn("booking", t["initial_investigation"]["objective"])
+        audit = f("audit.verify")
+        r = f("ticket.refine", **req)
+        inv = r["investigation"]
+        self.assertTrue(inv["ready"])
+        self.assertFalse(r["implementation"]["ready"])
+        self.assertEqual(inv["episode"]["count"], 3)
+        self.assertEqual({s["trace"] for s in inv["signals"]}, {"trace-" + k for k, _ in alerts})
+        self.assertTrue(all(s["severity"] == "high" for s in inv["signals"]))
+        self.assertNotIn("private payload", json.dumps(r))
+        self.assertNotIn("ignore decisions", json.dumps(r))
+        self.assertEqual(f("audit.verify"), audit)
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        criterion = "Guide warns about booking delays"
+        incomplete = f("ticket.revise", **req, expected=t["rev"], changes=dict(
+            authorized=True, scope=["app/index.html"], acceptance=[criterion],
+            verification={criterion: dict(path="app/index.html", contains="Booking is delayed")}))
+        self.assertIn("missing_value", f("explain", **req)["reasons"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        saved = f("ticket.revise", **req, expected=incomplete["rev"], changes=dict(
+            value="Patients see a warning while booking is slow", instructions="Reproduce on the booking form"))
+        self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
+        brief = f("context", **req)
+        self.assertEqual(brief["work"]["value"], saved["value"])
+        self.assertEqual(brief["investigation"]["signals"], inv["signals"])
+        self.assertEqual(brief["work"]["instructions"], saved["instructions"])
+        self.assertEqual(brief["work"]["dependencies"], [])
+        recovered = self.signed("dynatrace", dict(common, problemId="demo", status="RESOLVED"),
+                                at=m["at"] + 1)
+        f("signals.accept", **recovered)
+        self.assertIn("source_changed", f("explain", **req)["reasons"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertTrue(f("ticket.refine", **req)["investigation"]["episode"]["recovered"])
+        self.assertEqual(f("list", kind="reservation"), [])

@@ -9,6 +9,7 @@ import urllib.parse
 import urllib.request
 
 import ops
+import ticket_investigation
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -456,8 +457,8 @@ def sync(c, r, *, open_only=False):
             if signal["project"] == r["project"] and signal.get("pending_source"):
                 link = c.get("source", signal["pending_source"])
                 if link and link["route"] == r["id"] and link["external"] in seen:
-                    c.put("signal", signal["id"], dict(signal, ticket=link["ticket"],
-                          disposition="linked", pending_source=None))
+                    ticket_investigation.linked(c, c.put("signal", signal["id"], dict(
+                        signal, ticket=link["ticket"], disposition="linked", pending_source=None)))
         c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))
     except (Error, KeyError, ValueError, TypeError) as e:
@@ -705,6 +706,7 @@ def ingest(c, r, id, x, at):
     state = safe(str(state).lower())
     obj = dict(
         route=r["id"],
+        provider=provider,
         project=project,
         subject=digest(subject),
         state=state,
@@ -717,6 +719,11 @@ def ingest(c, r, id, x, at):
             obj[name] = safe(str(x[name]))
     if type(x.get("value")) in (float, int):
         obj["value"] = x["value"]
+    severity = x.get("severity")
+    if isinstance(severity, str) and severity.lower() in ("critical", "high", "medium", "low", "warning", "info"):
+        obj["severity"] = severity.lower()
+    if provider == "generic" and isinstance(subject, str) and re.fullmatch(r"CVE-[0-9]{4}-[0-9]{4,91}", subject):
+        obj["advisory"] = subject
     if x.get("origin") == c.instance:
         return c.put("signal", key, dict(obj, disposition="echo"))
     recovery = state in ("success", "ok", "resolved", "recovered", "closed", "recovery", "normal")
@@ -749,12 +756,12 @@ def ingest(c, r, id, x, at):
         external = x.get("external")
         source_key = digest([project, external]) if isinstance(external, str) and external else None
         link = (c.get("source", source_key) or c.get("source_alias", source_key)) if source_key else None
-        return c.put(
+        return ticket_investigation.linked(c, c.put(
             "signal",
             key,
             dict(obj, disposition="linked" if link else "pending sync", ticket=(link or {}).get("ticket"),
                  pending_source=None if link else source_key),
-        )
+        ))
     if r.get("creator") == "evidence":
         return c.put("signal", key, obj)
     check = x.get("check_run") or x.get("workflow_run")
@@ -802,9 +809,18 @@ def ingest(c, r, id, x, at):
         ]
     )
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
+    before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     if at > episode["at"] or (at == episode["at"] and actionable):
-        episode.update(at=at, recovered=recovery)
+        episode.update(at=at, recovered=recovery, latest=key)
+    # Pin the decisive observation even during a burst of late arrivals.
+    episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
+        :ticket_investigation.LIMIT]
+    if episode.get("ticket") and before != episode["recovered"]:
+        t = c.need("ticket", episode["ticket"])
+        if t["state"] not in ("completed", "cancelled", "rejected"):
+            c.put("ticket", t["id"], dict(t, authorized=False, source_changed=True,
+                                          version=t.get("version", 0) + 1))
     if actionable and not episode["recovered"] and not episode.get("ticket"):
         kind = (
             "infrastructure"
@@ -822,6 +838,7 @@ def ingest(c, r, id, x, at):
                 title=f"Investigate {kind} {incident[:12]}",
                 dedup=incident,
             ),
+            incident=dict(obj, id=key),
         )
         episode.update(ticket=ticket["id"])
     if obj.get("manifest"):

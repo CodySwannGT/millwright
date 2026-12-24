@@ -61,7 +61,7 @@ def entries(project, pins, git):
     require(not missing, "private_input_changed", min(missing, default=""))
 
 
-def source(project, pins, git):
+def source(project, pins, git, *, include=None):
     files = {}
 
     def load(batch):
@@ -80,6 +80,8 @@ def source(project, pins, git):
 
     batch, total = [], 0
     for row in entries(project, pins, git):
+        if include is not None and row[1] not in include:
+            continue
         if batch and (batch[0][0] != row[0] or total + row[4] > 16 << 20):
             load(batch)
             batch, total = [], 0

@@ -19,8 +19,8 @@ class WorkerConstraints(unittest.TestCase):
         return self.f("profile.put", id=name, provider="external", image=IMAGE, expires=self.expires,
                       authorized=True, argv=["python3", "-ISc", program], **more)
 
-    def ticket(self, name, **fields):
-        return self.f("ticket.submit", project="orchard", title=name, scope=["app/**"], authorized=True,
+    def ticket(self, name, scope="app/**", **fields):
+        return self.f("ticket.submit", project="orchard", title=name, scope=[scope], authorized=True,
                       acceptance=["Original data retained"], verification={"Original data retained": ["product"]},
                       **fields)
 
@@ -66,12 +66,12 @@ print('{"outcome":"edited"}')""")
         names = ["login", "fast", "accurate"]
         t = self.ticket("conflict", profiles=names, routing="subscription-only")
         self.assertEqual(f.fail("claim", ticket=t["id"]), "no_eligible_profile")
-        t = self.ticket("priority", profiles=names, routing="fastest")
+        t = self.ticket("priority", scope="app/first/**", profiles=names, routing="fastest")
         first = f("claim", ticket=t["id"])
         self.assertEqual(first["route"]["profile"], "fast")
         self.assertEqual(first["route"]["routing"], {"factory":"local-only", "ticket":"fastest"})
         self.assertIn("routing:factory", first["route"]["alternatives"]["login"]["excluded"])
-        other = f("ticket.submit", project="orchard", title="second", scope=["other/**"], authorized=True,
+        other = f("ticket.submit", project="orchard", title="second", scope=["app/other/**"], authorized=True,
                   acceptance=["Product checks pass"], verification={"Product checks pass": ["product"]},
                   profiles=names, routing="highest-quality")
         second = f("claim", ticket=other["id"])["route"]
@@ -92,9 +92,9 @@ print('{"outcome":"edited"}')""")
           enforced_cash=.25, hard_cap_reference="reservation-only", **options)
         # Exercise the real scheduler without invoking either account.
         opts = dict(profiles=["offline", "cap", "login"], budget={"cash": .25})
-        first = self.ticket("subscription", routing="subscription-preferred", **opts)
+        first = self.ticket("subscription", scope="app/first/**", routing="subscription-preferred", **opts)
         self.assertEqual(f("claim", ticket=first["id"])["route"]["profile"], "login")
-        second = f("ticket.submit", project="orchard", title="api", scope=["other/**"], authorized=True,
+        second = f("ticket.submit", project="orchard", title="api", scope=["app/other/**"], authorized=True,
                    acceptance=["Product checks pass"], verification={"Product checks pass": ["product"]},
                    routing="api-only", **opts)
         route = f("claim", ticket=second["id"])["route"]

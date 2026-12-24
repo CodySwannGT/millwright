@@ -454,9 +454,12 @@ def pins(c, t, at=None):
 
 def brief(c, t, role):
     import feedback
+    import ticket_investigation
     import ticket_refinement
     at = now()
-    ctx = search(c, dict(project=t["project"], query=t["title"], limit=6), at=at)
+    p = c.need("project", t["project"])
+    investigation = ticket_investigation.current(c, p, t)
+    ctx = search(c, dict(project=t["project"], query=ticket_investigation.query(t, investigation), limit=6), at=at)
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
         require(prd["project"] == t["project"], "prd_scope")
@@ -468,7 +471,8 @@ def brief(c, t, role):
     return dict(
         agent_mandate=mandate(c),
         prior_failure=ticket_refinement.feedback(c, t),
-        verification=ticket_refinement.plan(c, c.need("project", t["project"]), t)["criteria"],
+        verification=ticket_refinement.plan(c, p, t)["criteria"],
+        investigation=investigation,
         role=role,
         work={
             k: t.get(k)
@@ -476,6 +480,10 @@ def brief(c, t, role):
                 "id",
                 "rev",
                 "title",
+                "instructions",
+                "source",
+                "external",
+                "tracker_revision",
                 "acceptance",
                 "scope",
                 "dependencies",

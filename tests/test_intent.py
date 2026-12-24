@@ -47,7 +47,7 @@ class Intent(unittest.TestCase):
             path = name.replace("**", "receipt")
             return self.f("ticket.submit", project="library", title=name, scope=[name],
                           authorized=True, acceptance=["independent check"],
-                          verification={"independent check": {"path": path, "exists": True}})["id"]
+                          verification={"independent check": {"path": path, "equals": "reviewed"}})["id"]
         def reasons(ticket):
             return self.f("explain",ticket=ticket)["reasons"]
         change = submit("app/billing.py")

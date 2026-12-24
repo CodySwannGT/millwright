@@ -309,7 +309,8 @@ def plan(p, t=None):
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
                       checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
-                      checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py"]
+                      checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py",
+                      checks.ROOT / "ticket_investigation.py"]
         },
     )
 
@@ -933,6 +934,9 @@ def verify(c, a):
     try:
         require(not spec["conflicts"], "control_conflict", str(spec["conflicts"]))
         files = source(p, cand["pins"])
+        assertions = spec["acceptance"]["criteria"]
+        paths = {row["path"] for row in assertions if "path" in row}
+        authored = {path: files.get(path) for path in paths}
         if spec["quality"]["packs"]:
             result = quality.scan(c, p, files, cand["pins"], cand["bases"], candidate=cid)
             run["quality"] = result["id"]
@@ -974,6 +978,10 @@ def verify(c, a):
         )
         c.unlock()
         try:
+            before = None
+            if assertions and all("path" in row and not row["checks"] for row in assertions):
+                # Read only the selected base blobs outside the writer transaction.
+                before = delivery_inputs.source(p, cand["bases"], git, include=paths)
             path = c.home / "artifacts" / artifact
             delivery_scope.execute(c, run, policy, planned, sources)
             verify_batch(c, p, cand, run)
@@ -1013,7 +1021,7 @@ def verify(c, a):
             scope=t["scope"],
             claims=claims,
         )
-        ticket_refinement.review(c, run, files, t, observed)
+        ticket_refinement.review(c, run, files, t, observed, before, authored)
         for change in manifest["changes"]:
             require(set(change["checks"]) <= set(observed)
                     and (not change["journey"] or run.get("integrated", {}).get("scenario") == change["journey"]),
