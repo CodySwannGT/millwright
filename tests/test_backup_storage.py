@@ -325,6 +325,42 @@ class Staging(unittest.TestCase):
                     db.commit()
                     self.assertEqual(self.invoke(query)["result"], receipt)
 
+    def test_expansion_charges_file_blocks_and_each_copy(self):
+        def member(name, size):
+            entry = tarfile.TarInfo(name)
+            entry.size = size
+            return entry
+
+        source = "workspaces/a/app/x"
+        entries = [member("state.db", 1), member(source, 4097)]
+        copies = {"workspaces/b/app/x": source, "workspaces/a/app/y": source}
+        # Six directories, one database block, two blocks per workspace file.
+        limit = 13 * 4096
+        self.assertEqual(self.storage.expansion(entries, copies, 4096, limit), limit)
+        with self.assertRaisesRegex(self.error, "EXPANSION_LIMIT"):
+            self.storage.expansion(entries, copies, 4096, limit - 1)
+        with self.assertRaisesRegex(self.error, "INCOMPLETE_SNAPSHOT"):
+            self.storage.expansion(entries, {"extra": "missing"}, 4096, limit)
+        for bad in (False, True, 0, -1, 1.5, 2**63):
+            with self.subTest(bad=bad), self.assertRaisesRegex(self.error, "INVALID_EXPANSION"):
+                self.storage.expansion(entries, copies, 4096, bad)
+
+    def test_device_accepts_tar_but_expanded_restore_exceeds_budget(self):
+        self.emulate_device()
+        self.args["expansion"] = dict(limit=8192)
+        self.assertEqual(self.rpc()["reason"], "INVALID_EXPANSION")
+        other = self.root / "other.age"
+        self.args["rehearsal"] = dict(recipient="age1" + "b"*58, output=str(other))
+        self.assertEqual(self.rpc("backup")["reason"], "INVALID_EXPANSION")
+        for bad in (None, False, {"only": 1}, {"limit": True}, {"limit": -1}, {"limit": 2**63}):
+            with self.subTest(bad=bad), patch.dict(self.args, expansion=bad):
+                self.assertEqual(self.rpc()["reason"], "INVALID_EXPANSION")
+        self.assertEqual(self.rpc()["reason"], "EXPANSION_LIMIT")
+        self.assertEqual(self.allocate.call_count, 1)
+        self.assertFalse(self.output.exists() or other.exists())
+        self.assertEqual(self.invoke(dict(schema=1, op="list", args=dict(kind="backup")))["result"], [])
+        self.closed()
+
     @unittest.skipUnless(shutil.which("age-keygen"), "needs age")
     def test_two_receivers_identical_archive_replay_and_restore(self):
         self.emulate_device()
@@ -334,14 +370,17 @@ class Staging(unittest.TestCase):
             subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
             recipients.append(subprocess.check_output(["age-keygen", "-y", key], text=True).strip())
         other = self.root / "owner.age"
+        self.args["expansion"] = dict(limit=2 << 20)
         self.args.update(recipient=recipients[0], rehearsal=dict(recipient=recipients[1], output=str(other)))
         (self.home / "intelligence" / "check").write_text("preserved")
+        boundary = self.invoke(dict(schema=1, op="audit.verify"))["result"]
         response = self.rpc(request="stable")
         self.assertTrue(response["ok"], response)
         self.assertEqual(response, self.rpc(request="stable"))
         self.assertEqual(self.allocate.call_count, 1)
         self.closed()
         receipt = response["result"]
+        self.assertEqual(receipt["snapshot_audit"], boundary)
         streams = []
         for key, destination, proof in zip(keys, (self.output, other), (receipt, receipt["rehearsal"]), strict=True):
             self.assertEqual(hashlib.sha256(destination.read_bytes()).hexdigest(), proof["sha256"])
@@ -349,6 +388,11 @@ class Staging(unittest.TestCase):
         self.assertEqual(streams[0], streams[1])
         with tarfile.open(fileobj=io.BytesIO(streams[0]), mode="r:gz") as tar:
             self.assertEqual(tar.extractfile("intelligence/check").read(), b"preserved")
+            block = os.statvfs(self.pool).f_frsize
+            paths = {parent for item in tar for parent in Path(item.name).parents}
+            blocks = len(paths) + sum((m.size + block - 1) // block for m in tar)
+            self.assertEqual(receipt["expansion"]["bytes"], blocks * block)
+            self.assertEqual(receipt["expansion"]["plan"], hashlib.sha256(b'{"limit":2097152}').hexdigest())
         import gzip
         self.assertEqual(len(gzip.decompress(streams[0])), receipt["scratch"]["bytes"])
         with patch.dict(os.environ, MW_HOME=str(self.root / "recovered")):
@@ -356,4 +400,5 @@ class Staging(unittest.TestCase):
             restored = self.invoke(dict(schema=1, op="restore", args=dict(
                 file=str(self.output), identity=str(keys[0]), sha256=receipt["sha256"])))
             self.assertTrue(restored["ok"], restored)
+            self.assertEqual(restored["result"]["snapshot_audit"], boundary)
             self.assertEqual((self.root / "recovered/intelligence/check").read_text(), "preserved")

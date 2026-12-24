@@ -36,6 +36,36 @@ class Material:
         require(fs.f_bavail * fs.f_frsize >= self.plan["reserve"] + extra, "MATERIAL_CAPACITY")
 
 
+def expansion(members, copies, block, limit):
+    """Budget the restored files before publishing either encrypted stream."""
+    require(type(limit) is int and 0 < limit < 2**63 and block > 0, "INVALID_EXPANSION")
+    sizes = dict.fromkeys(copies.values())
+    parents = set()
+    used = 0
+
+    def charge(name, size):
+        nonlocal used
+        parent = Path(name).parent
+        while parent not in parents:
+            parents.add(parent)
+            used += block
+            parent = parent.parent
+        used += ((size + block - 1) // block) * block
+        require(used <= limit, "EXPANSION_LIMIT")
+
+    for entry in members:
+        require(entry.isfile() and entry.name not in copies, "INCOMPLETE_SNAPSHOT")
+        charge(entry.name, entry.size)
+        if entry.name in sizes:
+            require(sizes[entry.name] is None, "INCOMPLETE_SNAPSHOT")
+            sizes[entry.name] = entry.size
+    for name, source in copies.items():
+        require(sizes[source] is not None, "INCOMPLETE_SNAPSHOT")
+        charge(name, sizes[source])
+    require(used > 0, "INCOMPLETE_SNAPSHOT")
+    return used
+
+
 def check_plan(home, plan):
     require(isinstance(plan, dict) and set(plan) == {"directory", "device", "inode", "limit", "reserve"}
             and isinstance(plan["directory"], str) and "\x00" not in plan["directory"]

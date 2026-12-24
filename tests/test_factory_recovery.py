@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from helper import ROOT
 
@@ -19,6 +20,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import aws_archive
 import factory_recovery as recovery
 import recovery_drill
+import recovery_guest
 import rehearse
 from factory_common import Invalid, save
 
@@ -137,3 +139,280 @@ class Recovery(unittest.TestCase):
         self.assertIsNone(recovery.last_drill(self.work, dict(controller="c"*32)))
         save(self.work / "recovery.json", dict(approval="new"))
         self.assertIsNone(recovery.last_drill(self.work, self.cfg))
+
+
+class RehearsalStorage(unittest.TestCase):
+    """Two encrypted copies stay allocated while only the temporary tar can go away."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        self.home = root / "home"
+        self.pool = root / "stage"
+        self.dest = root / "exports"
+        for path in (self.home, self.pool, self.dest, root / ".mw-fences"):
+            path.mkdir(mode=0o700)
+        self.marker = root / ".mw-fences" / ("c"*32)
+        self.marker.write_text("e"*64)
+        save(self.home / "writer.json", dict(path=str(self.marker)))
+        (self.home / "state.db").write_bytes(b"db")
+        self.path = root / "plan.json"
+        self.spec = dict(request="rehearse-" + "a"*32, directory=str(self.pool), limit=10**7,
+                         material=10**6, expanded=2*10**7, spare=10**8, data_spare=2*10**8)
+        save(self.path, self.spec)
+        self.output = self.dest / "backup.age"
+        self.args = dict(controller="a"*32, image="sha256:" + "f"*64, recipient="age1abc",
+                         output=self.output, disk=True, staging_plan=self.path)
+        self.enterContext(patch.dict(os.environ, MW_HOME=str(self.home)))
+        self.enterContext(patch.object(recovery_drill, "container", return_value=["--entrypoint=python3", "guest"]))
+        self.runner = self.enterContext(patch.object(rehearse, "run", side_effect=self.respond))
+        self.guest = self.enterContext(patch.object(recovery_drill, "rehearse", return_value={"paused": True}))
+        self.after = self.before_free = self.data_free = 10**9
+        self.submitted = []
+        self.edit = lambda r: None
+        self.device = 31
+        self.probe_device = 31
+
+    def volume(self, path):
+        if path == self.home:
+            return dict(device=30, filesystem=430, free=self.data_free)
+        return dict(device=self.device, filesystem=431, free=self.after if self.submitted else self.before_free)
+
+    def respond(self, cmd, error, **kw):
+        version = "millwright " + rehearse.VERSION
+        if cmd == ["millwright", "--version"]:
+            return version.encode()
+        if "--entrypoint=python3" in cmd:
+            if cmd[-1] == "volume":
+                return json.dumps(dict(version=version, device=self.probe_device, filesystem=431)).encode()
+            return version.encode()
+        if cmd[0] in ("age-keygen", "age"):
+            return b"age1xyz"
+        self.assertEqual(cmd, ["millwright", "rpc"])
+        body = json.loads(kw["input"])
+        self.submitted.append(body)
+        a = body["args"]
+        raw = b"cipher"
+        Path(a["output"]).write_bytes(raw)
+        Path(a["rehearsal"]["output"]).write_bytes(raw[::-1])
+        trial = dict(sha256=hashlib.sha256(raw[::-1]).hexdigest(), bytes=len(raw))
+        result = dict(output=a["output"], recipient=a["recipient"], sha256=hashlib.sha256(raw).hexdigest(),
+                      bytes=len(raw), rehearsal=trial, snapshot_audit=dict(count=7, head="a"*64))
+        if "scratch" in a:
+            digest = hashlib.sha256(json.dumps(a["scratch"], sort_keys=True, separators=(",", ":")).encode())
+            result["scratch"] = dict(plan=digest.hexdigest(), bytes=50000)
+        if "material" in a:
+            digest = hashlib.sha256(json.dumps(a["material"], sort_keys=True, separators=(",", ":")).encode())
+            result["material"] = dict(plan=digest.hexdigest(), bytes=40000)
+        if "expansion" in a:
+            digest = hashlib.sha256(json.dumps(a["expansion"], sort_keys=True, separators=(",", ":")).encode())
+            result["expansion"] = dict(plan=digest.hexdigest(), bytes=12*10**6)
+        self.edit(result)
+        return json.dumps(dict(ok=True, instance=body["target"], request=body["request"], result=result)).encode()
+
+    def preview(self):
+        self.enterContext(patch("rehearsal_storage.volume", side_effect=self.volume))
+        return rehearse.exercise(**self.args)
+
+    def test_preview_binds_the_request_to_both_phases_without_an_rpc(self):
+        r = self.preview()
+        self.assertEqual(r["scope"], "preview")
+        self.assertFalse(self.runner.called or self.guest.called or self.output.exists())
+        plan = r["plan"]
+        cipher = 10200000 + (16 << 20)
+        self.assertEqual(plan["scratch"]["reserve"], 10**8 + 2*cipher)
+        self.assertEqual(plan["guest"]["required"], 10**8 + 2*cipher + 4*10**7)
+        self.assertEqual(plan["peak"], plan["guest"]["required"] + 2*cipher)
+        self.assertEqual(plan["data_required"], 201000000)
+        for field, value in (("image", "sha256:" + "1"*64), ("recipient", "age1foo"),
+                             ("controller", "5"*32), ("output", self.dest / "other.age"), ("disk", False)):
+            with self.subTest(field=field), self.assertRaises(Invalid):
+                rehearse.exercise(**dict(self.args, **{field: value}), approve=r["approval"])
+        save(self.path, dict(self.spec, limit=10**7 + 1))
+        with self.assertRaises(Invalid):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertFalse(self.runner.called or self.submitted)
+
+    def test_a_new_guest_observation_is_required_after_close(self):
+        p = self.preview()
+        self.before_free = p["plan"]["peak"]
+        self.after = p["plan"]["guest"]["required"] - 1
+        with self.assertRaisesRegex(Invalid, "capacity"):
+            rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertEqual(len(self.submitted), 1)
+        self.assertEqual(self.submitted[0]["op"], "backup.staged")
+        self.assertFalse(self.guest.called)
+        self.assertEqual(self.output.read_bytes(), b"cipher")
+        with self.assertRaises(Invalid):
+            rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertEqual(len(self.submitted), 1)
+
+    def test_rehearsal_without_staging_keeps_ordinary_backup(self):
+        del self.args["staging_plan"]
+        result = rehearse.exercise(**self.args)
+        self.assertEqual(result["scope"], "same_snapshot_separate_identity")
+        self.assertEqual(self.submitted[0]["op"], "backup")
+        self.assertNotIn("storage", self.guest.call_args.kwargs["routine"])
+        self.assertNotIn("scratch", self.submitted[0]["args"])
+        self.assertNotIn("material", self.submitted[0]["args"])
+        self.assertNotIn("expansion", self.submitted[0]["args"])
+
+    def test_capture_and_guest_use_different_limits_and_one_approved_request(self):
+        p = self.preview()
+        plan = p["plan"]
+        self.data_free = plan["data_required"]
+        self.before_free = plan["peak"]
+        self.after = plan["guest"]["required"]
+        r = rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertEqual(r["storage"]["approval"], p["approval"])
+        self.assertEqual(self.submitted[0]["args"]["scratch"], plan["scratch"])
+        self.assertEqual(self.submitted[0]["args"]["material"], dict(limit=10**6, reserve=2*10**8))
+        self.assertEqual(plan["material"], self.submitted[0]["args"]["material"])
+        self.assertEqual(r["archive"]["material"]["bytes"], 40000)
+        self.assertEqual(self.submitted[0]["args"]["expansion"], dict(limit=self.spec["expanded"]))
+        self.assertEqual(r["archive"]["expansion"]["bytes"], 12*10**6)
+        self.assertEqual(self.submitted[0]["request"], self.spec["request"])
+        self.assertEqual(self.guest.call_args.kwargs["routine"]["storage"], plan["guest"])
+        self.assertNotIn("snapshot_audit", self.guest.call_args.kwargs["routine"])
+        self.assertEqual(self.guest.call_args.args[1]["snapshot_audit"], r["archive"]["snapshot_audit"])
+        self.assertLess(self.after, self.before_free)
+        self.assertEqual(r["storage"]["restore"]["scratch"], self.after)
+        self.assertEqual(list(self.dest.iterdir()), [self.output])
+
+    def test_volume_or_capacity_changed_before_capture(self):
+        p = self.preview()
+        for field, value in (("device", 30), ("device", 32), ("probe_device", 33),
+                             ("data_free", p["plan"]["data_required"] - 1),
+                             ("before_free", p["plan"]["peak"] - 1)):
+            with self.subTest(field=field), patch.object(self, field, value), self.assertRaises(Invalid):
+                rehearse.exercise(**self.args, approve=p["approval"])
+        self.pool.rename(self.pool.with_suffix(".old"))
+        self.pool.mkdir(mode=0o700)
+        with self.assertRaisesRegex(Invalid, "approval"):
+            rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertFalse(self.submitted or self.output.exists())
+
+    def test_approval_cannot_fall_back_to_an_ordinary_export(self):
+        p = self.preview()
+        with self.assertRaises(Invalid):
+            rehearse.exercise(**dict(self.args, staging_plan=None), approve=p["approval"])
+        for item in (dict(spare=True), dict(material=0), dict(spare=-1), dict(limit=1.5),
+                     dict(request="other"), dict(unknown=9), dict(directory=str(self.home))):
+            save(self.path, dict(self.spec, **item))
+            with self.subTest(fields=list(item)), self.assertRaises(Invalid):
+                rehearse.exercise(**self.args)
+        self.assertFalse(self.runner.called or self.output.exists())
+
+    def test_validate_scratch_receipt_before_launching_the_restore(self):
+        p = self.preview()
+        for edit in (lambda v: v.pop("scratch"), lambda v: v["scratch"].update(plan="f"*64),
+                     lambda v: v["scratch"].update(bytes=self.spec["limit"] + 1),
+                     lambda v: v["scratch"].update(bytes=True)):
+            self.edit = edit
+            with self.assertRaisesRegex(Invalid, "staging_receipt"):
+                rehearse.exercise(**self.args, approve=p["approval"])
+            self.assertFalse(self.guest.called)
+            self.assertEqual(self.output.read_bytes(), b"cipher")
+            self.output.unlink()  # Remove the synthetic output between independent mock cases.
+
+    def test_unaccounted_draft_copies_cannot_count_as_a_successful_rehearsal(self):
+        p = self.preview()
+        # An older controller could write both outputs without enforcing the requested bound.
+        for edit in (lambda v: v.pop("material", None), lambda v: v.update(material=v["scratch"]),
+                     lambda v: v.update(material=None), lambda v: v["material"].update(plan="b"*64),
+                     lambda v: v["material"].update(bytes=self.spec["material"]+1),
+                     lambda v: v["material"].update(bytes=0), lambda v: v["material"].update(bytes=True)):
+            self.edit = edit
+            with self.assertRaisesRegex(Invalid, "staging_receipt"):
+                rehearse.exercise(**self.args, approve=p["approval"])
+            self.assertFalse(self.guest.called)
+            self.assertEqual(self.output.read_bytes(), b"cipher")
+            self.output.unlink()
+
+    def test_require_all_workspace_copies_before_restore(self):
+        p = self.preview()
+        for edit in (lambda v: v.pop("expansion", None), lambda v: v["expansion"].update(plan="f"*64),
+                     lambda v: v["expansion"].update(bytes=self.spec["expanded"] + 1),
+                     lambda v: v["expansion"].update(bytes=0), lambda v: v["expansion"].update(bytes=True)):
+            self.edit = edit
+            with self.assertRaisesRegex(Invalid, "staging_receipt"):
+                rehearse.exercise(**self.args, approve=p["approval"])
+            self.assertFalse(self.guest.called)
+            self.output.unlink()
+
+    def test_data_limit_and_spare_are_independently_pinned(self):
+        p = self.preview()
+        save(self.path, dict(self.spec, material=self.spec["material"]-1, data_spare=self.spec["data_spare"]+1))
+        with self.assertRaisesRegex(Invalid, "staging_approval_changed"):
+            rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertFalse(self.runner.called or self.submitted or self.output.exists())
+
+    def test_disk_guest_checks_its_own_mount_before_consuming_data(self):
+        plan = self.preview()["plan"]["guest"]
+        self.enterContext(patch.object(recovery_guest.os, "stat")).return_value.st_dev = plan["device"]
+        fs = self.enterContext(patch.object(recovery_guest.os, "statvfs")).return_value
+        fs.f_fsid, fs.f_frsize, fs.f_bavail = plan["filesystem"], 1, plan["required"]
+        self.assertEqual(recovery_guest.available(plan, "required"), plan["required"])
+        fs.f_bavail -= 1
+        with self.assertRaises(RuntimeError):
+            recovery_guest.available(plan, "required")
+        self.assertGreater(recovery_guest.available(plan, "reserve"), plan["reserve"])
+        fs.f_fsid += 1
+        with self.assertRaises(RuntimeError):
+            recovery_guest.available(plan, "reserve")
+
+    def test_guest_proof_must_correspond_to_the_same_volume_and_both_floors(self):
+        plan = self.preview()["plan"]["guest"]
+        routine = dict(disk=True, storage=plan)
+        proof = dict(plan, start=plan["required"], finish=plan["reserve"])
+        recovery_drill.validate_storage(routine, proof)
+        for bad in (None, {}, dict(proof, start=proof["start"] - 1), dict(proof, finish=proof["finish"] - 1),
+                    dict(proof, filesystem=433), dict(proof, device=31.0), dict(proof, finish=True)):
+            with self.assertRaises(Invalid):
+                recovery_drill.validate_storage(routine, bad)
+
+    def test_space_loss_during_guest_keeps_the_archive_but_refuses_a_healthy_receipt(self):
+        p = self.preview()
+        self.guest.side_effect = lambda *a, **kw: setattr(self, "after", self.spec["spare"] - 1)
+        with self.assertRaisesRegex(Invalid, "done_capacity"):
+            rehearse.exercise(**self.args, approve=p["approval"])
+        self.assertTrue(self.guest.called)
+        self.assertEqual(self.output.read_bytes(), b"cipher")
+
+    def test_guest_must_verify_the_original_audit_before_recovery_events(self):
+        source = dict(count=7, head="a"*64)
+        proof = dict(snapshot_audit=source, events=11)
+        recovery_drill.validate_audit(source, proof)
+        for bad in ({}, dict(proof, events=7), dict(proof, snapshot_audit=dict(source, count=7.0)),
+                    dict(proof, snapshot_audit=dict(source, head="b"*64))):
+            with self.assertRaises(Invalid):
+                recovery_drill.validate_audit(source, bad)
+        for bad in (None, {}, dict(source, head=""), dict(source, count=False)):
+            with self.assertRaises(Invalid):
+                recovery_drill.validate_audit(bad, dict(proof, snapshot_audit=bad))
+
+
+class RehearsalTransport(unittest.TestCase):
+    def stream(self, program, timeout):
+        import io
+        archive = io.BytesIO(b"x" * (3 << 20))
+        cmd = [sys.executable, "-IB", "-c", program]
+        with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as guest:
+            try:
+                return recovery_drill.transfer(guest, archive, dict(controller="test"), timeout)
+            finally:
+                if guest.poll() is None:
+                    guest.kill()
+
+    def test_stalled_reader_cannot_hold_the_input_pipe_indefinitely(self):
+        with self.assertRaisesRegex(Invalid, "restore_timeout"):
+            self.stream("import time; time.sleep(15)", 0.2)
+
+    def test_a_guest_stopping_before_archive_read_is_a_failed_restore(self):
+        with self.assertRaisesRegex(Invalid, "restore_failed"):
+            self.stream("import sys; sys.exit(2)", 5)
+
+    def test_partial_writes_include_the_exact_header_and_archive(self):
+        reply = self.stream("import sys,hashlib; print(hashlib.file_digest(sys.stdin.buffer,'sha256').hexdigest())", 5)
+        self.assertEqual(reply.strip(), hashlib.sha256(b'{"controller":"test"}\n' + b"x"*(3 << 20)).hexdigest().encode())

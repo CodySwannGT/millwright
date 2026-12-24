@@ -519,6 +519,10 @@ def backup(c, a, retire=False, staged=False):
     import backup_storage
     import backup_snapshot
     import ops_retirement
+    if "expansion" in a:
+        require(staged and "rehearsal" in a and isinstance(a["expansion"], dict)
+                and set(a["expansion"]) == {"limit"} and type(a["expansion"]["limit"]) is int
+                and 0 < a["expansion"]["limit"] < 2**63, "INVALID_EXPANSION")
     require(staged or "material" not in a, "INVALID_MATERIAL")
     require(staged == ("scratch" in a) and not (staged and retire), "INVALID_SCRATCH")
     policy = None
@@ -555,6 +559,12 @@ def backup(c, a, retire=False, staged=False):
                 generations = backup_snapshot.inventory(c.home, BACKUP_DIRS)
                 c.unlock()
             require(dst.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
+            if "rehearsal" in a:
+                # The live log can advance after unlock. Use the frozen copy.
+                count = dst.execute("select count(*) from events").fetchone()[0]
+                head = dst.execute("select hash from events order by seq desc limit 1").fetchone()
+                require(count and head, "audit_corrupt")
+                boundary = dict(count=count, head=head[0])
         if staged:
             # Even opening a second filesystem can block. Keep every access after unlock.
             destinations = backup_destinations(c, a, retire)
@@ -598,6 +608,9 @@ def backup(c, a, retire=False, staged=False):
                         if retire:
                             exported[str(rel)] = ops_retirement.sha(f)
                         tf.add(f, str(rel), recursive=False)
+        if "expansion" in a:
+            block = os.fstatvfs(snapshot.stream.fileno()).f_frsize
+            expanded = backup_storage.expansion(tf.members, copies, block, a["expansion"]["limit"])
         # The database and the files must describe a single point in time. Never publish
         # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
@@ -606,8 +619,12 @@ def backup(c, a, retire=False, staged=False):
             material.check()
         staging.close()
         receipt = seal_snapshot(snapshot, destinations)
+        if "rehearsal" in a:
+            receipt["snapshot_audit"] = boundary
         if material:
             receipt["material"] = dict(plan=digest(a["material"]), bytes=material.used)
+        if "expansion" in a:
+            receipt["expansion"] = dict(plan=digest(a["expansion"]), bytes=expanded)
         if staged:
             receipt["scratch"] = dict(plan=digest(a["scratch"]), bytes=snapshot.tell())
     c.lock()
@@ -734,7 +751,8 @@ def restore(c, a):
                     )
             c.instance = meta["instance"]
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
-            c.call("audit.verify", {})
+            # Capture the verified prefix before relocation and access reset append events.
+            boundary = c.call("audit.verify", {})
             projects = c.all("project")
             require(version == 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
             for row in c.db.execute("select * from records").fetchall():
@@ -771,6 +789,7 @@ def restore(c, a):
                 uid(),
                 dict(
                     source=a["sha256"],
+                    snapshot_audit=boundary,
                     instance=c.instance,
                     detached=detached,
                     **({"reference_conflicts": conflicts} if conflicts else {}),

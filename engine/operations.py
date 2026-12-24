@@ -314,7 +314,7 @@ OPS = {
     "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
     "health.refresh": "Reconcile configured storage admission hold {deep?}",
     "backup.receipt": "Look up an owner export without retry {op:backup|backup.staged,request,args}",
-    "backup.staged": "Encrypted backup on Linux {recipient,output,scratch:{directory,device,inode,limit,reserve},material?:{limit,reserve},rehearsal?}",
+    "backup.staged": "Encrypted backup on Linux {recipient,output,scratch:{directory,device,inode,limit,reserve},material?:{limit,reserve},rehearsal?,expansion?:{limit}}",
     "backup": "Consistent encrypted snapshot {recipient,output,[rehearsal:{recipient,output}]}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",

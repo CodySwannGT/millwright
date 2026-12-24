@@ -143,7 +143,33 @@ The owner backup compresses one frozen snapshot and feeds those bytes into two s
 
 By default the guest uses memory for all files. For large installations, `--disk` gives the guest one CPU, 1 GiB RAM and an anonymous volume for the test archive, decrypted data and restored home. Use encrypted local Docker storage with enough space for all three, plus the host's snapshot and two encrypted outputs. Docker removes the guest and its anonymous volume on exit. Use encrypted or disabled swap. Inspect interrupted runs for leftover storage.
 
-Keep stdout privately. Require exit zero and a fresh `ok` receipt with `scope=same_snapshot_separate_identity`. Compare `drill.heads_sha256` against the source pins at capture time. It hashes compact Python JSON of sorted `[project, repository, full branch ref, commit]` rows. Review uncertain effects, detached environments and reference conflicts before any live recovery. Only `archive.output` is a retained backup. Include it in normal upload and rotation or retain it separately until superseded. This script does not upload or rotate files. On failure check whether the retained archive already exists before retrying. Alert on failed or stale checks. This evidence covers a snapshot round trip. Custody of the recovery key, availability of the S3 version and restart remain separate checks.
+Keep stdout privately. Require exit zero and a fresh `ok` receipt with `scope=same_snapshot_separate_identity`. Compare `archive.snapshot_audit` with `drill.snapshot_audit`. The first records the frozen event count and last hash. The second comes from verifying the chain before the restore changes any records. The later `drill.events` includes recovery itself. Compare `drill.heads_sha256` against the source pins at capture time. It hashes compact Python JSON of sorted `[project, repository, full branch ref, commit]` rows. Review uncertain effects, detached environments and reference conflicts before any live recovery. Only `archive.output` is a retained backup. Include it in normal upload and rotation or retain it separately until superseded. This script does not upload or rotate files. On failure check whether the retained archive already exists before retrying. Alert on failed or stale checks. This evidence covers a snapshot round trip. Custody of the recovery key, availability of the S3 version and restart remain separate checks.
+
+### Stage a disk rehearsal on a second volume
+
+This optional Linux mode moves the anonymous frozen tar off the controller disk. Keep the private staging directory, both encrypted outputs and Docker's local anonymous volumes on the same **other** encrypted filesystem. Use a trusted, local Linux daemon and confirm the mounts, encryption, swap, image and available space independently. Use a 0700 staging directory owned by the controller account. The staging filesystem needs unnamed files and allocation support. Give the output a new name each time. Never put the plan or staging area in a project checkout.
+
+Prepare a JSON file in a private directory before invoking the script. Record a fresh request ID once, using `rehearse-` followed by 32 lowercase hexadecimal digits. Use positive integer byte counts. Derive the bounds from a current inventory and policy for this backup. Include growth, allocation overhead and concurrent writers. The following example describes a small test fixture.
+
+```json
+{
+  "request": "rehearse-237dda9be55e4da9b7b6dc1f4a3d399c",
+  "directory": "/mnt/recovery/frozen",
+  "material": 8388608,
+  "limit": 16777216,
+  "expanded": 20971520,
+  "data_spare": 31457280,
+  "spare": 104857600
+}
+```
+
+* On the controller disk, `material` must cover the database copy, unique workspace files, directory blocks, metadata and growth. Include the full files that will be read from Git for compact checkouts. Leave `data_spare` available. The controller charges the copies before writing and reports `archive.material`. The rehearsal verifies this receipt, `archive.scratch` and `archive.expansion` before restoring. A missing or altered receipt stops the rehearsal even if both encrypted files exist.
+* On the second disk, bound the whole frozen tar with `limit`. Set `expanded` high enough to hold the extracted archive and a separate copy of every shared draft. Before encryption the controller charges each file rounded to the destination block size, plus one block per directory. A 4 MiB draft in seven workspaces costs at least 28 MiB when restored. Include additional space for filesystem metadata, the database journal, recovery changes and growth. Leave `spare` available throughout.
+* Each encrypted stream gets the tar limit plus two percent rounded up and 16 MiB. Allow for both host outputs during capture and restore. The restore adds two guest streams and twice the larger of the tar and expanded bounds. The script checks the larger peak up front. It measures available space again after the controller closes the anonymous tar and before the guest writes. It never assumes the space was reclaimed.
+
+Add `--staging-plan "$plan"` to the disk command above. The preview shows its `plan` and `approval` without contacting Docker or the controller. Check the resolved paths, devices, directories, request, output, recipient, controller, image and both budgets. With existing authority, repeat the same command with `--approve "$approval"`. A changed binding requires a new review. A refused staged request ends the run. There is no automatic fallback. Check `storage` and `drill.storage` in the success receipt, including both guest measurements and the final host reserves.
+
+These measurements cannot guarantee future space. Continue enforcing site limits and monitoring peaks. Keep the request, approval and result privately. After an interruption, inspect the original output, backup record and request history before deciding on another drill. The one-time identity cannot be regenerated. A failed rehearsal may have created a valid retained archive. Keep the normal archive schedule, retention and off-host checks separate.
 
 ## Rehearse and verify restart
 

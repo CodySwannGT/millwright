@@ -209,12 +209,14 @@ class BackupConcurrency(unittest.TestCase):
     def test_rehearsal_round_trip_uses_identical_snapshot_and_independent_keys(self):
         f = self.factory
         f("project.create", id="snapshot")
+        source = f("audit.verify")
         key = self.root / "one-use"
         sibling = self.root / "trial.age"
         subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
         recipient = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
         receipt = f("backup", output=str(self.dest), recipient=self.recipient,
                     rehearsal=dict(output=str(sibling), recipient=recipient))
+        self.assertEqual(receipt["snapshot_audit"], source)
         proof = receipt["rehearsal"]
         self.assertEqual(proof, dict(bytes=sibling.stat().st_size,
                                      sha256=hashlib.sha256(sibling.read_bytes()).hexdigest()))
@@ -235,7 +237,9 @@ class BackupConcurrency(unittest.TestCase):
         restored = Factory(self.root / "restored")
         args = dict(identity=str(key), file=str(sibling))
         self.assertEqual(restored.fail("restore", sha256=receipt["sha256"], **args), "BACKUP_MISMATCH")
-        restored("restore", sha256=proof["sha256"], **args)
+        result = restored("restore", sha256=proof["sha256"], **args)
+        self.assertEqual(result["snapshot_audit"], source)
+        self.assertGreater(restored("audit.verify")["count"], source["count"])
         self.assertEqual([p["id"] for p in restored("list", kind="project")], ["snapshot"])
         self.assertTrue(restored("status")["instance"]["paused"])
 
