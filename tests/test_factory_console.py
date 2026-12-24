@@ -393,6 +393,56 @@ class Direct(Base):
             with self.assertRaisesRegex(ValueError, "invalid_console"):
                 host.options(bad)
 
+    def test_interrupted_programs_release_their_locks_while_errors_are_retained(self):
+        errors = []
+
+        def interrupted(key, start, target, function):
+            def fail(*args, **kwargs):
+                self.assertTrue(host.running(key))
+                raise KeyboardInterrupt
+
+            with patch.object(target, function, side_effect=fail):
+                try:
+                    start()
+                except KeyboardInterrupt as error:
+                    # Keep the traceback alive. It must not delay the next owner.
+                    errors.append(error)
+                else:
+                    self.fail(key)
+            self.assertFalse(host.running(key), key)
+
+        interrupted("keeper", host.keep, host, "load")
+        interrupted("converse", ask.main, host, "load")
+        with patch.object(view.sys, "stdout"):
+            interrupted("observe", view.main, view, "read")
+        interrupted("claude_session", lambda: agent_session.main("claude"), agent_session, "allowed")
+        self.assertEqual(len(errors), 4)
+
+    def test_busy_console_cannot_displace_the_recorded_owner(self):
+        record = host.home() / "keeper.lock"
+        with host.exclusive("keeper") as first:
+            self.assertEqual(record.read_text(), str(os.getpid()))
+            with patch.object(host.time, "monotonic", side_effect=[0, 3]), \
+                    patch.object(host.os, "getpid", return_value=999), self.assertRaisesRegex(ValueError, "already_running"):
+                host.keep()
+            self.assertEqual(record.read_text(), str(os.getpid()))
+            self.assertTrue(host.running("keeper"))
+        self.assertTrue(first.closed)
+        with host.exclusive("keeper") as other:
+            self.assertTrue(host.running("keeper"))
+        self.assertTrue(other.closed)
+        self.assertFalse(host.running("keeper"))
+
+    def test_failed_owner_record_does_not_exclude_the_next_keeper(self):
+        with patch.object(host.os, "getpid", side_effect=OSError("cannot register")):
+            try:
+                host.hold("keeper", 2)
+            except OSError as error:
+                self.assertIn("cannot register", str(error))
+                self.assertFalse(host.running("keeper"))
+            else:
+                self.fail("missing owner record")
+
     def test_a_service_restart_keeps_the_conversation(self):
         made = dict(observe=dict(session="s:1", block="b:1"), claude_session=dict(session="s:2", block="b:2"))
         host.store("sessions.json", made)

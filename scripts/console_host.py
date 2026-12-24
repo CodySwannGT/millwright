@@ -123,20 +123,32 @@ def stop(agent):
 def hold(key, wait=0):
     """The running program holds this lock and records its process. A Rex session can outlive its program."""
     lock = (home() / (key + ".lock")).open("a+")
-    deadline = time.monotonic() + wait
-    while True:
-        try:
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            break
-        except BlockingIOError:
-            if time.monotonic() >= deadline:
-                lock.close()
-                return None
-            time.sleep(0.05)
-    if wait:
-        lock.truncate(0)
-        lock.write(str(os.getpid()))
-        lock.flush()
+    claimed = False
+    try:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    return None
+                time.sleep(0.05)
+        if wait:
+            lock.truncate(0)
+            lock.write(str(os.getpid()))
+            lock.flush()
+        claimed = True
+        return lock
+    finally:
+        if not claimed:
+            lock.close()
+
+
+def exclusive(key):
+    """Use as a context manager for exactly one invocation of a console program."""
+    lock = hold(key, 2)
+    expect(lock, "already_running")
     return lock
 
 
@@ -212,8 +224,11 @@ def retire(agents):
 
 def keep():
     """Run by the user service. Restart after an upgrade so the sessions use the active release."""
-    lock = hold("keeper", 2)
-    expect(lock, "already_running")
+    with exclusive("keeper"):
+        _keep()
+
+
+def _keep():
     # The service retries. Forgetting a session before Rex answers would leave it behind.
     saved = load("sessions.json", {})
     expect(not saved or existing() is not None, "rex_unavailable")

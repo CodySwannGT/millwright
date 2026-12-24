@@ -108,8 +108,11 @@ def watched():
 
 
 def main():
-    lock = host.hold("observe", 2)
-    host.expect(lock, "already_running")
+    with host.exclusive("observe"):
+        _display()
+
+
+def _display():
     # The alternate screen keeps no scrollback. Resizing a phone cannot leave an old first row to be read as current.
     sys.stdout.write("\x1b[?1049h")
     view, failed, last = None, False, 0
