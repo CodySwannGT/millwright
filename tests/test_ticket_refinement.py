@@ -5,7 +5,7 @@ import json
 import unittest
 
 from helper import Factory
-from test_control import patch, repo
+from test_control import git, patch, repo
 import test_quality_mcp
 
 
@@ -302,10 +302,12 @@ class TicketRefinement(unittest.TestCase):
         claim = "Guide now states weekend hours"
         preserved = "Keep the existing warning"
         t = f("ticket.submit", project="garden", title="Fix weekend hours", authorized=True,
+              release_request={"revision": 1},
               scope=[self.path, "site/other"], acceptance=[claim, preserved], verification={
                   claim: dict(path=self.path, contains="old"),
                   preserved: dict(path="site/other", equals="protected\n")},
               edits=[patch("guide.txt", "old\n", "old and unrelated\n")])
+        self.assertNotIn("release_request", t)
         req = dict(ticket=t["id"])
         failed = f("run", **req)
         self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
@@ -319,6 +321,27 @@ class TicketRefinement(unittest.TestCase):
         self.assertEqual(f("run", **req)["state"], "completed")
         self.assertEqual([r["matched_before"] for r in f("ticket.refine", **req)["evidence"]["criteria"]],
                          [False, True])
+
+    def test_owner_release_verifies_the_pinned_fact_without_requiring_a_source_edit(self):
+        f = self.f
+        project = self.adopt()
+        pins = {"site": git(f.home / "site", "rev-parse", "HEAD")}
+        claim = "Publish the approved guide"
+
+        def publish(expected):
+            ticket = f("release.request", project="garden", expected=project["rev"], pins=pins,
+                       authorized=True, acceptance=[claim],
+                       verification={claim: dict(path=self.path, equals=expected)})
+            return f("run", ticket=ticket["id"])
+
+        self.assertEqual(publish("other\n")["cause"], "acceptance_mismatch")
+        self.assertEqual(f("list", kind="release"), [])
+        result = publish("old\n")
+        self.assertEqual(result["state"], "completed", result.get("cause"))
+        release = f("record", kind="release", id=result["release"])
+        self.assertEqual(release["manifest"]["pins"], pins)
+        self.assertEqual(f("release.readback", release=result["release"]), release["receipt"])
+        self.assertTrue(f("audit.verify")["head"])
 
     def test_implementation_preview_requires_live_scope_dependencies_and_budget(self):
         f = self.f

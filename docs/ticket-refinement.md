@@ -64,7 +64,7 @@ millwright explain --ticket COPY-8
 
 * For behavior, map each acceptance string to a nonempty array of applicable check IDs, e.g. `{"Customer can decline":["checkout-decline","orders"]}`. A criterion equal to a registered check ID can use that ID directly. A check limited to another scope cannot satisfy the request. Register executable checks through trusted project policy. Ticket input cannot install commands.
 * For exact source facts use a repository-relative `path` including the repository name and one of `equals`, `contains` or `sha256`. Paths must be in scope. Private omitted inputs cannot serve as evidence. An `exists: true` assertion can supplement a project check bound to that same criterion. On its own it returns `presence_only` and blocks the claim.
-* When file assertions are the entire contract, at least one must become true on the candidate. Read `matched_before` alongside `matched` in the verification receipt. If every assertion already passed on the pinned base, the ticket returns to repair with `acceptance_unchanged`. Existing facts can still guard a new result. Companion tickets continue to check preservation. A changed string proves only the stated file fact. For behavior, choose a check that actually exercises it.
+* For implementation tickets with file assertions, read `matched_before` alongside `matched` in the verification receipt. If all file assertions already passed on the pinned base, the ticket needs a linked example that failed before and passed afterward. Otherwise it returns to repair with `acceptance_unchanged`. A changed string proves only the stated file fact. For behavior, choose a check that actually exercises it.
 * A matching case in the current protected PRD suite can cover a PRD criterion. Deferred children stay integrated until the combined journey passes. Project-required bindings and exclusions still apply. A ticket cannot weaken them.
 * Controller-managed work uses its own evidence, such as protected comparison results, signed release readback or migration checks. Changing a ticket's source or role cannot confer that authority.
 
@@ -125,7 +125,9 @@ For an implementation with file assertions, at least one assertion must become t
 
 For a behavior change with an unchanged file guard, register a protected check with `compare_paths`, measure the base with `check.baseline` and link the relevant cases in the ticket. The latest measurement for the project must match the controller, project revision, policy and actual base. The proof pins its ID. Candidate verification needs a fresh result with the same test and comparable inputs. A failure in an unlinked example supplies no credit. Review the qualifying `change` in the criterion receipt. Unchanged companion tickets still establish preservation only.
 
-If verification reports `acceptance_unchanged`, inspect `matched_before`. Strengthen the assertion to cover the requested effect, or measure the real failing behavior and link it. Repeat verification with fresh checks if a cached result prevented comparison. A separately approved release of pinned sources can still verify existing behavior.
+If verification reports `acceptance_unchanged`, inspect `matched_before`. Strengthen the assertion to cover the requested effect, or measure the real failing behavior and link it. Repeat verification with fresh checks if a cached result prevented comparison.
+
+An owner can use `release.request` to publish existing, explicitly pinned sources. Custom assertions on that request must still match the approved source and the candidate artifact. The controller checks the pins and requires no source edit.
 
 ## Delivery and upgrades
 

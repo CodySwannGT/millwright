@@ -983,7 +983,7 @@ def verify(c, a):
         c.unlock()
         try:
             before = None
-            if paths and not any(row.get("instrument") == "pinned_release" for row in assertions):
+            if paths and not t.get("release_request"):
                 # Read only the selected base blobs outside the writer transaction.
                 before = delivery_inputs.source(p, cand["bases"], git, include=paths)
             path = c.home / "artifacts" / artifact
