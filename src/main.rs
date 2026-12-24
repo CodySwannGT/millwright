@@ -57,11 +57,14 @@ fn command(mut cmd: Command, v: &Value) -> Result<Value> {
     }
     Ok(serde_json::from_slice(&result.stdout)?)
 }
-fn local(v: &Value) -> Result<Value> {
+fn local(v: &Value, timer: bool) -> Result<Value> {
     let mut cmd = Command::new("python3");
     cmd.args(["-I", "-B"])
         .arg(root()?.join("engine/controller.py"))
         .env("MW_HOME", home());
+    if timer {
+        cmd.arg("--service-poll");
+    }
     command(cmd, v)
 }
 fn socket() -> PathBuf {
@@ -82,7 +85,7 @@ fn send(v: &Value) -> Result<Value> {
                 io::ErrorKind::ConnectionRefused | io::ErrorKind::NotFound
             ) =>
         {
-            local(v)
+            local(v, false)
         }
         // A long private home can exceed sockaddr_un before connect even
         // checks the filesystem. Only fall back for a genuinely absent entry.
@@ -91,7 +94,7 @@ fn send(v: &Value) -> Result<Value> {
                 && fs::symlink_metadata(socket())
                     .is_err_and(|err| err.kind() == io::ErrorKind::NotFound) =>
         {
-            local(v)
+            local(v, false)
         }
         Err(e) => Err(e.into()),
     }
@@ -139,9 +142,12 @@ fn serve() -> Result<()> {
     }
     // Autonomous polling is explicitly enabled by commission and local policy.
     thread::spawn(|| {
+        let mut poll = Value::Null;
         loop {
-            match local(&json!({"schema":1,"op":"tick","args":{}})) {
-                Ok(r) if r["ok"] == true => {}
+            let reply = local(&json!({"schema":1,"op":"tick","args":{},"poll":poll}), true);
+            poll = Value::Null;
+            match reply {
+                Ok(r) if r["ok"] == true => poll = r["result"]["poll"].clone(),
                 Ok(r) => eprintln!("tick: {}", r["reason"]),
                 Err(e) => eprintln!("{e}"),
             }
@@ -160,7 +166,7 @@ fn serve() -> Result<()> {
             let _ = s.set_read_timeout(Some(Duration::from_secs(10)));
             let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
             if let Ok(q) = read(&s) {
-                let r = local(&q).unwrap_or_else(
+                let r = local(&q, false).unwrap_or_else(
                     |e| json!({"ok":false,"reason":"interrupted","message":e.to_string()}),
                 );
                 let _ = s.write_all(r.to_string().as_bytes());

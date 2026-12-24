@@ -11,6 +11,9 @@ from pathlib import Path
 from core import canonical, digest, now, require, safe
 from ops import write
 
+HOST_INTERVAL = 300
+MAX_POLL_WAIT = 15
+
 DEFAULTS = dict(
     max_bytes=0,
     log_bytes=256 * 1024,
@@ -138,6 +141,18 @@ def admission_held(c):
     return bool(pressure(c, limits(c, {}), apply=True)["alerts"])
 
 
+def unchanged(c):
+    """Only defer a service poll that immediately follows its own complete, unblocked idle cycle."""
+    until = c.poll.get("until")
+    event = c.db.execute("SELECT kind,id,hash,data FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+    if not event or event[:3] != ("telemetry", "scheduler", c.poll.get("hash")):
+        return False
+    last = c.get("telemetry", "scheduler", {})
+    return (type(last.get("time")) is int and type(until) is int
+            and last["time"] <= now() < until <= last["time"] + MAX_POLL_WAIT
+            and json.loads(event["data"])["body"] == last)
+
+
 def sample(c, policy, job):
     """Maintain only a bounded tail of sanitized samples, never prune operator logs."""
     directory = c.home / "logs"
@@ -166,7 +181,8 @@ def sample(c, policy, job):
 
         stamp = now()
         sampled = (previous or {}).get("sampled", 0)
-        capture = stamp - sampled >= 300 or sampled > stamp
+        capture = stamp - sampled >= HOST_INTERVAL or sampled > stamp
+        c.wake_by((stamp if capture else sampled) + HOST_INTERVAL)
         c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=stamp, last=digest(job),
                                              sampled=stamp if capture else sampled,
                                              host=host_sample(c.home) if capture else None))
@@ -216,6 +232,82 @@ def online(c):
 def checksum(path):
     with path.open("rb") as f:
         return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def instrument_outputs(home, verify):
+    """Check each content address once, relative to the opened artifact directory."""
+    missing = "missing_instrument_output"
+    if not verify:
+        return {}
+    root = home / "artifacts"
+    try:
+        directory = os.open(root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError:
+        return dict.fromkeys(verify, missing)
+    faults = {}
+    try:
+        for h, rehash in verify.items():
+            try:
+                before = os.stat(h, dir_fd=directory, follow_symlinks=False)
+                if not stat.S_ISREG(before.st_mode):
+                    faults[h] = missing
+                elif rehash:
+                    fd = os.open(h, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+                    with os.fdopen(fd, "rb") as stream:
+                        if before != os.fstat(fd) or hashlib.file_digest(stream, "sha256").hexdigest() != h:
+                            faults[h] = "changed_instrument_output"
+                        elif not os.path.samestat(before, os.stat(h, dir_fd=directory, follow_symlinks=False)):
+                            faults[h] = missing
+            except OSError:
+                faults[h] = missing
+        if not os.path.samestat(os.fstat(directory), root.lstat()):
+            return dict.fromkeys(verify, missing)
+    except OSError:
+        return dict.fromkeys(verify, missing)
+    finally:
+        os.close(directory)
+    return faults
+
+
+def instruments(c, stamp, max_age, deep, alerts):
+    """Keep age actionable until both commissioning provenance and all bytes are known."""
+    from commission_history import historical
+
+    rows = [(kind, r) for kind in ("cache", "index", "proof") for r in c.all(kind)]
+    cutoff = stamp - max_age
+    old = [["stale_cache", kind, r["id"]] for kind, r in rows if r["updated"] < cutoff]
+    retired = {(kind, key) for _, kind, key in historical(c, old)}
+    verify = {}
+    outputs = {}
+    for kind, row in rows:
+        key = (kind, row["id"])
+        if kind == "index":
+            refs = [(name, row.get(name)) for name in ("blob", "inventory", "readiness")
+                    if name == "blob" or name in row]
+        else:
+            evidence = row.get("evidence", [])
+            refs = [("evidence", h) for h in evidence] if isinstance(evidence, list) else [("evidence", None)]
+        outputs[key] = {}
+        for name, h in refs:
+            if not isinstance(h, str) or len(h) != 64 or any(x not in "0123456789abcdef" for x in h):
+                outputs[key][name] = "missing_instrument_output"
+            else:
+                outputs[key][h] = None
+                verify[h] = deep or key in retired or verify.get(h, False)
+
+    faults = instrument_outputs(c.home, verify)
+    history = []
+    for kind, row in rows:
+        key = (kind, row["id"])
+        refs = outputs[key]
+        errors = [[error or faults[h], *key, h] for h, error in refs.items() if error or h in faults]
+        if row["updated"] < cutoff:
+            target = history if key in retired and refs and not errors else alerts
+            target.append(["stale_cache", *key])
+        if kind == "proof" and row["state"] == "running" and stamp - row["updated"] > 600:
+            alerts.append(["missing_verdict", row["id"]])
+        alerts.extend(errors)
+    return history
 
 
 def investigate(c, policy, deep):
@@ -305,19 +397,7 @@ def investigate(c, policy, deep):
     for r in c.all("reservation"):
         if r["status"] == "reserved" and c.get("attempt", r["id"], {}).get("state") != "active":
             alerts.append(["orphan_reservation", r["id"]])
-    for kind in ("cache", "index", "proof"):
-        for r in c.all(kind):
-            if r["updated"] < stamp - policy["max_cache_age"]:
-                alerts.append(["stale_cache", kind, r["id"]])
-            if kind == "proof" and r["state"] == "running" and stamp - r["updated"] > 600:
-                alerts.append(["missing_verdict", r["id"]])
-            hashes = [r["blob"]] if kind == "index" else r.get("evidence", [])
-            for h in hashes:
-                path = c.home / "artifacts" / h
-                if not path.is_file() or path.is_symlink():
-                    alerts.append(["missing_instrument_output", kind, r["id"], h])
-                elif deep and checksum(path) != h:
-                    alerts.append(["changed_instrument_output", kind, r["id"], h])
+    history = instruments(c, stamp, policy["max_cache_age"], deep, alerts)
     backups = c.all("backup")
     latest_backup = max(backups, key=lambda r: r["updated"], default=None)
     if not latest_backup or latest_backup["updated"] < stamp - policy["max_backup_age"]:
@@ -329,7 +409,10 @@ def investigate(c, policy, deep):
     for tool in ["git", "docker", "age", "openssl"]:
         if not shutil.which(tool):
             alerts.append(["missing_tool", tool])
-    return dict(alerts=alerts, last_scheduler_cycle=latest, runs=runs, terminal=terminals)
+    report = dict(alerts=alerts, last_scheduler_cycle=latest, runs=runs, terminal=terminals)
+    if history:
+        report["historical"] = history
+    return report
 
 
 def monitor(c, op, a):

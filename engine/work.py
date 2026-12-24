@@ -767,6 +767,7 @@ def recover(c):
     for x in c.all("attempt"):
         if x["state"] != "active":
             continue
+        c.wake_by(0)  # Driver loss can happen without a new journal entry.
         t = c.need("ticket", x["ticket"])
         try:
             current(c, t["id"])
@@ -997,14 +998,25 @@ def handle(c, op, a):
 
         if ops_health.admission_held(c):
             return {"state": "held", "reason": "storage_pressure"}
+        timer = c.poll is not None and not c.need("system", "instance")["autonomous"]
+        if timer and c.poll and ops_health.unchanged(c):
+            return dict(state="waiting", poll=c.poll)
         job = "scheduler-" + uid()
         c.call("schedule.record", dict(id=job, stage="expected", due=now() + 1200))
         c.call("schedule.record", dict(id=job, stage="started"))
+        if timer:
+            # Leave three quarters of the heartbeat limit for poll granularity, contention and supervision.
+            c.recheck = now() + min(ops_health.MAX_POLL_WAIT, ops_health.limits(c, {})["max_idle"] // 4)
+            start = c.db.execute("SELECT max(seq) FROM events").fetchone()[0]
         c.commit()
         recover(c)
         # Scheduled withdrawals can become effective without another write.
         for decision in c.all("decision"):
-            if decision.get("withdrawn") and decision["effective"] <= now():
+            if not decision.get("withdrawn"):
+                continue
+            if decision["effective"] > now():
+                c.wake_by(decision["effective"])
+            else:
                 p = c.need("project", decision["project"])
                 key = decision["id"]
                 if key in p["policy"].get("intent", {}) and not intent.pending(c, p["id"], key):
@@ -1060,10 +1072,17 @@ def handle(c, op, a):
                 return result
         # Project observations only after dispatch has first use of the slot.
         import metrics
-        metrics.advance(c)
+        progress = metrics.advance(c)
         if s["autonomous"] and not s["paused"]:
             import improvement
             if not improvement.due(c):
                 economy.maintain(c)
+        # A concurrent write or any action during the cycle requires a fresh check next time.
+        quiet = (timer and not s["autonomous"] and progress.get("complete") and c.recheck > now()
+                 and c.db.execute("SELECT max(seq) FROM events").fetchone()[0] == start)
         c.call("schedule.record", dict(id=job, stage="empty"))
+        if quiet:
+            row = c.db.execute("SELECT kind,id,hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
+            if row[0] == "telemetry" and row[1] == "scheduler":
+                return dict(state="idle", poll=dict(hash=row[2], until=c.recheck))
         return {"state": "idle"}
