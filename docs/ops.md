@@ -205,6 +205,10 @@ millwright project migrate --status "$PLAN_ID"
 
 The compact view groups unresolved shell expressions by file and counts each occurrence. It lists scripts that reference Lisa, static workflow calls, proposed replacements and reasons to hold the transfer. Each ID points to the complete evidence including line numbers and ownership. Use `--summary` only for planning or status. Status describes the saved observation. Plan again to inspect current files. Never treat a plan ID as permission to apply.
 
+A project with a `gates` block in `.lisa.config.json` needs independent behavioral checks before a transfer. The supported wrapper rehearsal cannot establish those checks. Such plans stay on hold, including when the configuration cannot be read. An earlier transfer can roll back with its original configuration intact.
+
+The compact `gates` counts distinguish required, optional and disabled declarations across all moments. `registry_defaults` counts enabled entries with no explicit task or check reference. Inspect the pinned registry for their behavior. `unresolved` counts parsing gaps, including unsupported fields or missing literal task references. A zero count says nothing about execution. The full plan retains identifiers, App IDs and hashes of the configuration, declarations, runner, check names and explicitly referenced scripts. Compare the UTF-8 hashes of exact task names and script bodies against independent inputs. Inspect the effective hook path, fallback scripts, installed files and external reporting separately. A check name alone cannot establish its issuer or outcome.
+
 The four version fields answer separate questions.
 
 | Field | Evidence |
