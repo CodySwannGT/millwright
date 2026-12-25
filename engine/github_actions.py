@@ -328,9 +328,12 @@ def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
     action = {"github.report": "reports", "github.reports": "reports", "github.issue": "issues",
               "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
-              "github.merge": "merge", "github.delivery": "merge"}[op]
+              "github.attempt": "attempts", "github.merge": "merge", "github.delivery": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
+    if action == "attempts":
+        import github_attempt
+        return github_attempt.observe(c, app, a)
     if action == "reports":
         import github_reports
         return (github_reports.report if op == "github.report" else github_reports.pending)(c, app, a)

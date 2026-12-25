@@ -579,6 +579,14 @@ def invalidate(c):
         c.put("grant", g["id"], dict(g, enabled=False))
     for route in c.all("route"):
         c.put("route", route["id"], dict(route, enabled=False))
+    # Restored gateway paths and Git URLs identify past targets. Reconnect
+    # explicitly before asking the replacement to use them.
+    for app in c.all("github_app"):
+        if app["enabled"]:
+            c.put("github_app", app["id"], dict(app, enabled=False))
+    for remote in c.all("git_remote"):
+        if remote.get("enabled", True) or remote["actions"]:
+            c.put("git_remote", remote["id"], dict(remote, enabled=False, actions=[]))
     for login in c.all("login"):
         c.delete("login", login["id"])
     for profile in c.all("profile"):

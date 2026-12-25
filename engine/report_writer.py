@@ -47,6 +47,8 @@ def journal(c, app):
                 try:
                     entry, pin = json.loads(line)
                     require(line.endswith(b"\n") and pin == digest([last, entry]), "report_history")
+                    # A withheld report can finish after a newer key for the same title.
+                    state.pop(entry["key"], None)
                     state[entry["key"]] = entry
                     last = pin
                     seen |= last == anchor

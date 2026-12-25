@@ -61,6 +61,25 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_attempt_observation_is_a_separate_read_grant(self):
+        self.cfg.pop("label")
+        self.cfg.update(actions=["attempts"])
+        plan = self.c.call("github.setup", self.cfg)
+        self.assertFalse(self.provider.called or self.grant.called)
+        self.assertEqual(plan["github"]["permissions"], dict(actions="read", contents="read"))
+        self.assertNotIn("report_writer", plan)
+        self.c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"actions": "read"})
+        self.assertFalse(self.c.all("route") or self.c.all("git_remote"))
+        app = self.c.need("github_app", "source")
+        for key, value in (("issues", "read"), ("actions", "write"), ("contents", "write")):
+            with self.assertRaisesRegex(Error, "github_permissions"):
+                github_app.token(self.c, app, {key: value})
+        for op in ("github.checks", "github.report", "github.merge"):
+            with self.assertRaisesRegex(Error, "denied"):
+                self.c.call(op, dict(id="source", number=1))
+        self.provider.assert_called_once_with("api.github.com", timeout=20)
+
     def test_inventory_uses_the_binding_without_requesting_access(self):
         self.cfg.update(actions=["fetch", "sync", "checks"], installation_permissions=dict(
             contents="write", issues="write", pull_requests="write", checks="read", statuses="read", actions="read"))

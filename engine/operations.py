@@ -68,8 +68,9 @@ GITHUB_APP = {
 }
 
 GITHUB_ACTIONS = {
+    "github.attempt": "Observe a completed push at a reviewed workflow revision {id,workflow,run,attempt,head,path,caller_sha256,groups}",
     "github.reports": "Read pending incident reports and the confirmed count {id}",
-    "github.report": "Preview or report one incident on the matching issue {id,key,title,body,labels?,approve?}",
+    "github.report": "Preview or report one incident on the matching issue {id,key,title,body,labels?,observed_attempt?,approve?}",
     "github.comment": "Preview or append an issue comment {id,number,key,body,approve?}",
     "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
     "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",

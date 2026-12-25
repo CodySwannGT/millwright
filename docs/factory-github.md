@@ -38,6 +38,7 @@ Existing connections keep their selection on upgrade and when both fields are om
 | `sync` | Read GitHub issues | Issues read |
 | `issues` | Create, edit, close and reopen issues | `sync` and Issues write |
 | `reports` | Report approved incidents with a persistent writer | `sync` and Issues write |
+| `attempts` | Observe one completed push at a reviewed caller revision | Actions read and Contents read |
 | `publish` | Push a verified branch and open a PR | `fetch`, Contents write and Pull requests write |
 | `checks` | Inspect PR and check results | Contents, Pull requests, Checks and Commit statuses read |
 | `merge` | Request a protected merge after separate review | `publish` and `checks` |
@@ -222,6 +223,48 @@ For a single-repository change on independently maintained history, use `millwri
 
 This path requires checks that the baseline can actually run. Missing local commands, remote or browser requirements, failed tests, stale inputs, changed bindings and replaced CI results invalidate approval. A lost acknowledgement calls for readback with the same approved arguments. A confirmed merge records the external commit separately. It grants no factory release credit or deployment receipt. Verify any downstream deployment independently.
 
+### Inspect one workflow attempt
+
+The owner can opt into `["attempts"]` on a separate binding. Existing
+connections retain their grants. Review the workflow at the push head and
+calculate the SHA-256 of the exact file bytes. Use those pins in a request
+like this one, replacing all the example values.
+
+```sh
+millwright github attempt '{
+  "id":"garden-observer", "workflow":14, "run":25, "attempt":2,
+  "path":".github/workflows/build.yml",
+  "head":"1111111111111111111111111111111111111111",
+  "caller_sha256":"2222222222222222222222222222222222222222222222222222222222222222",
+  "groups":{"build":{"name":"Compile","children":true},"ship":{"name":"Publish"}}
+}'
+```
+
+The controller reads the [specific attempt](https://docs.github.com/en/rest/actions/workflow-runs#get-a-workflow-run-attempt),
+checks the [calling file](https://docs.github.com/en/rest/repos/contents#get-repository-content)
+on the enrolled branch at that head, reads [the jobs for that attempt](https://docs.github.com/en/rest/actions/workflow-jobs#list-jobs-for-a-workflow-run-attempt)
+and checks the attempt again. The basic cost is four GET requests plus
+pagination for larger runs. It accepts up to 1,000 jobs. Each group matches
+the exact job name. With `children`, it can instead match jobs below that
+name followed by ` / `. A skipped caller can appear as a single job. An
+overlapping match or a mixed parent and children stops the observation.
+
+Check `groups`, `missing` and the number of `other` jobs before interpreting
+any count. A cancellation without jobs has basis `empty_cancelled`. A
+successful attempt can retain one queued job that was superseded. Only
+when a later job of the same name succeeded and every finished job was
+successful or skipped does the controller also check the latest projection.
+It must agree on the same attempt and all finished records. The result
+then shows basis `latest` and one `superseded` job. Other unfinished jobs
+or unsupported conclusions stop the read.
+
+The receipt binds the group rules and job evidence by digest. It omits
+job names, workflow bodies, step output and commit text. `skip_ci` indicates
+only the literal `[skip ci]` in the head message, ignoring case. Review the
+actual caller conditions, referenced workflow revisions and independent
+checks. Counts alone cannot establish which steps ran or who may report.
+This read cannot approve, rerun, publish or confer ownership of an incident.
+
 ### Report an incident
 
 Only the controller owner can use this optional action. Use `["sync","reports"]`
@@ -257,6 +300,28 @@ an unreadable previous target, a locked thread or an exhausted page budget
 can block the report. Optional labels apply only at creation. They must
 already exist. Shared intake adds its label automatically.
 
+For a report based on a completed push, you can bind the approval to the
+evidence you reviewed. Pass an `observed_attempt` object with two fields.
+
+| Field | Value |
+| --- | --- |
+| `query` | The exact JSON request to `github attempt`, including the observer ID and groups |
+| `evidence_sha256` | The digest returned by that request |
+
+The writer and observer must refer to the same project, local repository,
+GitHub repository and branch. They may use different Apps. Each needs
+its own permissions. The preview includes the digest of both fields in
+`scope.observed_attempt`. Removing or changing the condition requires
+another preview. Reports without this input keep their existing behavior.
+
+The controller reads the attempt on preview, on approval and again
+immediately before sending. A different job can invalidate the approval
+even when the group counts are unchanged. Allow for these additional
+reads, including pagination. GitHub does not provide an atomic operation
+that checks a workflow and posts an issue. The result could change after
+the last read. The owner still decides whether that workflow and its jobs
+justify a report.
+
 The writer records the intent before sending, then checks the response
 against a separate read of the marker, content, IDs and App attribution.
 Use a fresh RPC request ID with the same event and original approval to
@@ -266,8 +331,19 @@ uncertain event with no delivery. `github reports` lists unresolved keys as
 digests. A pending event blocks another report on that title. Reconcile
 with independent provider evidence and retain the original event.
 
-After a restore, reconnect the binding explicitly and inspect pending
-reports even if the snapshot predates the incident. Stop on a lost or
+A failed final attempt check before any write can leave a `withheld`
+entry in `github reports`. The writer records that refusal durably. Keep
+the same key, query and message. Reinvestigate the cause, read current
+evidence and get a fresh preview before approving a retry. The previous
+approval cannot be reused. If the sender stopped before this refusal
+was recorded, treat the event as pending. A possibly accepted write can
+only be reconciled by reading the issue or comment with the original
+arguments. This readback can proceed with the observer offline.
+
+Restoring a controller disables saved GitHub App connections and Git
+remotes. Reconnect the writer explicitly and inspect pending reports
+even if the snapshot predates the incident. Reconnect the observer
+separately before evaluating another attempt. Stop on a lost or
 rolled-back writer directory. The snapshot alone cannot establish that a
 report was never sent. GitHub offers no atomic title match and write.
 A different writer, an independent copy of the directory or simultaneous

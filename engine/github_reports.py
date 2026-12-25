@@ -2,7 +2,7 @@
 
 import re
 
-from core import digest, require, safe
+from core import Error, digest, require, safe
 import github_actions as actions
 import github_app
 import report_writer
@@ -125,13 +125,47 @@ def pending(c, app, a):
     require(set(a) == {"id"}, "github_arguments")
     authority(c, app)
     with report_writer.journal(c, app) as (state, _):
-        held = [dict(key=x["key"], topic=x["topic"], action=x["action"], number=x.get("number"))
-                for x in state.values() if x["state"] != "confirmed"]
-        return dict(pending=held, confirmed=len(state) - len(held))
+        result = dict(pending=[], confirmed=0)
+        for event in state.values():
+            if event["state"] == "confirmed":
+                result["confirmed"] += 1
+                continue
+            item = dict(key=event["key"], topic=event["topic"], action=event["action"], number=event.get("number"))
+            if event["state"] == "withheld":
+                result.setdefault("withheld", []).append(dict(item, reason=event["reason"]))
+            else:
+                result["pending"].append(item)
+        return result
+
+
+def observation(a):
+    """Keep job names, workflow paths and provider metadata out of the writer journal."""
+    if "observed_attempt" not in a:
+        return None
+    import github_attempt
+
+    data = a["observed_attempt"]
+    require(isinstance(data, dict) and set(data) == {"query", "evidence_sha256"}
+            and isinstance(data["evidence_sha256"], str) and re.fullmatch("[0-9a-f]{64}", data["evidence_sha256"])
+            and isinstance(data["query"], dict), "github_arguments")
+    github_attempt.arguments(data["query"])
+    safe(data["query"]["id"])
+    return data
+
+
+def recheck_attempt(c, app, observed):
+    query = observed["query"]
+    observer = c.need("github_app", query["id"])
+    fields = ("project", "repo", "repository", "repository_id", "branch")
+    require(all(app.get(k) and observer.get(k) == app[k] for k in fields), "github_attempt_target")
+    # Use the observer's own grants, including when the writer can only access Issues.
+    facts = c.call("github.attempt", query)
+    require(facts["evidence_sha256"] == observed["evidence_sha256"], "github_attempt_changed")
 
 
 def report(c, app, a):
-    require(set(a) - {"approve", "labels"} == {"id", "key", "title", "body"}, "github_arguments")
+    require(set(a) - {"approve", "labels", "observed_attempt"} == {"id", "key", "title", "body"}, "github_arguments")
+    observed = observation(a)
     key = digest(["github.report", app["repository_id"], safe(a["key"])])
     title, text, approval = a["title"], a["body"], a.get("approve")
     for value in (title, text):
@@ -144,6 +178,9 @@ def report(c, app, a):
     scope = dict(instance=c.instance, app=app["id"], revision=app["rev"], repository=app["repository"],
                  repository_id=app["repository_id"], operation="github.report", key=key)
     intent = digest([owner, payload])
+    if observed:
+        scope["observed_attempt"] = digest(observed)
+        intent = digest([intent, observed["query"]])
     topic = digest(title)
     with report_writer.journal(c, app) as (state, append):
         prior = state.get(key)
@@ -153,18 +190,28 @@ def report(c, app, a):
             append(row)
             return c.put("github_effect", key, row)
 
+        retry = prior is not None and prior["state"] == "withheld"
         if prior:
             require(prior["intent"] == intent, "effect_conflict")
+        if prior and not retry:
+            require(prior.get("observed_attempt") == scope.get("observed_attempt"), "effect_conflict")
             require(approval is None or approval == prior["approval"], "github_approval")
+            # Reconciliation can only read the receiver. A disconnected observer must not block it.
             if prior["state"] == "confirmed" or approval is None:
                 return prior
         else:
-            require(not local, "report_history")
+            if retry:
+                require(observed is not None, "effect_conflict")
+                scope["retry_after"] = prior["approval"]
+            else:
+                require(not local, "report_history")
             previous = None
             for event in state.values():
-                if event["topic"] == topic:
+                if event["topic"] == topic and event["state"] != "withheld":
                     require(event["state"] == "confirmed", "github_uncertain")
                     previous = event["receipt"]
+            if observed:
+                recheck_attempt(c, app, observed)
             preview = plan(c, app, scope, payload, marker, previous)
             if approval is None:
                 return dict(preview, plan_sha256=digest(preview))
@@ -179,6 +226,15 @@ def report(c, app, a):
             c.commit()
             require(authority(c, app) == owner and c.need("github_effect", key) == saved, "github_changed")
             require(preview == plan(c, app, scope, payload, marker, previous), "github_changed")
+            if observed:
+                # The intent is durable but no write has been attempted. Only a failed
+                # read here can establish that a new preview is safe for the same key.
+                try:
+                    recheck_attempt(c, app, observed)
+                except Error as exc:
+                    record(dict(prior, state="withheld", reason=exc.code))
+                    c.commit()
+                    raise
             create = prior["action"] == "create"
             path = "/issues" if create else f"/issues/{prior['number']}/comments"
             reply = github_app.api(c, app, "POST", path, {"issues": "write"},

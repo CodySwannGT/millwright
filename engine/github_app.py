@@ -10,7 +10,7 @@ from core import ROOT, Error, canonical, digest, now, require, safe
 from operations import GITHUB_APP as OPS
 
 ORIGIN = "https://api.github.com"
-ACTIONS = {"sync", "issues", "reports", "fetch", "publish", "checks", "merge"}
+ACTIONS = {"sync", "issues", "reports", "fetch", "publish", "checks", "merge", "attempts"}
 
 
 def permissions(actions):
@@ -26,6 +26,8 @@ def permissions(actions):
         result["issues"] = "write" if {"issues", "reports"}.intersection(actions) else "read"
     if "fetch" in actions:
         result["contents"] = "read"
+    if "attempts" in actions:
+        result.update(contents="read", actions="read")
     if "publish" in actions:
         result.update(contents="write", pull_requests="write")
     return result
