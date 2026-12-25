@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.11", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id":"starved-host","title":"Wait out a starved factory host before rolling back a release","body":"While at least a quarter of the host's CPU time is stolen by the hypervisor or a burst-credit limit, or tasks wait for a CPU half the time while other work than the factory service keeps it busy, a failed health check is logged as host starved and does not count toward a rollback, at most 30 times. A release that keeps the CPU busy itself is not excused by waiting tasks. factory status shows a cpu row with host_starved for an hour."},
+        {"id":"held-1.40.10","title":"Includes the unpublished 1.40.10 changes","body":"1.40.10 was built but withdrawn before publication. Its quieter idle scheduler and separated historical evidence ship in this release."}
+      ]
+    },
+    {
       "version":"1.40.10", "date":"2026-12-24",
       "audience":"operators",
       "changes":[

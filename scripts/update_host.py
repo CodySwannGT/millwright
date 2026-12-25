@@ -36,6 +36,7 @@ UNITS = {
 MACHINES = ("x86_64",)
 PATIENCE = 12 * 3600
 OVERDUE = 2 * 86400
+STARVED_RECENT = 3600  # A starved host stays visible in status for an hour after the supervisor last saw it.
 SILENCE = 1800
 DRAIN = 600
 RETRY = 86400
@@ -1022,7 +1023,22 @@ def status(prefix):
     if prefix is None:
         return dict(state="unsupported", enabled=False)
     choice = settings(prefix)
-    return dict(observe(prefix, choice, history(prefix)), enabled=choice["enabled"])
+    row = dict(observe(prefix, choice, history(prefix)), enabled=choice["enabled"])
+    if starved := starvation(prefix):
+        row["starved"] = starved
+    return row
+
+
+def starvation(prefix, recent=STARVED_RECENT):
+    """Since when and for how many failed health checks the supervisor found this host starved of CPU, if recently."""
+    try:
+        note = json.loads((prefix / ".starved.json").read_bytes())
+        if (isinstance(note, dict) and all(type(note.get(k)) is int for k in ("since", "last", "checks"))
+                and note["last"] >= time.time() - recent):
+            return dict(since=note["since"], last=note["last"], checks=note["checks"])
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def observe(prefix, choice, seen):

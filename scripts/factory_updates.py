@@ -72,6 +72,18 @@ def readiness(name, row):
     return True, "observed", "", "none", "ready", dict(extra, detail=state)
 
 
+def starvation(row):
+    """Whether the host had the CPU to judge releases, from the supervisor's last report through the updater."""
+    seen = row.get("starved") if isinstance(row, dict) else None
+    if not seen:
+        return True, "observed", "", "none", "ready", {}
+    return (False, "host_starved",
+            f"The supervisor found this host short of CPU for {seen['checks']} health checks and waited before "
+            "judging the release. Check CPU credits, steal and load on the host. Reduce the load, or get "
+            "authorization for more CPU (unlimited credits or a larger instance), which costs money.",
+            "agent", "partial", dict(starved_since=seen["since"], starved_checks=seen["checks"]))
+
+
 def ask(c, receipt, action):
     """Talk to the updater itself. It stays in place when the active release is older or its controller is down."""
     return host(c, receipt, "for f in {prefix}/update.py {prefix}/current/scripts/update_host.py; do "
