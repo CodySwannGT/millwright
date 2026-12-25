@@ -15,6 +15,11 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Record the runner's Chrome before using the checkout
+        id: browser
+        run: |
+          digest=$(sha256sum /opt/google/chrome/chrome)
+          echo "sha256=${digest%% *}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -38,7 +43,7 @@ jobs:
             })'
       - name: Exercise the installed CLI and loopback transports
         env:
-          MW_CHECK_BROWSER: chrome
+          MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
         working-directory: ${{ runner.temp }}/platform/current
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"

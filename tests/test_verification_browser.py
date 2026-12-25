@@ -25,17 +25,18 @@ class Browser(unittest.TestCase):
                 mock.patch.object(checks, "system_chrome", return_value=external) as available:
             self.assertEqual(checks.browser_identity(), original)
             available.assert_not_called()
-            os.environ["MW_CHECK_BROWSER"] = "chrome"
+            os.environ["MW_CHECK_CHROME_SHA256"] = external["sha256"]
             self.assertEqual(checks.browser_identity(), {**original, **external})
-            available.assert_called_once()
-            del os.environ["MW_CHECK_BROWSER"]
+            available.assert_called_once_with(external["sha256"])
+            del os.environ["MW_CHECK_CHROME_SHA256"]
             self.assertEqual(checks.browser_identity(), original)
             self.assertNotIn("channel", original)
 
     def test_paths_and_unknown_channels_are_rejected(self):
-        for host, value in (("linux", "/opt/google/chrome/chrome"), ("darwin", "chrome"), ("linux", "auto")):
+        for host, value in (("linux", "/opt/google/chrome/chrome"), ("darwin", "a" * 64), ("linux", "auto"),
+                            ("linux", ""), ("linux", "a" * 63), ("linux", "F" * 64)):
             with self.subTest(host=host, value=value), mock.patch.object(checks.sys, "platform", host), \
-                    mock.patch.dict(os.environ, MW_CHECK_BROWSER=value):
+                    mock.patch.dict(os.environ, MW_CHECK_CHROME_SHA256=value):
                 with self.assertRaisesRegex(Error, "unsupported_check_browser"):
                     checks.browser_identity()
 
@@ -55,22 +56,24 @@ class Browser(unittest.TestCase):
             with self.assertRaisesRegex(Error, "changed_check_browser"):
                 checks.chrome_digest(*a)
 
-    def test_missing_or_writable_install_cannot_fall_back(self):
-        path = mock.MagicMock()
-        with mock.patch.object(checks, "Path", return_value=path):
-            path.resolve.side_effect = FileNotFoundError()
-            with self.assertRaisesRegex(Error, "missing_check_browser"):
-                checks.system_chrome()
-            path.resolve.side_effect = None
-            path.resolve.return_value = path
-            path.is_file.return_value = True
-            path.parents = [mock.Mock()]
-            path.stat.return_value = os.stat_result((0o100755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-            with mock.patch.object(checks.os, "access", return_value=True):
-                for uid, mode in ((0, 0o40775), (1001, 0o40755)):
-                    path.parents[0].stat.return_value = os.stat_result((mode, 0, 0, 1, uid, 0, 0, 0, 0, 0))
-                    with self.assertRaisesRegex(Error, "untrusted_check_browser"):
-                        checks.system_chrome()
+    def test_missing_or_unpinned_install_cannot_fall_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            program = Path(tmp).resolve(strict=True) / "chrome"
+            expected = hashlib.sha256(b"owned").hexdigest()
+            with mock.patch.object(checks, "Path", return_value=program):
+                with self.assertRaisesRegex(Error, "missing_check_browser"):
+                    checks.system_chrome(expected)
+                program.write_bytes(b"wrong")
+                program.chmod(0o755)
+                with self.assertRaisesRegex(Error, "changed_check_browser"):
+                    checks.system_chrome(expected)
+                program.write_bytes(b"owned")
+                self.assertEqual(checks.system_chrome(expected)["sha256"], expected)
+                other = program.with_suffix(".old")
+                program.rename(other)
+                program.symlink_to(other)
+                with self.assertRaisesRegex(Error, "untrusted_check_browser"):
+                    checks.system_chrome(expected)
 
     def test_only_the_protected_channel_reaches_the_driver(self):
         content = dict(status=200, content=base64.b64encode(b"demo").decode())
@@ -85,14 +88,23 @@ class Browser(unittest.TestCase):
                 self.assertNotIn("MW_HOME", run.call_args.kwargs["env"])
 
     def test_installed_browser_matches_the_controller_choice(self):
-        choice = os.environ.get("MW_CHECK_BROWSER", "")
+        choice = os.environ.get("MW_CHECK_CHROME_SHA256", "")
         actual = checks.browser_identity()
         if not choice:
             self.assertNotIn("channel", actual)
             self.assertIn("chromium", [r["name"] for r in actual["revisions"]])
             return
-        self.assertEqual(choice, "chrome")
-        self.assertEqual(actual["channel"], choice)
+        self.assertEqual(actual["sha256"], choice)
+        self.assertEqual(actual["channel"], "chrome")
         self.assertEqual(actual["executable"], "/opt/google/chrome/chrome")
         with open(actual["executable"], "rb") as executable:
             self.assertEqual(actual["sha256"], hashlib.file_digest(executable, "sha256").hexdigest())
+
+    def test_check_rejects_a_different_browser_after_render(self):
+        content = dict(status=200, content=base64.b64encode(b"demo").decode())
+        with mock.patch.object(checks, "browser_identity", side_effect=[{"sha256": "old"}, {"sha256": "new"}]), \
+                mock.patch.object(checks, "response", return_value=content), \
+                mock.patch.object(checks, "private_docker", return_value="unix:///unused"), \
+                mock.patch.object(checks, "cmd", return_value=(0, "{}")):
+            with self.assertRaisesRegex(Error, "changed_check_browser"):
+                checks.browser("dummy", [], {}, checks.digest(b"demo"), "basic")
