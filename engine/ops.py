@@ -1,7 +1,6 @@
 """Private control-plane operations. No inherited project commands run here."""
 
 import contextlib
-import fcntl
 import gzip
 import hashlib
 import http.client
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from core import Error, canonical, digest, now, require, uid
 from operations import OPS
+import ops_writer
 from ops_writer import fence, private, write
 
 
@@ -470,7 +470,7 @@ def backup(c, a, retire=False):
         require(c.instance == a["instance"], "INSTANCE_MISMATCH")
         require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
         policy = ops_retirement.plan(c, a)
-        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        ops_writer.exclusive(c._writer_lock)
     dest = Path(a["output"]).resolve()
     require(not dest.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
     require(not dest.exists(), "EXPORT_OCCUPIED")
@@ -552,20 +552,18 @@ def backup(c, a, retire=False):
         c.put("retirement", policy["id"], dict(policy, archive=rec["sha256"]))
         c.call("audit.verify", {})
         grants = c.all("grant")
-        c.unlock()
-        with Path(auth["path"]).open("r+") as owner:
-            require(owner.read() == digest(auth["token"]), "WRITER_FENCED")
-            owner.seek(0)
-            owner.truncate()
-            owner.write("retired:" + digest(auth["token"]))
-            owner.flush()
-            os.fsync(owner.fileno())
-        directory = c.home / "keys"
-        require(directory.resolve() == directory, "UNSAFE_CREDENTIAL")
-        for g in grants:
-            require(re.fullmatch("[a-f0-9]{32}", g["file"]), "UNSAFE_CREDENTIAL")
-            (directory / g["file"]).unlink(missing_ok=True)
-        return ops_retirement.seal(c, rec, auth, policy, exported)
+        with Path(auth["path"]).open("r+b") as owner:
+            prior = digest(auth["token"])
+            require(os.path.samestat(os.fstat(c._writer_lock.fileno()), os.fstat(owner.fileno()))
+                    and ops_writer.current(owner) == prior.encode(), "WRITER_FENCED")
+            with ops_writer.transfer(owner, prior.encode(), "retired:" + prior, rec["sha256"],
+                                     commit_retirement=c.unlock):
+                directory = c.home / "keys"
+                require(directory.resolve() == directory, "UNSAFE_CREDENTIAL")
+                for g in grants:
+                    require(re.fullmatch("[a-f0-9]{32}", g["file"]), "UNSAFE_CREDENTIAL")
+                    (directory / g["file"]).unlink(missing_ok=True)
+                return ops_retirement.seal(c, rec, auth, policy, exported)
     return rec
 
 
@@ -624,7 +622,10 @@ def restore(c, a):
             changed = os.fstat(data.fileno()).st_ctime_ns
             require(hashlib.file_digest(data, "sha256").hexdigest() == a["sha256"], "BACKUP_MISMATCH")
             data.seek(0)
-            subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, check=True)
+            try:
+                subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, stderr=subprocess.DEVNULL, check=True)
+            except subprocess.CalledProcessError:
+                raise Error("BACKUP_DECRYPTION_FAILED", "Verify the archive and recovery identity.") from None
             require(os.fstat(data.fileno()).st_ctime_ns == changed, "BACKUP_MISMATCH")
         with tarfile.open(p / "backup.tgz", "r:gz") as tf:
             for ent in tf:
@@ -648,11 +649,9 @@ def restore(c, a):
         require(auth.resolve() == auth and auth.parent.name == ".mw-fences"
                 and auth.stat().st_nlink == 1 and not auth.is_relative_to(c.home)
                 and re.fullmatch("[a-f0-9]{32}", auth.name), "UNSAFE_AUTHORITY")
-        with auth.open("r+") as owner:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            actual = owner.read()
-            expected = ("retired:" if meta.get("retirement") else "") + meta["fence"]
-            require(actual == expected, "STALE_BACKUP")
+        with auth.open("r+b") as owner:
+            ops_writer.exclusive(owner)
+            actual = ops_writer.verify_transfer(owner, meta, a["sha256"])
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 version = src.execute("pragma user_version").fetchone()[0]
@@ -712,15 +711,11 @@ def restore(c, a):
                 ),
             )
             c.commit()
-            owner.seek(0)
-            owner.truncate()
-            owner.write(digest(new["token"]))
-            owner.flush()
-            os.fsync(owner.fileno())
-            if meta.get("retirement"):
-                import ops_retirement
-                ops_retirement.custody(auth, meta, a["sha256"], new)
-            return record
+            with ops_writer.transfer(owner, actual, digest(new["token"]), a["sha256"]):
+                if meta.get("retirement"):
+                    import ops_retirement
+                    ops_retirement.custody(auth, meta, a["sha256"], new)
+                return record
 
 
 def platform_action(c, op, a):

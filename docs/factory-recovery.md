@@ -34,6 +34,18 @@ The first export runs immediately. The system timer runs at midnight and noon UT
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
 
+## Recover an interrupted writer transfer
+
+Keep the shared authority directory on storage with working POSIX file locks, atomic rename and directory sync. Mount the directory at its original path on both hosts. A copy of the file or a bind mount of one inode cannot follow an ownership change.
+
+After a lost reply, stop dispatch. Read back the original and intended replacement with their respective homes. Check the instance, the restore record's archive digest, the journal and the paused state. A matching replacement already owns the service. Preserve any corresponding retirement and custody receipts before cleanup. A missing retirement manifest leaves the old home in custody.
+
+If the previous controller is still the writer, drain it before a new authorized transfer. If neither controller owns the service after an interrupted transfer, retain both homes. Under the existing recovery authorization, use a fresh home and the exact encrypted archive and digest with this version or later. An interrupted transfer binds that archive to the existing authority. A second backup from the same writer cannot finish the transfer. Older releases refuse a pending transfer. Never edit the authority or promote a temporary file by hand.
+
+* `WRITER_BUSY` means another process holds the lock. Verify its status and wait for it to drain.
+* `BACKUP_DECRYPTION_FAILED` means the decryption command failed. Check the recovery identity, archive and available storage.
+* `STALE_BACKUP` means this archive cannot take ownership. Inspect the current writer, existing transfer and archive identity. An absent or damaged authority requires separate recovery.
+
 ## Restore enrolled repositories
 
 Git mirrors, intelligence and private drafts travel in the encrypted backup. A project that [preserves archives in Git](operator.md#preserve-reviewed-archives-in-git) requires a compatible controller. Its database has minimum reader version 2 and its export uses restore schema 3. Older readers must decline these backups before importing state.
