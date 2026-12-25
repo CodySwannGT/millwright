@@ -1,4 +1,5 @@
 """An independent writer can make progress during an ordinary storage observation."""
+import errno
 import fcntl
 import json
 import os
@@ -106,3 +107,49 @@ class Observation(unittest.TestCase):
             result = self.call("health", {})
         self.assertIn(["storage_measurement_unavailable"], result["alerts"])
         self.writer(True)
+
+    def test_failed_artifact_sync_preserves_prior_evidence_and_releases_staging(self):
+        import core
+        context = core.Context(self.home, "pressure")
+        self.addCleanup(context.close)
+        folder = self.home / "artifacts"
+        old = context.blob(b"existing proof")
+        unrelated = folder / "tmp-unrelated"
+        unrelated.write_bytes(b"leave me")
+        before = set(folder.iterdir())
+        with patch.object(os, "fsync", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError) as caught:
+                context.blob(b"new proof")
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertEqual(set(folder.iterdir()), before)
+        self.assertEqual(unrelated.read_bytes(), b"leave me")
+        self.assertEqual(context.read(old), b"existing proof")
+        self.assertEqual(context.read(context.blob(b"new proof")), b"new proof")
+
+    def test_failed_heartbeat_publish_keeps_previous_marker(self):
+        folder = self.home / "logs"
+        marker = folder / "observer"
+        self.call("health", dict(heartbeat=str(marker)))
+        previous = marker.read_bytes()
+        before = set(folder.iterdir())
+        with patch.object(os, "replace", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError) as caught:
+                self.call("health", dict(heartbeat=str(marker)))
+        self.assertEqual(caught.exception.errno, errno.ENOSPC)
+        self.assertEqual(marker.read_bytes(), previous)
+        self.assertEqual(set(folder.iterdir()), before)
+        self.call("health", dict(heartbeat=str(marker)))
+
+    def test_exclusive_writes_never_replace_or_leave_temporary_files(self):
+        import ops_writer
+        folder = self.home / "keys"
+        dest = folder / "owned"
+        ops_writer.write(dest, "first", exclusive=True)
+        with self.assertRaises(FileExistsError):
+            ops_writer.write(dest, "second", exclusive=True)
+        with patch.object(os, "fsync", side_effect=OSError(errno.ENOSPC, "full")):
+            with self.assertRaises(OSError):
+                ops_writer.write(folder / "new", "third", exclusive=True)
+        self.assertEqual(list(folder.iterdir()), [dest])
+        self.assertEqual(dest.read_bytes(), b"first")
+        self.assertEqual(dest.stat().st_nlink, 1)

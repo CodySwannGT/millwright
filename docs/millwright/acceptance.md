@@ -32,3 +32,9 @@ The restore cases exercise a relocated encrypted backup, an unchanged path, an e
 ## Recovery across age versions
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_factory_recovery test_recovery_change test_factory_access test_gateway_service` with the matching CLI. Repeat with age 1.3 and 1.4. A default key on just one version can hide an incompatibility. Verify a round trip with each supported native format, rejection of multi-key and mismatched identities, the original recipient on reconfiguration, and refusal before installation on a writer without the required format. Keep the deployment bootstrap and the separate operational recovery schedule distinct.
+
+## Failed writes under storage pressure
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_health_observation`. A failed artifact, heartbeat or exclusive write must release its own staging file while preserving the previous destination and unrelated files. Check the directory contents before retrying. A later successful read can hide the abandoned allocation.
+
+For a physical capacity check, give a disposable Linux guest its own small filesystem. Start a scheduled job and retain a referenced proof. Leave less room than the next proof or archive requires and inspect the failed write before releasing any space. At zero free space, verify emergency health, an unchanged external heartbeat and a held tick. Free only the disposable filler, inspect the original request, and check the audit chain, proof bytes and single terminal event after recovery. A killed process may never reach cleanup. Never remove files solely by a temporary name pattern.
