@@ -13,7 +13,7 @@ import tempfile
 import time
 
 import factory_cloud as cloud
-from factory_common import AGE_RECIPIENT, Invalid, SCRIPTS, encode, read, require, run, save, valid
+from factory_common import AGE_IDENTITY, AGE_RECIPIENT, Invalid, SCRIPTS, encode, read, require, run, save, valid
 
 # A copy of the active writer marker can validate a drill but must never authorize live failover.
 # Only its digest is required for the lock, never the controller's writer token.
@@ -34,8 +34,7 @@ def key(path, recipient):
     require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
             and st.st_nlink == 1 and st.st_size < 4096, "private_recovery_identity_required")
     lines = [s for s in path.read_text().splitlines() if s and not s.startswith("#")]
-    require(len(lines) == 1 and lines[0].startswith(("AGE-SECRET-KEY-1", "AGE-SECRET-KEY-PQ-1")),
-            "single_age_identity_required")
+    require(len(lines) == 1 and valid(AGE_IDENTITY, lines[0]), "single_age_identity_required")
     data = lines[0] + "\n"
     public = run(["age-keygen", "-y"], "invalid_age_identity", input=data.encode()).decode().strip()
     require(valid(AGE_RECIPIENT, public) and public == recipient, "wrong_recovery_identity")

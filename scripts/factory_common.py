@@ -17,8 +17,9 @@ SIGNER = "f4aa0dfd14353a49a1831544a3f85eebcdca522e64c6d63b9ad6f56cc54bd64d"
 NAME = r"[a-z][a-z0-9-]{0,30}[a-z0-9]"
 ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 REGION = r"(?!cn-|us-gov-|us-iso)[a-z]{2}(-[a-z]+)+-[0-9]+"
-# Match one native public recipient. The age CLI validates the encoding and checksum.
+# Match native identities and public recipients. The age CLI validates the encoding and checksum.
 _AGE_DIGIT = "[023456789acdefghjklmnpqrstuvwxyz]"
+AGE_IDENTITY = r"AGE-SECRET-KEY-(?:PQ-)?1" + _AGE_DIGIT.upper() + "+"
 AGE_CLASSIC = "age1" + _AGE_DIGIT + "{58}"
 AGE_RECIPIENT = "(?:" + AGE_CLASSIC + "|age1pq1" + _AGE_DIGIT + "{1952})"
 COMMON = dict(slots=1, agents=[], projects=[], routes=[])

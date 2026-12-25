@@ -116,7 +116,11 @@ class Recovery(unittest.TestCase):
                                            capture_output=True, check=True).stdout
                 self.assertEqual(subprocess.run(["age", "-d", "-i", self.key], input=encrypted,
                                                 capture_output=True, check=True).stdout, b"fixture")
-                for other in (actual + actual, "foreign\n" + actual, actual.replace("AGE-", "PLUGIN-")):
+                # Reject malformed identities locally, before passing anything to the CLI.
+                header, separator, _ = actual.partition("1")
+                for other in (actual + actual, "foreign\n" + actual, actual.replace("AGE-", "PLUGIN-"),
+                              header + separator, actual.lower(), actual.replace("KEY-", "KEY-X-"),
+                              actual.rstrip() + "!", actual.rstrip() + " "):
                     self.key.write_text(other)
                     with self.assertRaisesRegex(Invalid, "single_age_identity"):
                         recovery_drill.key(self.key, recipient)
