@@ -176,6 +176,8 @@ def observe(path, c):
             data["updates"] = dict(state="held", reason="check_failed")
     ok, reason, step, owner, state, extra = factory_updates.readiness(path.name, data["updates"])
     add("updates", ok, reason, step, owner, state, **extra)
+    ok, reason, step, owner, state, extra = factory_updates.starvation(data["updates"])
+    add("cpu", ok, reason, step, owner, state, **extra)
     if c["provider"] == "aws":
         for key, ok, reason, step, owner, state, extra in factory_console.readiness(path.name, selected, data):
             add(key, ok, reason, step, owner, state, **extra)
