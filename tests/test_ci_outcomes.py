@@ -160,3 +160,44 @@ class Observations(unittest.TestCase):
                                   "--objective", "speed", "--workflow", "different.yml"],
                                  env=dict(env, PATH=os.environ["PATH"], HOME=str(f.home)), capture_output=True)
             self.assertEqual(json.loads(bad.stdout)["reason"], "ci_objective_mismatch")
+
+    def test_recover_a_recorded_head_beyond_thirty_without_waiving_history(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        repo(f.home / "seed", {"level": "1\n"})
+        f("project.adopt", id="garden", repos={"seed": str(f.home / "seed")}, policy={"static_only": True})
+        f("objective.set", id="speed", project="garden", metric="duration_seconds", direction="minimize",
+          source=SOURCE, cohort="ci", denominator="jobs", window=0, min_sample=2,
+          baseline=90, target=60, guardrails={"failed": 0}, privacy="scoped", stop="failure",
+          freshness=604800, standing=dict(seconds=604800, statistic="p95"))
+        pages = Pages()
+
+        def latest(head, count):
+            pages.runs = [run(i, conclusion="failure" if i == 60 else "success")
+                          for i in range(head, head-count, -1)]
+            pages.jobs = {r["id"]: [job(r["id"], r["id"]*10, 10, r["conclusion"])] for r in pages.runs}
+
+        with patch.dict(os.environ, MW_HOME=str(f.home), MW_OPERATOR_HOME=str(f.home / "operator")):
+            for limit in (0, 101):
+                with self.assertRaisesRegex(ci.Invalid, "invalid_ci_scope_or_limit"):
+                    ci.observe(args(limit=limit), pages)
+            self.assertFalse(pages.calls)
+            latest(54, 2)
+            ci.observe(args(record=True), pages)
+            latest(100, 30)
+            with self.assertRaisesRegex(ci.Invalid, "ci_gap"):
+                ci.observe(args(record=True, limit=30), pages)
+            latest(100, 47)
+            preview = ci.observe(args(limit=47), pages)
+            self.assertFalse(preview["gap"])
+            self.assertEqual((preview["runs"], preview["failed"]), (47, 1))
+            self.assertEqual(len(f("list", kind="measurement")), 2)
+            for _ in range(2):
+                result = ci.observe(args(limit=47, record=True), pages)
+                self.assertEqual(result["cached_attempts"], 47)
+                self.assertEqual(result["outcome"]["guards"], {"failed": 1})
+                self.assertEqual(len(f("list", kind="measurement")), 49)
+            latest(201, 100)
+            with self.assertRaisesRegex(ci.Invalid, "ci_gap"):
+                ci.observe(args(limit=100, record=True), pages)
+            self.assertEqual(len(f("list", kind="measurement")), 49)

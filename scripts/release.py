@@ -407,6 +407,9 @@ def reconcile(a, prefix):
             state["previous"] = old
         state.update(active=d, healthy=d, pinned=False)
         state["versions"][d] = m
+        # Keep the exact signed bytes with the successful activation. A monitor
+        # can verify a patch or a pinned rollback without fetching a new feed.
+        state.setdefault("attestations", {})[d] = dict(manifest=meta.hex(), signature=signature.hex())
         del state["switch"]
         save()
         return state

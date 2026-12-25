@@ -1958,5 +1958,122 @@ class Operator(unittest.TestCase):
             self.assertTrue(row("held", reason=reason)[2])
 
 
+
+class InstalledRelease(unittest.TestCase):
+    """Real signed feeds and installer transitions, with a small fixture replacing the worker probe."""
+
+    def setUp(self):
+        import release
+        from installed_release import reviewed_runtime
+        self.installer = release
+        self.review = reviewed_runtime
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.prefix = self.root / "platform"
+        self.prefix.mkdir()
+        self.private = self.root / "local.pem"
+        self.public = self.root / "trust.pem"
+        self.openssl("genpkey", "-algorithm", "ED25519", "-out", self.private)
+        self.openssl("pkey", "-in", self.private, "-pubout", "-out", self.public)
+        self.policy = dict(signer=release.sha(self.public.read_bytes()), host=release.HOST,
+                           family="millwright 1.40", channel="stable")
+        self.probe = self.enterContext(patch.object(release, "probe", return_value={"ok": True}))
+
+    def openssl(self, *args):
+        subprocess.run(["openssl", *args], check=True, capture_output=True, timeout=20)
+
+    def apply(self, action="install", **kw):
+        args = argparse.Namespace(action=action, trust=self.public, feed=str(self.root),
+                                  channel="stable", stage_only=False, failed=None)
+        vars(args).update(kw)
+        return self.installer.reconcile(args, self.prefix)
+
+    def feed(self, sequence, *, family="millwright 1.40", source=b"step", dirty=False):
+        import tarfile
+        release = self.installer
+        data = {"engine/work.py": source, "scripts/supervise.py": b"watch", "docs/changes": str(sequence).encode(),
+                "bin/millwright": b"launcher"}
+        files = {k: [release.sha(v), k.startswith("bin/")] for k, v in data.items()}
+        archive = io.BytesIO()
+        with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+            for name, content in data.items():
+                member = tarfile.TarInfo(name)
+                member.size = len(content)
+                member.mode = 0o755 if files[name][1] else 0o644
+                tar.addfile(member, io.BytesIO(content))
+        digest = release.sha(archive.getvalue())
+        (self.root / (digest + ".tar.gz")).write_bytes(archive.getvalue())
+        runtime = release.sha(release.encode({k: v for k, v in files.items() if k.startswith(("engine/", "scripts/"))}))
+        self.policy.setdefault("approved", {runtime})
+        m = dict(sequence=sequence, sha256=digest, files=release.sha(release.encode(files)), host=release.HOST,
+                 schema=1, database=[1, 1], dirty=dirty, signer=self.policy["signer"], expires=int(time.time()) + 3600,
+                 channel="stable", version=f"{family}.{sequence}")
+        manifest = self.root / "stable.json"
+        manifest.write_bytes(json.dumps(m, indent=2).encode())
+        self.openssl("pkeyutl", "-sign", "-inkey", self.private, "-rawin", "-in", manifest,
+                     "-out", self.root / "stable.sig")
+        return digest, files
+
+    def test_patch_then_offline_rollback_without_changing_review(self):
+        old, a = self.feed(1)
+        state = self.apply()
+        code = self.review(state, a, **self.policy)
+        new, b = self.feed(2)
+        staged = self.apply(stage_only=True)
+        self.assertNotIn(new, staged["attestations"])
+        self.assertEqual(self.review(staged, a, **self.policy), code)
+        installed = self.apply()
+        self.assertEqual(installed["active"], new)
+        self.assertEqual(self.review(installed, b, **self.policy), code)
+        (self.root / "stable.json").unlink()
+        (self.root / "stable.sig").unlink()
+        restored = self.apply("rollback")
+        self.assertTrue(restored["pinned"])
+        self.assertEqual(restored["active"], old)
+        self.assertEqual(self.review(restored, a, **self.policy), code)
+        with self.assertRaises(ValueError):
+            self.review(restored, b, **self.policy)
+
+    def test_signature_and_receipt_are_both_required(self):
+        digest, files = self.feed(1)
+        state = self.apply()
+        receipt = state["attestations"][digest]
+        for change in (dict(revoked=[self.policy["signer"]]), dict(switch={}), dict(healthy="stale"),
+                       dict(attestations={}), dict(keys={self.policy["signer"]: "wrong"}),
+                       dict(attestations={digest: dict(receipt, signature="00" * 64)}),
+                       dict(attestations={digest: dict(receipt, manifest="00")}),
+                       dict(versions={digest: dict(state["versions"][digest], version="millwright 1.40.3")})):
+            with self.assertRaises(ValueError):
+                self.review(dict(state, **change), files, **self.policy)
+        for change in (dict(approved=set()), dict(host="other"), dict(channel="other"), dict(family="millwright 1.4")):
+            with self.assertRaises(ValueError):
+                self.review(state, files, **dict(self.policy, **change))
+        for name in files:
+            for replacement in (["0"*64, files[name][1]], [files[name][0], not files[name][1]]):
+                with self.assertRaises(ValueError):
+                    self.review(state, {**files, name: replacement}, **self.policy)
+
+    def test_new_behavior_family_and_dirty_build_still_require_review(self):
+        self.feed(1)
+        self.apply()
+        for index, options in enumerate((dict(source=b"changed"), dict(family="millwright 1.41"),
+                                         dict(dirty=True)), start=2):
+            _, files = self.feed(index, **options)
+            state = self.apply()
+            with self.assertRaises(ValueError):
+                self.review(state, files, **self.policy)
+
+    def test_failed_probe_does_not_attest(self):
+        old, files = self.feed(1)
+        self.apply()
+        new, _ = self.feed(2)
+        self.probe.side_effect = [{}, RuntimeError("failed health")]
+        with self.assertRaisesRegex(RuntimeError, "failed health"):
+            self.apply()
+        state = self.apply("status")
+        self.assertNotIn(new, state["attestations"])
+        self.assertEqual(state["active"], old)
+        self.assertIn(self.review(state, files, **self.policy), self.policy["approved"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -7,7 +7,6 @@ import os
 import re
 import secrets
 import sqlite3
-import tempfile
 import time
 from pathlib import Path
 
@@ -205,11 +204,9 @@ class Context:
         h = digest(data)
         path = self.home / "artifacts" / h
         if not path.exists():
-            with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-                f.write(data)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(f.name, path)
+            from ops_writer import write
+
+            write(path, data)
         self.read(h)
         return h
 
