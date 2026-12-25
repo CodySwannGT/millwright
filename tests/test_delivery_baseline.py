@@ -50,8 +50,13 @@ class Baseline(unittest.TestCase):
         self.assertEqual(f.fail("execution.sandbox", **dict(args, argv=["true"]),
                                 approve=plan["approve"]), "approval_changed")
         self.assertEqual(f.fail("execution.sandbox", candidate=proof["id"], argv=["echo", "\0"]), "invalid_argv")
-        for _ in range(2):
-            run = f("execution.sandbox", **args, approve=plan["approve"])
+        for index in range(2):
+            request = dict(op="execution.sandbox", args=dict(args, approve=plan["approve"]),
+                           request=f"experiment-{index}")
+            answer = f.rpc(request)
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual(f.rpc(request), answer)
+            run = answer["result"]
             self.assertFalse(run["evidence_for_release"])
             self.assertIn("expected", run["output"])
             self.assertEqual(run["experiment"]["rc"], 0)

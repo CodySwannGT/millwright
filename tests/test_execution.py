@@ -1,6 +1,7 @@
 """Execution policy, learning and fail-closed routing. Offline tests need no VM."""
 import base64
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import sqlite3
 import subprocess
@@ -172,6 +173,31 @@ class Protocol(unittest.TestCase):
                 fc.host()
             seal.assert_not_called()
 
+    def test_damaged_store_is_refused_before_either_provider(self):
+        with tempfile.TemporaryDirectory() as td, core_context(td) as c:
+            p, choice = configured(c)
+            key = c.blob(checks.tar({"src/text": (0o444, b"right")}))
+            source = c.home / "artifacts" / key
+            source.write_bytes(checks.tar({"src/text": (0o444, b"wrong")}))
+            for provider in ("docker", "firecracker"):
+                with self.subTest(provider=provider), patch.object(execution, "adapter") as get:
+                    with self.assertRaisesRegex(core.Error, "artifact_corrupt"):
+                        execution.dispatch(c, choice, source, p["policy"], ["true"], ".",
+                                           study=dict(provider=provider, deadline=float("inf")))
+                    get.assert_not_called()
+
+    def test_owner_slot_released_after_interruption(self):
+        with tempfile.TemporaryDirectory() as td, core_context(td) as c:
+            args = dict(expected=0, settings={"providers": ["docker"]})
+            key = execution.handle(c, "execution.configure", args)["approve"]
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                with execution.owner_slot(c):
+                    with self.assertRaisesRegex(core.Error, "busy"):
+                        execution.handle(c, "execution.configure", dict(args, approve=key))
+                    raise RuntimeError("interrupted")
+            result = execution.handle(c, "execution.configure", dict(args, approve=key))
+            self.assertEqual(result["rev"], 1)
+
     def test_staged_identity_and_worker_are_rechecked(self):
         with tempfile.TemporaryDirectory() as td, core_context(td) as c:
             project, choice = configured(c)
@@ -285,6 +311,12 @@ class Comparisons(unittest.TestCase):
                 self.assertFalse(x["shadow"]["live"])
                 self.assertEqual(execution.plan(self.c, self.p, self.actor)["selected"], "firecracker")
             self.assertEqual(x["shadow"]["preferred"], "docker")
+            self.assertFalse(x["shadow"]["held_out"])
+            rows = json.loads(self.c.read(x["shadow"]["evidence"][0]))
+            self.assertEqual(len(rows), 8)
+            self.assertTrue(all(row["held_out"] is False for row in rows))
+            with self.assertRaisesRegex(core.Error, "incomparable"):
+                study.economy_learn.paired(self.c, rows)
             with self.assertRaisesRegex(core.Error, "duplicate_case"):
                 self.compare(self.proof(b"0", release="b"))
             self.assertEqual(len(self.calls), 16)
@@ -329,6 +361,13 @@ class Comparisons(unittest.TestCase):
         self.assertIsNone(execution.plan(self.c, self.p, self.actor)["selected"])
         with self.assertRaisesRegex(core.Error, "superseded"):
             execution.current(self.c, self.route)
+
+    def test_ticket_cancellation_or_revision_invalidates_preview(self):
+        for name, delta in (("cancellation", {"state": "cancelled"}), ("revision", {"version": 1})):
+            with self.subTest(name=name):
+                self.c.put("ticket", "t", dict(self.actor, **delta))
+                with self.assertRaisesRegex(core.Error, "superseded"):
+                    execution.current(self.c, self.route)
 
     def test_study_rechecks_admission_and_stores_the_stop(self):
         def revoke(*a, **kw):

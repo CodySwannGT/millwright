@@ -1049,7 +1049,8 @@ def verify(c, a):
         # A changed verifier or intent invalidates evidence. Never ask a worker to fix the product for it.
         unavailable = ("service_unavailable", "executor_unavailable", "pack_unavailable",
                        "superseded", "stale_intent", "stale_policy", "unconfirmed_guest",
-                       "execution_requirements", "private_docker_required", "budget_exhausted")
+                       "execution_requirements", "private_docker_required", "budget_exhausted",
+                       "artifact_changed", "artifact_corrupt", "missing_artifact")
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")

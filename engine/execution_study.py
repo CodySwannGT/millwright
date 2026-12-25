@@ -84,7 +84,7 @@ def compare(c, a):
     boots = set()
     try:
         for repeat in range(2):
-            row = dict(case=scope["case"], repeat=repeat, instrument="offline_execution", held_out=True)
+            row = dict(case=scope["case"], repeat=repeat, instrument="offline_execution", held_out=False)
             for side in (first ^ repeat, 1 ^ first ^ repeat):
                 idle(c)
                 execution.current(c, choice)
@@ -125,11 +125,11 @@ def compare(c, a):
 def rank(c, group):
     cases = [r for r in c.all("execution_trial") if r["group"] == group]
     require(cases, "missing")
-    verdict = dict(group=group, live=False, preferred=None, metric="worker_seconds_per_accepted_check")
+    verdict = dict(group=group, live=False, held_out=False, preferred=None, metric="worker_seconds_per_accepted_check")
     if any(r["state"] != "complete" for r in cases):
         return dict(verdict, verdict="blocked")
     rows = [row for case in cases for row in case["rows"]]
-    score = economy_learn.paired(c, rows, minimum=.05)
+    score = economy_learn.replay_score(c, rows)
     if score["verdict"] == "accepted":
         verdict["preferred"] = cases[0]["providers"][1]
     return dict(verdict, **score)

@@ -1,4 +1,7 @@
 """Controller verification providers. Policy filters before preference, independently of inference."""
+from contextlib import contextmanager
+import fcntl
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -36,7 +39,7 @@ def protect(c):
 
 def local(c):
     worker = c.need("worker", "local")
-    return digest([c.instance, worker["generation"], worker.get("fingerprint"), worker["slots"],
+    return digest([c.instance, worker["generation"], worker.get("qualified"), worker.get("fingerprint"), worker["slots"],
                    c.need("system", "instance")["slots"]])
 
 
@@ -178,7 +181,8 @@ def plan(c, project, ticket=None):
                 blocked=reasons, requires=needed, capabilities={k: list(v) for k, v in CAPABILITIES.items()}, revision=registration["rev"],
                 seconds=seconds, memory_mib=memory, policy=digest(policy), worker=local(c),
                 registration=digest(registration), project=project["id"], project_revision=project["rev"],
-                ticket=(ticket or {}).get("id"), ticket_requirements=digest(request))
+                ticket=(ticket or {}).get("id"), ticket_version=(ticket or {}).get("version", 0),
+                ticket_requirements=digest(request))
 
 
 def available(c, registration):
@@ -209,7 +213,8 @@ def attach(c, spec, project, ticket=None):
 def current(c, decision):
     p = c.need("project", decision["project"])
     t = c.need("ticket", decision["ticket"]) if decision["ticket"] else None
-    require(plan(c, p, t) == decision and decision["selected"] and not (t or {}).get("hold"), "superseded")
+    require(plan(c, p, t) == decision and decision["selected"] and not (t or {}).get("hold")
+            and (t or {}).get("state") not in ("cancelled", "rejected"), "superseded")
     return p, t
 
 
@@ -238,8 +243,16 @@ def dispatch(c, choice, path, policy, argv, cwd, stdin=b"", *, study=None):
         slot = work.current(c, ticket["id"])
         until = min(until, time.monotonic() + slot["expires"] - time.time())
     require(until > started, "budget_exhausted")
-    receipt = dict(provider=provider, decision=digest(choice), artifact=digest(path.read_bytes()),
-                   request=uid(), at=now())
+    # Stored artifacts already have a trusted content ID. Never derive a new
+    # authority from a reread of possibly changed bytes. Transient baselines
+    # are built in a private directory and pinned before copying.
+    if path.parent == c.home / "artifacts":
+        require(not path.is_symlink(), "artifact_changed")
+        expected = path.name
+        c.read(expected)
+    else:
+        expected = digest(path.read_bytes())
+    receipt = dict(provider=provider, decision=digest(choice), artifact=expected, request=uid(), at=now())
 
     def guard(artifact):
         require(artifact == receipt["artifact"], "artifact_changed")
@@ -297,7 +310,6 @@ def sandbox(c, a):
             and run["state"] == "passed", "proof_required")
     project, ticket = current(c, choice)
     require(run["project"] == project["id"] and ticket and ticket["id"] == run["ticket"], "superseded")
-    require(ticket["state"] not in ("cancelled", "rejected"), "ineligible")
     artifact = run["manifest"]["artifact"]
     require(artifact in run["evidence"], "proof_required")
     scope = dict(instance=c.instance, verification=run["run"], project=project["id"], artifact=artifact,
@@ -309,7 +321,6 @@ def sandbox(c, a):
     path = c.home / "artifacts" / artifact
     c.unlock()
     try:
-        require(digest(path.read_bytes()) == artifact, "artifact_changed")
         rc, log, receipt = dispatch(c, choice, path, project["policy"], cmd, ".",
                                     study=dict(provider=choice["selected"], deadline=time.monotonic() + choice["seconds"]))
     finally:
@@ -320,8 +331,32 @@ def sandbox(c, a):
     return dict(experiment=observation, executed=True, output=log[-4000:], evidence_for_release=False)
 
 
+@contextmanager
+def owner_slot(c):
+    # The controller releases its SQLite writer for slow operations. Serialize
+    # owner experiments and qualification across that interval without
+    # blocking a health read, pause, or an ordinary controller transaction.
+    flags = os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW
+    fd = os.open(c.home / ".execution.lock", flags, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise Error("busy") from None
+        yield
+    finally:
+        os.close(fd)
+
+
 def handle(c, op, a):
     require(c.role == c.actor == "owner", "denied")
+    if "approve" in a:
+        with owner_slot(c):
+            return invoke(c, op, a)
+    return invoke(c, op, a)
+
+
+def invoke(c, op, a):
     if op == "execution.configure":
         return configure(c, a)
     if op == "execution.plan":

@@ -36,7 +36,7 @@ def pin(test, check, plan, policy, files):
     for name, (mode, content) in files.items():
         targets = selected if name in subject else fixed
         targets[name] = [mode, digest(content)]
-    runtime = {k:v for k,v in plan.get("execution", {}).items() if k != "ticket"}
+    runtime = {k:v for k,v in plan.get("execution", {}).items() if k not in ("ticket", "ticket_version")}
     test["comparison"] = dict(
         subject=digest(selected),
         context=digest([fixed, check, policy, plan["image"], plan["inputs"], plan["controls"], sys.version, runtime]),
