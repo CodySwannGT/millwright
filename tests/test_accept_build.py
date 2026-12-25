@@ -175,6 +175,12 @@ class InstalledCases(unittest.TestCase):
         self.assertEqual(data["passed"], ["test_example.Case.test_one", "test_example.Case.test_two"])
         self.assertEqual(data["skipped"], [])
 
+    def test_case_may_store_an_attempt_in_id(self):
+        data, _ = self.run_fixture("    def setUp(self): self.id = 'attempt'\n"
+                                   "    def test_two(self): self.skipTest('local')\n", ok=True)
+        self.assertEqual(data, {"passed": ["test_example.Case.test_one"],
+                                "skipped": ["test_example.Case.test_two"]})
+
     def test_green_result_cannot_omit_or_substitute_a_discovered_test(self):
         for action in ("", "        self._tests[0](result)\n"):
             body = ("    def test_two(self): self.fail('must not silently disappear')\n"

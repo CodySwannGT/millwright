@@ -11,7 +11,7 @@ def inventory(test):
         for child in test:
             yield from inventory(child)
     else:
-        yield test.id()
+        yield test
 
 
 class Result(unittest.TextTestResult):
@@ -21,7 +21,7 @@ class Result(unittest.TextTestResult):
 
     def addSuccess(self, test):
         super().addSuccess(test)
-        self.passed.append(test.id())
+        self.passed.append(test)
 
 
 class Runner(unittest.TextTestRunner):
@@ -29,16 +29,21 @@ class Runner(unittest.TextTestRunner):
 
     def run(self, test):
         # A suite normally discards each child after use. Capture the exact selection first.
-        expected = sorted(inventory(test))
-        if not expected or len(expected) != len(set(expected)):
+        # setUp may store an unrelated value in self.id. Keep the original
+        # objects alive and associate results with their pre-run identities.
+        selected = list(inventory(test))
+        names = {id(case): case.id() for case in selected}
+        expected = sorted(names.values())
+        if not expected or len(selected) != len(set(expected)):
             raise ValueError("Empty or duplicate acceptance case inventory")
         result = super().run(test)
         if result.wasSuccessful():
-            skipped = sorted(case.id() for case, _ in result.skipped)
+            passed = sorted(names[id(case)] for case in result.passed)
+            skipped = sorted(names[id(case)] for case, _ in result.skipped)
             if (not result.passed or result.testsRun != len(expected)
-                    or sorted(result.passed + skipped) != expected or result.expectedFailures):
+                    or sorted(passed + skipped) != expected or result.expectedFailures):
                 raise ValueError("Incomplete acceptance case inventory")
-            result.report = dict(passed=sorted(result.passed), skipped=skipped)
+            result.report = dict(passed=passed, skipped=skipped)
         return result
 
 
