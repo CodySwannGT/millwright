@@ -64,6 +64,9 @@ def parse():
     mode.add_argument("--storage", action="store_true", help="Provision a private versioned backup bucket")
     mode.add_argument("--recipient", help="Schedule exports to this public age recipient")
     mode.add_argument("--drill", metavar="IMAGE_ID", help="Rehearse a restore in a trusted local Docker image")
+    staging = recovery.add_mutually_exclusive_group()
+    staging.add_argument("--staging-plan", type=Path, help="Move a scheduled export's temporary tar to a pinned Linux volume")
+    staging.add_argument("--reset-staging", action="store_true", help="Return temporary tar storage to the controller volume")
     recovery.add_argument("--identity", type=Path, help="Private age identity file, only for an explicit drill")
     recovery.add_argument("--approve", help="Apply this exact storage or schedule proposal")
     for op, desc in {

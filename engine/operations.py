@@ -62,12 +62,15 @@ PUBLICATION = {
 
 GITHUB_APP = {
     "github.inventory": "Read local App binding health, actions and permission limits {project}",
-    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,approve?}",
+    "github.setup": "Plan or authorize an enrolled repository {id,project,repo,app_id,installation_id,gateway,operation,actions,issue_ownership?,label?,hosted?,required_success?,required_steps?,approve?}",
     "github.status": "Request a fresh GitHub App repository identity check {id}",
     "github.disable": "Plan or disable one binding and its routes {id,approve?}",
 }
 
 GITHUB_ACTIONS = {
+    "github.attempt": "Observe a completed push at a reviewed workflow revision {id,workflow,run,attempt,head,path,caller_sha256,groups}",
+    "github.reports": "Read pending incident reports and the confirmed count {id}",
+    "github.report": "Preview or report one incident on the matching issue {id,key,title,body,labels?,observed_attempt?,approve?}",
     "github.comment": "Preview or append an issue comment {id,number,key,body,approve?}",
     "github.issue": "Preview or apply an issue edit {id,number,changes:{title?,body?,state?},approve?}",
     "github.checks": "Inspect GitHub checks, statuses, reviews and base protection {id,number}",
@@ -83,7 +86,7 @@ ACCESS = {
 
 WORK = {
     "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
-    "ticket.refine": "Inspect evidence, proof gaps and a proposed refinement without writing {ticket,project?,changes?,baseline?}",
+    "ticket.refine": "Inspect local investigation, implementation readiness and proof gaps without writing {ticket,project?,changes?,baseline?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
     "ticket.reject": "Decline a proposal {ticket,expected,reason}",
@@ -211,6 +214,8 @@ AGENTS = {
     "profile.probe": "Check native login status in authorized Docker account {id}",
     "profile.inspect": "Discover installed clients {provider:codex|claude|offline|external}",
     "profile.put": "Enroll approved profile {id,provider,image,argv?,model?,expires,authorized,network?,volume?,response_edits?}",
+    "workspace.storage": "Verify compact or expanded settled checkout {attempt,mode,reserve?,approve?}",
+    "workspace.recover": "Preview or rebuild missing settled checkouts {attempt,checkpoint?,approve?}",
     "workspace.list": "Inspect attempt locations {ticket?}",
     "logs": "Read scoped journal {attempt}",
     "shell.clone": "Copy a diagnostic tree {attempt}",
@@ -230,7 +235,7 @@ SIGNALS = {
     "integrations.handoff": "Move a GitHub intake route to a verified replacement {from_route,id,approve?}",
     "integrations.test": "Check connection and authentication {id}",
     "integrations.send": "Request scoped outbound effect {route,key,action,body}",
-    "effects.reconcile": "Read back uncertain delivery {effect}",
+    "effects.reconcile": "Read back uncertain delivery {effect,kind?:effect|git_effect|github_effect,body?,changes?,method?}",
     "signals.accept": "Verify relay signature {route,envelope,signature}",
     "signals.local": "Ingest private event {project,id,payload}",
     "signals.batch": "Ingest local events {project,events:[{id,payload}]}",
@@ -313,6 +318,8 @@ OPS = {
     "health": "Reconcile monitors and jobs {heartbeat?,max_backup_age?,disk_floor?}",
     "health.configure": "Set {expected,max_bytes?,disk_floor?,log_bytes?,controller?,max_idle?,max_cache_age?,max_backup_age?}",
     "health.refresh": "Reconcile configured storage admission hold {deep?}",
+    "backup.receipt": "Look up an owner export without retry {op:backup|backup.staged,request,args}",
+    "backup.staged": "Encrypted backup on Linux {recipient,output,scratch:{directory,device,inode,limit,reserve},material?:{limit,reserve},rehearsal?,expansion?:{limit}}",
     "backup": "Consistent encrypted snapshot {recipient,output,[rehearsal:{recipient,output}]}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",

@@ -6,6 +6,10 @@ The original factory stack stays in place. A separate CloudFormation stack provi
 
 ## Prepare custody and storage
 
+Use one native age identity per recovery file. [age 1.4](https://github.com/FiloSottile/age/releases/tag/v1.4.0) generates hybrid identities by default. Their public recipients begin with `age1pq1` and require [age 1.3 or later](https://github.com/FiloSottile/age/releases/tag/v1.3.0) on the writer, custodian and every recovery target, including the drill image. Test a complete encrypted restore on the intended replacement machine. An operator preview checks the local tool and command length. An approved installation or producer replacement also checks the host can encrypt for the hybrid recipient before running the installer.
+
+The initial `backupRecipient` field is still limited to the original recipient format because [Ubuntu 24.04 supplies age 1.1](https://packages.ubuntu.com/noble/age). For a hybrid recipient, arrange compatible tools on the host through an authorized update before using the separate recovery schedule. An interactive login also requires a host that can encrypt for the workstation's temporary identity. A failure leaves the previous recipient in place. Millwright never generates a different key to work around a failed check or rotates an existing archive automatically.
+
 Keep a dedicated age identity with a recovery custodian outside the factory, workers, CI and gateway. Use a private workstation with the AWS CLI, age and Docker. The host requires the Millwright AWS layout, systemd and the distribution Python boto3 package. Run on a trusted operator workstation. Use the registered name instead of `forge`.
 
 ```sh
@@ -30,9 +34,77 @@ millwright factory recovery forge --recipient "$recipient" --approve "$schedule_
 millwright factory status forge
 ```
 
-The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local exports retain four copies. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
+The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
+
+A failed backup command can leave a complete encrypted file. An unconfirmed export remains in place and cannot displace older copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
+
+## Update a scheduled producer
+
+An application upgrade leaves the installed backup programs in place. With the original operator registry, run `millwright factory status forge` to verify the approved schedule and its latest upload. Reuse the original recipient to preview `millwright factory recovery forge --recipient "$recipient"`. A producer change identifies the previous approval, previous producer, replacement and maintenance helper by digest. Schedule the change away from backups and rehearsals. Review the additional disk reads required to verify the older copies.
+
+Apply only that exact proposal through the same `--approve` interface. The operator checks the previous files and object, replaces one file while the archive service is idle, then independently checks the new installation. The timer, uploader, recipient and bucket stay in place. Verify the next scheduled export and rehearse a new restore before relying on the change. This operation covers the off-host archive service. A standalone first-boot user timer has its own installed copy.
+
+A result of `installed` records the last known versions through an idle observation after replacement. A timer activation that raced the replacement might still have used the older program. The next successful readiness check must match a different version with an export time after that observation. An earlier version cannot earn restore credit under the new approval.
+
+If the response is lost, keep the pending registry record. With `pending_readback` set, the same approval checks the original command and installation without requesting another replacement. A confirmed busy refusal and a separate verification of the original installation leave it current. Obtain a fresh preview before another attempt. If it still sees the prior version, preserve the registry and inspect the original command and host before further maintenance. Never remove an uncertain intent to force a second replacement.
+
+### Move the scheduled snapshot to a separate disk
+
+This optional producer upgrade works with an existing verified AWS recovery schedule and a Linux controller supporting `backup.staged` with material limits and `backup.receipt`. It moves the anonymous temporary tar file to the designated filesystem. All retained archives and the incoming encrypted output stay on the original volume. The recipient, system timer, root uploader and four-copy retention policy stay in place. The isolated restore rehearsal has its own budget.
+
+Verify both encrypted filesystems and the host inventory under existing authority. Pin the directory and file identities again after a move, restore or remount. Use dedicated private directories owned by the controller account. Keep the input JSON with the operator. An example for a small fixture follows. Replace every identity and size with current measurements and reviewed limits.
+
+```json
+{
+  "scratch": {
+    "directory": "/mnt/recovery/frozen",
+    "device": 901,
+    "inode": 78,
+    "limit": 67108864,
+    "reserve": 536870912
+  },
+  "data_device": 902,
+  "data_filesystem": 1001,
+  "scratch_filesystem": 1002,
+  "output_inode": 87,
+  "material": 33554432,
+  "data_reserve": 1073741824
+}
+```
+
+The `scratch` fields follow the [owner storage plan](ops.md). Use the backups directory's device and inode for `data_device` and `output_inode`. Obtain each filesystem ID from Python's `os.statvfs(path).f_fsid`. Both device and filesystem IDs must differ across volumes. Keep the staging and backup directories private, with mode 0700.
+
+Use bytes for every limit and reserve. Budget the database copy, unique draft files, restore metadata, directories, filesystem overhead and growth in `material`. The controller charges files rounded to filesystem blocks and at least one block per directory. Extra metadata, the journal and concurrent activity also need space. Keep `data_reserve` free beyond the estimated material and the new encrypted output. Count all retained copies. The output allowance is the tar limit plus two percent rounded up and 16 MiB. It must fit a single 5 GiB upload. Free space checks cannot reserve capacity against independent writers.
+
+Preview `millwright factory recovery forge --recipient "$recipient" --staging-plan "$file"`. Review the storage change and program digests. Supply the exact approval only under existing authority. Before replacement the proposed producer runs a probe under the controller account. It checks the existing controller and paths, observes free space and tries a small unnamed allocation. Only an actual export exercises the full allocation. Recheck the next remote version and restore it.
+
+An ordinary recovery command retains the selected plan. To return temporary storage to the controller volume, use `--reset-staging` in place of `--staging-plan` and review the new proposal. The return probe budgets the full tar, material and output on the original filesystem using the previous plan. Before the first staged export, a withdrawal requires a verified earlier object and a healthy archive service. Readiness still requires a new version after reversal.
+
+#### Interrupted export
+
+The staged producer persists a single request in `.pending-staged-export` in the backups directory. The controller's owner-only `backup.receipt` operation accepts an object containing the original `op`, `request` and `args`. It checks the original request fingerprint, cached response, current record and matching event. This operation reads the ledger only. It cannot verify the file, upload or restore.
+
+An authorized operator can check a pending file locally using the verified, installed producer under the controller account. Pass the existing public recipient and controller ID. Do this only with the matching approved program and configuration.
+
+```sh
+/usr/bin/python3 -IB /opt/millwright-recovery/produce.py "$recipient" "$controller" --inspect-pending
+```
+
+This inspection checks the ledger, local file, recipient, checksum and plan. It leaves the marker in place. The producer removes the marker before returning a file to the uploader. If a later scheduled run confirms an interrupted local export, it keeps that generation under the normal rotation policy and creates a fresh file for the new period. An explicit refusal before publication with no output leaves the next period available. An unknown outcome blocks further exports and replacement. Preserve the marker and archives. Independently verify the original receipt and any remote object before intervention. Never submit another request to resolve an uncertain result.
+
+## Recover an interrupted writer transfer
+
+Keep the shared authority directory on storage with working POSIX file locks, atomic rename and directory sync. Mount the directory at its original path on both hosts. A copy of the file or a bind mount of one inode cannot follow an ownership change.
+
+After a lost reply, stop dispatch. Read back the original and intended replacement with their respective homes. Check the instance, the restore record's archive digest, the journal and the paused state. A matching replacement already owns the service. Preserve any corresponding retirement and custody receipts before cleanup. A missing retirement manifest leaves the old home in custody.
+
+If the previous controller is still the writer, drain it before a new authorized transfer. If neither controller owns the service after an interrupted transfer, retain both homes. Under the existing recovery authorization, use a fresh home and the exact encrypted archive and digest with this version or later. An interrupted transfer binds that archive to the existing authority. A second backup from the same writer cannot finish the transfer. Older releases refuse a pending transfer. Never edit the authority or promote a temporary file by hand.
+
+* `WRITER_BUSY` means another process holds the lock. Verify its status and wait for it to drain.
+* `BACKUP_DECRYPTION_FAILED` means the decryption command failed. Check the recovery identity, archive and available storage.
+* `STALE_BACKUP` means this archive cannot take ownership. Inspect the current writer, existing transfer and archive identity. An absent or damaged authority requires separate recovery.
 
 ## Restore enrolled repositories
 
@@ -87,7 +159,33 @@ The owner backup compresses one frozen snapshot and feeds those bytes into two s
 
 By default the guest uses memory for all files. For large installations, `--disk` gives the guest one CPU, 1 GiB RAM and an anonymous volume for the test archive, decrypted data and restored home. Use encrypted local Docker storage with enough space for all three, plus the host's snapshot and two encrypted outputs. Docker removes the guest and its anonymous volume on exit. Use encrypted or disabled swap. Inspect interrupted runs for leftover storage.
 
-Keep stdout privately. Require exit zero and a fresh `ok` receipt with `scope=same_snapshot_separate_identity`. Compare `drill.heads_sha256` against the source pins at capture time. It hashes compact Python JSON of sorted `[project, repository, full branch ref, commit]` rows. Review uncertain effects, detached environments and reference conflicts before any live recovery. Only `archive.output` is a retained backup. Include it in normal upload and rotation or retain it separately until superseded. This script does not upload or rotate files. On failure check whether the retained archive already exists before retrying. Alert on failed or stale checks. This evidence covers a snapshot round trip. Custody of the recovery key, availability of the S3 version and restart remain separate checks.
+Keep stdout privately. Require exit zero and a fresh `ok` receipt with `scope=same_snapshot_separate_identity`. Compare `archive.snapshot_audit` with `drill.snapshot_audit`. The first records the frozen event count and last hash. The second comes from verifying the chain before the restore changes any records. The later `drill.events` includes recovery itself. Compare `drill.heads_sha256` against the source pins at capture time. It hashes compact Python JSON of sorted `[project, repository, full branch ref, commit]` rows. Review uncertain effects, detached environments and reference conflicts before any live recovery. Only `archive.output` is a retained backup. Include it in normal upload and rotation or retain it separately until superseded. This script does not upload or rotate files. On failure check whether the retained archive already exists before retrying. Alert on failed or stale checks. This evidence covers a snapshot round trip. Custody of the recovery key, availability of the S3 version and restart remain separate checks.
+
+### Stage a disk rehearsal on a second volume
+
+This optional Linux mode moves the anonymous frozen tar off the controller disk. Keep the private staging directory, both encrypted outputs and Docker's local anonymous volumes on the same **other** encrypted filesystem. Use a trusted, local Linux daemon and confirm the mounts, encryption, swap, image and available space independently. Use a 0700 staging directory owned by the controller account. The staging filesystem needs unnamed files and allocation support. Give the output a new name each time. Never put the plan or staging area in a project checkout.
+
+Prepare a JSON file in a private directory before invoking the script. Record a fresh request ID once, using `rehearse-` followed by 32 lowercase hexadecimal digits. Use positive integer byte counts. Derive the bounds from a current inventory and policy for this backup. Include growth, allocation overhead and concurrent writers. The following example describes a small test fixture.
+
+```json
+{
+  "request": "rehearse-237dda9be55e4da9b7b6dc1f4a3d399c",
+  "directory": "/mnt/recovery/frozen",
+  "material": 8388608,
+  "limit": 16777216,
+  "expanded": 20971520,
+  "data_spare": 31457280,
+  "spare": 104857600
+}
+```
+
+* On the controller disk, `material` must cover the database copy, unique workspace files, directory blocks, metadata and growth. Include the full files that will be read from Git for compact checkouts. Leave `data_spare` available. The controller charges the copies before writing and reports `archive.material`. The rehearsal verifies this receipt, `archive.scratch` and `archive.expansion` before restoring. A missing or altered receipt stops the rehearsal even if both encrypted files exist.
+* On the second disk, bound the whole frozen tar with `limit`. Set `expanded` high enough to hold the extracted archive and a separate copy of every shared draft. Before encryption the controller charges each file rounded to the destination block size, plus one block per directory. A 4 MiB draft in seven workspaces costs at least 28 MiB when restored. Include additional space for filesystem metadata, the database journal, recovery changes and growth. Leave `spare` available throughout.
+* Each encrypted stream gets the tar limit plus two percent rounded up and 16 MiB. Allow for both host outputs during capture and restore. The restore adds two guest streams and twice the larger of the tar and expanded bounds. The script checks the larger peak up front. It measures available space again after the controller closes the anonymous tar and before the guest writes. It never assumes the space was reclaimed.
+
+Add `--staging-plan "$plan"` to the disk command above. The preview shows its `plan` and `approval` without contacting Docker or the controller. Check the resolved paths, devices, directories, request, output, recipient, controller, image and both budgets. With existing authority, repeat the same command with `--approve "$approval"`. A changed binding requires a new review. A refused staged request ends the run. There is no automatic fallback. Check `storage` and `drill.storage` in the success receipt, including both guest measurements and the final host reserves.
+
+These measurements cannot guarantee future space. Continue enforcing site limits and monitoring peaks. Keep the request, approval and result privately. After an interruption, inspect the original output, backup record and request history before deciding on another drill. The one-time identity cannot be regenerated. A failed rehearsal may have created a valid retained archive. Keep the normal archive schedule, retention and off-host checks separate.
 
 ## Rehearse and verify restart
 

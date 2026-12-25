@@ -15,7 +15,8 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import recovery_drill
-from factory_common import Invalid, VERSION, encode, private, read, require, run, valid
+import rehearsal_storage
+from factory_common import Invalid, VERSION, encode, private, read, require, run, sha, valid
 
 
 def command(cmd, parent, disk):
@@ -30,30 +31,57 @@ def command(cmd, parent, disk):
 
 
 PROBE = """
-import os, subprocess, sys
+import json, os, subprocess, sys
 if os.getuid()!=10001 or not any(' /tmp tmpfs ' in row for row in open('/proc/mounts')):
     sys.exit(1)
 if sys.argv[1]=='disk' and (os.stat('/scratch').st_uid!=10001 or not os.access('/scratch', os.W_OK)):
     sys.exit(1)
 for name in ('git','age'):
     subprocess.run([name,'--version'],check=True,stdout=subprocess.DEVNULL)
-print(subprocess.check_output(['millwright','--version']).decode().strip())
+version = subprocess.check_output(['millwright','--version']).decode().strip()
+if sys.argv[2:]==['volume']:
+    print(json.dumps(dict(version=version, device=os.stat('/scratch').st_dev,
+                          filesystem=os.statvfs('/scratch').f_fsid)))
+else:
+    print(version)
 """
 
 
-def exercise(controller, image, output, recipient, disk):
+def preflight(image, parent, disk, version, plan):
+    cmd = command(recovery_drill.container(image), parent, disk)
+    flags = ["volume"] if plan else []
+    probe = run([*cmd[:-1], PROBE, "disk" if disk else "memory", *flags], "unusable_drill_image")
+    if plan:
+        guest = plan["guest"]
+        expected = dict(version=version, device=guest["device"], filesystem=guest["filesystem"])
+        require(encode(json.loads(probe)) == encode(expected), "guest_volume_changed")
+    else:
+        require(probe.decode().strip() == version, "drill_version_changed")
+    return cmd
+
+
+def exercise(controller, image, output, recipient, disk, staging_plan=None, approve=None):
     home = Path(os.environ["MW_HOME"]).resolve()
     private(home)
     require(valid("[a-f0-9]{32}", controller) and valid("age1[a-z0-9]+", recipient), "invalid_binding")
     require(output.is_absolute() and output == output.resolve() and not output.is_relative_to(home)
             and not output.exists(), "new_private_output_required")
     private(output.parent)
+    require(staging_plan is not None or approve is None, "missing_staging_plan")
+    plan = None
+    storage = {}
+    if staging_plan is not None:
+        plan = rehearsal_storage.propose(staging_plan, home, controller, image, output, recipient, disk)
+        approval = sha(encode(plan))
+        if approve is None:
+            return dict(scope="preview", plan=plan, approval=approval)
+        require(approval == approve, "staging_approval_changed")
+        storage = dict(approval=approval, plan=plan)
+        storage["before"] = rehearsal_storage.check(plan, "capture")
     version = "millwright " + VERSION
     require(run(["millwright", "--version"], "missing_controller").decode().strip() == version,
             "controller_version_changed")
-    cmd = command(recovery_drill.container(image), home.parent, disk)
-    probe = run([*cmd[:-1], PROBE, "disk" if disk else "memory"], "unusable_drill_image")
-    require(probe.decode().strip() == version, "drill_version_changed")
+    cmd = preflight(image, home.parent, disk, version, plan)
 
     # Read a copy of the authority marker. The isolated guest never receives writer.json.
     authority = Path(read(home / "writer.json")["path"])
@@ -64,13 +92,16 @@ def exercise(controller, image, output, recipient, disk):
     key = run(["age-keygen"], "generate_identity")
     once = run(["age-keygen", "-y"], "invalid_identity", input=key).decode().strip()
     sealed = run(["age", "-r", once], "seal_marker", input=encode(dict(name=authority.name, marker=marker)))
-    request = "rehearse-" + uuid.uuid4().hex
+    request = plan["spec"]["request"] if plan else "rehearse-" + uuid.uuid4().hex
     with tempfile.TemporaryDirectory(dir=output.parent) as temp:
         sibling = Path(temp) / "drill.age"
         args = dict(output=str(output), recipient=recipient, rehearsal=dict(output=str(sibling), recipient=once))
-        body = encode(dict(schema=1, op="backup", target=controller, request=request, args=args))
+        if plan:
+            args.update(scratch=plan["scratch"], material=plan["material"], expansion=plan["expansion"])
+            storage["capture"] = rehearsal_storage.check(plan, "capture")
+        body = encode(dict(schema=1, op=plan["op"] if plan else "backup", target=controller, request=request, args=args))
         response = json.loads(run(["millwright", "rpc"], "backup_failed", timeout=3600, input=body))
-        require(response["ok"] and response["instance"] == controller and response["request"] == request,
+        require(response["ok"] is True and response["instance"] == controller and response["request"] == request,
                 "backup_binding_changed")
         archive = response["result"]
         trial = archive["rehearsal"]
@@ -80,11 +111,20 @@ def exercise(controller, image, output, recipient, disk):
                     and output.stat().st_size == archive["bytes"] and sibling.stat().st_size == trial["bytes"],
                     "archive_readback_failed")
         routine = dict(version=version, disk=disk, parent=str(home.parent))
-        proof = recovery_drill.rehearse(cmd, dict(trial, controller=controller), key.decode(),
+        # Compare outside the guest. Do not give it the expected audit result.
+        expected = dict(trial, controller=controller, snapshot_audit=archive["snapshot_audit"])
+        if plan:
+            rehearsal_storage.captured(plan, archive)
+            storage["restore"] = rehearsal_storage.check(plan, "restore")
+            routine["storage"] = plan["guest"]
+        proof = recovery_drill.rehearse(cmd, expected, key.decode(),
                                         base64.b64encode(sealed).decode(), sibling, routine=routine)
+    if plan:
+        storage["done"] = rehearsal_storage.check(plan, "done")
     require(authority.read_text() == marker, "live_authority_changed")
     return dict(ok=True, scope="same_snapshot_separate_identity", image=image, version=version,
-                request=request, archive=archive, drill=proof, observed=int(time.time()))
+                request=request, archive=archive, drill=proof, observed=int(time.time()),
+                **({"storage": storage} if plan else {}))
 
 
 if __name__ == "__main__":
@@ -93,6 +133,8 @@ if __name__ == "__main__":
         parser.add_argument("--" + field, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--disk", action="store_true", help="use an anonymous Docker volume for the bulk data")
+    parser.add_argument("--staging-plan", type=Path, help="preview one Linux disk rehearsal using a separate volume")
+    parser.add_argument("--approve", help="apply the reviewed staging plan digest")
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:

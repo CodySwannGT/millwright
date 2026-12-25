@@ -46,6 +46,50 @@ class ControlTests(unittest.TestCase):
         self.assertEqual(obs["calls"]["checks/push"][-1],"checks/extra.rb")
         self.assertEqual(self.f.fail("project.migrate",apply=plan["id"]), "UNRESOLVED_CONTROLS")
 
+    def test_unverified_gate_parity(self):
+        from test_ops import hashes
+
+        initial = self.plan("typescript")
+        self.assertEqual(initial["observed"]["unknown"], [])
+        config = self.repo / ".lisa.config.json"
+        config.write_text(json.dumps({"gates": {"other": {"push": "required"}}}))
+        before = hashes(self.p / "typescript"), self.file.read_bytes()
+        opts = dict(paths=[str(self.repo)], controls={str(self.repo): str(self.file)}, **{"from": "lisa"})
+        plan, = self.f("project.migrate", **opts)
+        self.assertEqual(plan["observed"]["unknown"], ["unverified Lisa gates"])
+        self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
+        self.assertEqual((hashes(self.repo), self.file.read_bytes()), before)
+        config.write_text('{"owner":"project"}')
+        rechecked, = self.f("project.migrate", **opts)
+        self.assertEqual(rechecked["observed"]["unknown"], [])
+        self.assertNotIn("gates", rechecked["observed"])
+
+    def test_legacy_gate_rollback(self):
+        sys.path.insert(0, str(ROOT / "engine"))
+        self.addCleanup(sys.path.remove, str(ROOT / "engine"))
+        from core import Error
+        from ops_controls import Authority
+        from ops_lisa import preserve_quality
+
+        self.plan("typescript")
+        config = self.repo / ".lisa.config.json"
+        config.write_text('{"gates":{"other":{"push":"required"}}}')
+        opts = dict(paths=[str(self.repo)], controls={str(self.repo): str(self.file)}, **{"from": "lisa"})
+        saved, = self.f("project.migrate", **opts)
+        # The preceding format retained the config and quality digests, without a gate inventory.
+        observation = saved["observed"]
+        del observation["gates"]
+        observation["unknown"].remove("unverified Lisa gates")
+        legacy = dict(observed=observation, controls={}, changes=["package.json", ".husky/pre-push"])
+        control = Authority(None, str(self.file))
+        with self.assertRaisesRegex(Error, "CONTROL_DRIFT"):
+            preserve_quality(legacy, self.repo, control)
+        proof = preserve_quality(legacy, self.repo, control, rollback=True)
+        self.assertEqual(proof["before"], proof["after"])
+        config.write_text('{"gates":{"other":{"push":"off"}}}')
+        with self.assertRaisesRegex(Error, "CONTROL_DRIFT"):
+            preserve_quality(legacy, self.repo, control, rollback=True)
+
     def test_unrelated(self):
         self.plan("typescript")
         mid = self.f("project.migrate", paths=[str(self.repo)], controls={str(self.repo):str(self.file)},

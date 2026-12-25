@@ -37,6 +37,10 @@ login=$(field tailscaleLogin)
 tailnet=$(field tailnet)
 parameter=$(field tailscaleParameter)
 recipient=$(field recipient)
+if [[ $recipient == age1pq1* ]]; then
+    # Check the login response can be encrypted before changing any access settings.
+    age -r "$recipient" </dev/null >/dev/null
+fi
 rex=$(jq -er '.rex | tostring' "$config")
 conf=/etc/ssh/sshd_config.d/00-millwright.conf
 pub=/etc/ssh/millwright.pub

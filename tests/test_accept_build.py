@@ -118,3 +118,37 @@ class AcceptanceComparison(unittest.TestCase):
                 self.tool.compare(a,self.run_dir(str(i),rows,**settings))
         with self.assertRaises(ValueError):
             self.tool.compare(a,self.run_dir("invalid",[("a","grant","denied",-1)]))
+
+
+class SelfCheckout(unittest.TestCase):
+    def check(self, detached):
+        from test_control import git, repo, self_checkout
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            source = root / "source"
+            repo(source, {"value": "unchanged\n"})
+            main = git(source, "rev-parse", "main")
+            if detached:
+                git(source, "checkout", "-q", "--detach")
+            else:
+                git(source, "checkout", "-q", "-b", "review/source")
+            (source / "value").write_text("candidate\n")
+            git(source, "commit", "-qam", "Change only the candidate")
+            tip = git(source, "rev-parse", "HEAD")
+            self.assertNotEqual(tip, main)
+            (source / "value").write_text("uncommitted\n")
+            clone = self_checkout(root, source)
+            self.assertEqual(git(clone, "rev-parse", "refs/heads/main"), tip)
+            self.assertEqual(git(clone, "rev-parse", "HEAD"), tip)
+            self.assertEqual((clone / "value").read_text(), "candidate\n")
+            self.assertEqual(git(source, "rev-parse", "HEAD"), tip)
+            self.assertEqual(git(source, "rev-parse", "main"), main)
+            self.assertEqual(git(source, "branch", "--show-current"), "" if detached else "review/source")
+            self.assertEqual((source / "value").read_text(), "uncommitted\n")
+
+    def test_candidate_on_another_branch(self):
+        self.check(False)
+
+    def test_detached_candidate(self):
+        self.check(True)

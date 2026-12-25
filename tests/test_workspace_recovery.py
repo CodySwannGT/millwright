@@ -1,0 +1,252 @@
+"""One lost linked checkout must not silently erase a draft or prevent every future backup."""
+
+from pathlib import Path
+import hashlib
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+from helper import Factory
+from test_control import git, repo
+
+
+class MissingWorkspace(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.base = Path(folder.name).resolve()
+        self.f = Factory(self.base / "writer")
+        self.source = self.base / "origin"
+        repo(self.source, {"index": "first\n", "obsolete": "delete\n"})
+        project = self.f("project.adopt", id="articles", repos={"app": str(self.source)},
+                         policy={"static_only": True})
+        self.mirror = Path(project["mirrors"]["app"])
+        self.start = git(self.mirror, "rev-parse", "main")
+        self.ticket = self.f(
+            "ticket.submit", title="Second edition", project="articles", scope=["app/**"], authorized=True,
+            acceptance=["new"], verification={"new": {"path": "app/index", "equals": "second\n"}},
+        )["id"]
+        t = self.f("run", ticket=self.ticket, until="planning")
+        self.id = t["attempt"]
+        self.slot = self.row("attempt", self.id)
+        self.checkout = Path(self.row("workspace", self.id)["paths"]["app"])
+        (self.checkout / "index").write_text("second\n")
+        (self.checkout / "obsolete").unlink()
+        (self.checkout / "scripts").mkdir()
+        (self.checkout / "scripts/verify").write_bytes(b"draft\n")
+        (self.checkout / "scripts/verify").chmod(0o755)
+        self.wait = dict(project="articles", repo="app", run="independent", commit=self.start, number=1, check="text")
+        self.suspend = dict(attempt=self.id, fence=self.slot["fence"], wait=self.wait)
+
+    def row(self, kind, key):
+        return self.f("record", kind=kind, id=key)
+
+    def lose(self):
+        saved = self.f("suspend", **self.suspend)
+        self.args = dict(attempt=self.id, checkpoint=saved["checkpoint"])
+        self.cp = self.row("checkpoint", saved["checkpoint"])
+        shutil.rmtree(self.checkout)
+        self.f("pause", reason="maintenance")
+
+    def test_missing_root_is_not_a_checkpoint_of_total_deletion(self):
+        shutil.rmtree(self.checkout)
+        self.assertEqual(self.f.fail("suspend", **self.suspend), "workspace_changed")
+        self.assertEqual(self.f("list", kind="checkpoint"), [])
+        self.assertEqual(self.row("ticket", self.ticket)["attempt"], self.id)
+
+    def test_encrypted_backup_after_lost_waiting_checkout(self):
+        self.lose()
+        f = self.f
+        key = self.base / "identity"
+        subprocess.check_output(["age-keygen", "-o", key], stderr=subprocess.DEVNULL)
+        recipient = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
+        dest = self.base / "snapshot.age"
+        opts = {"recipient": recipient, "output": str(dest)}
+        self.assertFalse(f.rpc(dict(op="backup", args=opts))["ok"])
+        self.assertFalse(dest.exists())
+        plan = f("workspace.recover", **self.args)
+        self.assertEqual(plan["missing"], ["app"])
+        self.assertEqual(plan["digest"], self.cp["digest"])
+        self.assertFalse(self.checkout.exists())
+        self.assertEqual(f.fail("workspace.recover", **self.args, approve="wrong"), "stale_recovery")
+        self.assertFalse(self.checkout.exists())
+        applied = f("workspace.recover", **self.args, approve=plan["plan"])
+        self.assertEqual(applied["restored"], ["app"])
+        self.assertEqual(applied, f("workspace.recover", **self.args, approve=plan["plan"]))
+        self.assertEqual(f("workspace.recover", **self.args)["missing"], [])
+        self.assertEqual(self.row("checkpoint", self.args["checkpoint"]), self.cp)
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), self.start)
+        self.assertEqual(git(self.source, "status", "--porcelain"), "")
+        self.assertEqual(self.row("ticket", self.ticket)["state"], "waiting")
+        before = f("list", kind="reservation")
+        b = f("backup", **opts)
+        self.assertEqual(hashlib.sha256(dest.read_bytes()).hexdigest(), b["sha256"])
+        later = Factory(self.base / "new")
+        later("restore", identity=str(key), file=str(dest), sha256=b["sha256"])
+        self.assertEqual(f.fail("setup"), "WRITER_FENCED")
+        self.assertTrue(later("setup")["paused"])
+        self.assertEqual(later("list", kind="reservation"), before)
+        w = later("record", kind="workspace", id=self.id)
+        folder = Path(w["paths"]["app"])
+        self.assertTrue(folder.resolve().is_relative_to(later.home))
+        self.assertEqual((folder / "index").read_text(), "second\n")
+        self.assertFalse((folder / "obsolete").exists())
+        self.assertEqual((folder / "scripts/verify").read_bytes(), b"draft\n")
+        self.assertTrue((folder / "scripts/verify").stat().st_mode & 0o111)
+        self.assertEqual(git(folder, "rev-parse", "HEAD"), self.start)
+        self.assertEqual(git(folder, "branch", "--show-current"), w["branch"])
+        later("callback", **self.wait, result="success")
+        later("resume")
+        result = later("run", ticket=self.ticket)
+        self.assertEqual(result["state"], "completed", result.get("cause"))
+        self.assertTrue(later("audit.verify")["head"])
+
+    def test_stale_approval_and_changed_contents(self):
+        self.lose()
+        plan = self.f("workspace.recover", **self.args)
+        self.f("callback", **self.wait, result="success")
+        self.assertEqual(self.f.fail("workspace.recover", **self.args, approve=plan["plan"]), "stale_recovery")
+        self.assertFalse(self.checkout.exists())
+        opts = dict(self.args, approve=self.f("workspace.recover", **self.args)["plan"])
+        self.f("workspace.recover", **opts)
+        changed = self.checkout / "index"
+        changed.write_text("another worker's draft\n")
+        self.assertEqual(self.f.fail("workspace.recover", **opts), "workspace_changed")
+        self.assertEqual(changed.read_text(), "another worker's draft\n")
+        shutil.rmtree(self.checkout)
+        self.assertEqual(self.f.fail("workspace.recover", **opts), "stale_recovery")
+        self.assertFalse(self.checkout.exists())
+
+    def test_no_implicit_fallback_or_partial_publication(self):
+        self.lose()
+        self.assertEqual(self.f.fail("workspace.recover", attempt=self.id), "checkpoint_required")
+        plan = self.f("workspace.recover", **self.args)
+        ref = self.cp["files"]["app/scripts/verify"][0]
+        artifact = self.f.home / "artifacts" / ref
+        artifact.write_bytes(b"changed")
+        self.assertEqual(self.f.fail("workspace.recover", **self.args, approve=plan["plan"]), "artifact_corrupt")
+        self.assertFalse(self.checkout.exists())
+        self.assertFalse(self.f("list", kind="workspace_recovery"))
+
+    def test_existing_partial_folder_and_changed_git_registration(self):
+        gitdir = Path((self.checkout / ".git").read_text().strip().removeprefix("gitdir: "))
+        self.lose()
+        self.checkout.mkdir()
+        self.assertEqual(self.f.fail("workspace.recover", **self.args), "workspace_changed")
+        self.checkout.rmdir()
+        self.checkout.symlink_to(self.source, target_is_directory=True)
+        self.assertEqual(self.f.fail("workspace.recover", **self.args), "workspace_changed")
+        self.assertEqual((self.source / "index").read_text(), "first\n")
+        self.checkout.unlink()
+        (gitdir / "gitdir").write_text(str(self.source / ".git") + "\n")
+        self.assertEqual(self.f.fail("workspace.recover", **self.args), "workspace_changed")
+        self.assertFalse(self.checkout.exists())
+
+    def test_delete_every_tracked_file_without_losing_the_repository(self):
+        (self.checkout / "index").unlink()
+        shutil.rmtree(self.checkout / "scripts")
+        self.lose()
+        self.assertEqual(self.cp["files"], {})
+        plan = self.f("workspace.recover", **self.args)
+        self.f("workspace.recover", **self.args, approve=plan["plan"])
+        self.assertEqual([p.name for p in self.checkout.iterdir()], [".git"])
+
+    def test_missing_active_checkout_cannot_claim_unsaved_edits(self):
+        f = self.f
+        shutil.rmtree(self.checkout)
+        args = {"attempt": self.id}
+        self.assertEqual(f.fail("workspace.recover", **args), "workspace_busy")
+        t = self.row("ticket", self.ticket)
+        f("ticket.hold", ticket=self.ticket, expected=t["rev"], hold=True)
+        f("recover")
+        held = self.row("ticket", self.ticket)
+        self.assertEqual(held["state"], "suspended")
+        self.assertFalse(held.get("checkpoint"))
+        plan = f("workspace.recover", **args)
+        self.assertEqual(plan["source"], "commit")
+        self.assertTrue(plan["unsaved_changes_unknown"])
+        self.assertEqual(plan["pins"], {"app": self.start})
+        self.assertFalse(self.checkout.exists())
+        f("workspace.recover", **args, approve=plan["plan"])
+        self.assertEqual((self.checkout / "index").read_text(), "first\n")
+        self.assertFalse((self.checkout / "scripts/verify").exists())
+        self.assertEqual(held, self.row("ticket", self.ticket))
+        self.assertFalse(f("list", kind="checkpoint"))
+
+    def test_wrong_attempt_cannot_borrow_other_checkpoint(self):
+        self.lose()
+        self.f("callback", **self.wait, result="success")
+        self.f("resume")
+        again = self.f("run", ticket=self.ticket, until="planning")
+        self.assertEqual(self.f.fail("workspace.recover", **self.args), "workspace_busy")
+        token = again["attempt"]
+        item = self.row("attempt", token)
+        saved = self.f("suspend", attempt=token, fence=item["fence"], wait=dict(self.wait, number=2))
+        self.assertEqual(self.f.fail("workspace.recover", attempt=self.id,
+                                     checkpoint=saved["checkpoint"]), "invalid_checkpoint")
+        self.assertFalse(self.checkout.exists())
+
+    def test_draft_after_commit_relinks_only_its_branch(self):
+        r = self.f("git.commit", ticket=self.ticket, attempt=self.id)
+        pin = r["pins"]["app"]
+        self.assertNotEqual(pin, self.start)
+        self.suspend["wait"]["commit"] = pin
+        (self.checkout / "index").write_text("third draft\n")
+        self.lose()
+        plan = self.f("workspace.recover", **self.args)
+        self.assertEqual(plan["pins"], {"app": pin})
+        self.f("workspace.recover", **self.args, approve=plan["plan"])
+        self.assertEqual(git(self.checkout, "rev-parse", "HEAD"), pin)
+        self.assertEqual(git(self.checkout, "show", "HEAD:index"), "second")
+        self.assertEqual((self.checkout / "index").read_text(), "third draft\n")
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), self.start)
+
+    def test_worker_cannot_approve_and_lost_index_stays_missing(self):
+        gitdir = Path((self.checkout / ".git").read_text().strip().removeprefix("gitdir: "))
+        self.lose()
+        f = self.f
+        plan = f("workspace.recover", **self.args)
+        invite, credential = self.base / "invite", self.base / "credential"
+        f("invite", id="reader", output=str(invite))
+        f("join", file=str(invite), output=str(credential))
+        options = dict(self.args, approve=plan["plan"])
+        result = f.rpc(dict(op="workspace.recover", token=credential.read_text().strip(), args=options))
+        self.assertFalse(result["ok"])
+        self.assertEqual(result["reason"], "denied")
+        self.assertFalse(self.checkout.exists())
+        (gitdir / "index").unlink()
+        self.assertEqual(f.fail("workspace.recover", **options), "workspace_changed")
+        self.assertFalse(self.checkout.exists())
+
+    def test_reconstruct_only_missing_repository_and_keep_exclusions(self):
+        f = Factory(self.base / "multi")
+        extra = self.base / "second"
+        repo(extra, {"text": "appendix\n", ".env.stage": "omitted\n"})
+        policy = dict(static_only=True, omit_private={"notes/.env.stage": git(extra, "rev-parse", "HEAD:.env.stage")})
+        f("project.adopt", id="both", repos=dict(book=str(self.source), notes=str(extra)), policy=policy)
+        tid = f("ticket.submit", project="both", title="Edit both", scope=["book/**", "notes/**"],
+                authorized=True, acceptance=["new"], verification={"new": {"path": "book/index", "equals": "new"}})["id"]
+        stage = f("run", ticket=tid, until="planning")
+        key = stage["attempt"]
+        paths = f("record", kind="workspace", id=key)["paths"]
+        left, right = Path(paths["book"]), Path(paths["notes"])
+        ref = left / "index"
+        state = ref.stat()
+        self.assertFalse((right / ".env.stage").exists())
+        shutil.rmtree(right)
+        f("ticket.hold", expected=stage["rev"], hold=True, ticket=tid)
+        f("recover")
+        plan = f("workspace.recover", attempt=key)
+        self.assertEqual(plan["missing"], ["notes"])
+        keep = left / "extra"
+        keep.write_text("keep")
+        self.assertEqual(f.fail("workspace.recover", attempt=key, approve=plan["plan"]), "workspace_changed")
+        self.assertFalse(right.exists())
+        self.assertEqual(keep.read_text(), "keep")
+        keep.unlink()
+        f("workspace.recover", attempt=key, approve=plan["plan"])
+        self.assertEqual((ref.stat().st_ino, ref.stat().st_mtime_ns), (state.st_ino, state.st_mtime_ns))
+        self.assertEqual((right / "text").read_text(), "appendix\n")
+        self.assertFalse((right / ".env.stage").exists())
+        self.assertEqual(git(right, "status", "--porcelain"), "")

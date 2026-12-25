@@ -134,8 +134,11 @@ def reopen(agent):
 
 def main(agent):
     host.expect(agent in host.AGENTS, "unsupported_agent")
-    lock = host.hold(agent + "_session", 2)
-    host.expect(lock, "already_running")
+    with host.exclusive(agent + "_session"):
+        _session(agent)
+
+
+def _session(agent):
     # A withdrawal marks the record and then looks for this lock, so one of the two always notices the other.
     if not allowed(agent):
         return

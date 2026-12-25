@@ -50,6 +50,98 @@ def pull(c, app, number):
     return pr
 
 
+def reported_name(name):
+    try:
+        return clean(name)
+    except Error:
+        return "[redacted check " + digest(name)[:12] + "]"
+
+
+def check_evidence(app, required, runs, statuses):
+    """Separate a result GitHub accepts from a successful run of the intended check."""
+    by_source = {}
+    green = {x["context"] for x in statuses if x["state"] == "success"}
+    successful = set()
+    for job in runs:
+        source = (job.get("app") or {}).get("id")
+        require(source is None or type(source) is int and source > 0, "github_check_source")
+        key = (job["name"], source)
+        ok = job["status"] == "completed" and job["conclusion"] == "success"
+        by_source.setdefault(key, []).append(ok)
+        if ok:
+            successful.add(key)
+            green.add(key[0])
+    # If GitHub requires specific checks, an unrelated successful job is not evidence for them.
+    # Classic protection duplicates some app-bound names as unqualified contexts.
+    pinned = {(name, source) for name, source in required if source not in (None, -1)}
+    unqualified = {name for name, _ in required} - {name for name, _ in pinned}
+    positive = bool((successful & pinned) or (green & unqualified)) if required else bool(green)
+    # A pinned result must be unambiguous. Same-name statuses and other apps cannot fill it.
+    policy = github_app.required_success(app.get("required_success", {}))
+    unproven = [name for name, source in policy.items() if by_source.get((name, source)) != [True]]
+
+    def reported(outcome):
+        return sorted({reported_name(x["name"]) for x in runs if x["conclusion"] == outcome})
+
+    return dict(positive=positive, required_success=policy, unproven=sorted(unproven),
+                skipped=reported("skipped"), neutral=reported("neutral"))
+
+
+def job_proof(c, app, head, run, steps):
+    """Resolve only a GitHub job in this binding. Never request a provider-supplied URL."""
+    repo = app["repository"]
+    url = run.get("details_url")
+    matched = isinstance(url, str) and re.fullmatch(
+        r"https://github[.]com/" + re.escape(repo) + r"/actions/runs/([1-9][0-9]{0,18})/job/([1-9][0-9]{0,18})", url)
+    if not (matched and run["app"].get("slug") == "github-actions" and
+            type(run["id"]) is int and run["id"] > 0 and run["head_sha"] == head):
+        return None
+    workflow, ident = map(int, matched.groups())
+    job = get(c, app, f"/actions/jobs/{ident}", "actions")
+    if not (isinstance(job, dict) and type(job.get("id")) is int and job["id"] == ident
+            and type(job.get("run_id")) is int and job["run_id"] == workflow
+            and type(job.get("run_attempt")) is int and job["run_attempt"] > 0
+            and job.get("name") == run["name"] and job.get("html_url") == url
+            and job.get("check_run_url") == f"https://api.github.com/repos/{repo}/check-runs/{run['id']}"
+            and job.get("head_sha") == head and job.get("status") == "completed"
+            and job.get("conclusion") == "success" and isinstance(job.get("steps"), list)):
+        return None
+    # Ignore unrelated steps and all free-form output. A duplicated number or
+    # required name makes the result ambiguous, even when both entries are green.
+    found, numbers = {}, set()
+    for item in job["steps"]:
+        if not (isinstance(item, dict) and type(item.get("number")) is int
+                and item["number"] > 0 and item["number"] not in numbers):
+            return None
+        numbers.add(item["number"])
+        name = item.get("name")
+        if name in steps:
+            if name in found or item.get("status") != "completed" or item.get("conclusion") != "success":
+                return None
+            found[name] = item["number"]
+    if len(found) != len(steps):
+        return None
+    return dict(check=run["id"], job=ident, run=workflow, attempt=job["run_attempt"], numbers=found)
+
+
+def check_steps(c, app, head, runs, facts):
+    policy = github_app.required_steps(app.get("required_steps", {}), facts["required_success"])
+    if not policy:
+        return
+    proofs = {}
+    for name, steps in policy.items():
+        if name in facts["unproven"]:
+            continue
+        source = facts["required_success"][name]
+        run, = (r for r in runs if r["name"] == name and (r.get("app") or {}).get("id") == source)
+        proof = job_proof(c, app, head, run, steps)
+        if proof is None:
+            facts["unproven"].append(name)
+        else:
+            proofs[name] = proof
+    facts.update(required_steps=policy, step_proofs=proofs, unproven=sorted(facts["unproven"]))
+
+
 def checks(c, app, pr):
     head, base = commit(pr["head"]["sha"]), commit(pr["base"]["sha"])
     branch = quote(pr["base"]["ref"], safe="")
@@ -82,21 +174,25 @@ def checks(c, app, pr):
     blocked = [x["name"] for x in runs if x["status"] != "completed"
                or x["conclusion"] not in ("success", "neutral", "skipped")]
     blocked += [x["context"] for x in statuses if x["state"] != "success"]
-    positive = any(x["conclusion"] == "success" for x in runs) or any(x["state"] == "success" for x in statuses)
+    facts = check_evidence(app, required, runs, statuses)
+    check_steps(c, app, head, runs, facts)
     approvals = list(decisions.values()).count("APPROVED")
     ready = (pr["state"] == "open" and pr["draft"] is False and pr["merged"] is False
              and pr["mergeable"] is True and pr["mergeable_state"] == "clean" and target["protected"] is True
-             and positive and not blocked and not missing and approvals >= minimum
+             and facts["positive"] and not facts["unproven"] and not blocked and not missing and approvals >= minimum
              and "CHANGES_REQUESTED" not in decisions.values())
     # Bind the review to run identities too. A replaced green result requires fresh approval.
-    evidence = digest([sorted((x["id"], x["name"], x["conclusion"]) for x in runs),
+    evidence = digest([sorted((x["id"], x["name"], x["status"], x["conclusion"],
+                               (x.get("app") or {}).get("id")) for x in runs),
                        sorted((x["id"], x["context"], x["state"]) for x in statuses),
-                       [(x["id"], x["state"]) for x in reviews], rules, target.get("protection")])
+                       [(x["id"], x["state"]) for x in reviews], rules, target.get("protection"), facts["required_success"]])
+    if "step_proofs" in facts:
+        evidence = digest([evidence, facts["required_steps"], facts["step_proofs"]])
     return dict(number=pr["number"], repository=app["repository"], head=head, base=base,
                 branch=pr["base"]["ref"], protected=target["protected"], mergeable_state=pr["mergeable_state"],
                 checks=len(runs), statuses=len(statuses), approvals=approvals, required_approvals=minimum,
                 changes_requested="CHANGES_REQUESTED" in decisions.values(), checks_sha256=evidence, ready=ready,
-                missing=[clean(n) for n in missing], blocked=[clean(n) for n in blocked])
+                missing=[reported_name(n) for n in missing], blocked=[reported_name(n) for n in blocked], **facts)
 
 
 def observe(c, app, number, record):
@@ -166,10 +262,13 @@ def published(c, app, pr, baseline=None):
 
 def issue(c, app, number):
     item = get(c, app, f"/issues/{number}", "issues")
-    require(item["number"] == number and "pull_request" not in item
-            and item["repository_url"] == "https://api.github.com/repos/" + app["repository"], "github_target")
+    require(isinstance(item, dict) and type(item.get("number")) is int and item["number"] == number
+            and "pull_request" not in item
+            and item.get("repository_url") == "https://api.github.com/repos/" + app["repository"], "github_target")
     if app.get("label"):
-        require(any(x["name"].casefold() == app["label"].casefold() for x in item["labels"]), "github_label")
+        require(isinstance(item.get("labels"), list)
+                and all(isinstance(x, dict) and isinstance(x.get("name"), str) for x in item["labels"])
+                and any(x["name"].casefold() == app["label"].casefold() for x in item["labels"]), "github_label")
     return item
 
 
@@ -251,7 +350,12 @@ def comment(c, app, args, scope):
         prior = c.put("github_effect", key, dict(prior, acknowledged=acknowledged), prior["rev"])
         checkpoint(prior)
 
-    item, matches = comment_view(c, app, number, marker)
+    return confirm_comment(c, app, prior, payload)
+
+
+def confirm_comment(c, app, prior, payload):
+    key, number = prior["id"], prior["number"]
+    item, matches = comment_view(c, app, number, "mw-comment-" + key)
     require(item["id"] == prior["item"] and len(matches) == 1, "github_uncertain")
     row, = matches
     actor = row.get("performed_via_github_app")
@@ -323,10 +427,17 @@ def delivered(c, app, args):
 
 def handle(c, op, a):
     require(c.role == c.actor == "owner" and op in OPS, "denied")
-    action = {"github.issue": "issues", "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
-              "github.merge": "merge", "github.delivery": "merge"}[op]
+    action = {"github.report": "reports", "github.reports": "reports", "github.issue": "issues",
+              "github.comment": "issues", "github.checks": "checks", "github.observe": "checks",
+              "github.attempt": "attempts", "github.merge": "merge", "github.delivery": "merge"}[op]
     app = c.need("github_app", safe(a["id"]))
     require(app["enabled"] and action in app["actions"], "denied")
+    if action == "attempts":
+        import github_attempt
+        return github_attempt.observe(c, app, a)
+    if action == "reports":
+        import github_reports
+        return (github_reports.report if op == "github.report" else github_reports.pending)(c, app, a)
     if op == "github.delivery":
         require(type(a.get("number")) is int and a["number"] > 0, "github_arguments")
         return delivered(c, app, a)
@@ -400,7 +511,8 @@ def handle(c, op, a):
                 "github_changed")
         verified = published(c, app, fresh, baseline)
         require(all(preview[k] == v for k, v in verified.items()), "github_changed")
-        if baseline is not None:
+        # A successful check or one of its steps can be replaced without a new commit.
+        if baseline is not None or preview["required_success"]:
             require(all(preview[k] == v for k, v in checks(c, app, fresh).items()), "github_changed")
         github_app.api(c, app, "PUT", f"/pulls/{number}/merge", {"contents": "write"},
                        dict(sha=preview["head"], merge_method=method))

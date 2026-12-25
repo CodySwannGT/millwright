@@ -61,6 +61,72 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_positive_results_are_an_explicit_binding_change(self):
+        self.cfg["required_success"] = {"✅ Reviewed": 32}
+        saved = self.authorize()
+        old = saved["required_success"]
+        self.assertEqual(old, self.cfg.pop("required_success"))
+        keep = self.c.call("github.setup", self.cfg)
+        self.assertEqual(keep["required_success"], old)
+        reset = self.c.call("github.setup", dict(self.cfg, required_success={}))
+        self.assertEqual(reset["previous_required_success"], old)
+        self.assertNotEqual(reset["plan_sha256"], keep["plan_sha256"])
+        with self.assertRaisesRegex(Error, "github_plan_changed"):
+            self.c.call("github.setup", dict(self.cfg, approve=reset["plan_sha256"]))
+        self.assertEqual(self.c.need("github_app", "source"), saved)
+        for wrong in (None, [], {"": 3}, {"extra ": 4}, {"review": False}, {"review": 0}, {"review": "3"}):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(Error, "invalid_github_evidence"):
+                self.c.call("github.setup", dict(self.cfg, required_success=wrong))
+
+    def test_declare_required_job_steps(self):
+        self.cfg.update(required_success={"tests": 29}, required_steps={"tests": ["Check output"]})
+        plan = self.c.call("github.setup", self.cfg)
+        self.assertFalse(self.provider.called or self.grant.called)
+        self.assertEqual(plan["github"]["permissions"]["actions"], "read")
+        narrow = dict(plan["github"]["permissions"])
+        del narrow["actions"]
+        with self.assertRaisesRegex(Error, "invalid_github_permissions"):
+            self.c.call("github.setup", dict(self.cfg, installation_permissions=narrow))
+        self.c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"actions": "read"})
+        with self.assertRaisesRegex(Error, "github_permissions"):
+            github_app.token(self.c, self.c.need("github_app", "source"), {"actions": "write"})
+        old = self.cfg.pop("required_steps")
+        current, = self.c.call("github.inventory", dict(project="shop"))["bindings"]
+        self.assertEqual(current["required_steps"], old)
+        keep = self.c.call("github.setup", self.cfg)
+        self.assertEqual(keep["required_steps"], old)
+        reset = self.c.call("github.setup", dict(self.cfg, required_steps={}))
+        self.assertEqual(reset["previous_required_steps"], old)
+        self.assertNotIn("actions", reset["github"]["permissions"])
+        self.assertNotEqual(reset["plan_sha256"], keep["plan_sha256"])
+        off = self.c.call("github.setup", dict(self.cfg, actions=["sync", "fetch"]))
+        self.assertEqual(off["required_steps"], old)
+        self.assertNotIn("actions", off["github"]["permissions"])
+        for bad in (None, [], {"extra": ["Step"]}, {"tests": True}, {"tests": [""]}, {"tests": []},
+                    {"tests": ["Bad "]}, {"tests": ["duplicate", "duplicate"]}):
+            with self.subTest(bad=bad), self.assertRaisesRegex(Error, "invalid_github_evidence"):
+                self.c.call("github.setup", dict(self.cfg, required_steps=bad))
+
+    def test_attempt_observation_is_a_separate_read_grant(self):
+        self.cfg.pop("label")
+        self.cfg.update(actions=["attempts"])
+        plan = self.c.call("github.setup", self.cfg)
+        self.assertFalse(self.provider.called or self.grant.called)
+        self.assertEqual(plan["github"]["permissions"], dict(actions="read", contents="read"))
+        self.assertNotIn("report_writer", plan)
+        self.c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"actions": "read"})
+        self.assertFalse(self.c.all("route") or self.c.all("git_remote"))
+        app = self.c.need("github_app", "source")
+        for key, value in (("issues", "read"), ("actions", "write"), ("contents", "write")):
+            with self.assertRaisesRegex(Error, "github_permissions"):
+                github_app.token(self.c, app, {key: value})
+        for op in ("github.checks", "github.report", "github.merge"):
+            with self.assertRaisesRegex(Error, "denied"):
+                self.c.call(op, dict(id="source", number=1))
+        self.provider.assert_called_once_with("api.github.com", timeout=20)
+
     def test_inventory_uses_the_binding_without_requesting_access(self):
         self.cfg.update(actions=["fetch", "sync", "checks"], installation_permissions=dict(
             contents="write", issues="write", pull_requests="write", checks="read", statuses="read", actions="read"))
@@ -105,6 +171,47 @@ class AppBinding(unittest.TestCase):
         self.assertGreater(off["revision"], binding["revision"])
         self.grant.assert_not_called()
         self.provider.assert_not_called()
+
+    def test_failed_sync_reports_scope_and_health_until_recovery(self):
+        self.authorize()
+        c = self.c
+        args = dict(id="source", open_only=True)
+        healthy = self.grant.return_value
+        alert = ["sync_incomplete", "source"]
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
+        self.grant.return_value = dict(ok=False, reason="gateway_github_policy_expiring")
+        sync = c.call("integrations.sync", args)
+        self.assertFalse(sync["complete"])
+        self.assertTrue(sync["open_only"])
+        self.assertEqual(sync["reason"], "github_policy_expiring")
+        self.assertEqual(sync["failures"], 1)
+        self.assertGreater(sync["retry"], sync["updated"])
+        for key in ("count", "cursor", "excluded_closed"):
+            self.assertNotIn(key, sync)
+        self.assertIn(alert, c.call("health", {})["alerts"])
+        self.assertEqual(c.call("integrations.status", {})[0]["health"], "incomplete")
+        # Never reflect arbitrary responses into durable records.
+        self.grant.return_value = dict(ok=False, reason=self.secret)
+        failed = c.call("integrations.sync", dict(id="source"))
+        self.assertFalse(failed["complete"])
+        self.assertNotIn("open_only", failed)
+        self.assertEqual(failed["reason"], "github_credential_unavailable")
+        self.assertEqual(failed["failures"], 2)
+        self.assertNotIn(self.secret, json.dumps(failed))
+        self.grant.return_value = healthy
+        self.response.read.return_value = b"[]"
+        restored = c.call("integrations.sync", args)
+        self.assertTrue(restored["complete"] and restored["open_only"])
+        self.assertEqual(restored["failures"], 0)
+        self.assertNotIn("reason", restored)
+        self.assertNotIn("retry", restored)
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
+        # Preserve visibility for old records without a scope. Retiring a route clears the alert.
+        c.put("sync", "source", dict(complete=False, failures=1))
+        self.assertIn(alert, c.call("health", {})["alerts"])
+        off = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=off["plan_sha256"]))
+        self.assertNotIn(alert, c.call("health", {})["alerts"])
 
     def test_setup_and_intake(self):
         app = self.authorize()
@@ -243,6 +350,53 @@ class AppBinding(unittest.TestCase):
             with self.assertRaises(Error):
                 c.call(op, {"id":"source", "expected":2})
         self.assertEqual(self.provider.call_count, 2)
+
+    def test_reports_require_separate_opt_in_with_no_edit_route(self):
+        with self.assertRaisesRegex(Error, "invalid_github_actions"):
+            self.c.call("github.setup", dict(self.cfg, actions=["reports"]))
+        cfg = dict(self.cfg, actions=["reports", "sync"])
+        plan = self.c.call("github.setup", cfg)
+        self.assertEqual(plan["github"]["permissions"], {"issues": "write"})
+        self.assertTrue(plan["report_writer"]["create"])
+        self.assertFalse(self.c.all("report_writer"))
+        self.assertFalse(self.grant.called or self.provider.called)
+        self.c.call("github.setup", dict(cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(self.c.need("route", "source")["actions"], ["sync"])
+        self.assertFalse(self.c.call("github.setup", cfg)["report_writer"]["create"])
+        for op in ("github.issue", "github.comment"):
+            with self.assertRaisesRegex(Error, "denied"):
+                self.c.call(op, dict(id="source", number=9))
+        args = dict(id="source", key="run-64", title="Build failure", body="Publish stopped")
+        path = "/repos/Shop/web"
+        rows = []
+        def receiver(method, target, body, headers):
+            self.assertEqual(headers["Authorization"], "Bearer " + self.secret)
+            if method == "GET" and target.startswith((path + "/issues?state=all&", path + "/issues?state=open&")):
+                result = rows
+            elif method == "GET" and target.startswith(path + "/labels?"):
+                result = [dict(id=47, name="agent work")]
+            elif method == "GET" and target == path + "/issues/9":
+                result, = rows
+            else:
+                self.assertEqual((method, target), ("POST", path + "/issues"))
+                data = json.loads(body)
+                self.assertEqual(data.pop("labels"), ["agent work"])
+                result = dict(id=151, number=9, repository_url="https://api.github.com" + path,
+                              labels=[dict(id=47, name="agent work")], state="open", user=dict(type="Bot"),
+                              performed_via_github_app=dict(id=12), **data)
+                rows.append(result)
+            self.response.read.return_value = json.dumps(result).encode()
+        self.provider.return_value.request.side_effect = receiver
+        preview = self.c.call("github.report", args)
+        self.assertEqual((preview["action"], rows), ("create", []))
+        receipt = self.c.call("github.report", dict(args, approve=preview["plan_sha256"]))
+        self.assertEqual(receipt["receipt"], dict(issue=151, number=9))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], {"issues": "write"})
+        self.assertEqual(len(rows), 1)
+        revoke = self.c.call("github.disable", dict(id="source"))
+        self.c.call("github.disable", dict(id="source", approve=revoke["plan_sha256"]))
+        with self.assertRaisesRegex(Error, "denied"):
+            self.c.call("github.report", args)
 
     def test_authority_and_identity(self):
         plan = self.c.call("github.setup", self.cfg)

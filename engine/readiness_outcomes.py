@@ -7,14 +7,16 @@ import standing
 from economy_learn import gain, outcome
 
 
-def measurements(c):
-    """Share the indexed result across all missions in this read."""
+def measurements(c, *, as_of=None):
+    """Share an observation cutoff and indexed results across this read."""
+    # Live permission checks still use their own clock.
+    as_of = now() if as_of is None else as_of
     cache = {}
 
     def observe(o, experiment=None):
         key = o["id"], o["rev"], experiment and experiment["id"]
         if key not in cache:
-            cache[key] = outcome(c, o, experiment)
+            cache[key] = outcome(c, o, experiment, as_of=as_of)
         return cache[key]
 
     return observe

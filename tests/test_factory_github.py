@@ -64,6 +64,13 @@ class FactoryGitHub(unittest.TestCase):
             self.cli("--manifest", self.config, error="invalid_github_actions")
         self.assertFalse(self.registry.exists() or self.home.exists())
 
+    def test_registration_names_step_access(self):
+        item = dict(actions=["checks"], required_success={"Checks": 29}, required_steps={"Checks": ["Build"]})
+        save(self.config, item)
+        self.assertEqual(self.cli("--manifest", self.config)["permissions"]["actions"], "read")
+        save(self.config, dict(item, required_success={}))
+        self.cli("--manifest", self.config, error="invalid_github_evidence")
+
     def test_refuse_embedded_grants_or_secrets_before_transport(self):
         self.cli("--config", self.config, error="specify_local_or_factory")
         self.cli("--check", "web", "--local", "--approve", "a"*64, error="invalid_github_approval")
@@ -95,6 +102,13 @@ class FactoryGitHub(unittest.TestCase):
         self.assertEqual(plan["github"]["permissions"], dict(contents="read", issues="read"))
         self.assertEqual(plan["plan_sha256"], self.cli("--local", "--config", self.config)["plan_sha256"])
         config = json.loads(self.config.read_text())
+        save(self.config, dict(config, required_success={"Independent review": 71}))
+        strict = self.cli("--local", "--config", self.config)
+        self.assertEqual(strict["github"], plan["github"])
+        self.assertEqual(strict["required_success"], {"Independent review": 71})
+        self.assertNotEqual(strict["plan_sha256"], plan["plan_sha256"])
+        save(self.config, dict(config, required_success={"Independent review": 0}))
+        self.cli("--local", "--config", self.config, error="invalid_github_evidence")
         save(self.config, dict(config, hosted=True))
         primary = self.cli("--local", "--config", self.config)
         self.assertTrue(primary["hosted"])

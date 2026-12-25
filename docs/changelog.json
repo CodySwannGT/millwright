@@ -2,6 +2,38 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.14", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-74", "title": "Issue renewable AWS profiles to independently enrolled devices", "body": "A private gateway binds each enrolled device certificate to reviewed roles, issues 30-minute sessions and verifies the issued identity before an AWS credential process receives it."},
+        {"id": "pr-75", "title": "Separate ticket investigation from implementation", "body": "ticket.refine and its MCP tool show what an agent can investigate locally and what still blocks implementation; the worker gets alerts, outcome, scope, decisions and the verification plan."},
+        {"id": "pr-76", "title": "Keep verified backups through rotation and require evidence from GitHub checks", "body": "An incomplete tracker snapshot now shows in health, a skipped required check is not replaced by another job, damage at the end of a compressed archive is found, and rotation keeps a usable local copy."},
+        {"id": "pr-77", "title": "Expose directly protected outcomes in product discovery", "body": "The read-only product report lists every direct protection and whether an active mission already names the pair."},
+        {"id": "pr-78", "title": "Restore checkpoints across file and directory replacements", "body": "A saved edit that replaces a directory with a file, or the reverse, no longer strands the next worker."},
+        {"id": "pr-79", "title": "Exercise the selected source commit during self-development", "body": "The J6 exercise uses the selected commit even when the source is on another branch or main is stale."},
+        {"id": "pr-80", "title": "Recover missing controller checkouts without losing the saved draft", "body": "A missing checkout no longer produces an empty checkpoint, and a new encrypted backup can still be made."},
+        {"id": "pr-81", "title": "Report time overlap behind matched route costs", "body": "cost.routes shows the time ranges behind each match and counts overlapping, instant, disjoint and unknown periods per arm."},
+        {"id": "pr-82", "title": "Reconcile pending publications after restoring a controller", "body": "A restore record now covers pending Git pushes and uncertain GitHub actions as well as tracker effects."},
+        {"id": "pr-83", "title": "Verify GitHub incident reports across controller recovery", "body": "An independently retained writer log keeps the same incident from being posted twice across controller histories."},
+        {"id": "pr-86", "title": "Preserve declared gates during Lisa migration", "body": "A project with an additional required push check is held until that check is proven to run."},
+        {"id": "pr-87", "title": "Verify required GitHub Actions steps before merging", "body": "An owner can pin the steps a required check must run, so a job that skips them no longer counts as success."},
+        {"id": "pr-88", "title": "Release console locks when a program stops or owner registration fails", "body": "An interrupted keeper or a failed process ID write no longer blocks a new owner."},
+        {"id": "pr-89", "title": "Require a specific change for marked acceptance criteria", "body": "A marked criterion needs its own change; an unrelated edit no longer satisfies it."},
+        {"id": "pr-90", "title": "Check required file changes before assigning work", "body": "Named examples and file changes are checked on the pinned revisions before assignment, so a ticket that is already satisfied does not consume a worker."},
+        {"id": "pr-91", "title": "Bound scheduled backup storage and reconcile interrupted local exports", "body": "Scheduled exports keep four local generations within verified budgets on approved file systems and reconcile interrupted exports."},
+        {"id": "pr-92", "title": "Keep settled checkouts recoverable from the verified candidate", "body": "An optional, owner-previewed compaction removes duplicate source from finished checkouts while keeping them recoverable."},
+        {"id": "pr-93", "title": "Bound temporary and expanded storage during recovery rehearsal", "body": "Recovery rehearsals charge temporary material and every restored copy against the budget before encrypting."},
+        {"id": "pr-94", "title": "Run console terminal checks in a fresh interpreter", "body": "Console terminal tests no longer leave forkpty warnings or bytecode files in the installed scripts."},
+        {"id": "pr-95", "title": "Retain the named backup test in installed CI", "body": "The installed CI keeps the original backup test selector, so a green run no longer blocks qualification."},
+        {"id": "pr-96", "title": "Tell a replacement worker which version passed the earlier check", "body": "A restored worker learns which earlier commit a CI callback described."},
+        {"id": "pr-97", "title": "Keep opposing alert evidence visible during ticket investigation", "body": "Older contradicting alerts and earlier tracker links stay visible, so a short window no longer yields a false acceptance proposal."},
+        {"id": "pr-98", "title": "Use one observation time for mission and outcome decisions", "body": "Both sides of a comparison use one observation time, and an event at the freshness limit is no longer read as healthy."},
+        {"id": "pr-99", "title": "Check the workflow attempt behind an incident report", "body": "The controller owner can verify the exact completed push attempt and its jobs behind an incident report."},
+        {"id": "pr-102", "title": "Recover interrupted writer transfers from the exact backup", "body": "A controller killed during a writer transfer no longer leaves both controllers refusing service; recovery uses the exact backup."},
+        {"id": "pr-104", "title": "Verify native age recipients before recovery setup and login", "body": "The native age identity alphabet and the intended public recipient are checked before recovery setup and login."}
+      ]
+    },
+    {
       "version":"1.40.13", "date":"2026-12-25",
       "audience":"operators",
       "changes":[

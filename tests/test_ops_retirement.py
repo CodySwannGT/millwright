@@ -1,8 +1,10 @@
 """Never use a real installation here. All authorities, work and key material are disposable."""
 
+import fcntl
 import hashlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import tempfile
@@ -145,3 +147,138 @@ class Retirement(unittest.TestCase):
         held.write_bytes(release.read_bytes())
         held.chmod(0o600)
         self.assertEqual(probe(escrow=self.p)["status"],"eligible")
+
+    def authority(self):
+        return Path(json.loads((self.a.home / "writer.json").read_bytes())["path"])
+
+    def interrupt(self, home, operation, args, *, after=False):
+        # Stop inside the owner RPC. No cleanup handlers run after the interruption.
+        program = """
+import os, runpy, signal, sys
+authority, when, script = sys.argv[1:]
+replace = os.replace
+def interrupted(src, dst, *a, **kw):
+    if os.fspath(dst) != authority:
+        return replace(src, dst, *a, **kw)
+    if when == 'after':
+        replace(src, dst, *a, **kw)
+    os.kill(os.getpid(), signal.SIGKILL)
+os.replace = interrupted
+runpy.run_path(script, run_name="__main__")
+"""
+        result = subprocess.run(
+            [sys.executable, "-IBc", program, self.authority(), "after" if after else "before",
+             ROOT / "engine/controller.py"], input=json.dumps(dict(schema=1, op=operation, args=args)),
+            env=dict(os.environ, MW_HOME=str(home)), capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(result.returncode, -signal.SIGKILL)
+
+    def recover(self, stage):
+        # Two genuine archives have the same owner. Only one was in transfer.
+        first = self.a("backup", output=str(self.p / "previous.age"), recipient=self.args["recipient"])
+        self.a("project.create", id="later")
+        archive = Path(self.args["output"])
+        if stage == "retiring":
+            self.interrupt(self.a.home, "offboard", dict(self.args, retain_until=0))
+        elif stage == "retired":
+            self.a("offboard", **self.args, retain_until=0)
+        else:
+            self.a("backup", output=str(archive), recipient=self.args["recipient"])
+        inputs = dict(file=str(archive), identity=str(self.key), sha256=hashlib.sha256(archive.read_bytes()).hexdigest())
+        if stage != "retiring":
+            interrupted = Factory(self.p / "interrupted")
+            self.interrupt(interrupted.home, "restore", inputs)
+        self.assertEqual(self.a.fail("setup"), "WRITER_FENCED")
+        replacement = Factory(self.p / "replacement")
+        self.assertEqual(replacement.fail("restore", file=first["output"], identity=str(self.key),
+                                          sha256=first["sha256"]), "STALE_BACKUP")
+        self.assertEqual(replacement("restore", **inputs)["source"], inputs["sha256"])
+        self.assertTrue(replacement("setup")["paused"])
+        self.assertEqual({r["id"] for r in replacement("list", kind="project")}, {"overlap", "later"})
+        self.assertEqual(self.a.fail("list", kind="project"), "WRITER_FENCED")
+        if stage != "retiring":
+            self.assertEqual(interrupted.fail("setup"), "WRITER_FENCED")
+        self.assertEqual(Factory(self.p / "replay").fail("restore", **inputs), "STALE_BACKUP")
+        self.assertEqual(hashes(self.b.home), self.before)
+
+    def test_interrupted_writer_transfer(self):
+        self.recover("ordinary")
+
+    def test_interrupted_retirement(self):
+        self.recover("retiring")
+
+    def test_interrupted_transfer_of_retired_writer(self):
+        self.recover("retired")
+
+    def test_lost_reply_does_not_grant_a_second_writer(self):
+        receipt = self.a("backup", output=self.args["output"], recipient=self.args["recipient"])
+        inputs = dict(file=receipt["output"], identity=str(self.key), sha256=receipt["sha256"])
+        target = Factory(self.p / "replacement")
+        with self.authority().open("rb") as waiting:
+            previous = waiting.read()
+            self.interrupt(target.home, "restore", inputs, after=True)
+            fcntl.flock(waiting, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            waiting.seek(0)
+            self.assertNotEqual(waiting.read(), previous)
+        self.assertTrue(target("setup")["paused"])
+        self.assertEqual(target("list", kind="project")[0]["id"], "overlap")
+        self.assertEqual(self.a.fail("setup"), "WRITER_FENCED")
+        self.assertEqual(Factory(self.p / "again").fail("restore", **inputs), "STALE_BACKUP")
+
+    def test_distinguish_decryption_failure_from_a_busy_controller(self):
+        receipt = self.a("backup", output=self.args["output"], recipient=self.args["recipient"])
+        args = dict(file=receipt["output"], identity=str(self.key), sha256=receipt["sha256"])
+        target = Factory(self.p / "replacement")
+        other = self.p / "other"
+        subprocess.run(["age-keygen", "-o", other], check=True, capture_output=True)
+        before = self.authority().read_bytes()
+        self.assertEqual(target.fail("restore", **dict(args, identity=str(other))), "BACKUP_DECRYPTION_FAILED")
+        with self.authority().open("rb") as locked:
+            fcntl.flock(locked, fcntl.LOCK_SH)
+            self.assertEqual(target.fail("restore", **args), "WRITER_BUSY")
+            self.assertEqual(self.a.fail("offboard", **dict(self.args, output=str(self.p / "busy.age"))), "WRITER_BUSY")
+        self.assertFalse((self.p / "busy.age").exists())
+        self.assertEqual(self.authority().read_bytes(), before)
+        self.assertEqual(target("list", kind="project"), [])
+        self.assertEqual(target("restore", **args)["source"], receipt["sha256"])
+
+    def test_short_append_preserves_the_serving_writer(self):
+        from unittest.mock import patch
+        sys.path.insert(0, str(ROOT / "engine"))
+        try:
+            import ops_writer
+        finally:
+            sys.path.pop(0)
+
+        write = os.pwrite
+        authority = self.authority()
+        previous = authority.read_bytes()
+        with authority.open("r+b") as owner:
+            ops_writer.exclusive(owner)
+            for size in (0, 1, 15, 73):
+                with self.subTest(size=size), patch.object(os, "pwrite", lambda fd, data, where: write(fd, data[:size], where)):
+                    with self.assertRaisesRegex(ops_writer.Error, "TRANSFER_INCOMPLETE"):
+                        with ops_writer.transfer(owner, previous, "b" * 64, "c" * 64):
+                            self.fail("published a partial transfer")
+                    self.assertEqual(authority.read_bytes(), previous)
+                    self.assertEqual(list(authority.parent.glob(".transfer-*")), [])
+        self.assertEqual(self.a("list", kind="project")[0]["id"], "overlap")
+
+    def test_late_authority_change_prevents_publication(self):
+        sys.path.insert(0, str(ROOT / "engine"))
+        try:
+            import ops_writer
+        finally:
+            sys.path.pop(0)
+
+        authority = self.authority()
+        changed = self.p / "changed"
+        changed.write_bytes(b"new observation")
+        with authority.open("r+b") as owner:
+            ops_writer.exclusive(owner)
+            with self.assertRaisesRegex(ops_writer.Error, "WRITER_FENCED"):
+                with ops_writer.transfer(owner, authority.read_bytes(), "b" * 64, "c" * 64,
+                                         commit_retirement=lambda: changed.replace(authority)):
+                    self.fail("replaced changed authority")
+        self.assertEqual(authority.read_bytes(), b"new observation")
+        self.assertEqual(self.a.fail("setup"), "WRITER_FENCED")

@@ -115,6 +115,75 @@ def comparable(old, new):
     return None
 
 
+def latest_base(c, project, pins):
+    """Pin the latest local measurement. Do not search older runs for a convenient failure."""
+    row = c.db.execute(
+        "select id from records where kind='check_baseline' and json_extract(data, '$.project')=? "
+        "order by rowid desc limit 1", (project["id"],)
+    ).fetchone()
+    if row:
+        base = c.need("check_baseline", row[0])
+        if (base.get("verifier") == c.instance and base.get("pins") == pins
+                and base.get("policy") == digest(project["policy"]) and base.get("revision") == project["rev"]):
+            return row[0]
+    return None
+
+
+def change_blocker(c, project, pins, links):
+    """Avoid assigning a claimed repair before its named failure has been measured."""
+    ref = latest_base(c, project, pins)
+    if not ref:
+        return "change_baseline_required"
+    base = c.need("check_baseline", ref)
+    for link in links:
+        old = single(base, link["check"])
+        if not old.get("comparison") or old.get("cached"):
+            return "change_baseline_required"
+        if (old["state"] != "failed" or old["rc"] != 1
+                or not set(old.get("case_results", {}).values()) <= {"passed", "failed"}
+                or any(item["state"] != "failed" for item in observe(base, link))):
+            return "change_not_reproduced"
+    return None
+
+
+def repaired(c, run, rows):
+    """Compare named observations. An explicit claim requires every listed case to improve."""
+    ref = run["plan"].get("change_baseline")
+    base = c.need("check_baseline", ref) if ref else None
+    if base and base["updated"] > run["start"]:
+        base = None
+    changed = False
+    for row in rows:
+        required = row.get("must_change")
+        cases = row.get("cases")
+        if not cases or (changed and not required):
+            continue
+        name = cases[0]["check"]
+        old = single(base, name) if base else {}
+        new = single(run, name)
+        problem = comparable(old, new) if base else "change_baseline_required"
+        if problem:
+            if required:
+                row["change_problem"] = problem
+            continue
+        before, after = selectors(old), selectors(new)
+        fixed = []
+        for case in cases:
+            identity = before.get(case["case"])
+            if (identity and identity == after.get(case["case"]) and case["state"] == "passed"
+                    and old["case_results"][identity] == "failed"):
+                fixed.append(case["case"])
+        if required:
+            if len(fixed) != len(cases):
+                row["change_problem"] = "change_not_reproduced"
+                continue
+            row["change"] = dict(baseline=ref, check=name, cases=fixed)
+        elif fixed:
+            row["change"] = dict(baseline=ref, check=name, case=fixed[0])
+        changed = changed or bool(fixed)
+    return changed
+
+
 def reference(c, ref, p, cand, run):
     """Accept only the actual base or an earlier attempt on this same ticket and base."""
     before = c.get("check_baseline", safe(ref)) or c.get("verification", ref)

@@ -9,7 +9,7 @@ import stat
 from pathlib import Path
 
 from core import canonical, digest, now, require, safe
-from ops import write
+from ops import pending_publications, write
 
 HOST_INTERVAL = 300
 MAX_POLL_WAIT = 15
@@ -377,6 +377,11 @@ def investigate(c, policy, deep):
                         alerts.append(["unsafe_credential", r["id"]])
                 except OSError:
                     alerts.append(["missing_credential", r["id"]])
+    for route in c.all("route"):
+        if route.get("enabled") and "sync" in route["actions"]:
+            sync = c.get("sync", route["id"])
+            if sync and not sync.get("complete"):
+                alerts.append(["sync_incomplete", route["id"]])
     for r in c.all("attempt"):
         if r.get("state") == "active":
             worker = c.get("worker", r["worker"], {})
@@ -391,6 +396,8 @@ def investigate(c, policy, deep):
                 or suite["state"] == "interrupted"
                 or (suite["state"] == "running" and suite["expires"] <= stamp))):
             alerts.append(["qualification_interrupted", record["id"]])
+    for publication in pending_publications(c):
+        alerts.append(["publication_reconciliation", publication["kind"], publication["id"]])
     for effect in c.all("effect"):
         if effect.get("state") == "uncertain":
             alerts.append(["effect_reconciliation", effect["id"]])

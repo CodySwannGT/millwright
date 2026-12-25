@@ -151,3 +151,51 @@ class Discovery(unittest.TestCase):
         self.assertIn("unreadable receipt:.lisa/apply-receipt.json", obs["unknown"])
         self.assertIn("unresolved version source:bun.lock", obs["unknown"])
         self.assertNotIn("private.invalid", json.dumps(obs))
+
+    def test_gate_declarations(self):
+        def sha(s):
+            return hashlib.sha256(s.encode()).hexdigest()
+
+        report = "Quality / Browser tests"
+        command = "echo should-stay-private"
+        self.write("package.json", {"scripts": {"run:tests": command}})
+        config = {"runner": "npm run", "tests": {
+            "push": "required",
+            "pull-request": {"level": "optional", "run": "run:tests"},
+            "pre-deploy:dev": "off",
+        }, "review": {"pull-request": {"level": "required", "await": report, "posted_by": 17}}}
+        path = self.write(".lisa.config.json", {"gates": config})
+        plan = self.plan()
+        gates = plan["observed"]["gates"]
+        self.assertEqual(gates["sha256"], sha(path.read_text()))
+        self.assertEqual(gates["runner_sha256"], sha("npm run"))
+        self.assertFalse(gates["unresolved"])
+        rows = {(x["gate"], x["moment"]): x for x in gates["declarations"]}
+        self.assertEqual(len(rows), 4)
+        self.assertEqual(rows["tests", "push"]["level"], "required")
+        self.assertEqual(rows["tests", "pre-deploy:dev"]["level"], "off")
+        self.assertEqual(rows["tests", "pull-request"]["level"], "optional")
+        self.assertEqual(rows["tests", "pull-request"]["script_sha256"], sha(command))
+        self.assertEqual(rows["tests", "pull-request"]["run_sha256"], sha("run:tests"))
+        self.assertEqual(rows["review", "pull-request"]["await_sha256"], sha(report))
+        self.assertEqual(rows["review", "pull-request"]["posted_by"], 17)
+        self.assertNotIn(command, json.dumps(gates))
+        self.assertNotIn(report, json.dumps(gates))
+        summary = self.f("project.migrate", status=plan["id"], summary=True)
+        self.assertEqual(summary["gates"], dict(required=2, optional=1, off=1, registry_defaults=1, unresolved=0))
+        self.write("package.json", {"scripts": {"run:tests": "another"}})
+        self.assertNotEqual(self.plan()["observed"]["gates"], gates)
+        self.assertEqual(self.f("project.migrate", status=plan["id"]), plan)
+
+    def test_unreadable_gates(self):
+        for raw in ('{"gates": {}, "gates": {}}', '{"gates": null}', '{"gates": {"run": false}}',
+                    '{"gates": {"tests":{"push":"skipped"}}}', '["gates"]',
+                    '{"gates":{"tests":{"push":{"level":"required","run":"unmatched"}}}}',
+                    '{"gates":{"tests":{"push":{"level":"optional","posted_by":true}}}}',
+                    '{"gates":{"tests":{"push":{"level":"required","arbitrary":"sensitive value"}}}}'):
+            with self.subTest(raw=raw):
+                self.write(".lisa.config.json", raw)
+                obs = self.plan()["observed"]
+                self.assertIn("unverified Lisa gates", obs["unknown"])
+                self.assertGreater(obs["gates"]["unresolved"], 0)
+                self.assertNotIn("sensitive value", json.dumps(obs["gates"]))

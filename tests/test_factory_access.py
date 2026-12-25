@@ -182,6 +182,22 @@ class FactoryAccess(unittest.TestCase):
             self.assertIn(" status ", remote.call_args_list[2].args[-1])
             self.assertIn(" disable ", remote.call_args_list[-1].args[-1])
 
+    def test_login_recipient_is_checked_before_remote_changes(self):
+        plan = access.access(self.path, self.c, self.cfg, None)["plan_sha256"]
+        reply = dict(state="pending", ip="", hostKey=key(2), sealed="")
+        recipient = "age1pq1" + "p"*1952
+        with patch.object(access.cloud, "identity"), patch.object(access, "no_ingress"), \
+                patch.object(access.cloud, "remote", return_value=reply) as remote, \
+                patch.object(access, "run", side_effect=[b"", recipient.encode(), b"", b"age1pq1bad"]):
+            self.assertEqual(access.access(self.path, self.c, self.cfg, plan, True)["state"], "pending")
+            raw = remote.call_args.args[-1]
+            payload = json.loads(base64.b64decode(re.search(r"echo (\S+) \| base64 -d >", raw)[1]))
+            self.assertEqual(payload["recipient"], recipient)
+            self.assertLess(len(raw), 16000)
+            with self.assertRaisesRegex(Invalid, "invalid_login_recipient"):
+                access.access(self.path, self.c, self.cfg, plan, True)
+            remote.assert_called_once()
+
     def test_login_envelope_and_origin(self):
         if not shutil.which("age") or not shutil.which("age-keygen"):
             # The optional operator tools are absent from minimal Linux installations.

@@ -1,10 +1,59 @@
 """Freeze a controller export without holding its scheduler behind bulk file I/O."""
+import contextlib
 import os
 from pathlib import Path
 import shutil
 import stat
+import tempfile
 
 from core import require, safe
+
+
+def drain_file(stream, target):
+    """Count the actual transfer, including short reads and writes."""
+    count = 0
+    stream.seek(0)
+    while data := stream.read(256 << 10):
+        require(target.write(data) == len(data), "INCOMPLETE_SNAPSHOT")
+        count += len(data)
+    return count
+
+
+class FrozenTar(contextlib.ExitStack):
+    """Freeze before encryption. Release consumed space as output files grow."""
+
+    part_size = 256 << 20
+    max_parts = 16
+
+    def __init__(self, home):
+        super().__init__()
+        self.home = home
+        self.parts = []
+        self.size = 0
+
+    def tell(self):
+        return self.size
+
+    def write(self, data):
+        # Bound descriptor use. Only the final part can grow past part_size.
+        pending = memoryview(data)
+        while pending:
+            offset = self.size % self.part_size
+            if not offset and len(self.parts) < self.max_parts:
+                self.parts.append(self.enter_context(tempfile.TemporaryFile(dir=self.home)))
+            chunk = pending if len(self.parts) == self.max_parts else pending[: self.part_size - offset]
+            written = self.parts[-1].write(chunk)
+            require(written == len(chunk), "INCOMPLETE_SNAPSHOT")
+            self.size += written
+            pending = pending[written:]
+        return len(data)
+
+    def drain(self, target):
+        sent = 0
+        for part in self.parts:
+            sent += drain_file(part, target)
+            part.close()
+        require(sent == self.size, "INCOMPLETE_SNAPSHOT")
 
 
 def inventory(home, roots):

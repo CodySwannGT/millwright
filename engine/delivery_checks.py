@@ -3,12 +3,14 @@
 import ast
 import base64
 import functools
+import hashlib
 import io
 import json
 import os
 import re
 import shutil
 import subprocess
+import sys
 import tarfile
 import tempfile
 import time
@@ -456,8 +458,46 @@ with tarfile.open(archive) as tf:
     return data["Id"]
 
 
+def check_browser_pin():
+    # Only the controller can choose an installed channel. Never accept a path from a ticket.
+    value = os.environ.get("MW_CHECK_CHROME_SHA256")
+    require(value is None or (sys.platform == "linux" and re.fullmatch(r"[a-f0-9]{64}", value)),
+            "unsupported_check_browser")
+    return value
+
+
 @functools.lru_cache(maxsize=1)
+def chrome_digest(path, device, inode, changed):
+    with path.open("rb") as f:
+        info = os.fstat(f.fileno())
+        require((info.st_dev, info.st_ino, info.st_ctime_ns) == (device, inode, changed), "changed_check_browser")
+        return hashlib.file_digest(f, "sha256").hexdigest()
+
+
+def system_chrome(pin):
+    # Playwright's Linux stable channel. Keep proof for this binary separate from bundled Chromium.
+    path = Path("/opt/google/chrome/chrome")
+    try:
+        require(path.resolve(strict=True) == path and path.is_file() and os.access(path, os.X_OK),
+                "untrusted_check_browser")
+        before = path.stat()
+        value = chrome_digest(path, before.st_dev, before.st_ino, before.st_ctime_ns)
+        after = path.stat()
+        require(os.path.samestat(before, after) and before.st_ctime_ns == after.st_ctime_ns, "changed_check_browser")
+        require(value == pin, "changed_check_browser")
+        return dict(channel="chrome", executable=str(path), modified=before.st_mtime_ns // 1000000, sha256=value)
+    except OSError as exc:
+        raise Error("missing_check_browser") from exc
+
+
 def browser_identity():
+    pin = check_browser_pin()
+    override = system_chrome(pin) if pin else {}
+    return dict(playwright_identity(), **override)
+
+
+@functools.lru_cache(maxsize=1)
+def playwright_identity():
     # Resolve from the installation, never the project or its node_modules.
     script = """
 const path = require("node:path"), fs = require("node:fs");
@@ -482,14 +522,17 @@ def browser(name, history, design, expected_script, scenario):
 
     script = served("/millwright.js")
     require(digest(script.encode()) == expected_script, "asset_digest")
+    runtime = browser_identity()
     payload = dict(
-        html=served("/"), script=script, history=history, design=design, container=name, scenario=scenario
+        html=served("/"), script=script, history=history, design=design, container=name, scenario=scenario,
+        channel=runtime.get("channel", "")
     )
     env = {
         k: os.environ[k] for k in ("HOME", "PATH", "PLAYWRIGHT_BROWSERS_PATH", "TMPDIR") if k in os.environ
     }
     env["DOCKER_HOST"] = private_docker()
     _, result = cmd("node", ROOT / "delivery_ui.js", env=env, stdin=canonical(payload).encode(), timeout=35)
+    require(runtime == browser_identity(), "changed_check_browser")
     return json.loads(result)
 
 

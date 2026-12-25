@@ -48,9 +48,11 @@ def _protected(rule, controls):
 
 def validate(policy):
     import guidance_delivery
+    import ticket_investigation
 
     import worker_policy
     worker_policy.validate(policy)
+    ticket_investigation.validate(policy)
     guidance_delivery.settings(policy)
     entries = policy.get("non_client_entries", {})
     require(isinstance(entries, dict), "invalid_client_inventory")
