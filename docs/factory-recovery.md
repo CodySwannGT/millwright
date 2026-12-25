@@ -6,6 +6,10 @@ The original factory stack stays in place. A separate CloudFormation stack provi
 
 ## Prepare custody and storage
 
+Use one native age identity per recovery file. [age 1.4](https://github.com/FiloSottile/age/releases/tag/v1.4.0) generates hybrid identities by default. Their public recipients begin with `age1pq1` and require [age 1.3 or later](https://github.com/FiloSottile/age/releases/tag/v1.3.0) on the writer, custodian and every recovery target, including the drill image. Test a complete encrypted restore on the intended replacement machine. An operator preview checks the local tool and command length. An approved installation or producer replacement also checks the host can encrypt for the hybrid recipient before running the installer.
+
+The initial `backupRecipient` field is still limited to the original recipient format because [Ubuntu 24.04 supplies age 1.1](https://packages.ubuntu.com/noble/age). For a hybrid recipient, arrange compatible tools on the host through an authorized update before using the separate recovery schedule. An interactive login also requires a host that can encrypt for the workstation's temporary identity. A failure leaves the previous recipient in place. Millwright never generates a different key to work around a failed check or rotates an existing archive automatically.
+
 Keep a dedicated age identity with a recovery custodian outside the factory, workers, CI and gateway. Use a private workstation with the AWS CLI, age and Docker. The host requires the Millwright AWS layout, systemd and the distribution Python boto3 package. Run on a trusted operator workstation. Use the registered name instead of `forge`.
 
 ```sh

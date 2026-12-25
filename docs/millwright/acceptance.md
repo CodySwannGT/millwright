@@ -28,3 +28,7 @@ Run `PYTHONPATH=tests python3 -B -m unittest -v test_verification_work` to check
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_github_app test_factory_github test_github_actions test_upstream_review test_delivery_baseline test_preserved_assets test_enroll_recovery` with the normal local verification image and age tools installed. The upstream case runs registered commands against two local Git repositories. Its GitHub transport uses a deterministic protocol fixture. It drops the merge reply, verifies a single write and refuses to mark a different deployment as complete.
 
 The restore cases exercise a relocated encrypted backup, an unchanged path, an edited project page and an unrelated remote. The large-source case exceeds the default byte limit using repeated Git objects. Compare object IDs, the sparse index, publication and the actual check artifact. A smaller artifact on its own cannot prove that the original history survived.
+
+## Recovery across age versions
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_factory_recovery test_recovery_change test_factory_access test_gateway_service` with the matching CLI. Repeat with age 1.3 and 1.4. A default key on just one version can hide an incompatibility. Verify a round trip with each supported native format, rejection of multi-key and mismatched identities, the original recipient on reconfiguration, and refusal before installation on a writer without the required format. Keep the deployment bootstrap and the separate operational recovery schedule distinct.

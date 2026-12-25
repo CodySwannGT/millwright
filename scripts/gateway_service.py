@@ -6,7 +6,7 @@ import re
 import secrets
 import sys
 
-from factory_common import SCRIPTS, encode, read, require, run, save, sha
+from factory_common import AGE_RECIPIENT, SCRIPTS, encode, read, require, run, save, sha, valid
 import factory_cloud as cloud
 
 sys.path.insert(0, str(SCRIPTS.parent / "engine"))
@@ -84,7 +84,7 @@ printf '{{"recipient":"%s"}}' "$(age-keygen -y {key})"
 """)
     try:
         recipient = material["recipient"]
-        require(re.fullmatch("age1[a-z0-9]{58}", recipient), "bad_enrollment_recipient")
+        require(valid(AGE_RECIPIENT, recipient), "bad_enrollment_recipient")
         encrypted = run(["age", "-r", recipient], "encryption_failed", input=value)
         payload = base64.b64encode(encrypted).decode()
         result = send(PREFIX + f"""

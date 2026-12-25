@@ -9,7 +9,7 @@ from pathlib import Path
 import time
 
 import factory_cloud as cloud
-from factory_common import Invalid, SCRIPTS, encode, run, read, require, save, sha, valid
+from factory_common import AGE_RECIPIENT, Invalid, SCRIPTS, encode, run, read, require, save, sha, valid
 
 KEY = "controller/state.age"
 RETENTION = 14
@@ -162,6 +162,10 @@ def command(files, cfg, mode, installed=None, helper=None):
         encoded = base64.b64encode(gzip.compress(content, mtime=0)).decode()
         script.extend([f'echo {encoded} | base64 -d | gzip -d >"$d/{name}"',
                        f'echo "{sha(content)}  $d/{name}" | sha256sum --check --status -'])
+    if mode in ("apply", "upgrade") and cfg["recipient"].startswith("age1pq1"):
+        # The operator and the scheduled writer may have different versions of age.
+        # Probe as the writer, before executing either installation program.
+        script.append('runuser -u millwright -- age -r "$(jq -er .recipient "$d/config.json")" </dev/null >/dev/null')
     script.append(invocation)
     result = "\n".join(script)
     require(len(result) < 15000, "invalid_recovery_command")
@@ -324,7 +328,7 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
 
 
 def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_staging=False):
-    require(valid(r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}", recipient), "public_age_recipient_required")
+    require(valid(AGE_RECIPIENT, recipient), "public_age_recipient_required")
     run(["age", "-r", recipient], "invalid_age_recipient_or_age_missing", input=b"")
     require(c["backupRecipient"] in ("", recipient), "bootstrap_recipient_conflict")
     entry = storage_check(path, c, receipt)
@@ -361,6 +365,13 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
     pending = previous.get("pending_change")
     if pending is not None:
         require(pending["approval"] == digest and prior != producer, "reconcile_producer_change")
+    elif recipient.startswith("age1pq1"):
+        # Reject an oversized message during preview, before recording an intent.
+        cfg = configuration(c, receipt, entry, recipient)
+        if previous and prior != producer:
+            command(files, cfg, "upgrade", prior, helper)
+        elif previous.get("state") not in ("installed", "ready"):
+            command(files, cfg, "apply")
     if approval is None:
         return dict(proposal=plan, plan_sha256=digest, ready_after=entry["ready_after"],
                     pending_readback=pending is not None)

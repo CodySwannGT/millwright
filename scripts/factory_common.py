@@ -17,6 +17,10 @@ SIGNER = "f4aa0dfd14353a49a1831544a3f85eebcdca522e64c6d63b9ad6f56cc54bd64d"
 NAME = r"[a-z][a-z0-9-]{0,30}[a-z0-9]"
 ID = r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}"
 REGION = r"(?!cn-|us-gov-|us-iso)[a-z]{2}(-[a-z]+)+-[0-9]+"
+# Match one native public recipient. The age CLI validates the encoding and checksum.
+_AGE_DIGIT = "[023456789acdefghjklmnpqrstuvwxyz]"
+AGE_CLASSIC = "age1" + _AGE_DIGIT + "{58}"
+AGE_RECIPIENT = "(?:" + AGE_CLASSIC + "|age1pq1" + _AGE_DIGIT + "{1952})"
 COMMON = dict(slots=1, agents=[], projects=[], routes=[])
 AWS = dict(profile="", instanceType="m7i.xlarge", storageGiB=200, backupRecipient="", sshKey="", tailscaleParameter="", rex=False)
 SSH = dict(home="/srv/millwright/home", prefix="/srv/millwright/platform", feed="/srv/millwright/feed")
@@ -150,7 +154,8 @@ def validate(config):
         return c
     patterns = dict(account=r"[0-9]{12}", region=REGION, profile=r"[a-zA-Z0-9_.-]{0,100}",
                     instanceType=r"[a-z][a-z0-9-]*\.[a-z0-9]+", bucket=r"[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]",
-                    backupRecipient=r"(age1[023456789acdefghjklmnpqrstuvwxyz]{58})?",
+                    # The stock Ubuntu bootstrap installs a version without hybrid recipients.
+                    backupRecipient="(?:" + AGE_CLASSIC + ")?",
                     sshKey=r"(ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43})?",
                     tailscaleParameter=r"(?:/[A-Za-z0-9_.-]+)*")
     for k in ("vpc", "subnet", "ami"):
