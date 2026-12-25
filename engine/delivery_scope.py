@@ -39,7 +39,8 @@ def authorize(c, run, files, policy, fresh, sources):
         # No ambient workspace, controller credentials, outside dependencies or
         # network. A worker cannot submit its own cache record.
         signature = digest([c.instance, run["project"], artifact, check, policy, plan["image"],
-                            plan["inputs"], plan["python"], plan.get("runtime"), plan["controls"], plan["drivers"]])
+                            plan["inputs"], plan["python"], plan.get("runtime"), plan["controls"], plan["drivers"],
+                            {k: v for k, v in plan.get("execution", {}).items() if k != "ticket"}])
         hit = None if fresh or check["id"] in compare_now else c.get("check_result", signature)
         if hit:
             proof = c.need("verification", hit["run"])
@@ -70,7 +71,8 @@ def execute(c, run, policy, planned, sources):
                 raw = Path(directory) / "input.tar"
                 raw.write_bytes(checks.tar(sources))
             path = raw if archive is None else c.home / "artifacts" / archive
-            result = checks.test_command(path, policy, check)
+            import execution
+            result = execution.run(c, run["plan"], path, policy, check)
             if "compare_paths" in check:
                 delivery_cases.pin(result, check, run["plan"], policy, selected_files(check, run["plan"], sources))
             if signature:

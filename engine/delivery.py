@@ -311,6 +311,7 @@ def plan(p, t=None):
         inputs={
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
+                      *checks.ROOT.glob("execution*.*"),
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
                       checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
                       checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py",
@@ -639,7 +640,8 @@ def resolved_plan(c, p, t, candidate=None):
         delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
-    return inventory_controls(p, spec)
+    import execution
+    return inventory_controls(p, execution.attach(c, spec, p, t))
 
 
 def inventory_controls(p, spec):
@@ -858,7 +860,8 @@ def verify_batch(c, p, candidate, run):
             artifact = c.blob(checks.tar({k:v for k,v in files.items() if k.partition("/")[0] in components}))
             run["evidence"].append(artifact)
             run.setdefault("private_evidence", []).append(artifact)
-            check = checks.test_command(c.home / "artifacts" / artifact, policy, command)
+            import execution
+            check = execution.run(c, run["plan"], c.home / "artifacts" / artifact, policy, command)
             check["artifact"] = artifact
             check["log_ref"] = c.blob(check.pop("log").encode())
             run["evidence"].append(check["log_ref"])
@@ -902,6 +905,8 @@ def verify(c, a):
     cand = c.need("candidate", cid)
     t, p, spec, manifest, history, key = preflight(c, cand, review=True)
     policy = p["policy"]
+    if "execution" in spec:
+        require(spec["execution"]["selected"], "execution_requirements")
     old = c.get("proof", cid, {})
     if not a.get("fresh") and old.get("key") == key and old["passed"]:
         return dict(report(c, cid, key), cached=True)
@@ -1043,7 +1048,8 @@ def verify(c, a):
         reason = getattr(e, "code", "verification_error")
         # A changed verifier or intent invalidates evidence. Never ask a worker to fix the product for it.
         unavailable = ("service_unavailable", "executor_unavailable", "pack_unavailable",
-                       "superseded", "stale_intent", "stale_policy")
+                       "superseded", "stale_intent", "stale_policy", "unconfirmed_guest",
+                       "execution_requirements", "private_docker_required", "budget_exhausted")
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")

@@ -1,0 +1,61 @@
+# Choose a local check provider
+
+Restricted Docker is the default. Firecracker is an optional adapter for a dedicated Linux verifier. Each Firecracker command boots a new kernel, loads the pinned Python image into a new private Docker daemon, runs the same restricted check and destroys the VM. The application has no daemon socket. Choose this boundary when a separate kernel or a fresh daemon matters. A short check usually spends most of its time starting the VM.
+
+The decision covers local verification commands, upstream baselines, JSON product observations and one-shot experiments. Inference profiles, model choice, payment, remote checks, deployment, interactive workspaces and worker enrollment retain their own controls. Long-lived environments and browser products require Docker. A project requiring a fresh VM cannot silently use a persistent Docker sandbox. This adapter does not provision a machine, transfer credentials, expose the host Docker socket or grant network access.
+
+## Inspect and configure
+
+Use the owner RPC on a private controller. The examples below are JSON input to `millwright rpc`. Substitute local IDs. Keep a unique request ID for each consequential call and reuse it only for the same request. Read the original records on a lost reply. A `reconcile` result means that an effect could already have happened.
+
+```json
+{"schema":1,"op":"execution.plan","args":{"project":"demo"}}
+```
+
+Use `{"ticket":"T1"}` instead of the project to see the ticket requirements too. The response reports `selected`, `eligible`, `blocked` by provider, caps and decision inputs. A null selection prevents admission. `check.plan` includes the decision on configured work. A plan describes eligibility. The command and cleanup receipts establish what actually ran.
+
+Before enabling any execution policy, ensure the active controller, recovery tools and rollback installation understand database reader version 3 and backup format 4. First use of an execution setting on the factory, a project or a ticket raises this floor permanently for the home. Prior readers could otherwise ignore a required boundary. Fresh homes without settings keep their existing format. Keep a verified pre-change backup and rehearse recovery on a disposable home.
+
+Preview the configuration while the controller is idle.
+
+```json
+{"schema":1,"op":"execution.configure","args":{"expected":0,"settings":{"providers":["docker","firecracker"],"max_seconds":90,"max_memory_mib":512}}}
+```
+
+Review `result.scope`, especially kit hashes and the worker. On a prepared worker, repeat the request with `args.approve` set to `result.approve` and a new request ID. The factory runs its own qualification before storing the registration. No registration is created on failure. Look up `record` with `{"kind":"execution","id":"local"}` for its revision and probe. Use that revision as `expected` to change the settings. To disable Firecracker, repeat the preview and approval with `providers` set to `["docker"]`. Previously mandatory VM work stays blocked.
+
+| Scope | Configuration | Decision |
+| --- | --- | --- |
+| Factory | `execution.configure` settings | Enabled providers in preference order. Omitting providers selects Docker only. |
+| Project | `policy.execution` in `project.adopt` or `project.policy` | Narrows and orders the factory list. Preserve the complete policy on replacement. |
+| Ticket | `execution.requires` on `ticket.submit` or `ticket.revise` | Adds requirements. A ticket cannot register a provider or increase a limit. |
+
+For example, set `execution` on a ticket to `{"requires":["private_daemon","separate_kernel"]}`. Both adapters provide `offline` and `clean_workspace`. Only Firecracker provides `private_daemon`, `separate_kernel` and `fresh_vm`. Requirements accumulate. The first provider meeting all constraints wins. A launch failure never retries the command in a different provider. Later decisions recheck the worker, policy and registration. Provider changes invalidate previous proof reuse.
+
+Factory and project `max_seconds` limit each command to 1–300 seconds, subject to the check timeout and active lease. `max_memory_mib` limits the workload to 6–3072 MiB. A check requesting more is ineligible. The VM itself has a separate fixed 1536 MiB allocation and one vCPU. Budget additional host memory and scratch for the VMM, read-only inputs and controller. Never assume the workload limit is the total host cost.
+
+## Prepare an optional offline kit
+
+Use a dedicated disposable Linux machine and a non-root verifier account with read/write access to the KVM character device `/dev/kvm`. The host administrator supplies a reviewed, same-architecture bundle. Millwright never downloads it or changes device permissions. Keep signing and cloud credentials off this worker. The adapter starts the VMM directly as that account. It does not configure a jailer or make a shared machine suitable for unrelated tenants.
+
+Place these regular, single-link files under `/opt/millwright/firecracker` with root ownership, no set-ID bits and no group or other write permission. All ancestors must be real root-owned directories without group or other write permission. Give the verifier read access and execute access to the VMM.
+
+| Name | Required content |
+| --- | --- |
+| `firecracker` | Firecracker executable for this host. The offline test used v1.19.0 on Linux arm64. |
+| `vmlinux` | Bootable guest kernel with virtio block, console, cgroups v2, namespaces and squashfs support. |
+| `initrd` | Matching initramfs with BusyBox, modprobe and early block and squashfs support. The adapter appends its own `mw-init`. |
+| `modules` | Block-aligned, read-only squashfs with `modules/<kernel-release>` including overlay, bridge and veth. |
+| `root.tar` | Clean, 512-byte aligned Alpine root filesystem with Python 3, Docker Engine and CLI, iproute2, modprobe, BusyBox, poweroff and `python.tar`. Include no Docker state, host configuration, credentials or user data. |
+
+Build the root filesystem in a clean guest from verified packages. Embed an offline image export as `/python.tar`. A fresh `docker load` into the containerd image store must preserve the exact repository digest `python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016`. A mutable tag alone fails. Use a matching kernel, initramfs and module set. The exercised bundle used Alpine 7.3.9-0-virt and Docker 29.10.2. Other combinations need their own qualification.
+
+Compare the five preview digests to trusted inputs before approval. The 90-second probe verifies a private daemon, fresh image load, numeric non-root workload UID, read-only root, loopback only, CPU, PID and memory caps, challenge response and cleanup. The worker identity, implementation and kit file identities are rechecked. A reboot, changed bundle or changed implementation requires requalification. Firecracker accepts the pinned Python workload, at most 128 MiB of input archive, 512 MiB of workload memory and 196 MiB of scratch. Missing, duplicate or inconsistent guest results fail closed.
+
+## Experiments and comparisons
+
+`execution.sandbox` takes `{"candidate":"CANDIDATE","argv":["python3","-ISc","print(2+2)"]}`. Preview and approve as above. It requires a current passed local proof with an execution plan and an idle factory. Each command receives a fresh copy. Inspect `experiment.rc` and `experiment.receipt`. Output is bounded and edits disappear. The result cannot satisfy a release check.
+
+`execution.compare` takes `{"verification":"RUN","check":"content","challenger":"firecracker","seconds":120}`. Use the `run` ID of a passing local proof. Both adapters must be eligible and the named check must have an uncached, exact set of successful observations. Preview and approve. The time budget covers four commands in two pairs. The first order is randomized and the second reversed. Each arm uses the same artifact and per-command cap. A changed case, interruption, cleanup failure or changed authority prevents a favorable result. One source tree counts once per comparison group, excluding release metadata.
+
+Read `execution_trial` and `execution_study` records via `record` or `list`. The [paired scorer](improvement.md) requires at least four distinct trees, two pairs each, a lower gain estimate of at least 5% and no higher worker seconds per accepted check. This is a **shadow recommendation**. It never changes live routing. Before a live experiment, independently test withheld faults on target hardware and measure all-in cost, retries, capacity, cleanup and delayed failures. A live canary would need its own authorization, expiry, drift checks and rollback.

@@ -109,19 +109,27 @@ def unique_keys(items):
     return result
 
 
-def exercise(c, artifact, policy, case):
+def exercise(c, artifact, policy, case, choice=None):
     """Execute one deterministic input in a fresh networkless artifact instance."""
     name = "mw-" + uid()
-    try:
-        rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name,
-                                   stdin=(canonical(case["input"]) + "\n").encode())
-    finally:
-        checks.remove(name)
+    stdin = (canonical(case["input"]) + "\n").encode()
+    receipt = {}
+    if choice:
+        import execution
+        rc, output, receipt = execution.dispatch(c, choice, artifact, policy, case["argv"], case["cwd"],
+                                                  stdin)
+    else:
+        try:
+            rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name, stdin=stdin)
+        finally:
+            checks.remove(name)
     # Never let command failures, fabricated 'OK' messages or ambiguous output
     # act as a passed case. Do not persist returned private values in reports.
     require(rc not in (125, 126, 127), "executor_unavailable", case["id"])
     base = dict(case=case["id"], input=digest(case["input"]), output=digest(output),
                 obligations=case["obligations"], rc=rc)
+    if receipt:
+        base["execution"] = receipt
     if rc:
         return dict(base, state="error", detail="application command did not finish")
     try:
@@ -143,7 +151,8 @@ def evaluate(c, artifact, project, run, groups):
     for key, group in groups.items():
         if group["pending"]:
             continue
-        observations = [exercise(c, artifact, project["policy"], case) for case in group["suite"]]
+        observations = [exercise(c, artifact, project["policy"], case, run["plan"].get("execution"))
+                        for case in group["suite"]]
         review = dict(prd=key, revision=group["revision"], obligations=group["digest"],
                       candidate=run["candidate"], artifact=run["manifest"]["artifact"],
                       implementation=run["manifest"]["pins"], children=group["children"],
