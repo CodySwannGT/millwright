@@ -405,3 +405,76 @@ class TrialOutput(unittest.TestCase):
             run(sys.executable, "-ISc", emit, diagnostics={})
         self.assertEqual(failure.exception.code, "excess_output")
         self.assertEqual(run(sys.executable, "-ISc", "import sys; sys.stderr.write('ok')"), (0, "ok"))
+
+
+class StructuredOutput(unittest.TestCase):
+    """Send real, independently controlled process streams through each consumer."""
+
+    def setUp(self):
+        import delivery_checks as checks
+        import subprocess
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "artifact"
+        self.path.write_bytes(b"fixture")
+        self.stdout, self.stderr, self.status = "", "example warning", 0
+        run = subprocess.run
+
+        def execute(args, **kwargs):
+            self.assertEqual(args[0], "docker")
+            emit = "import sys;sys.stdout.write(sys.argv[1]);sys.stderr.write(sys.argv[2]);sys.exit(int(sys.argv[3]))"
+            values = (self.stdout, self.stderr, str(self.status)) if args[1] == "run" else ("", "", "0")
+            return run([sys.executable, "-ISc", emit, *values], **kwargs)
+
+        self.enterContext(patch.object(checks.subprocess, "run", execute))
+        self.enterContext(patch.object(checks, "input_directory", lambda name: self.path.parent / name))
+
+    def test_detached_identity_and_unstructured_logs(self):
+        import delivery_checks as checks
+
+        self.stdout = "a" * 64 + "\n"
+        result = checks.launch(self.path, {}, ["sleep", "5"], ".", persistent=True)
+        self.assertEqual(result, (0, self.stdout))
+        _, text = checks.launch(self.path, {}, ["tool"], ".")
+        self.assertIn(self.stderr, text)
+
+    def test_review_reads_only_a_complete_stdout_object(self):
+        import delivery_review as review
+
+        case = dict(id="test", argv=["test"], cwd=".", input={}, obligations=[], expect={"x": 1}, forbid=[])
+        self.stdout = '{"x":1}'
+        result = review.exercise(None, self.path, {}, case)
+        self.assertEqual(result["state"], "passed")
+        self.assertEqual(result["stderr"]["sha256"], digest(self.stderr.encode()))
+        self.assertNotIn(self.stderr, str(result))
+        self.status = 1
+        self.assertEqual(review.exercise(None, self.path, {}, case)["state"], "error")
+        self.status = 0
+        self.stdout, self.stderr = "", self.stdout
+        self.assertEqual(review.exercise(None, self.path, {}, case)["state"], "inconclusive")
+
+    def test_native_report_requires_stdout(self):
+        import quality_native
+
+        spec = dict(argv=["check"], include=["*.py"], format="json")
+        self.stdout = '{"complete":true,"files":[{"path":"a.py","findings":[]}]}'
+        self.assertEqual(quality_native.analyze(spec, {"a.py": b"x"}), [])
+        self.stdout, self.stderr = "", self.stdout
+        with self.assertRaises(Error) as error:
+            quality_native.analyze(spec, {"a.py": b"x"})
+        self.assertEqual(error.exception.code, "invalid_native_output")
+
+    def test_replay_still_requires_a_valid_sample(self):
+        import economy_replay as replay
+        from unittest.mock import Mock
+
+        ctx = Mock()
+        ctx.read.return_value = b"fixture"
+        self.stdout = '{"cases":[]}'
+        with patch.object(replay, "assess", return_value={"valid": False}) as check:
+            replay.collect(ctx, "src", "probe", "peer", {})
+            check.assert_called_once_with(ctx, {"cases": []}, {})
+            self.stdout, self.stderr = "", self.stdout
+            self.assertEqual(replay.collect(ctx, "src", "probe", "peer", {})["error"], "invalid_sample")
+            check.assert_called_once()

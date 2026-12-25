@@ -257,7 +257,7 @@ def remove(name):
             directory.rmdir()
 
 
-def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b""):
+def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b"", diagnostics=None):
     name = name or "mw-" + uid()
     require(re.fullmatch("[a-zA-Z0-9_.-]+", cwd) and cwd != "..", "invalid_directory")
     require(
@@ -295,7 +295,12 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     shutil.copyfile(artifact, mounted)
     mounted.chmod(0o444)
     args += ["--mount", f"type=bind,src={mounted},dst=/input.tar,readonly"]
-    return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)), check=persistent)
+    # Detached stdout is the container identity. Interactive test logs still
+    # include both streams unless a consumer explicitly requests a data channel.
+    if persistent and diagnostics is None:
+        diagnostics = {}
+    return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)),
+               check=persistent, diagnostics=diagnostics)
 
 
 def driver_digest():
