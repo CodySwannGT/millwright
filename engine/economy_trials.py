@@ -276,6 +276,7 @@ def execute(profile, case, metric, guidance, parameter):
         **DIAGNOSTICS,
         "context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5, "discovery": DISCOVERY_LIMIT,
     }[metric]
+    diagnostics = {}
     started = time.monotonic()
     try:
         rc, out = checks.cmd(
@@ -290,6 +291,7 @@ def execute(profile, case, metric, guidance, parameter):
             checks.image(profile),
             *profile["argv"],
             stdin=prompt,
+            diagnostics=diagnostics,
             check=False,
             timeout=5,
         )
@@ -316,6 +318,7 @@ def execute(profile, case, metric, guidance, parameter):
         context_bytes=len(prompt),
         output=digest(out),
         exit=rc,
+        **({"stderr": diagnostics} if diagnostics else {}),
     )
 
 

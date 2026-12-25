@@ -2,6 +2,17 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.16", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-106", "title": "Recover a CI observation gap within a single runs page", "body": "A CI observation whose last recorded run fell out of the window is recovered from one page of runs instead of refusing to record."},
+        {"id": "pr-107", "title": "Keep runtime diagnostics out of protected trial answers", "body": "Daemon warnings no longer corrupt environment IDs, native and journey JSON answers in protected trials."},
+        {"id": "pr-110", "title": "Release staging space after interrupted artifact and operator writes", "body": "A full disk no longer leaves temporary data behind after a failed proof or archive write; prior evidence is kept."},
+        {"id": "pr-112", "title": "Match installed acceptance to every discovered test before reporting success", "body": "Installed acceptance refuses missing, substituted or skipped cases before it reports success."},
+        {"id": "pr-113", "title": "Let independent monitors verify reviewed runtime code across signed patch releases", "body": "Each release keeps a signed receipt of its runtime code so an independent monitor can accept a reviewed digest without a per-version edit."}
+      ]
+    },
+    {
       "version":"1.40.15", "date":"2026-12-25",
       "audience":"operators",
       "changes":[

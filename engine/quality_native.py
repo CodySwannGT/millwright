@@ -112,7 +112,7 @@ def analyze(spec, body):
         path = Path(d) / "input.tar"
         path.write_bytes(runner.tar({k: (0o644, v) for k, v in inputs.items()}))
         try:
-            rc, raw = runner.launch(path, spec, spec["argv"], ".", name=name)
+            rc, raw = runner.launch(path, spec, spec["argv"], ".", name=name, diagnostics={})
         finally:
             runner.remove(name)
     try:

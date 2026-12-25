@@ -361,3 +361,125 @@ class QualificationRace(unittest.TestCase):
         self.assertIsNone(c.call("learning.scan", {})["evaluation"])
         self.assertEqual(c.need("suite", "ordinary")["state"], "finished")
         self.assertEqual(len(c.all("reservation")), 2)
+
+
+class TrialOutput(unittest.TestCase):
+    """Use real process streams without needing an image or daemon."""
+
+    def evaluate(self, output, warning, code=0):
+        trials = exchange.economy_trials
+        run = trials.checks.cmd
+
+        def child(*args, **options):
+            self.assertEqual(args[:2], ("docker", "run"))
+            script = "import sys; sys.stderr.write(sys.argv[2]); sys.stdout.write(sys.argv[1]); sys.exit(int(sys.argv[3]))"
+            return run(sys.executable, "-ISc", script, output, warning, str(code), **options)
+
+        with patch.object(trials.checks, "cmd", child):
+            return trials.execute({"argv": ["solver"]}, {"input": [[1, 0], [2, 0]]}, "distance", [], {})
+
+    def test_only_stdout_answers_the_trial(self):
+        self.assertFalse(self.evaluate("", "[0,1]")["accepted"])
+        self.assertFalse(self.evaluate("[0,", "1]")["accepted"])
+        self.assertFalse(self.evaluate("extra[0,1]", "")["accepted"])
+        self.assertFalse(self.evaluate("[0,1]", "warning", 1)["accepted"])
+        with self.assertRaises(Error) as failure:
+            self.evaluate("[0,1]", "warning", 125)
+        self.assertEqual(failure.exception.code, "instrument_unavailable")
+
+    def test_runtime_warning_does_not_change_the_score(self):
+        quiet = self.evaluate("[0,1]", "")
+        warning = "example diagnostic\n"
+        noisy = self.evaluate("[0,1]", warning)
+        self.assertTrue(quiet["accepted"] and noisy["accepted"])
+        self.assertEqual(noisy["attempts"], [4])
+        self.assertEqual(noisy["output"], quiet["output"])
+        self.assertEqual(noisy["stderr"], dict(bytes=len(warning), sha256=digest(warning.encode())))
+        self.assertNotIn("example diagnostic", str(noisy))
+        self.assertNotIn("stderr", quiet)
+
+    def test_both_streams_share_the_output_limit(self):
+        run = exchange.economy_trials.checks.cmd
+        emit = "import sys; sys.stdout.write('x'); sys.stderr.write('y' * 1048576); sys.stderr.seek(0)"
+        with self.assertRaises(Error) as failure:
+            run(sys.executable, "-ISc", emit, diagnostics={})
+        self.assertEqual(failure.exception.code, "excess_output")
+        self.assertEqual(run(sys.executable, "-ISc", "import sys; sys.stderr.write('ok')"), (0, "ok"))
+
+
+class StructuredOutput(unittest.TestCase):
+    """Send real, independently controlled process streams through each consumer."""
+
+    def setUp(self):
+        import delivery_checks as checks
+        import re
+        import subprocess
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "artifact"
+        self.path.write_bytes(b"fixture")
+        self.stdout, self.stderr, self.status = "", "example warning", 0
+        run = subprocess.run
+
+        def execute(args, **kwargs):
+            self.assertEqual(args[0], "docker")
+            emit = "import sys;sys.stdout.write(sys.argv[1]);sys.stderr.write(sys.argv[2]);sys.exit(int(sys.argv[3]))"
+            values = (self.stdout, self.stderr, str(self.status)) if args[1] == "run" else ("", "", "0")
+            # Preserve a launcher's optional application boundary.
+            marker = re.search(r"echo (mw-application-[a-f0-9]+) && ", " ".join(map(str, args)))
+            if marker:
+                values = (marker[1] + "\n" + values[0], *values[1:])
+            return run([sys.executable, "-ISc", emit, *values], **kwargs)
+
+        self.enterContext(patch.object(checks.subprocess, "run", execute))
+        self.enterContext(patch.object(checks, "input_directory", lambda name: self.path.parent / name))
+
+    def test_detached_identity_and_unstructured_logs(self):
+        import delivery_checks as checks
+
+        self.stdout = "a" * 64 + "\n"
+        result = checks.launch(self.path, {}, ["sleep", "5"], ".", persistent=True)
+        self.assertEqual(result, (0, self.stdout))
+        _, text = checks.launch(self.path, {}, ["tool"], ".")
+        self.assertIn(self.stderr, text)
+
+    def test_review_reads_only_a_complete_stdout_object(self):
+        import delivery_review as review
+
+        case = dict(id="test", argv=["test"], cwd=".", input={}, obligations=[], expect={"x": 1}, forbid=[])
+        self.stdout = '{"x":1}'
+        result = review.exercise(None, self.path, {}, case)
+        self.assertEqual(result["state"], "passed")
+        self.assertEqual(result["stderr"]["sha256"], digest(self.stderr.encode()))
+        self.assertNotIn(self.stderr, str(result))
+        self.status = 1
+        self.assertEqual(review.exercise(None, self.path, {}, case)["state"], "error")
+        self.status = 0
+        self.stdout, self.stderr = "", self.stdout
+        self.assertEqual(review.exercise(None, self.path, {}, case)["state"], "inconclusive")
+
+    def test_native_report_requires_stdout(self):
+        import quality_native
+
+        spec = dict(argv=["check"], include=["*.py"], format="json")
+        self.stdout = '{"complete":true,"files":[{"path":"a.py","findings":[]}]}'
+        self.assertEqual(quality_native.analyze(spec, {"a.py": b"x"}), [])
+        self.stdout, self.stderr = "", self.stdout
+        with self.assertRaises(Error) as error:
+            quality_native.analyze(spec, {"a.py": b"x"})
+        self.assertEqual(error.exception.code, "invalid_native_output")
+
+    def test_replay_still_requires_a_valid_sample(self):
+        import economy_replay as replay
+        from unittest.mock import Mock
+
+        ctx = Mock()
+        ctx.read.return_value = b"fixture"
+        self.stdout = '{"cases":[]}'
+        with patch.object(replay, "assess", return_value={"valid": False}) as check:
+            replay.collect(ctx, "src", "probe", "peer", {})
+            check.assert_called_once_with(ctx, {"cases": []}, {})
+            self.stdout, self.stderr = "", self.stdout
+            self.assertEqual(replay.collect(ctx, "src", "probe", "peer", {})["error"], "invalid_sample")
+            check.assert_called_once()

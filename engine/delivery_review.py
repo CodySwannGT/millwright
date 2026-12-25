@@ -111,9 +111,10 @@ def unique_keys(items):
 
 def exercise(c, artifact, policy, case):
     """Execute one deterministic input in a fresh networkless artifact instance."""
+    diagnostics = {}
     name = "mw-" + uid()
     try:
-        rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name,
+        rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name, diagnostics=diagnostics,
                                    stdin=(canonical(case["input"]) + "\n").encode())
     finally:
         checks.remove(name)
@@ -122,6 +123,8 @@ def exercise(c, artifact, policy, case):
     require(rc not in (125, 126, 127), "executor_unavailable", case["id"])
     base = dict(case=case["id"], input=digest(case["input"]), output=digest(output),
                 obligations=case["obligations"], rc=rc)
+    if diagnostics:
+        base["stderr"] = diagnostics
     if rc:
         return dict(base, state="error", detail="application command did not finish")
     try:
