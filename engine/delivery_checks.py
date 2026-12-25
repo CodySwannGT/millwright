@@ -295,9 +295,10 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     shutil.copyfile(artifact, mounted)
     mounted.chmod(0o444)
     args += ["--mount", f"type=bind,src={mounted},dst=/input.tar,readonly"]
-    # Detached stdout is the container identity. Interactive test logs still
-    # include both streams unless a consumer explicitly requests a data channel.
-    if persistent and diagnostics is None:
+    # Detached stdout is a container ID. A request on stdin expects a JSON
+    # response, including when dispatched through an execution provider.
+    # Ordinary test logs must keep both streams for skip and failure details.
+    if (persistent or stdin) and diagnostics is None:
         diagnostics = {}
     return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)),
                check=persistent, diagnostics=diagnostics)

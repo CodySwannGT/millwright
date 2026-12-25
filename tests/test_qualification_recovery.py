@@ -412,6 +412,7 @@ class StructuredOutput(unittest.TestCase):
 
     def setUp(self):
         import delivery_checks as checks
+        import re
         import subprocess
 
         folder = tempfile.TemporaryDirectory()
@@ -425,6 +426,10 @@ class StructuredOutput(unittest.TestCase):
             self.assertEqual(args[0], "docker")
             emit = "import sys;sys.stdout.write(sys.argv[1]);sys.stderr.write(sys.argv[2]);sys.exit(int(sys.argv[3]))"
             values = (self.stdout, self.stderr, str(self.status)) if args[1] == "run" else ("", "", "0")
+            # Preserve a launcher's optional application boundary.
+            marker = re.search(r"echo (mw-application-[a-f0-9]+) && ", " ".join(map(str, args)))
+            if marker:
+                values = (marker[1] + "\n" + values[0], *values[1:])
             return run([sys.executable, "-ISc", emit, *values], **kwargs)
 
         self.enterContext(patch.object(checks.subprocess, "run", execute))
