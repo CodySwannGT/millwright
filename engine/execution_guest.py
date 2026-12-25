@@ -68,9 +68,11 @@ def main():
     refs = call("docker", "image", "inspect", "--format", "{{json .RepoDigests}}", checks.PYTHON)
     check(checks.PYTHON in json.loads(refs))
     name = "mw-" + request["nonce"]
+    stdin = base64.b64decode(request["stdin"], validate=True)
+    diagnostics = {} if stdin else None
     try:
         rc, output = checks.launch(artifact, request["policy"], request["argv"], request["cwd"],
-                                   name=name, stdin=base64.b64decode(request["stdin"], validate=True))
+                                   name=name, stdin=stdin, diagnostics=diagnostics)
     finally:
         checks.remove(name)
     empty()
@@ -79,6 +81,8 @@ def main():
     check(daemon.wait(timeout=10) == 0)
     receipt = dict(request=digest(request), boot=Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                    daemon=identity, image=checks.PYTHON, clean=True, rc=rc, output=output)
+    if diagnostics:
+        receipt["stderr"] = diagnostics
     print("MW_GUEST " + base64.b64encode(canonical(receipt).encode()).decode(), flush=True)
 
 

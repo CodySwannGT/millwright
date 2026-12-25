@@ -3,6 +3,7 @@ import base64
 from contextlib import contextmanager
 import json
 from pathlib import Path
+import re
 import sqlite3
 import subprocess
 import sys
@@ -161,11 +162,47 @@ class Protocol(unittest.TestCase):
             return b"MW_GUEST " + base64.b64encode(core.canonical(row).encode()) + b"\n"
         good = frame(data)
         self.assertEqual(fc.decode(good, request)[:2], (0, "x"))
+        trial = dict(request, stdin="e30=")
+        meta = dict(bytes=7, sha256=core.digest(b"warning"))
+        row = dict(data, request=core.digest(trial), stderr=meta)
+        self.assertEqual(fc.decode(frame(row), trial)[2]["stderr"], meta)
+        for bad in (None, {}, dict(meta, bytes=True), dict(meta, bytes=0), dict(meta, bytes=1048577),
+                    dict(meta, sha256="x"*64), dict(meta, output="warning")):
+            with self.assertRaises(core.Error):
+                fc.decode(frame(dict(row, stderr=bad)), trial)
         for bad in (b"", good + good, frame(dict(data, rc=False)), frame(dict(data, boot=data["daemon"])),
+                    frame(dict(data, stderr=meta)),
                     frame(dict(data, request="other")), frame(dict(data, clean=False)),
                     frame(dict(data, image="other")), frame(dict(data, extra="ignore"))):
             with self.assertRaises(core.Error):
                 fc.decode(bad, request)
+
+    def test_configured_observations_preserve_only_diagnostic_metadata(self):
+        with tempfile.TemporaryDirectory() as td, core_context(td) as c:
+            import delivery_review
+            project = c.put("project", "p", dict(policy={"execution": {"providers": ["docker"]}}))
+            choice = execution.plan(c, project)
+            case = dict(id="trial", argv=["trial"], cwd=".", input={}, obligations=[], expect={"x": 1}, forbid=[])
+            process = checks.cmd
+
+            def run(*args, **options):
+                if "run" not in args:
+                    return 0, ""
+                marker = re.search(r"echo (mw-application-[a-f0-9]+) && ", " ".join(map(str, args)))
+                self.assertIsNotNone(marker)
+                script = "import sys; print(sys.argv[1]); sys.stdout.write(sys.argv[2]); sys.stderr.write(sys.argv[3])"
+                return process(sys.executable, "-ISc", script, marker[1], output, warning, **options)
+
+            with patch.object(checks, "private_docker", return_value="unix:///unused"), \
+                 patch.object(checks, "cmd", run), \
+                 patch.object(checks, "input_directory", lambda name: Path(td) / name):
+                for output, warning, state in [('{"x":1}', "diagnostic only", "passed"),
+                                               ("", '{"x":1}', "inconclusive")]:
+                    result = delivery_review.exercise(c, Path(__file__), project["policy"], case, choice)
+                    self.assertEqual(result["state"], state)
+                    self.assertEqual(result["stderr"], dict(bytes=len(warning), sha256=core.digest(warning.encode())))
+                    self.assertEqual(result["execution"]["provider"], "docker")
+                    self.assertNotIn(warning, str(result))
 
     def test_os_requirement_optional(self):
         with patch.object(fc.platform, "system", return_value="Darwin"), patch.object(fc, "seal") as seal:

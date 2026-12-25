@@ -13,9 +13,13 @@ def launch(kit, artifact, policy, argv, cwd, stdin, deadline, *, guard):
     require(kit is None, "execution_requirements")
     checks.docker_cli(endpoint)
     name = "mw-" + uid()
+    diagnostics = {} if stdin else None
     try:
         rc, log = checks.launch(artifact, policy, argv, cwd, name=name, stdin=stdin,
-                                endpoint=endpoint, deadline=deadline, guard=guard)
+                                endpoint=endpoint, deadline=deadline, guard=guard, diagnostics=diagnostics)
     finally:
         checks.remove(name, endpoint=endpoint)
-    return rc, log, dict(engine=digest(endpoint))
+    details = dict(engine=digest(endpoint))
+    if diagnostics:
+        details["stderr"] = diagnostics
+    return rc, log, details

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import selectors
 import stat
 import subprocess
@@ -103,11 +104,17 @@ def decode(raw, request):
     data = base64.b64decode(rows[0], validate=True)
     r = json.loads(data)
     require(isinstance(r, dict) and canonical(r).encode() == data and
-            set(r) == {"request", "image", "rc", "boot", "daemon", "output", "clean"}
+            set(r) - {"stderr"} == {"request", "image", "rc", "boot", "daemon", "output", "clean"}
             and r["request"] == digest(request) and r["image"] == checks.PYTHON
             and r["clean"] is True and type(r["rc"]) is int and 0 <= r["rc"] <= 255
             and isinstance(r["output"], str) and len(r["output"].encode()) <= 1 << 20,
             "unconfirmed_guest")
+    if "stderr" in r:
+        meta = r["stderr"]
+        require(request.get("stdin") and isinstance(meta, dict) and set(meta) == {"bytes", "sha256"}
+                and type(meta["bytes"]) is int and 0 < meta["bytes"] <= 1 << 20
+                and isinstance(meta["sha256"], str) and re.fullmatch("[a-f0-9]{64}", meta["sha256"]),
+                "unconfirmed_guest")
     for k in ("boot", "daemon"):
         require(isinstance(r[k], str) and str(uuid.UUID(r[k], version=4)) == r[k], "unconfirmed_guest")
     require(r["boot"] != r["daemon"], "unconfirmed_guest")

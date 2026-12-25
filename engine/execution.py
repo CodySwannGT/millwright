@@ -268,6 +268,8 @@ def dispatch(c, choice, path, policy, argv, cwd, stdin=b"", *, study=None):
     require(digest(registration) == choice["registration"], "superseded")
     kit = registration["kit"] if provider == "firecracker" else None
     rc, log, details = adapter(provider).launch(kit, path, policy, argv, cwd, stdin, until, guard=guard)
+    if "stderr" in details:
+        receipt["stderr"] = details.pop("stderr")
     if provider == "firecracker":
         receipt["guest"] = details
     else:

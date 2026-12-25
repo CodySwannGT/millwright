@@ -119,6 +119,7 @@ def exercise(c, artifact, policy, case, choice=None):
         import execution
         rc, output, receipt = execution.dispatch(c, choice, artifact, policy, case["argv"], case["cwd"],
                                                   stdin)
+        diagnostics = receipt.get("stderr")
     else:
         try:
             rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name, stdin=stdin,
