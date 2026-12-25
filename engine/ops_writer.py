@@ -1,5 +1,6 @@
 """Local writer fence shared by the controller and operator commands."""
 
+import contextlib
 import fcntl
 import json
 import os
@@ -8,7 +9,7 @@ import secrets
 import stat
 import tempfile
 
-from core import canonical, digest, require, uid
+from core import Error, canonical, digest, require, uid
 
 
 def write(path, data, exclusive=False):
@@ -38,6 +39,80 @@ def private(path):
         "UNSAFE_CREDENTIAL",
     )
     return path.read_text().strip()
+
+
+def exclusive(owner):
+    try:
+        fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise Error("WRITER_BUSY", "Wait for the active controller to drain and verify its state.") from None
+
+
+def current(owner):
+    path = Path(owner.name)
+    st = path.lstat()
+    require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1
+            and os.path.samestat(st, os.fstat(owner.fileno())), "WRITER_FENCED")
+    return os.pread(owner.fileno(), 256, 0)
+
+
+def suffix(archive):
+    return b":transfer:" + archive.encode()
+
+
+def verify_transfer(owner, meta, archive):
+    """An interrupted offboard or transfer allows only the same checked ciphertext."""
+    prior = meta["fence"].encode()
+    require(len(prior) == 64, "INVALID_BACKUP")
+    expected = (b"retired:" if meta.get("retirement") else b"") + prior
+    permitted = {expected, expected + suffix(archive)}
+    if meta.get("retirement"):
+        permitted.add(prior + suffix(archive))
+    observed = current(owner)
+    require(observed in permitted, "STALE_BACKUP")
+    return observed
+
+
+@contextlib.contextmanager
+def transfer(owner, observed, target, archive, *, commit_retirement=None):
+    """Publish a complete successor while keeping readers of the old inode fenced."""
+    path = Path(owner.name)
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".transfer-", delete=False) as staged:
+        published = False
+        try:
+            exclusive(staged)
+            staged.write(target.encode())
+            staged.flush()
+            os.fsync(staged.fileno())
+            require(current(owner) == observed, "WRITER_FENCED")
+            # A reader may already have opened the old inode and be queued on its lock.
+            # Replacing the path alone would let that reader acquire obsolete authority.
+            marker = suffix(archive)
+            pending = observed
+            if not observed.endswith(marker):
+                pending += marker
+                size = os.pwrite(owner.fileno(), marker, len(observed))
+                if size != len(marker):
+                    # The prior bytes have never been overwritten. Undo only our short append.
+                    require(current(owner) == observed + marker[:size], "TRANSFER_INCOMPLETE")
+                    os.ftruncate(owner.fileno(), len(observed))
+                    os.fsync(owner.fileno())
+                    raise Error("TRANSFER_INCOMPLETE")
+            os.fsync(owner.fileno())
+            if commit_retirement:
+                commit_retirement()
+            require(current(owner) == pending and current(staged) == target.encode(), "WRITER_FENCED")
+            os.replace(staged.name, path)
+            published = True
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
+            yield
+        finally:
+            if not published:
+                Path(staged.name).unlink(missing_ok=True)
 
 
 def fence(c):

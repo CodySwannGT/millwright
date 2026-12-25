@@ -3,9 +3,10 @@ const {chromium}=require("playwright");
 const assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
 const read=require("node:fs").readFileSync;
-const {html,script,history,design,container,scenario}=JSON.parse(read(0));
+const {html,script,history,design,container,scenario,channel}=JSON.parse(read(0));
 (async()=>{
   const browser=await chromium.launch({
+    ...(channel === "chrome" ? {channel} : {}),
     chromiumSandbox:true,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
           '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']

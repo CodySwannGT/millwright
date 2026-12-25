@@ -115,6 +115,11 @@ def installation(root, snapshot, sources, unknown):
         scripts = {}
     result["lisa_scripts"] = sorted(k for k, v in scripts.items()
                                     if isinstance(v, str) and re.search(r"(?i)\blisa\b", v))
+    if GATE_CONFIG in snapshot:
+        gates = gate_inventory(snapshot[GATE_CONFIG], scripts)
+        if gates is not None:
+            result["gates"] = gates
+            unknown.append(GATE_HOLD)
     packages = {}
     for name in NAMES:
         declarations, locks = {}, {}
@@ -181,3 +186,77 @@ def installation(root, snapshot, sources, unknown):
     single = next(iter(packages.values())) if len(packages) == 1 else {}
     return dict(result, packages=packages, version_gaps=gaps, installed_files=installed_files,
                 **{k: single.get(k) for k in ("declared", "pinned", "installed")})
+
+
+GATE_CONFIG = ".lisa.config.json"
+GATE_HOLD = "unverified Lisa gates"
+LEVELS = ("required", "optional", "off")
+
+
+def _fingerprint(text):
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("missing text")
+    return digest(text.encode())
+
+
+def _declaration(gate, moment, value, scripts):
+    """Describe literal references. Registry defaults and actual job bindings are separate evidence."""
+    if not re.fullmatch(r"[a-z][a-z0-9-]{0,99}", gate) or not re.fullmatch(
+        r"[a-z][a-z0-9-]{0,49}(?::[a-zA-Z0-9_.-]{1,64})?", moment
+    ):
+        raise ValueError("unsupported identifier")
+    fields = {"level": value} if isinstance(value, str) else value
+    if not isinstance(fields, dict) or fields.get("level") not in LEVELS:
+        raise ValueError("unknown level")
+    row = dict(gate=gate, moment=moment, level=fields["level"], sha256=digest(value))
+    unresolved = bool(fields.keys() - {"level", "run", "await", "posted_by"})
+    if "run" in fields:
+        row["run_sha256"] = _fingerprint(fields["run"])
+        command = scripts.get(fields["run"])
+        if isinstance(command, str) and command.strip():
+            row["script_sha256"] = _fingerprint(command)
+        else:
+            unresolved = True
+    if "await" in fields or "posted_by" in fields:
+        issuer = fields.get("posted_by")
+        if "await" in fields:
+            row["await_sha256"] = _fingerprint(fields["await"])
+        if type(issuer) is int and issuer > 0:
+            row["posted_by"] = issuer
+        if "run" in fields or "await_sha256" not in row or "posted_by" not in row:
+            unresolved = True
+    return dict(row, unresolved=unresolved)
+
+
+def gate_inventory(raw, scripts):
+    """Index declared behavior only. A partial parse must never establish parity."""
+    result = dict(sha256=digest(raw), declarations=[], unresolved=0)
+    try:
+        config = document(raw)
+        if "gates" not in config:
+            return None
+        gates = config["gates"]
+        if not isinstance(gates, dict):
+            raise ValueError("unknown gate shape")
+        if "runner" in gates:
+            result["runner_sha256"] = _fingerprint(gates["runner"])
+        for gate, moments in sorted(gates.items()):
+            if gate == "runner":
+                continue
+            if not isinstance(moments, dict) or not moments:
+                result["unresolved"] += 1
+                continue
+            for moment, value in sorted(moments.items()):
+                if len(result["declarations"]) >= 1024:
+                    result["truncated"] = True
+                    raise ValueError("oversize inventory")
+                try:
+                    row = _declaration(gate, moment, value, scripts)
+                except (ValueError, RecursionError):
+                    result["unresolved"] += 1
+                    continue
+                result["declarations"].append(row)
+                result["unresolved"] += int(row["unresolved"])
+    except (ValueError, RecursionError):
+        result["unresolved"] += 1
+    return result

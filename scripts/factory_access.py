@@ -9,7 +9,7 @@ import tempfile
 import webbrowser
 
 import factory_cloud as cloud
-from factory_common import Invalid, SCRIPTS, encode, read, require, run, save, sha, valid
+from factory_common import AGE_RECIPIENT, Invalid, SCRIPTS, encode, read, require, run, save, sha, valid
 
 SCRIPT = SCRIPTS / "aws_access.sh"
 KEY = r"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI[A-Za-z0-9+/]{43}"
@@ -144,7 +144,7 @@ def access(path, c, raw, approval, login=False):
         if login:
             run(["age-keygen", "-o", private], "age_required")
             recipient = run(["age-keygen", "-y", private], "age_required").decode().strip()
-            require(valid(r"age1[023456789acdefghjklmnpqrstuvwxyz]{58}", recipient), "invalid_login_recipient")
+            require(valid(AGE_RECIPIENT, recipient), "invalid_login_recipient")
         reply = observe(c, receipt, options, mode, script, recipient, (previous or {}).get("hostKey", ""))
         sealed = reply.pop("sealed", "")
         if raw is None:

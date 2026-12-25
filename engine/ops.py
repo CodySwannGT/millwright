@@ -1,7 +1,6 @@
 """Private control-plane operations. No inherited project commands run here."""
 
 import contextlib
-import fcntl
 import gzip
 import hashlib
 import http.client
@@ -23,6 +22,7 @@ from pathlib import Path
 
 from core import Error, canonical, digest, now, require, uid
 from operations import OPS
+import ops_writer
 from ops_writer import fence, private, write
 
 
@@ -345,7 +345,7 @@ BACKUP_DIRS = (
 )
 
 
-def capture_workspaces(c, staging, workspaces, copies):
+def capture_workspaces(c, staging, workspaces, copies, material=None):
     """Copy permitted drafts, preserving the Git index under repos and validating each link."""
     import agents
     import delivery
@@ -354,8 +354,13 @@ def capture_workspaces(c, staging, workspaces, copies):
     for w in workspaces:
         if w.get("removed"):
             continue
-        delivery.validate(w)
-        files = agents.workspace_tree(w)
+        saved = None
+        if w.get("storage"):
+            import workspace_storage
+            files, saved = workspace_storage.archive(c, w)
+        else:
+            delivery.validate(w)
+            files = agents.workspace_tree(w)
         for repo, path in w["paths"].items():
             src = Path(path)
             require(src.resolve() == c.home / "workspaces" / w["id"] / repo, "UNSAFE_WORKSPACE")
@@ -364,8 +369,11 @@ def capture_workspaces(c, staging, workspaces, copies):
             )
             require(not ignored, "PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY")
             copy = staging / "workspaces" / w["id"] / repo
+            gitfile = (src / ".git").read_bytes()
+            if material:
+                material.charge(copy / ".git", len(gitfile))
             copy.mkdir(parents=True, exist_ok=True)
-            (copy / ".git").write_bytes((src / ".git").read_bytes())
+            (copy / ".git").write_bytes(gitfile)
         for name, (expected, executable) in files.items():
             repo, rel = name.split("/", 1)
             src = Path(w["paths"][repo]) / rel
@@ -378,12 +386,17 @@ def capture_workspaces(c, staging, workspaces, copies):
                     copies[relpath] = seen[content]
                     continue
                 seen[content] = relpath
-            data = src.read_bytes()
+            data = saved[name][1] if saved is not None else src.read_bytes()
             require(digest(data) == expected, "WORKSPACE_DRIFT")
+            if material:
+                material.charge(dest, len(data))
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(data)
             dest.chmod(0o700 if executable else 0o600)
-        require(agents.workspace_tree(w) == files, "WORKSPACE_DRIFT")
+        if saved is None:
+            require(agents.workspace_tree(w) == files, "WORKSPACE_DRIFT")
+        else:
+            workspace_storage.inspect(c, w, files, saved)
         hashes[w["id"]] = digest(files)
     return hashes
 
@@ -416,8 +429,13 @@ def relocate_workspaces(c, meta):
             write(gitfile, "gitdir: " + str(new_dir) + "\n")
             write(link, str(gitfile) + "\n")
             checksums[repo] = digest(gitfile.read_bytes())
-        w = c.put("workspace", w["id"], dict(w, metadata=checksums))
-        delivery.validate(w)
+        w = dict(w, metadata=checksums)
+        if w.get("storage"):
+            import workspace_storage
+            w = workspace_storage.relocated(c, w, meta["workspaces"][w["id"]])
+        w = c.put("workspace", w["id"], w)
+        if not w.get("storage"):
+            delivery.validate(w)
         require(digest(agents.workspace_tree(w)) == meta["workspaces"][w["id"]], "WORKSPACE_DRIFT")
 
 
@@ -425,7 +443,6 @@ def seal_snapshot(snapshot, destinations):
     """Compress once. Each encryptor sees the same bytes and only its own recipient."""
     with contextlib.ExitStack() as files:
         outputs = [files.enter_context(tempfile.NamedTemporaryFile(dir=path.parent)) for path, _ in destinations]
-        snapshot.seek(0)
         with contextlib.ExitStack() as processes:
             encryptors = [
                 processes.enter_context(subprocess.Popen(["age", "-r", recipient],
@@ -436,11 +453,11 @@ def seal_snapshot(snapshot, destinations):
             class Stream:
                 def write(self, data):
                     for process in encryptors:
-                        process.stdin.write(data)
+                        require(process.stdin.write(data) == len(data), "INCOMPLETE_SNAPSHOT")
                     return len(data)
 
             with gzip.GzipFile(fileobj=Stream(), mode="wb", compresslevel=1) as stream:
-                shutil.copyfileobj(snapshot, stream, 256 * 1024)
+                snapshot.drain(stream)
             for process in encryptors:
                 process.stdin.close()
             require(all(process.wait() == 0 for process in encryptors), "ENCRYPTION_FAILED")
@@ -461,16 +478,7 @@ def seal_snapshot(snapshot, destinations):
         return receipts[0]
 
 
-def backup(c, a, retire=False):
-    import backup_snapshot
-    import ops_retirement
-    policy = None
-    exported = {}
-    if retire:
-        require(c.instance == a["instance"], "INSTANCE_MISMATCH")
-        require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
-        policy = ops_retirement.plan(c, a)
-        fcntl.flock(c._writer_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+def backup_destinations(c, a, retire):
     dest = Path(a["output"]).resolve()
     require(not dest.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
     require(not dest.exists(), "EXPORT_OCCUPIED")
@@ -489,14 +497,73 @@ def backup(c, a, retire=False):
         require(not sibling.is_relative_to(c.home), "USE_OFFSITE_STORAGE")
         require(sibling != dest and not sibling.exists(), "EXPORT_OCCUPIED")
         destinations.append((sibling, extra["recipient"]))
+    return destinations
+
+
+def backup_receipt(c, a):
+    """Resolve an owner export from the ledger without opening files or dispatching another backup."""
+    from core import safe
+
+    require(set(a) == {"op", "request", "args"} and a["op"] in ("backup", "backup.staged")
+            and isinstance(a["args"], dict), "INVALID_BACKUP_QUERY")
+    original = safe(a["request"])
+    error = "UNCONFIRMED_BACKUP"
+    row = c.db.execute("select fingerprint,response from requests where id=?",
+                       (f"{c.role}/{c.actor}/{original}",)).fetchone()
+    require(row and row["response"] and row["fingerprint"] == digest([a["op"], a["args"], c.instance, c.role]), error)
+    try:
+        reply = json.loads(row["response"])
+    except ValueError:
+        raise Error(error) from None
+    require(isinstance(reply, dict) and reply.get("ok") is True and reply.get("request") == original
+            and reply.get("instance") == c.instance and reply.get("target") == a["op"], error)
+    record = reply.get("result")
+    require(isinstance(record, dict) and isinstance(record.get("id"), str)
+            and canonical(c.get("backup", record["id"])) == canonical(record), error)
+    events = c.db.execute("select kind,id,actor,at,data,prev,hash from events where kind='backup' and id=? limit 2",
+                          (record["id"],)).fetchall()
+    expected = dict(schema=1, request=original, instance=c.instance, body=record)
+    require(len(events) == 1 and events[0]["actor"] == c.actor and events[0]["data"] == canonical(expected)
+            and events[0]["hash"] == digest(events[0][:-1]), error)
+    return record
+
+
+def backup(c, a, retire=False, staged=False):
+    import backup_storage
+    import backup_snapshot
+    import ops_retirement
+    if "expansion" in a:
+        require(staged and "rehearsal" in a and isinstance(a["expansion"], dict)
+                and set(a["expansion"]) == {"limit"} and type(a["expansion"]["limit"]) is int
+                and 0 < a["expansion"]["limit"] < 2**63, "INVALID_EXPANSION")
+    require(staged or "material" not in a, "INVALID_MATERIAL")
+    require(staged == ("scratch" in a) and not (staged and retire), "INVALID_SCRATCH")
+    policy = None
+    exported = {}
+    if retire:
+        require(c.instance == a["instance"], "INSTANCE_MISMATCH")
+        require(not any(r.get("state") == "active" for r in c.all("attempt")), "DRAIN_FIRST")
+        policy = ops_retirement.plan(c, a)
+        ops_writer.exclusive(c._writer_lock)
+    if staged:
+        backup_storage.check_plan(c.home, a["scratch"])
+    else:
+        destinations = backup_destinations(c, a, retire)
     auth = json.loads(private(c.home / "writer.json"))
-    with tempfile.TemporaryDirectory(dir=c.home) as tmp, tempfile.TemporaryFile(dir=c.home) as snapshot:
-        p = Path(tmp)
+    with contextlib.ExitStack() as files, contextlib.ExitStack() as staging:
+        p = Path(staging.enter_context(tempfile.TemporaryDirectory(dir=c.home)))
+        material = backup_storage.Material(p, a["material"]) if "material" in a else None
         with (
             contextlib.closing(sqlite3.connect(c.home / "state.db")) as src,
             contextlib.closing(sqlite3.connect(p / "state.db")) as dst,
         ):
+            if material:
+                pages = src.execute("pragma page_count").fetchone()[0]
+                size = pages * src.execute("pragma page_size").fetchone()[0]
+                material.charge(p / "state.db", size)
             src.backup(dst)
+            if material:
+                require((p / "state.db").stat().st_size == size, "MATERIAL_CHANGED")
             fenced = dst.execute("pragma user_version").fetchone()[0] == 2
             workspaces = c.all("workspace")
             if not retire:
@@ -505,23 +572,37 @@ def backup(c, a, retire=False):
                 generations = backup_snapshot.inventory(c.home, BACKUP_DIRS)
                 c.unlock()
             require(dst.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
+            if "rehearsal" in a:
+                # The live log can advance after unlock. Use the frozen copy.
+                count = dst.execute("select count(*) from events").fetchone()[0]
+                head = dst.execute("select hash from events order by seq desc limit 1").fetchone()
+                require(count and head, "audit_corrupt")
+                boundary = dict(count=count, head=head[0])
+        if staged:
+            # Even opening a second filesystem can block. Keep every access after unlock.
+            destinations = backup_destinations(c, a, retire)
+            snapshot = files.enter_context(backup_storage.stage(c.home, a["scratch"]))
+            snapshot.reserve()
+        else:
+            snapshot = files.enter_context(backup_snapshot.FrozenTar(c.home))
         copies = {}
-        hashes = capture_workspaces(c, p, workspaces, None if retire else copies)
-        (p / "restore.json").write_text(
-            canonical(
-                dict(
-                    # Older readers ignore the SQLite version during restore. Fail before importing their records.
-                    schema=3 if fenced else 2 if copies else 1,
-                    instance=c.instance,
-                    workspaces=hashes,
-                    **({"copies": copies} if copies or fenced else {}),
-                    home=str(c.home),
-                    authority=auth["path"],
-                    retirement=policy,
-                    fence=digest(auth["token"]),
-                )
-            )
-        )
+        hashes = capture_workspaces(c, p, workspaces, None if retire else copies, material)
+        manifest = canonical(dict(
+            # Older readers ignore the SQLite version during restore. Fail before importing their records.
+            schema=3 if fenced else 2 if copies else 1,
+            instance=c.instance,
+            workspaces=hashes,
+            **({"copies": copies} if copies or fenced else {}),
+            home=str(c.home),
+            authority=auth["path"],
+            retirement=policy,
+            fence=digest(auth["token"]),
+        )).encode()
+        if material:
+            material.charge(p / "restore.json", len(manifest))
+        (p / "restore.json").write_bytes(manifest)
+        if material:
+            material.check()
         with tarfile.open(fileobj=snapshot, mode="w") as tf:
             for n in ("restore.json", "state.db"):
                 tf.add(p / n, n)
@@ -540,11 +621,25 @@ def backup(c, a, retire=False):
                         if retire:
                             exported[str(rel)] = ops_retirement.sha(f)
                         tf.add(f, str(rel), recursive=False)
+        if "expansion" in a:
+            block = os.fstatvfs(snapshot.stream.fileno()).f_frsize
+            expanded = backup_storage.expansion(tf.members, copies, block, a["expansion"]["limit"])
         # The database and the files must describe a single point in time. Never publish
         # an export spanning a change. Writes after this check belong to the next export.
         if not retire:
             require(generations == backup_snapshot.inventory(c.home, BACKUP_DIRS), "SNAPSHOT_CHANGED")
+        if material:
+            material.check()
+        staging.close()
         receipt = seal_snapshot(snapshot, destinations)
+        if "rehearsal" in a:
+            receipt["snapshot_audit"] = boundary
+        if material:
+            receipt["material"] = dict(plan=digest(a["material"]), bytes=material.used)
+        if "expansion" in a:
+            receipt["expansion"] = dict(plan=digest(a["expansion"]), bytes=expanded)
+        if staged:
+            receipt["scratch"] = dict(plan=digest(a["scratch"]), bytes=snapshot.tell())
     c.lock()
     rec = c.put("backup", uid(), receipt)
     if retire:
@@ -552,21 +647,26 @@ def backup(c, a, retire=False):
         c.put("retirement", policy["id"], dict(policy, archive=rec["sha256"]))
         c.call("audit.verify", {})
         grants = c.all("grant")
-        c.unlock()
-        with Path(auth["path"]).open("r+") as owner:
-            require(owner.read() == digest(auth["token"]), "WRITER_FENCED")
-            owner.seek(0)
-            owner.truncate()
-            owner.write("retired:" + digest(auth["token"]))
-            owner.flush()
-            os.fsync(owner.fileno())
-        directory = c.home / "keys"
-        require(directory.resolve() == directory, "UNSAFE_CREDENTIAL")
-        for g in grants:
-            require(re.fullmatch("[a-f0-9]{32}", g["file"]), "UNSAFE_CREDENTIAL")
-            (directory / g["file"]).unlink(missing_ok=True)
-        return ops_retirement.seal(c, rec, auth, policy, exported)
+        with Path(auth["path"]).open("r+b") as owner:
+            prior = digest(auth["token"])
+            require(os.path.samestat(os.fstat(c._writer_lock.fileno()), os.fstat(owner.fileno()))
+                    and ops_writer.current(owner) == prior.encode(), "WRITER_FENCED")
+            with ops_writer.transfer(owner, prior.encode(), "retired:" + prior, rec["sha256"],
+                                     commit_retirement=c.unlock):
+                directory = c.home / "keys"
+                require(directory.resolve() == directory, "UNSAFE_CREDENTIAL")
+                for g in grants:
+                    require(re.fullmatch("[a-f0-9]{32}", g["file"]), "UNSAFE_CREDENTIAL")
+                    (directory / g["file"]).unlink(missing_ok=True)
+                return ops_retirement.seal(c, rec, auth, policy, exported)
     return rec
+
+
+def pending_publications(c):
+    """Keep the original effect namespace alongside publication-specific receipts."""
+    return [dict(kind=kind, id=r["id"]) for kind, state in
+            (("git_effect", "pending"), ("github_effect", "uncertain"))
+            for r in c.all(kind) if r.get("state") == state]
 
 
 def invalidate(c):
@@ -579,6 +679,14 @@ def invalidate(c):
         c.put("grant", g["id"], dict(g, enabled=False))
     for route in c.all("route"):
         c.put("route", route["id"], dict(route, enabled=False))
+    # Restored gateway paths and Git URLs identify past targets. Reconnect
+    # explicitly before asking the replacement to use them.
+    for app in c.all("github_app"):
+        if app["enabled"]:
+            c.put("github_app", app["id"], dict(app, enabled=False))
+    for remote in c.all("git_remote"):
+        if remote.get("enabled", True) or remote["actions"]:
+            c.put("git_remote", remote["id"], dict(remote, enabled=False, actions=[]))
     for login in c.all("login"):
         c.delete("login", login["id"])
     for profile in c.all("profile"):
@@ -624,15 +732,20 @@ def restore(c, a):
             changed = os.fstat(data.fileno()).st_ctime_ns
             require(hashlib.file_digest(data, "sha256").hexdigest() == a["sha256"], "BACKUP_MISMATCH")
             data.seek(0)
-            subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, check=True)
+            try:
+                subprocess.run(["age", "-d", "-i", identity], stdin=data, stdout=f, stderr=subprocess.DEVNULL, check=True)
+            except subprocess.CalledProcessError:
+                raise Error("BACKUP_DECRYPTION_FAILED", "Verify the archive and recovery identity.") from None
             require(os.fstat(data.fileno()).st_ctime_ns == changed, "BACKUP_MISMATCH")
-        with tarfile.open(p / "backup.tgz", "r:gz") as tf:
+        import backup_reader
+        with backup_reader.contents(p / "backup.tgz") as tf:
             for ent in tf:
                 path = Path(ent.name)
                 require(
                     path.parts[0] in (*BACKUP_DIRS, "state.db", "restore.json")
                     and ".." not in path.parts
-                    and ent.isfile(),
+                    and ent.isfile()
+                    and not ent.issparse(),
                     "INVALID_BACKUP",
                 )
                 file = p / path
@@ -648,11 +761,9 @@ def restore(c, a):
         require(auth.resolve() == auth and auth.parent.name == ".mw-fences"
                 and auth.stat().st_nlink == 1 and not auth.is_relative_to(c.home)
                 and re.fullmatch("[a-f0-9]{32}", auth.name), "UNSAFE_AUTHORITY")
-        with auth.open("r+") as owner:
-            fcntl.flock(owner, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            actual = owner.read()
-            expected = ("retired:" if meta.get("retirement") else "") + meta["fence"]
-            require(actual == expected, "STALE_BACKUP")
+        with auth.open("r+b") as owner:
+            ops_writer.exclusive(owner)
+            actual = ops_writer.verify_transfer(owner, meta, a["sha256"])
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 version = src.execute("pragma user_version").fetchone()[0]
@@ -667,7 +778,8 @@ def restore(c, a):
                     )
             c.instance = meta["instance"]
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
-            c.call("audit.verify", {})
+            # Capture the verified prefix before relocation and access reset append events.
+            boundary = c.call("audit.verify", {})
             projects = c.all("project")
             require(version == 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
             for row in c.db.execute("select * from records").fetchall():
@@ -704,23 +816,21 @@ def restore(c, a):
                 uid(),
                 dict(
                     source=a["sha256"],
+                    snapshot_audit=boundary,
                     instance=c.instance,
                     detached=detached,
                     **({"reference_conflicts": conflicts} if conflicts else {}),
                     uncertain=[e["id"] for e in c.all("effect") if e.get("state") == "uncertain"],
+                    publications=pending_publications(c),
                     next="reconnect repositories, investigate pending effects, re-enroll and recommission",
                 ),
             )
             c.commit()
-            owner.seek(0)
-            owner.truncate()
-            owner.write(digest(new["token"]))
-            owner.flush()
-            os.fsync(owner.fileno())
-            if meta.get("retirement"):
-                import ops_retirement
-                ops_retirement.custody(auth, meta, a["sha256"], new)
-            return record
+            with ops_writer.transfer(owner, actual, digest(new["token"]), a["sha256"]):
+                if meta.get("retirement"):
+                    import ops_retirement
+                    ops_retirement.custody(auth, meta, a["sha256"], new)
+                return record
 
 
 def platform_action(c, op, a):
@@ -760,8 +870,10 @@ def handle(c, op, a):
         from ops_health import monitor
 
         return monitor(c, op, a)
-    if op in ("backup", "offboard"):
-        return backup(c, a, op == "offboard")
+    if op == "backup.receipt":
+        return backup_receipt(c, a)
+    if op in ("backup", "offboard", "backup.staged"):
+        return backup(c, a, retire=op == "offboard", staged=op == "backup.staged")
     if op == "restore":
         return restore(c, a)
     if op == "archive":

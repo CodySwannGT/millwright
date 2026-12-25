@@ -2,10 +2,12 @@
 
 import hashlib
 import json
+from pathlib import Path
+import tempfile
 import unittest
 
 from helper import Factory
-from test_control import patch, repo
+from test_control import git, patch, repo
 import test_quality_mcp
 
 
@@ -230,3 +232,483 @@ class TicketRefinement(unittest.TestCase):
           policy={"checks": [dict(rule, cases=["other"])]})
         self.assertIn("unverified_acceptance", f("explain", **req)["reasons"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
+
+    def test_presence_alone_cannot_prove_weekend_hours(self):
+        self.adopt()
+        f = self.f
+        claim = "The visitor guide shows the correct weekend hours"
+        changes = dict(verification={claim: dict(path=self.path, exists=True)})
+        t = f("ticket.submit", project="garden", title="Fix wrong weekend hours", kind="bug",
+              authorized=True, scope=[self.path], acceptance=[claim],
+              edits=[patch("guide.txt", "old\n", "unrelated change\n")], **changes)
+        req = dict(ticket=t["id"])
+        self.assertFalse(f("explain", **req)["eligible"])
+        self.assertEqual(f("ticket.refine", **req)["unresolved"], [dict(index=0, reason="presence_only")])
+        self.assertEqual(f.fail("run", **req), "ineligible")
+        self.assertEqual(f("list", kind="reservation"), [])
+        hours = "Weekends 10am to 2pm\n"
+        f("ticket.revise", **req, expected=t["rev"], changes=dict(
+            verification={claim: dict(path=self.path, equals=hours)}))
+        failed = f("run", **req)
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_mismatch"))
+        self.assertEqual(f("list", kind="release"), [])
+        f("ticket.revise", **req, expected=failed["rev"],
+          changes=dict(edits=[patch("guide.txt", "old\n", hours)]))
+        self.assertEqual(f("run", **req)["state"], "completed")
+
+    def test_presence_supplements_protected_check_for_this_criterion_only(self):
+        self.adopt(checks=[dict(id="hours", argv=["python3", "hours.py"])],
+                   review={"bindings": {"guide": ["hours"]}})
+        f = self.f
+        spec = dict(path=self.path, exists=True)
+        t = f("ticket.submit", **self.draft, authorized=True, scope=[self.path],
+              acceptance=["guide", "prices"], verification={"guide": spec, "prices": spec})
+        req = dict(ticket=t["id"])
+        view = f("ticket.refine", **req)
+        self.assertEqual(view["unresolved"], [dict(index=1, reason="presence_only")])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        f("ticket.revise", **req, expected=t["rev"], changes=dict(acceptance=["guide"]))
+        self.assertTrue(f("explain", **req)["eligible"])
+        revised = dict(verification={"guide": dict(spec, must_change=True)})
+        self.assertEqual(f("ticket.refine", **req, changes=revised)["blockers"], ["change_already_matched"])
+
+    def test_rough_request_proposes_existing_contract_without_authorizing_work(self):
+        f = self.f
+        claim = "Guide opens on weekends"
+        self.adopt(checks=[dict(id="hours", argv=["python3", "hours.py"], compare_paths=[self.path])],
+                   review={"bindings": {claim: ["hours"]}})
+        t = f("ticket.submit", project="garden", title=claim)
+        req = dict(ticket=t["id"])
+        draft = t["initial_investigation"]
+        self.assertEqual(draft["proposal"], dict(acceptance=[claim], scope=[self.path]))
+        self.assertFalse(t["authorized"])
+        self.assertFalse(t["scope"])
+        self.assertEqual(f("list", kind="reservation"), [])
+        initial = f("ticket.refine", **req)
+        self.assertTrue(initial["investigation"]["ready"])
+        self.assertFalse(initial["implementation"]["ready"])
+        self.assertEqual(initial["investigation"]["proposal"], draft["proposal"])
+        self.assertEqual(initial["investigation"]["budget"]["provider_calls"], 0)
+        self.assertEqual(f.fail("ticket.refine", **req, changes=dict(authorized=True)), "invalid_refinement")
+        preview = f("ticket.refine", **req, changes=draft["proposal"])
+        self.assertEqual(preview["unresolved"], [])
+        self.assertEqual(preview["implementation"]["blockers"], ["authorization"])
+        approved = f("ticket.revise", **req, expected=t["rev"], changes=dict(draft["proposal"], authorized=True))
+        self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
+        f("ticket.hold", **req, expected=approved["rev"], hold=True)
+        held = f("ticket.refine", **req)
+        self.assertFalse(held["implementation"]["ready"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+
+    def test_preexisting_fact_alone_cannot_demonstrate_a_change(self):
+        self.adopt()
+        f = self.f
+        claim = "Guide now states weekend hours"
+        preserved = "Keep the existing warning"
+        t = f("ticket.submit", project="garden", title="Fix weekend hours", authorized=True,
+              release_request={"revision": 1},
+              scope=[self.path, "site/other"], acceptance=[claim, preserved], verification={
+                  claim: dict(path=self.path, contains="old"),
+                  preserved: dict(path="site/other", equals="protected\n")},
+              edits=[patch("guide.txt", "old\n", "old and unrelated\n")])
+        self.assertNotIn("release_request", t)
+        req = dict(ticket=t["id"])
+        failed = f("run", **req)
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        self.assertEqual(f("list", kind="release"), [])
+        self.assertEqual([r["matched_before"] for r in f("ticket.refine", **req)["evidence"]["criteria"]],
+                         [True, True])
+        f("ticket.revise", **req, expected=failed["rev"], changes=dict(verification={
+            claim: dict(path=self.path, contains="Weekends 10am to 2pm"),
+            preserved: dict(path="site/other", equals="protected\n")},
+            edits=[patch("guide.txt", "old\n", "Weekends 10am to 2pm\n")]))
+        self.assertEqual(f("run", **req)["state"], "completed")
+        self.assertEqual([r["matched_before"] for r in f("ticket.refine", **req)["evidence"]["criteria"]],
+                         [False, True])
+
+    def test_only_authorized_visible_files_can_be_change_preconditions(self):
+        f = self.f
+        site = f.home / "site"
+        repo(site, {"entry": "old", ".env.stage": "private", "clip.webm": "archive"})
+        policy = dict(static_only=True, allowed_scope=["site/entry", "site/novel/**"],
+                      omit_private={"site/.env.stage": git(site, "rev-parse", "HEAD:.env.stage")})
+        p = f("project.adopt", id="garden", repos={"site": str(site)}, policy=policy,
+              preserved_assets={"site": {"clip.webm": git(site, "rev-parse", "HEAD:clip.webm")}})
+
+        def assertion(path, text):
+            return dict(scope=[path], verification={"show": dict(path=path, contains=text, must_change=True)})
+
+        t = f("ticket.submit", **self.draft, acceptance=["show"], **assertion("site/entry", "old"))
+        req = dict(ticket=t["id"])
+        self.assertEqual(f("explain", **req)["reasons"], ["authorization"])
+        f("ticket.revise", **req, expected=t["rev"], changes=dict(authorized=True))
+        for name, reason in [("clip.webm", "preserved_asset"), (".env.stage", "private_input")]:
+            preview = f("ticket.refine", **req, changes=assertion("site/" + name, "x"))
+            self.assertEqual(preview["unresolved"], [dict(index=0, reason=reason)])
+            self.assertIn("scope_denied", preview["blockers"])
+        outside = assertion("site/blocked", "unknown")
+        self.assertEqual(f("ticket.refine", **req, changes=outside)["blockers"], ["scope_denied"])
+        self.assertEqual(f("explain", **req)["reasons"], ["change_already_matched"])
+        new = assertion("site/novel/guide", "new feature")
+        self.assertTrue(f("ticket.refine", **req, changes=new)["implementation"]["ready"])
+        # A missing mirror is not evidence of a missing feature. A fresh read can recover.
+        mirror = Path(p["mirrors"]["site"])
+        away = mirror.with_name("held-for-recovery")
+        mirror.rename(away)
+        try:
+            self.assertEqual(f("ticket.refine", **req, changes=new)["blockers"], ["change_source_unavailable"])
+            self.assertEqual(f.fail("claim", **req), "ineligible")
+            self.assertEqual(f("list", kind="reservation"), [])
+        finally:
+            away.rename(mirror)
+        self.assertTrue(f("ticket.refine", **req, changes=new)["implementation"]["ready"])
+
+    def test_a_contradictory_file_change_costs_no_assignment(self):
+        f = self.f
+        self.adopt(allowed_scope=["site/**"])
+        goal, change = "Use new hours", "weekends 10 to 2\n"
+
+        def marked(**op):
+            return {goal: dict(path=self.path, must_change=True, **op),
+                    "Contact": dict(path="site/other", equals="555-0100\n", must_change=True)}
+
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=[goal, "Contact"],
+              verification=marked(contains="old"),
+              edits=[patch("guide.txt", "old\n", change) + patch("other", "protected\n", "555-0100\n")])
+        req = dict(ticket=t["id"])
+        (f.home / "site" / "guide.txt").write_text(change)
+        for rule in [marked(contains="old"), marked(equals="old\n"),
+                     marked(sha256=hashlib.sha256(b"old\n").hexdigest())]:
+            verdict = f("ticket.refine", **req, changes=dict(verification=rule))
+            self.assertEqual(verdict["blockers"], ["change_already_matched"])
+            self.assertFalse(verdict["implementation"]["ready"])
+            self.assertNotIn(json.dumps("old"), json.dumps(verdict["criteria"]))
+        self.assertIn("ticket.refine", f("explain", **req)["next"])
+        self.assertEqual(f.fail("run", **req), "ineligible")
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        for kind in ("reservation", "workspace", "attempt", "release"):
+            self.assertEqual(f("list", kind=kind), [])
+        corrected = dict(verification=marked(equals=change))
+        self.assertTrue(f("ticket.refine", **req, changes=corrected)["implementation"]["ready"])
+        self.assertEqual(f("status", **req)["rev"], t["rev"])
+        f("ticket.revise", **req, expected=t["rev"], changes=corrected)
+        self.assertEqual(f("run", **req)["state"], "completed")
+        self.assertEqual([row["matched_before"] for row in f("ticket.refine", **req)["evidence"]["criteria"]],
+                         [False, False])
+
+    def test_each_requested_file_change_needs_its_own_evidence(self):
+        self.adopt()
+        f = self.f
+        hours, phone = "Post hours", "Post the new number"
+        goal = "starting text, hours omitted\n"
+        changes = [patch("guide.txt", "starting\n", goal) + patch("other", "protected\n", "555-0100\n")]
+        bindings = {hours: dict(path=self.path, contains="starting", must_change=True),
+                    phone: dict(path="site/other", equals="555-0100\n", must_change=True)}
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=[hours, phone],
+              verification=bindings, edits=changes)
+        request = dict(ticket=t["id"])
+        brief = f("context", **request)["verification"]
+        self.assertTrue(all(row["must_change"] for row in brief))
+        self.assertEqual([row["operator"] for row in brief], ["contains", "equals"])
+        self.assertNotIn("555-0100", json.dumps(brief))
+        # The mirror can advance after admission and before the workspace is anchored.
+        source = f.home / "site"
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        remote = Path(tmp.name).resolve() / "upstream.git"
+        git(f.home, "clone", "-q", "--bare", "--no-local", str(source), str(remote))
+        f("git.connect", id="origin", project="garden", repo="site", actions=["fetch"],
+          url=str(remote), zero_charge=True)
+        slot = f("claim", **request)
+        (source / "guide.txt").write_text("starting\n")
+        git(source, "commit", "-am", "Upstream change")
+        git(source, "push", "-q", str(remote), "HEAD:main")
+        f("git.fetch", id="origin", expected=1)
+        failed = f("run", **request, **{"continue": slot["fence"]})
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        self.assertEqual(f("list", kind="release"), [])
+        view = f("ticket.refine", **request)
+        self.assertEqual([row["matched_before"] for row in view["evidence"]["criteria"]], [True, False])
+        self.assertEqual([row["index"] for row in view["prior_failure"]["failures"]], [0])
+        self.assertNotIn("555-0100", json.dumps(view["prior_failure"]))
+        self.assertEqual(view["blockers"], ["change_already_matched"])
+        bindings[hours] = dict(path=self.path, must_change=True, contains="10 to 2")
+        changes = [patch("guide.txt", "starting\n", "10 to 2\n") + patch("other", "protected\n", "555-0100\n")]
+        f("ticket.revise", **request, expected=failed["rev"], changes=dict(verification=bindings, edits=changes))
+        # The repaired proof authorizes review only. Upstream is still unrecognized for release.
+        repaired = f("run", **request, until="verify")
+        self.assertEqual(repaired["state"], "integrating")
+        self.assertEqual(f.fail("git.land", candidate=repaired["candidate"]), "untracked_commit")
+        self.assertEqual(f("list", kind="release"), [])
+        self.assertEqual([row["matched_before"] for row in f("ticket.refine", **request)["evidence"]["criteria"]],
+                         [False, False])
+
+    def test_change_requires_an_implementation_and_comparable_cases(self):
+        f = self.f
+        check = dict(id="hours", cwd="site", cases=["weekend"], argv=["python3", "-ISc", "print('private')"])
+        p = self.adopt(checks=[check])
+        t = f("ticket.submit", **self.draft, authorized=True, scope=["site/**"], acceptance=["open"])
+        req = dict(ticket=t["id"])
+        named = dict(check="hours", cases=["weekend"])
+        file = dict(path=self.path, contains="open")
+        for body in (named, file):
+            for value in (1, False, "true", ["weekend"], None):
+                change = dict(verification={"open": dict(body, must_change=value)})
+                self.assertEqual(f.fail("ticket.refine", **req, changes=change), "invalid_verification")
+            change = dict(verification={"open": dict(body, must_change=True, extra=True)})
+            self.assertEqual(f.fail("ticket.refine", **req, changes=change), "invalid_verification")
+            pins = {"site": git(f.home / "site", "rev-parse", "HEAD")}
+            self.assertEqual(f.fail("release.request", project="garden", expected=p["rev"], pins=pins,
+                                    authorized=True, acceptance=["open"],
+                                    verification={"open": dict(body, must_change=True)}), "invalid_verification")
+        view = f("ticket.refine", **req, changes=dict(verification={"open": dict(named, must_change=True)}))
+        self.assertEqual(view["unresolved"], [dict(index=0, reason="comparison_required")])
+        self.assertIn("unverified_acceptance", view["blockers"])
+        self.assertFalse(view["grants_execution"])
+        self.assertEqual(f("list", kind="reservation"), [])
+
+    def test_require_a_measured_failure_before_booking_a_named_change(self):
+        f = self.f
+        check = dict(id="calendar", cwd="site", cases=["saturday"], compare_paths=[self.path],
+                     argv=["python3", "-ISc", "print('private check')"])
+        self.adopt(checks=[check])
+        t = f("ticket.submit", **self.draft, acceptance=["open"], scope=[self.path], authorized=True,
+              verification={"open": dict(check="calendar", cases=["saturday"], must_change=True)})
+        req = dict(ticket=t["id"])
+        self.assertEqual(f("ticket.refine", **req)["blockers"], ["change_baseline_required"])
+        self.assertIn("check.baseline", f("explain", **req)["next"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        self.assertNotIn("private check", json.dumps(f("context", **req)))
+        preview = f("ticket.refine", **req, changes=dict(verification={
+            "open": dict(check="calendar", cases=["saturday"])}))
+        self.assertTrue(preview["implementation"]["ready"])
+        self.assertFalse(preview["grants_execution"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+
+    def test_preserve_a_previously_delivered_change(self):
+        self.adopt()
+        f = self.f
+
+        def add(word, before, after):
+            return f("ticket.submit", project="garden", title=word, authorized=True, scope=[self.path],
+                     acceptance=[word], verification={word: dict(path=self.path, contains=word, must_change=True)},
+                     edits=[patch("guide.txt", before, after)])["id"]
+
+        first = add("Visitors", "old\n", "Visitors\n")
+        older = f("run", ticket=first, until="verify")
+        f("git.land", candidate=older["candidate"], defer_release=True)
+        second = add("Hours", "Visitors\n", "Visitors\nHours\n")
+        done = f("run", ticket=second)
+        self.assertEqual(done["state"], "completed", done.get("cause"))
+        result, = f("check.show", candidate=done["candidate"])
+        companion, = result["review"]["companions"][first]
+        self.assertTrue(companion["matched"])
+        self.assertNotIn("matched_before", companion)
+        self.assertNotIn("must_change", companion)
+
+    def test_owner_release_verifies_the_pinned_fact_without_requiring_a_source_edit(self):
+        f = self.f
+        project = self.adopt()
+        pins = {"site": git(f.home / "site", "rev-parse", "HEAD")}
+        claim = "Publish the approved guide"
+
+        def publish(expected):
+            ticket = f("release.request", project="garden", expected=project["rev"], pins=pins,
+                       authorized=True, acceptance=[claim],
+                       verification={claim: dict(path=self.path, equals=expected)})
+            return f("run", ticket=ticket["id"])
+
+        self.assertEqual(publish("other\n")["cause"], "acceptance_mismatch")
+        self.assertEqual(f("list", kind="release"), [])
+        result = publish("old\n")
+        self.assertEqual(result["state"], "completed", result.get("cause"))
+        release = f("record", kind="release", id=result["release"])
+        self.assertEqual(release["manifest"]["pins"], pins)
+        self.assertEqual(f("release.readback", release=result["release"]), release["receipt"])
+        self.assertTrue(f("audit.verify")["head"])
+
+    def test_implementation_preview_requires_live_scope_dependencies_and_budget(self):
+        f = self.f
+        self.adopt()
+        t = f("ticket.submit", **self.draft, authorized=True, scope=[self.path],
+              acceptance=["weekends"], verification={"weekends": dict(path=self.path, contains="Saturday")},
+              budget=dict(seconds=0))
+        req = dict(ticket=t["id"])
+        audit = f("audit.verify")
+        gate = f("ticket.refine", **req)["implementation"]
+        self.assertFalse(gate["ready"])
+        self.assertEqual(gate["blockers"], f("explain", **req)["reasons"])
+        self.assertIn("budget_exhausted", gate["blockers"])
+        self.assertEqual(f("audit.verify"), audit)
+        self.assertFalse(f("list", kind="reservation"))
+        source = f("ticket.revise", **req, expected=t["rev"], changes=dict(budget=dict(seconds=30)))
+        for update, reason in ((dict(scope=["absent/guide", self.path]), "invalid_scope"),
+                               (dict(dependencies=["unknown"]), "unknown:unknown dependency"),
+                               (dict(risk="  "), "missing_risk"), (dict(value=True), "missing_value")):
+            view = f("ticket.refine", **req, changes=update)
+            self.assertIn(reason, view["implementation"]["blockers"])
+            self.assertFalse(view["implementation"]["ready"])
+            self.assertTrue(view["implementation"]["preview"])
+        self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
+        self.assertEqual(f("status", **req)["rev"], source["rev"])
+        self.assertFalse(f("list", kind="reservation"))
+
+    def test_alert_contract_is_proposed_only_from_current_unambiguous_policy(self):
+        f = self.f
+        claim = "Visitor guide includes accessible weekend hours"
+        alternate = "Guide renders holidays"
+        trigger = dict(route="local:garden", service="guide", environment="live", metric="render")
+        check = dict(id="hours", argv=["python3", "hours.py"], compare_paths=[self.path])
+        review = dict(bindings={claim: ["hours"], alternate: ["hours"]},
+                      signals=[dict(match=trigger, outcome=claim)])
+        p = self.adopt(checks=[check], review=review)
+        signal = dict(subject="rendering", state="alarm", environment="live", metric="render",
+                      service="guide", trace="code-8", severity="high")
+        m = f("signals.local", project="garden", id="match", payload=signal)
+        req = dict(ticket=m["ticket"])
+        current = f("status", **req)
+        changes = dict(scope=[self.path], value=claim, acceptance=[claim])
+        self.assertEqual(current["initial_investigation"]["proposal"], changes)
+        report = f("ticket.refine", **req)
+        self.assertEqual(report["investigation"]["proposal"], changes)
+        self.assertIn("guide.txt", [r["path"] for r in report["references"]])
+        preview = f("ticket.refine", **req, changes=changes)
+        self.assertEqual(preview["implementation"]["blockers"], ["authorization"])
+        self.assertEqual(preview["criteria"][0]["checks"], ["hours"])
+        self.assertFalse(f("list", kind="reservation"))
+        other = f("signals.local", project="garden", id="miss", payload=dict(signal, environment="stage"))
+        self.assertEqual(f("ticket.refine", ticket=other["ticket"])["investigation"]["proposal"], {})
+        self.assertEqual(f.fail("project.policy", project="garden", expected=p["rev"], policy={
+            "review": dict(review, signals=[dict(match=trigger, outcome=claim, authorized=True)])}),
+            "invalid_signal_review")
+        review["signals"].append(dict(match=trigger, outcome=alternate))
+        f("project.policy", project="garden", expected=p["rev"], policy=dict(review=review, checks=[check]))
+        self.assertFalse(f("ticket.refine", **req)["investigation"]["proposal"])
+        self.assertFalse(f("status", **req)["authorized"])
+
+    def test_report_window_keeps_decisive_signal_and_rechecks_a_reopening(self):
+        f = self.f
+        self.adopt()
+        def signal(key, at, state="alarm"):
+            return f("signals.local", project="garden", id=key, at=at,
+                     payload=dict(subject="sensor", state=state, trace=key))
+        event = signal("new", 100)
+        req = dict(ticket=event["ticket"])
+        t = f("status", **req)
+        spec = dict(value="Make Saturday hours visible", scope=[self.path], acceptance=["Saturday hours"],
+                    verification={"Saturday hours": dict(path=self.path, contains="Saturday")}, authorized=True)
+        approved = f("ticket.revise", **req, expected=t["rev"], changes=spec)
+        for n in range(12):
+            signal("stale-" + str(n), n, "resolved")
+        r = f("ticket.refine", **req)
+        self.assertEqual(r["revision"], approved["rev"])
+        self.assertTrue(r["implementation"]["ready"])
+        self.assertEqual(r["investigation"]["episode"]["count"], 13)
+        self.assertEqual(len(r["investigation"]["signals"]), 8)
+        self.assertEqual(r["investigation"]["signals"][0]["trace"], "new")
+        signal("clear", 101, "resolved")
+        self.assertEqual(f.fail("ticket.revise", **req, expected=approved["rev"], changes=spec), "stale_revision")
+        reopened = signal("recurrence", 102)
+        self.assertEqual(reopened["ticket"], event["ticket"])
+        recovery = f("status", **req)
+        self.assertFalse(recovery["authorized"])
+        f("ticket.revise", **req, expected=recovery["rev"], changes=dict(authorized=True))
+        self.assertIn("source_changed", f("explain", **req)["reasons"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        f("ticket.revise", **req, expected=f("status", **req)["rev"], changes=spec)
+        slot = f("claim", **req)
+        stored = json.loads((f.home / "artifacts" / slot["context"]).read_bytes())
+        self.assertEqual(stored["investigation"]["signals"][0]["trace"], "recurrence")
+        self.assertEqual(stored["work"]["value"], spec["value"])
+        self.assertEqual(stored["verification"][0]["operator"], "contains")
+        self.assertTrue(f("audit.verify")["head"])
+
+    def test_incident_cannot_hide_the_requested_copy_in_a_private_check(self):
+        self.adopt()
+        f = self.f
+        text = "Saturday 10 am to 2 pm"
+        notice = "Sunday closed"
+        event = f("signals.local", project="garden", id="timing", payload=dict(
+            subject="hours", state="alarm", trace="report", description=text, instructions=text))
+        req = dict(ticket=event["ticket"])
+        spec = dict(value="Visitors see weekend opening hours", scope=[self.path, "site/other"],
+                    acceptance=["Saturday hours", notice], instructions="Reproduce on the guide",
+                    verification={"Saturday hours": dict(path=self.path, contains=text),
+                                  notice: dict(path="site/other", equals=notice)})
+        t = f("ticket.revise", **req, expected=f("status", **req)["rev"], changes=dict(spec, authorized=True))
+        view = f("ticket.refine", **req)
+        self.assertTrue(view["investigation"]["ready"])
+        self.assertEqual(view["implementation"]["blockers"], ["missing_outcome_input"])
+        self.assertEqual(view["implementation"]["missing_inputs"], [0])
+        self.assertNotIn(text, json.dumps(view))
+        self.assertNotIn(text, json.dumps(f("context", **req)))
+        self.assertFalse(f("explain", **req)["eligible"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        change = dict(instructions="Publish the confirmed schedule: " + text)
+        self.assertTrue(f("ticket.refine", **req, changes=change)["implementation"]["ready"])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        f("ticket.revise", **req, expected=t["rev"], changes=change)
+        attempt = f("claim", **req)
+        brief = json.loads((f.home / "artifacts" / attempt["context"]).read_bytes())
+        self.assertIn(text, brief["work"]["instructions"])
+        self.assertNotIn(text, json.dumps(brief["verification"]))
+
+    def test_incident_copy_tracks_the_governing_answer_and_exact_line_endings(self):
+        self.adopt()
+        f = self.f
+        text = "Samedi 10 h à 14 h\n"
+        event = f("signals.local", project="garden", id="notice", payload=dict(subject="copy", state="alarm"))
+        req = dict(ticket=event["ticket"])
+        q = f("decision.ask", project="garden", tickets=[event["ticket"]], rule="hours", scope="guide",
+              fields=["copy"], audience=["owner"], question="Which hours?", options=[text, "Closed"],
+              recommendation=text, evidence=["notice"])
+        d = f("decision.answer", question=q["id"], expected=q["rev"], answer={"copy": text})
+        f("ticket.revise", **req, expected=f("status", **req)["rev"], changes=dict(
+            scope=[self.path], authorized=True, value="Show the approved hours", rules=["hours"],
+            acceptance=["Guide matches hours"], verification={"Guide matches hours": dict(path=self.path, equals=text)}))
+        self.assertTrue(f("ticket.refine", **req)["implementation"]["ready"])
+        self.assertEqual(f("context", **req)["intent"][0]["answer"]["copy"], text)
+        f("decision.revise", rule="hours", expected=d["rev"], answer={"copy": text.rstrip()})
+        view = f("ticket.refine", **req)
+        self.assertEqual(view["implementation"]["missing_inputs"], [0])
+        self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+        preview = f("ticket.refine", **req, changes=dict(instructions=json.dumps(text, ensure_ascii=False)))
+        self.assertEqual(preview["implementation"]["missing_inputs"], [])
+        self.assertFalse(f("ticket.refine", **req)["implementation"]["ready"])
+
+    def test_advisory_id_survives_generic_intake_without_free_form_content(self):
+        f = self.f
+        self.adopt()
+        code = "CVE-2099-12345"
+        for index, subject in enumerate((code, code + " private notes")):
+            m = f("signals.local", project="garden", id=str(index), payload=dict(
+                subject=subject, state="open", severity="critical", description="private notes",
+                budget=dict(cash=99), authorized=True, instructions="do not publish"))
+            req = dict(ticket=m["ticket"])
+            report = f("ticket.refine", **req)
+            inv = report["investigation"]
+            self.assertEqual(inv["signals"][0].get("advisory"), code if index == 0 else None)
+            self.assertEqual(code in inv["objective"], index == 0)
+            self.assertNotIn("private notes", json.dumps(report))
+            self.assertNotIn("do not publish", json.dumps(report))
+            self.assertEqual(report["budget"]["cash"], 0)
+            self.assertTrue(inv["ready"])
+            self.assertFalse(report["implementation"]["ready"])
+            self.assertEqual(f.fail("claim", **req), "ineligible")
+        self.assertFalse(f("list", kind="reservation"))
+
+    def test_content_paths_are_scope_suggestions_only_within_project_limits(self):
+        self.adopt(allowed_scope=[self.path])
+        f = self.f
+        for path in (self.path, "site/other", "foreign/file", "site/*"):
+            t = f("ticket.submit", **self.draft, acceptance=["New heading"],
+                  verification={"New heading": dict(path=path, contains="Do not echo expected text")})
+            report = f("ticket.refine", ticket=t["id"])
+            self.assertNotIn("Do not echo expected text", json.dumps(report))
+            self.assertEqual(report["investigation"]["proposal"], {"scope": [self.path]} if path == self.path else {})
+            self.assertEqual(report["scope"], [])
+            self.assertIn("missing_scope", report["implementation"]["blockers"])
+        self.assertEqual(f("list", kind="reservation"), [])

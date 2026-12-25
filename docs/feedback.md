@@ -195,6 +195,46 @@ was detected. It cannot prove causality. Use separate product targets and
 experiment permissions. Mission scans create private, unapproved work for
 agent gaps and preserve independent human decisions.
 
+Each mission report, scan, discovery read or coverage summary takes one
+observation time for all its measurements. Each objective still uses its
+own delay and window. A standing measurement and its ticket decision share
+the same result. A history request reads both periods at the same instant.
+The next read advances the cutoff. Permissions and expiry checks use the
+live clock.
+
+For a declared proxy, a guardrail breach on either defined standing
+measure takes precedence even if the cohorts differ. When the populations
+differ, inspect the overlap and unmatched counts. Gains require the same
+nonempty set of subjects and releases.
+
+### Inspect protected outcomes before declaring a proxy
+
+The read-only `product discover` result includes `protected_comparisons`.
+Each row names a standing objective (`id`) and one outcome it directly
+protects (`outcome`). The arrays follow that order. `declared` says whether
+an active mission already compares this pair. The comparison uses each
+measure's own baseline and direction. A positive gain means improvement.
+For example, faster login and lower completion give `opposing`, even if
+completion still meets its target. A worse protected result without an
+improvement in the first measure gives `decline`. An unchanged or better
+protected result gives `no_decline`. A declared proxy still flags a gain
+with a flat outcome.
+
+Check `state` first. A guardrail takes priority over incomplete measurements.
+Distinct metrics need the same cohort, denominator, time window and exact
+set of release and subject pairs. A population gap includes counts of
+overlapping and unmatched pairs. Weighted measures and incompatible
+definitions get no estimate of change. Confirm that sources use consistent
+identities, especially where `different_sources` is true.
+
+For a measured, unweighted protected rate with a baseline between zero and
+one, `shortfall` is the adverse rate difference times the matched count.
+A drop from 80% to 60% over ten starts gives two baseline-equivalent events.
+That estimate can be fractional. Sample variation and changes in who
+started can explain the difference. Investigate with independent evidence
+before drawing a causal conclusion. Reading this result leaves tickets,
+trials, permissions and budgets unchanged.
+
 ## Observe independent releases and paired decisions
 
 An isolated builder has its own ledger. A trusted observer can record what happened

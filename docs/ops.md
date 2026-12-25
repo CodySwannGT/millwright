@@ -127,15 +127,89 @@ millwright audit verify
 millwright doctor
 ```
 
+Restore checks that the decrypted input contains one complete compressed stream and one tar with its end markers. Keep the original ciphertext and receipt. If the decoder reports `INVALID_BACKUP`, inspect the source copy and the digest before taking further action. A rejected input leaves the writer authority in place.
+
+The backup and retirement commands still write gzip. For compatibility trials, restore can also read a single checksummed Zstandard frame with a window up to 256 MiB. It uses Python's optional [Zstandard module](https://docs.python.org/3.14/library/compression.zstd.html) or the system [libzstd streaming decoder](https://github.com/facebook/zstd/blob/dev/lib/zstd.h). A missing decoder returns `ZSTD_REQUIRED`. Before relying on compact input, demonstrate a clean restore on the current, rollback, rehearsal and off-site installations and retain those readers for the lifetime of the archive. An older gzip-only installation cannot recover this format.
+
 An ordinary backup holds the database writer for the SQLite snapshot and a filesystem inventory. It releases the writer before reading draft contents, scanning for secrets or building the private archive. The shared writer fence stays in place to prevent concurrent restore or retirement. The scheduler and controller can continue. If a captured file changes during collection, the export fails closed. For `SNAPSHOT_CHANGED`, wait for the file changes to settle and use a new request ID. Check the destination and receipt before retrying any uncertain result. Changes during encryption belong to the next backup.
 
-Allow space for the uncompressed snapshot, staged drafts, a database copy and the new encrypted export while previous archives are retained. Repeated draft files with the same contents and executable bit are stored once. These archives use snapshot schema 2 and require Millwright 1.25.1 or later to restore. Restoration creates independent files and verifies workspace digests. Schema 1 exports remain readable. Keep a compatible export for any older rollback installation. Retirement retains the exclusive fence and exports every file separately.
+During capture, allow space for the full uncompressed snapshot, staged drafts and a database copy while previous archives are retained. After checking for changes, the controller discards the staged files. It compresses the frozen tar in the original order into a single gzip stream and releases each temporary part after reading it. There are at most 16 anonymous files. The first 15 each hold at most 256 MiB and the last can grow. A second recipient adds a second ciphertext. Keep a conservative capacity check for the growing outputs, filesystem overhead, other writers and delayed space reclamation. The archive format and restore procedure are unchanged.
+
+Repeated draft files with the same contents and executable bit are stored once. These archives use snapshot schema 2 and require Millwright 1.25.1 or later to restore. Restoration creates independent files and verifies workspace digests. Schema 1 exports remain readable. Keep a compatible export for any older rollback installation. Retirement retains the exclusive fence and exports every file separately.
 
 Keep the recovery identity separately from backup data. Authenticate the digest from the backup receipt over a separate channel. Restore assumes an operator-controlled archive and digest. The SQLite snapshot, Git mirrors, permitted drafts, linked worktree indexes, intelligence, immutable artifacts, archive, sealed migration files and public release key are included. Private or ignored draft files block export and require separate custody. Interrupted work is suspended with a checkpoint and its previous reservation settled conservatively. Delegated access and worker bindings are invalidated. Release keys and broker files are excluded. Checkpoint and drain changes before backup and separately escrow the migration decryption key, release signing key, external repositories, stashes, private ignored files and customer data. The database snapshot cannot make in-flight external systems atomic.
 
 The owner cookie in writer.json references a private authority under the parent's .mw-fences directory. For cross-host recovery put that directory on independent trusted storage with reliable POSIX lock semantics mounted at the same absolute path. Never share the SQLite file. Restore needs exclusive access to the authority. If it is offline or the old generation cannot be fenced, stop and recover that authority first. The restored generation remains paused. Reconnect repos, verify the actual target state for every ambiguous effect, re-enroll credentials and workers, recommission, reconcile suspended tickets and resume. Verify shared locking and power loss on deployment hardware. The portable controller recovery probe uses a disposable Linux guest, host-side age over private standard streams, and only the independent fence directory shared with the old instance.
 
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
+
+### Recover a missing controller checkout
+
+Losing a whole controller checkout can prevent new backups, even after a draft was saved. A worker can also lose its own source copy. For a worker loss alone use normal suspension and reassignment. Keep the last verified backup.
+
+For a missing controller checkout, inspect the attempt, its ticket, the workspace and its checkpoint. Let the attempt settle first. On a stopped worker, revoke that worker and reconcile the attempt with `recover`. Check its reservation. From the private owner interface, preview the repair and compare the missing repositories, source, pins, digest and revision with your records.
+
+```sh
+millwright workspace recover --attempt "$ATTEMPT" --checkpoint "$CHECKPOINT"
+millwright workspace recover --attempt "$ATTEMPT" --checkpoint "$CHECKPOINT" --approve "$PLAN"
+millwright record --kind workspace_recovery --id "$ATTEMPT"
+```
+
+Use the preview's plan digest only for the reviewed repair. The operation writes whole absent directories, preserves the existing Git registration and refuses drift. It leaves ticket state, holds, assignments, revisions of the ticket and publication unchanged. It cannot establish whether other edits existed after the checkpoint. An earlier version could record an empty checkpoint if the whole directory vanished during suspension. Investigate unexpected deletions before using a saved tree.
+
+Omit the checkpoint only when that attempt has none. Review the resulting commit pins and the risk of unsaved changes. This path reconstructs the permitted committed files. Uncommitted edits remain unknown. Missing Git metadata, an edited sibling checkout or a partial directory needs separate investigation. Never clear an existing path to force the repair. After interruption, inspect the saved receipt and preview again. Verify each worktree, the new encrypted backup and a restore before relying on it.
+
+### Recover a publication after restoring a controller
+
+Restore disables GitHub App bindings and Git remotes and keeps admissions
+paused. Inspect the restore receipt's `publications` list and any
+`publication_reconciliation` health alerts alongside the ordinary
+`uncertain` list. Each publication has a record kind and an ID. These
+cover the snapshot. Check for later activity separately before resuming.
+
+Reconnect the original destination explicitly. Use `git connect` with the
+restored revision for a standalone remote, or preview and reapply the
+[GitHub connection](factory-github.md) for the same repository, App and
+installation. Readback needs only `fetch` for a Git ref, `sync` for an
+issue or comment, or `checks` for a pull request. An owner can then run
+
+```sh
+millwright effects reconcile --kind git_effect --effect "$PUSH_ID"
+millwright effects reconcile --kind github_effect --effect "$MERGE_ID" --method squash
+```
+
+For a GitHub issue edit supply the original `changes` object in the JSON
+arguments. For an issue comment supply the original `body`. Supply the
+original merge method for a merge. The controller compares these inputs
+against the recorded intent. It reads the receiver and updates the
+local receipt only on a match. The operation sends no push, issue edit,
+comment or merge request. A confirmed merge can move its original
+integrating attempt into observation. It cannot restart a suspended
+attempt or establish a production result.
+
+A different branch head, a changed issue, a missing record or an
+unverifiable destination leaves the effect pending. Do not replay the
+write to resolve the uncertainty. Check the provider history and any
+independent receipts. Observing a matching ref establishes its current
+value. It does not prove who pushed it.
+
+### Keep a settled checkout in its Git mirror
+
+A closed ticket can have an unmerged candidate. Its working files may duplicate bytes the controller already retains in the candidate's Git objects. Use the private owner interface to preview one settled attempt. It requires a completed, cancelled or rejected ticket, no hold or claim, a settled reservation, local objects, the original branch and a matching index. Every visible file and executable bit must match the permitted candidate. Private omissions stay omitted. Untracked files, ignored additions, stashes or edited sources stop the operation. Never use this for user-maintained folders, local attributes or timestamps. The recoverable unit is the controller's Git checkout.
+
+```sh
+millwright workspace storage --attempt "$ATTEMPT" --mode compact --reserve "$SPARE_BYTES"
+millwright workspace storage --attempt "$ATTEMPT" --mode compact --reserve "$SPARE_BYTES" --approve "$PLAN"
+millwright record --kind workspace_storage --id "$ATTEMPT"
+```
+
+Inspect the ticket, candidate pins, source digest, revision, allocated bytes and cost of re-expansion first. Supply the exact plan digest only within your existing authority. The optional reserve in bytes can raise the project disk floor. Retain a verified independent backup. Count no space as free until you remeasure. Keep room to expand the required checkouts before a downgrade. A complete site restore still needs all workspaces at full size.
+
+Compaction removes only byte-matched working copies. It keeps the Git link, branch, index, checkpoint, evidence and project unchanged. Raw Git status can show absent files. The controller blocks ordinary checkout operations on that workspace. Do not stage the apparent deletions. To recover the files, preview with `--mode expanded` and apply the new digest. This reads the local candidate objects without contacting the origin. The complete checkout must pass the same comparison. Use `git.prune` only for its existing landed-work purpose.
+
+After a lost reply check the workspace and last receipt. A committed intent can leave the workspace in `changing`. A fresh preview identifies the remaining files. Recheck the source and the reserve before approving completion or a return to the prior mode. A different plan needs a new request ID. Preserve unexpected files for investigation. Changing one checkout does not stop the scheduler. An overlapping snapshot can detect change and decline.
+
+An ordinary encrypted export includes complete permitted checkout files even for compact workspaces. Restoration verifies the working tree and resolves the storage marker. An older reader can restore the same files while leaving the marker in its record. After upgrading, a preview may report `restored`. Review and approve `expanded` to reconcile that record. Expand before switching a running controller to an older version.
 
 ### Transfer and verify removal
 
@@ -177,6 +251,14 @@ The tool moves the source into a private sibling location and removes only previ
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_ops_retirement test_ops.Recovery.test_j5` to exercise these paths only in new temporary synthetic installations.
 
 
+### Stage a frozen backup on a separate Linux volume
+
+The owner RPC `backup.staged` accepts the ordinary `recipient`, `output` and optional `rehearsal` arguments plus an explicit `scratch` object. Use a trusted encrypted filesystem with anonymous temporary file support. Verify volume identity, encryption, mount and snapshot custody independently before each use and after a reboot or remount. Device and inode numbers can be recycled. The frozen tar contains plaintext until the encryptors consume it. A block snapshot can retain those bytes after the descriptor closes.
+
+Set `directory` to an existing absolute path on a different device from the controller home. It must belong to the controller account with mode 0700 and no symlink components. Bind `device` and `inode` to the observed directory. Set `limit` to the positive maximum raw tar length and `reserve` to the positive spare capacity required on that volume, both in bytes. Include space for concurrent ciphertext and other work when choosing the reserve. The controller preallocates the limit after releasing the database writer and checks free space again before encryption. Concurrent allocations can still consume that space.
+
+A short read or write stops publication. The scratch descriptor stays open while sealing and closes before a successful response. Allow for any file retained by the filesystem until its allocation is visibly reclaimed. The operation never falls back to the home volume. The database copy and draft preparation still use the home volume. Older controllers reject the separate operation. Ordinary `backup` and retirement keep their original placement. On success, compare the receipt’s `scratch.plan` digest and `scratch.bytes` against the approved inputs, then verify the encrypted export and restore through the usual procedure. Store a request ID before starting. The controller commits that intent before resolving either destination and before inspecting the scratch filesystem. A failed preflight or a lost reply after this point can leave the request in `reconcile`. Inspect both output paths and backup records before deciding whether a new request is safe. Replaying the ID cannot produce a second export.
+
 ## Signed upgrades
 
 The operator starts with an independently trusted key. The release manifest binds platform, architecture, schema, file inventory, source revision, digest, channel, sequence and expiry. Use stable, early, canary or conservative. Keep sequence increasing even when version strings repeat. The updater accepts local directories and HTTPS feeds. Trust rotation requires explicitly pinning the replacement public key before retiring the old one.
@@ -204,6 +286,10 @@ millwright project migrate --status "$PLAN_ID"
 ```
 
 The compact view groups unresolved shell expressions by file and counts each occurrence. It lists scripts that reference Lisa, static workflow calls, proposed replacements and reasons to hold the transfer. Each ID points to the complete evidence including line numbers and ownership. Use `--summary` only for planning or status. Status describes the saved observation. Plan again to inspect current files. Never treat a plan ID as permission to apply.
+
+A project with a `gates` block in `.lisa.config.json` needs independent behavioral checks before a transfer. The supported wrapper rehearsal cannot establish those checks. Such plans stay on hold, including when the configuration cannot be read. An earlier transfer can roll back with its original configuration intact.
+
+The compact `gates` counts distinguish required, optional and disabled declarations across all moments. `registry_defaults` counts enabled entries with no explicit task or check reference. Inspect the pinned registry for their behavior. `unresolved` counts parsing gaps, including unsupported fields or missing literal task references. A zero count says nothing about execution. The full plan retains identifiers, App IDs and hashes of the configuration, declarations, runner, check names and explicitly referenced scripts. Compare the UTF-8 hashes of exact task names and script bodies against independent inputs. Inspect the effective hook path, fallback scripts, installed files and external reporting separately. A check name alone cannot establish its issuer or outcome.
 
 The four version fields answer separate questions.
 

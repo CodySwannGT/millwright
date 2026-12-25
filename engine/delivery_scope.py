@@ -23,6 +23,9 @@ def authorize(c, run, files, policy, fresh, sources):
     """Prepare a separate archive per explicit input boundary. Everything else gets the full tree."""
     planned = []
     plan = run["plan"]
+    # A cached success cannot show the transition requested by this criterion.
+    compare_now = {row["link"]["check"] for row in plan["acceptance"]["criteria"]
+                   if row.get("must_change") and "link" in row}
     for check in plan["commands"]:
         components = check.get("components")
         compare = "compare_paths" in check
@@ -37,7 +40,7 @@ def authorize(c, run, files, policy, fresh, sources):
         # network. A worker cannot submit its own cache record.
         signature = digest([c.instance, run["project"], artifact, check, policy, plan["image"],
                             plan["inputs"], plan["python"], plan.get("runtime"), plan["controls"], plan["drivers"]])
-        hit = None if fresh else c.get("check_result", signature)
+        hit = None if fresh or check["id"] in compare_now else c.get("check_result", signature)
         if hit:
             proof = c.need("verification", hit["run"])
             require(proof["passed"] and proof["verifier"] == c.instance

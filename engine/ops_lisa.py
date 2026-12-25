@@ -15,7 +15,7 @@ from core import Error, canonical, digest, now, require
 from ops_controls import Authority, initial, supported, swap
 from delivery_checks import RUNTIME, tar
 from ops import write
-from ops_lisa_versions import installation
+from ops_lisa_versions import GATE_CONFIG, GATE_HOLD, LEVELS, installation
 from quality_inventory import inventory
 
 T = Path(__file__).resolve().parents[1] / "examples/lisa/templates"
@@ -518,7 +518,7 @@ def prepare(c, m):
     )
 
 
-def preserve_quality(m, p, control):
+def preserve_quality(m, p, control, *, rollback=False):
     """Recheck all declarations and opaque files, including untracked overlays."""
     for k, h in m["controls"].items():
         src = p / k
@@ -546,7 +546,14 @@ def preserve_quality(m, p, control):
         require(scan["files"].get(path) == m["observed"]["files"].get(path), "VERSION_DRIFT")
     require(scan["config"] == m["observed"]["config"] and scan["hooks"] == m["observed"]["hooks"],
             "HOOK_CONFIG_DRIFT")
-    require(set(scan["unknown"]) <= {"unverifiable writer"}, "CONTROL_DRIFT")
+    tolerated = {"unverifiable writer"}
+    # A plan issued by an older controller must still be reversible. Only an
+    # unchanged, previously pinned configuration can qualify for rollback.
+    if rollback and GATE_CONFIG in original["files"] and (
+        scan["files"].get(GATE_CONFIG) == original_scan["files"].get(GATE_CONFIG)
+    ):
+        tolerated.add(GATE_HOLD)
+    require(set(scan["unknown"]) <= tolerated, "CONTROL_DRIFT")
 
     wrappers = {p / name for name in changed}
 
@@ -593,7 +600,7 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
     base, goal = (new, old) if rollback else (old, new)
     require(ctrl.get("writer") == "none" and ctrl["plan"] == m["id"], "FENCE_REQUIRED")
     require(git(p, "rev-parse", "HEAD") in (base, goal), "HEAD_MOVED")
-    preserve_quality(m, p, control)
+    preserve_quality(m, p, control, rollback=rollback)
     sealed = (c.home / "migrations" / m["id"]).read_bytes()
     require(m["snapshot"] == digest(sealed), "SNAPSHOT_CHANGED")
     snapshot = json.loads(
@@ -639,7 +646,7 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
             "postinstall" not in json.loads(git(p, "show", "HEAD:package.json"))["scripts"],
             "REACTIVATION_RISK",
         )
-    preservation = preserve_quality(m, p, control)
+    preservation = preserve_quality(m, p, control, rollback=rollback)
     control.change(ctrl, nextstate)
     return dict(
         m,
@@ -659,7 +666,15 @@ def summary(plan):
         for ref in calls:
             if "/lisa/" in ref.lower():
                 workflows.setdefault(path, []).append(ref)
-    return dict(id=plan["id"], root=plan["root"], phase=plan["phase"], head=obs["head"],
+    extra = {}
+    if "gates" in obs:
+        gates = obs["gates"]
+        counts = Counter(row["level"] for row in gates["declarations"])
+        defaults = sum(row["level"] != "off" and not ({"run_sha256", "await_sha256"} & row.keys())
+                       for row in gates["declarations"])
+        extra["gates"] = dict({k: counts[k] for k in LEVELS}, registry_defaults=defaults,
+                              unresolved=gates["unresolved"])
+    return dict(id=plan["id"], root=plan["root"], phase=plan["phase"], head=obs["head"], **extra,
                 holds=dict(holds), replacements=sorted(k for k, v in obs["files"].items() if v["action"] == "replace"),
                 lisa_workflows=workflows, templates=obs.get("templates", {}),
                 **{k: obs.get(k) for k in ("declared", "pinned", "installed", "receipt", "apply_receipts",
@@ -798,11 +813,11 @@ def reconcile(c, m, control, action, stop):
         p = Path(m["root"])
         readback(m, p, reverse)
         result = dict(m, phase="rolled_back" if reverse else "active", generation=goal["generation"],
-                      quality_preservation=preserve_quality(m, p, control))
+                      quality_preservation=preserve_quality(m, p, control, rollback=reverse))
     else:
         if state == before:
             # Refuse an obsolete transfer before suspending the current writer.
-            preserve_quality(m, Path(m["root"]), control)
+            preserve_quality(m, Path(m["root"]), control, rollback=reverse)
             control.change(before, blocked)
         m = c.put("migration", mid, dict(m, phase="reversing" if reverse else "fenced"))
         c.commit()

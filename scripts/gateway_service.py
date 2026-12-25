@@ -6,7 +6,7 @@ import re
 import secrets
 import sys
 
-from factory_common import SCRIPTS, encode, read, require, run, save, sha
+from factory_common import AGE_RECIPIENT, SCRIPTS, encode, read, require, run, save, sha, valid
 import factory_cloud as cloud
 
 sys.path.insert(0, str(SCRIPTS.parent / "engine"))
@@ -27,6 +27,8 @@ home=/srv/mw-gateway
 def proposal(policy, state):
     require(policy.get("schema") == 2 and len(encode(policy)) <= 12000, "remote_policy_required_or_too_large")
     gateway_host.validate(policy)
+    # This host's firewall and systemd unit deliberately deny instance metadata.
+    require(policy["provider"]["kind"] != "ec2", "managed_gateway_blocks_metadata")
     remote = policy["remote"]
     require(gateway_remote.endpoint(remote) == (state["privateIp"], 8443), "wrong_listener")
     gateway_remote.identities(remote)
@@ -84,7 +86,7 @@ printf '{{"recipient":"%s"}}' "$(age-keygen -y {key})"
 """)
     try:
         recipient = material["recipient"]
-        require(re.fullmatch("age1[a-z0-9]{58}", recipient), "bad_enrollment_recipient")
+        require(valid(AGE_RECIPIENT, recipient), "bad_enrollment_recipient")
         encrypted = run(["age", "-r", recipient], "encryption_failed", input=value)
         payload = base64.b64encode(encrypted).decode()
         result = send(PREFIX + f"""

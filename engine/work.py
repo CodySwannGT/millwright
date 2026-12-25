@@ -3,6 +3,7 @@
 import json
 import os
 import time
+from fnmatch import fnmatchcase
 from functools import cached_property
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import knowledge
 import scopes
 import standing
 import worker_policy
+import ticket_investigation
 import ticket_refinement
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 from operations import WORK as OPS
@@ -27,7 +29,7 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
-def submit(c, a, *, monitor=None, release=None, instrument=None):
+def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
     require(not {"review_target", "review_submission", "review_handoff"} & a.keys(), "review_requires_revision")
@@ -41,6 +43,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None):
         identity = digest(["release.request", identity, release])
     for prior in c.all("ticket"):
         if (prior.get("dedup") == identity and prior["project"] == a["project"]
+                and prior.get("episode") == (identity if incident else None)
                 and prior.get("release_request") == release):
             c.event("duplicate", prior["id"], dict(source=a.get("source", "local")))
             return prior
@@ -121,6 +124,10 @@ def submit(c, a, *, monitor=None, release=None, instrument=None):
         cause="intake",
     )
     t["forecast"] = economy.forecast(c, t)
+    if incident:
+        t["episode"] = identity
+    if incident or not t["scope"] or not t["acceptance"]:
+        t["initial_investigation"] = ticket_investigation.draft(project, t, [incident] if incident else [])
     saved = c.put("ticket", id, t, 0)
     intent.reconcile(c, project, set(t["rules"]).intersection(project["policy"].get("intent", {})))
     return saved
@@ -223,13 +230,28 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     if t.get("dispute") or t.get("signal_hold"):
         reasons.append("reconciliation")
     for field in ("value", "scope", "acceptance", "risk", "recovery", "budget"):
-        if not t.get(field) or (isinstance(t[field], str) and not t[field].strip()):
+        if not t.get(field) or (field in ("value", "risk", "recovery")
+                               and (not isinstance(t[field], str) or not t[field].strip())):
             reasons.append("missing_" + field)
+    if t.get("episode") or t.get("kind") in ("incident", "infrastructure", "triage"):
+        episode = ticket_investigation.episode_for(c, t)
+        if t.get("episode") and not ticket_investigation.witnessed(c, t, episode):
+            reasons.append("reconciliation")
+        if episode and isinstance(t.get("value"), str) and t["value"].strip() == t["title"].strip():
+            reasons.append("missing_value")
+        if episode and ticket_investigation.missing_inputs(c, t):
+            reasons.append("missing_outcome_input")
     if t.get("source_changed"):
         reasons.append("source_changed")
-    if any(not name.strip() or name.startswith("/") or ".." in name.split("/") for name in t["scope"]):
+    if any(not name.strip() or not name.isprintable() or "\\" in name
+           or set(name.split("/")).intersection({"", ".", ".."}) for name in t["scope"]):
         reasons.append("invalid_scope")
-    if ticket_refinement.plan(c, p, t)["unresolved"]:
+    elif not (t.get("instrument") or t.get("consultation")) and any(
+            "/" in name and not any(fnmatchcase(repo, name.partition("/")[0]) for repo in p["mirrors"])
+            for name in t["scope"]):
+        reasons.append("invalid_scope")
+    evidence = ticket_refinement.plan(c, p, t)
+    if evidence["unresolved"]:
         reasons.append("unverified_acceptance")
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
@@ -300,6 +322,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             or scopes.overlaps(t["scope"], o["scope"])
         ):
             reasons.append("conflict:" + o["id"])
+    if not reasons and (problem := ticket_refinement.change_blocker(c, p, t, evidence["criteria"])):
+        reasons.append(problem)
     return reasons
 
 
@@ -382,10 +406,21 @@ def explain(c, t, preview=False, *, reads=None):
     for reason in reasons:
         if reason.startswith(("decision:", "question:")):
             wake.append("governing answer")
+        elif reason == "missing_outcome_input":
+            wake.append("use ticket.refine to locate missing copy, supply approved text or bind a behavior check")
         elif reason.startswith("unbound_intent:"):
             wake.append("link governing rule or narrow scope")
-        elif reason in ("unverified_acceptance", "missing_acceptance", "missing_scope", "source_changed", "invalid_scope"):
+        elif reason in ("unverified_acceptance", "missing_acceptance", "missing_value", "missing_scope",
+                        "source_changed", "invalid_scope"):
             wake.append("use ticket.refine to inspect the request and bind each outcome, then ticket.revise")
+        elif reason == "change_source_unavailable":
+            wake.append("restore readable pinned sources for the project before checking the change")
+        elif reason == "change_already_matched":
+            wake.append("use ticket.refine to distinguish new file changes from preservation")
+        elif reason == "change_baseline_required":
+            wake.append("measure the current base with check.baseline and compare_paths")
+        elif reason == "change_not_reproduced":
+            wake.append("review the failing examples and separate changes from preservation in ticket.refine")
         elif reason == "missing_check":
             wake.append("register an independent check covering this scope")
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
@@ -563,7 +598,9 @@ def queue_consultation(c, a, *, monitor=None, observation=None):
     for key in a["tickets"]:
         t = c.need("ticket", key)
         require(t["project"] == a["project"], "scope")
+        investigation = ticket_investigation.current(c, c.need("project", t["project"]), t)
         context.append(dict(id=t["id"], rev=t["rev"], title=t["title"], risk=t["risk"],
+                            investigation=investigation, value=t["value"], scope=t["scope"],
                             acceptance=t["acceptance"], blockers=blockers(c, t, reads=reads), priority=t["priority"],
                             pins=knowledge.pins(c, t),
                             dependencies={dep: dependency(c, t, dep) for dep in t["dependencies"]}))

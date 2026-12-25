@@ -61,14 +61,14 @@ def history(c, project, ledger=None):
     ))
 
 
-def compare(rows, left, right):
+def compare(rows, left, right, *, windows=False):
     """Estimate costs under the same mix of observed pre-assignment strata.
 
     Restrict to common support. Equalize the populations with overlap weights.
     Do not impute incomplete usage or a final outcome for open work.
     """
     require(left != right, "same_method")
-    result = _matched(rows, (left, right))
+    result = _matched(rows, (left, right), windows=windows)
     decision = "uncertain" if result["overlap"] else "no_overlap"
     baseline, candidate = [result["arms"][arm].get("cost_interval") for arm in (left, right)]
     if baseline and candidate:
@@ -79,7 +79,24 @@ def compare(rows, left, right):
     return dict(result, status=decision)
 
 
-def _matched(rows, arms):
+def _reservation_windows(overlap, weights):
+    """Describe the time support behind each matched stratum without changing its weight."""
+    counts = {k: dict(strata=0, matched_per_arm=0)
+              for k in ("overlapping", "single_time", "disjoint", "unknown")}
+    for key, groups in overlap.items():
+        periods = [[row.get("started") for row in group] for group in groups.values()]
+        if any(type(at) is not int or at < 0 for starts in periods for at in starts):
+            kind = "unknown"
+        else:
+            start = max(map(min, periods))
+            end = min(map(max, periods))
+            kind = "overlapping" if start < end else "single_time" if start == end else "disjoint"
+        counts[kind]["strata"] += 1
+        counts[kind]["matched_per_arm"] += weights[key]
+    return counts
+
+
+def _matched(rows, arms, *, windows=False):
     strata = defaultdict(lambda: {name: [] for name in arms})
     totals = {}
     samples = defaultdict(list)
@@ -136,8 +153,11 @@ def _matched(rows, arms):
                     variance += (weights[key]/support)**2 * sum((x-center)**2 for x in residual)/(n*(n-1))
                 margin = 2 * math.sqrt(variance) / rate
                 result["cost_interval"] = [max(0, ratio-margin), ratio+margin]
-    return dict(arms=totals, matched_per_arm=support, strata=len(strata), overlap=len(overlap),
-                evidence=sorted(evidence), unit="USD API equivalent at frozen rates")
+    report = dict(arms=totals, matched_per_arm=support, strata=len(strata), overlap=len(overlap),
+                  evidence=sorted(evidence), unit="USD API equivalent at frozen rates")
+    if windows:
+        report["reservation_windows"] = _reservation_windows(overlap, weights)
+    return report
 
 
 def time_floors(rows, profiles):
@@ -250,7 +270,7 @@ def report(c, project, baseline, candidate, comparable=None):
     revisions = {name: c.need("profile", name)["rev"] for name in (baseline, candidate)}
     rows = [r for r in history(c, project) if revisions.get(r["profile"]) == r["revision"]
             and (not comparable or r["comparable"] == comparable)]
-    return compare(rows, baseline, candidate)
+    return compare(rows, baseline, candidate, windows=True)
 
 
 def monitor(c, choice):

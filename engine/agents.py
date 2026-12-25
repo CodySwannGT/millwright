@@ -50,9 +50,15 @@ def tree(paths, blobs=False, c=None, limit=96 << 20):
 
 
 def snapshot(c, t, x):
+    from delivery import validate
+
     w = c.need("workspace", x["id"])
+    require(all(Path(path).resolve() == c.home / "workspaces" / w["id"] / repo
+                for repo, path in w["paths"].items()), "workspace_changed")
+    validate(w)
     files = workspace_tree(w, c=c)
     require(files == workspace_tree(w), "changing_workspace")
+    validate(w)
     return c.put(
         "checkpoint",
         uid(),
@@ -89,6 +95,15 @@ def sync_files(dst, files, reader, prior, limit=96 << 20):
         data = reader(name, h)
         require(digest(data) == h, "changed")
         target.parent.mkdir(parents=True, exist_ok=True)
+        require(not target.is_symlink(), "changing_workspace", rel)
+        if target.is_dir():
+            # A tracked directory can become a file. Remove only empty directories left
+            # after the file deletions above. Never discard a concurrent addition.
+            try:
+                for root, _, _ in os.walk(target, topdown=False):
+                    os.rmdir(root)
+            except OSError as e:
+                raise Error("changing_workspace", rel) from e
         target.write_bytes(data)
         target.chmod(0o755 if executable else 0o644)
     require(files == tree(dst, limit=limit), "restore_failed")
@@ -117,6 +132,11 @@ def restore(c, t, w):
                 target.pop(k, None)
             else:
                 target[k] = value
+        # Independent changes can agree at every individual path yet require a file
+        # and a directory at the same location. Stop before touching the new checkout.
+        for name in target:
+            for parent in Path(name).parents:
+                require(parent.as_posix() not in target, "rebase_required", name)
     sync_files(w["paths"], target, lambda n, h: c.read(h), current, w.get("source_limit", 96 << 20))
     c.event("checkpoint_restored", w["id"], dict(project=t["project"], seconds=time.monotonic() - started))
 
@@ -786,6 +806,12 @@ def handle(c, op, a):
         return profile
     if op.startswith("worker."):
         return remote(c, op, a)
+    if op == "workspace.storage":
+        import workspace_storage
+        return workspace_storage.change(c, a)
+    if op == "workspace.recover":
+        import workspace_recovery
+        return workspace_recovery.rebuild(c, a)
     if op == "workspace.list":
         return [w for w in c.all("workspace") if not a.get("ticket") or a["ticket"] == w["ticket"]]
     if op == "preview":

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import signal
 import sqlite3
 import subprocess
 import sys
@@ -17,11 +18,30 @@ def check(condition):
         raise RuntimeError("restore verification failed")
 
 
+def available(storage, floor):
+    stats = os.statvfs("/scratch")
+    check(os.stat("/scratch").st_dev == storage["device"] and stats.f_fsid == storage["filesystem"])
+    free = stats.f_frsize * stats.f_bavail
+    check(free >= storage[floor])
+    return free
+
+
+def timeout(signum, frame):
+    raise TimeoutError("restore deadline")
+
+
 def main():
+    # A lost Docker client must not leave a stopped reader holding the volume forever.
+    signal.signal(signal.SIGALRM, timeout)
+    signal.alarm(1800)
     os.umask(0o077)
     msg = json.loads(sys.stdin.buffer.readline(32768))
     routine = msg.get("routine", {})
     root = Path("/scratch/drill" if routine.get("disk") else "/tmp/drill")
+    if "storage" in routine:
+        check(routine.get("disk") is True)
+        storage = routine["storage"]
+        start = available(storage, "required")
     root.mkdir()
     home = root / "controller"
     os.environ.update(MW_HOME=str(home), HOME=str(root))
@@ -78,6 +98,9 @@ def main():
         heads = json.dumps(sorted(pins), separators=(",", ":")).encode()
         extra = dict(projects=len(projects), mirrors=len(pins), heads_sha256=hashlib.sha256(heads).hexdigest(),
                      reference_conflicts=len(result.get("reference_conflicts", [])))
+        extra["snapshot_audit"] = result["snapshot_audit"]
+        if "storage" in routine:
+            extra["storage"] = dict(storage, start=start, finish=available(storage, "reserve"))
     print(json.dumps(dict(controller=s["uuid"], sha256=result["source"], events=audit["count"],
                           uncertain=len(result["uncertain"]), detached=len(result["detached"]), paused=True, **extra)))
 

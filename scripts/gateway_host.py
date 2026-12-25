@@ -19,6 +19,7 @@ import time
 from urllib.parse import urlsplit
 
 import bitwarden
+import gateway_aws
 import gateway_github
 from core import Error, safe
 from factory_common import Invalid, encode, private, require, run, sha, unique
@@ -77,11 +78,21 @@ def validate(policy):
         safe(policy["ticket"])
     provider = policy["provider"]
     public_only = provider == {"kind": "public"}
-    require(isinstance(provider, dict) and (public_only or provider.get("kind") in PROVIDERS), "unsupported_provider")
+    ec2 = provider == {"kind": "ec2"}
+    require(isinstance(provider, dict) and (public_only or ec2 or provider.get("kind") in PROVIDERS),
+            "unsupported_provider")
     if "server" in provider:
         endpoint(provider["server"], server=True)
     ops = policy["operations"]
     require(isinstance(ops, list) and 1 <= len(ops) <= 64, "invalid_operations")
+    # Only a dedicated AWS issuer may delegate role credentials. Never mix it with
+    # arbitrary URLs, other APIs, CI, GitHub signing or local sockets.
+    issuer = any(isinstance(op, dict) and op.get("auth") == "aws-role" for op in ops)
+    require(not ec2 or issuer, "unsupported_provider")
+    if issuer:
+        require(remote and "github_provider" not in policy and not public_only
+                and all(isinstance(op, dict) and op.get("auth") == "aws-role" for op in ops),
+                "dedicated_aws_issuer_required")
     separate = "github_provider" in policy
     if separate:
         signer = policy["github_provider"]
@@ -91,17 +102,22 @@ def validate(policy):
                 "invalid_github_provider")
         if "server" in signer:
             endpoint(signer["server"], server=True)
+    purpose = "millwright-aws-session-v1" if issuer else "millwright-capability-v1"
     subjects, names = set(), set()
     for op in ops:
-        require(isinstance(op, dict) and op.get("auth") in (*HEADERS, "none", "verify", "github-app"),
+        require(isinstance(op, dict) and op.get("auth") in (*HEADERS, "none", "verify", "github-app", "aws-role"),
                 "invalid_operation")
         expected = {"scope", "auth", "fields"}
-        if op["auth"] != "none":
+        if op["auth"] != "none" and not ec2:
             vault = signer if separate and op["auth"] == "github-app" else provider
             require(vault["kind"] in PROVIDERS, "provider_required")
             expected.add("secret")
             PROVIDERS[vault["kind"]].validate(vault, op["secret"])
-        if op["auth"] == "github-app":
+        if issuer:
+            require(op["fields"] == {}, "invalid_projection")
+            expected.add("aws")
+            gateway_aws.validate(op.get("aws"))
+        elif op["auth"] == "github-app":
             require(remote and op["fields"] == {}, "private_github_controller_required")
             expected.add("github")
             gateway_github.validate(op.get("github"))
@@ -112,7 +128,7 @@ def validate(policy):
             require(op["fields"] == {}, "invalid_projection")
         require(set(op) == expected, "invalid_operation")
         s = op["scope"]
-        require(isinstance(s, dict) and set(s) == SCOPE and s["purpose"] == "millwright-capability-v1"
+        require(isinstance(s, dict) and set(s) == SCOPE and s["purpose"] == purpose
                 and all(re.fullmatch("[0-9a-f]{32}", s[k]) for k in ("instance", "binding")), "invalid_scope")
         subjects.add(tuple(safe(s[k]) for k in ("instance", "project", "subject", "environment")))
         names.add(safe(s["operation"]))
@@ -128,6 +144,12 @@ def validate(policy):
     if remote:
         clients = policy["remote"]["clients"]
         require(isinstance(clients, dict) and set(clients) == {s[2] for s in subjects}, "ambiguous_scope")
+        if issuer:
+            require(all(c["kind"] == "mtls" for c in clients.values())
+                    and all(re.fullmatch(r"[a-z][a-z0-9._-]{0,90}", n) for n in names),
+                    "private_aws_client_required")
+            require(len({(op["scope"]["subject"], op["aws"]["profile"]) for op in ops}) == len(ops),
+                    "duplicate_aws_profile")
         # A signing key must never double as a header credential. A controller
         # identity for issuance must never be shared with a workload or CI.
         others = [op for op in ops if op["auth"] != "github-app"]
@@ -285,14 +307,18 @@ class Workload:
         ops = {name: op for name, op in self.ops.items() if op["scope"]["subject"] == self.subject}
         if request == {"op": "list"}:
             return dict(ok=True, result=[dict(operation=k, fields=sorted(v["fields"])) for k, v in ops.items()
-                                         if v["auth"] != "github-app"])
+                                         if v["auth"] not in ("github-app", "aws-role")])
         if not (isinstance(request, dict) and isinstance(request.get("operation"), str)
                 and request["operation"] in ops):
             return self.deny()
         operation = request["operation"]
         op = ops[operation]
         github = op["auth"] == "github-app"
-        if github:
+        aws = op["auth"] == "aws-role"
+        if aws:
+            if not gateway_aws.allowed(request, op, self.actor):
+                return self.deny()
+        elif github:
             if not gateway_github.allowed(request, op, self.actor):
                 return self.deny()
         elif request != dict(op="call", operation=operation):
@@ -301,14 +327,21 @@ class Workload:
         separate = github and "github_provider" in self.policy
         provider = self.policy["github_provider" if separate else "provider"]
         slot = "github-access-token" if separate else "access-token"
+        expiring = False
         try:
             token = secret = None
-            if op["auth"] != "none":
+            if github:
+                # Avoid an unnecessary vault read. Recheck at issuance after any provider delay.
+                gateway_github.require_window(self.policy["expires"])
+            if op["auth"] != "none" and provider["kind"] != "ec2":
                 token = protected(self.home / slot).decode().strip()
                 require(re.fullmatch(r"[!-~]+", token), "invalid_token")
                 secret = PROVIDERS[provider["kind"]].resolve(provider, op["secret"], token)
                 self.current(token, slot)
-            if github:
+            if aws:
+                result = gateway_aws.issue(op, provider, secret, self.actor, seq, self.policy["expires"])
+                outcome = "succeeded"
+            elif github:
                 result = gateway_github.issue(op["github"], request["permissions"], secret, self.policy["expires"])
                 require(result["token"] != token, "invalid_key")
                 outcome = "succeeded"
@@ -316,17 +349,27 @@ class Workload:
                 outcome, fields = ("succeeded", {}) if op["auth"] == "verify" else fetch(op, secret, token)
                 result = dict(operation=operation, fields=fields)
             self.current(token, slot)
+        except gateway_github.PolicyExpiring:
+            expiring = True
+            outcome = "unavailable"
         except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError,
                 http.client.HTTPException, Error, Invalid):
             outcome = "unavailable"
         try:
-            signature = sign(self.home, op["scope"], seq, self.policy["expires"], outcome)
+            scope = op["scope"]
+            if aws:
+                # Session issuance cannot certify a downstream action or a readiness check.
+                scope = dict(scope, grant=request["grant"], actor=self.actor)
+            signature = sign(self.home, scope, seq, self.policy["expires"], outcome)
             self.current(token if outcome == "succeeded" else None, slot)
             receipt = encode(signature)
         except (OSError, ValueError, Invalid, Error, RecursionError):
             outcome, receipt = "unavailable", None
         with self.db:
             self.db.execute("UPDATE calls SET result=?, receipt=? WHERE seq=?", (outcome, receipt, seq))
+        if expiring and receipt:
+            # This detail is only for an authorized installation request. Keep receipt vocabulary stable.
+            return dict(ok=False, reason="gateway_github_policy_expiring")
         if outcome != "succeeded":
             return dict(ok=False, reason="gateway_" + outcome)
         return dict(ok=True, result=result)

@@ -343,8 +343,11 @@ class Terminal:
 
 
 def main():
-    lock = host.hold("converse", 2)
-    host.expect(lock, "already_running")
+    with host.exclusive("converse"):
+        _conversation()
+
+
+def _conversation():
     config = host.load("console.json")
     name, controller = config["options"]["converse"], config["controller"]
     print(flow(f"Ask factory {controller[:8]} a question. Try: what is waiting, and why?\n"

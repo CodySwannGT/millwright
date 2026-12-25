@@ -280,7 +280,7 @@ def report(c, p, selected=None, observations=None, only=None):
     return result, actions, references
 
 
-def reconcile(c, p, *, create=True, only=None, ingest=False):
+def reconcile(c, p, *, create=True, only=None, ingest=False, observations=None):
     """Track one open episode per cause, even when several missions share it."""
     import work
     project = p["id"]
@@ -290,7 +290,7 @@ def reconcile(c, p, *, create=True, only=None, ingest=False):
                   and g["action"].get("id") in only}
     if not create and not active:
         return
-    result, actions, references = report(c, p, only=only)
+    result, actions, references = report(c, p, only=only, observations=observations)
     for key, gap in active.items():
         if key in actions:
             continue
@@ -429,7 +429,8 @@ def handle(c, op, a):
         import feedback_readiness
         import readiness_outcomes
         require(set(a) == {"project"}, "invalid_scope")
-        return feedback_readiness.discover(c, c.need("project", safe(a["project"])), readiness_outcomes.measurements(c))
+        project = c.need("project", safe(a["project"]))
+        return feedback_readiness.discover(c, project, readiness_outcomes.measurements(c, as_of=now()))
     if op == "mission.portfolio":
         require(set(a) <= {"owner"} and a.get("owner", "human") in ("human", "agent"), "invalid_owner")
         owner = a.get("owner", "human")

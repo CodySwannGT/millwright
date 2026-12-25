@@ -34,6 +34,16 @@ def git(path, *args):
     ).strip()
 
 
+def self_checkout(base, source):
+    """Work on the supplied commit, even when the source is a topic branch or tag."""
+    tip = git(source, "rev-parse", "--verify", "HEAD^{commit}")
+    clone = base / "clone"
+    git(base, "clone", "-q", "--no-local", "--", str(source), str(clone))
+    # Project adoption expects main. Set that branch only in this disposable clone.
+    git(clone, "checkout", "-q", "-B", "main", tip)
+    return clone
+
+
 def patch(filename, old, new):
     return "".join(
         difflib.unified_diff(old.splitlines(True), new.splitlines(True), "a/" + filename, "b/" + filename)
@@ -659,8 +669,7 @@ print(json.dumps(dict(web=can_cancel(visit,clock),api=cancel(visit,clock))))
                     reason="completed eligibility trial",
                 )
         checkout = os.environ.get("MW_SOURCE", str(ROOT))
-        clone = self.base / "clone"
-        git(self.base, "clone", "-q", "--no-local", checkout, str(clone))
+        clone = self_checkout(self.base, checkout)
         path = clone / "engine/core.py"
         before = path.read_text()
         change = "\ndef evidence_size(data):\n    return len(canonical(data).encode('utf-8'))\n"

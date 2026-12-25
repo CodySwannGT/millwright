@@ -267,15 +267,17 @@ def adopt(c, op, a):
     if managed:
         require(branch == "main", "branch")
         dest = root / "app.git"
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory() as private:
+            td = Path(private) / "product"
             shutil.copytree(
                 c.root / "examples/product",
                 td,
-                dirs_exist_ok=True,
                 ignore=shutil.ignore_patterns("__pycache__", "*.sqlite*"),
             )
+            # The installed example may be read-only. Only the private copy needs new files.
+            td.chmod(0o700)
             import embedded
-            embedded.seed(Path(td), c.root)
+            embedded.seed(td, c.root)
             git(td, "init", "-b", "main")
             git(td, "add", ".")
             git(td, "commit", "-qm", "Bootstrap sample product")
@@ -453,10 +455,14 @@ def pins(c, t, at=None):
 
 
 def brief(c, t, role):
+    import checkpoint_context
     import feedback
+    import ticket_investigation
     import ticket_refinement
     at = now()
-    ctx = search(c, dict(project=t["project"], query=t["title"], limit=6), at=at)
+    p = c.need("project", t["project"])
+    investigation = ticket_investigation.current(c, p, t)
+    ctx = search(c, dict(project=t["project"], query=ticket_investigation.query(t, investigation), limit=6), at=at)
     if t.get("prd"):
         prd = c.need("prd", t["prd"])
         require(prd["project"] == t["project"], "prd_scope")
@@ -465,10 +471,12 @@ def brief(c, t, role):
     notes = feedback.shared(c, t)
     if notes:
         ctx["untrusted_handoff"] = notes
+    current_pins = pins(c, t, at)
     return dict(
         agent_mandate=mandate(c),
         prior_failure=ticket_refinement.feedback(c, t),
-        verification=ticket_refinement.plan(c, c.need("project", t["project"]), t)["criteria"],
+        verification=ticket_refinement.plan(c, p, t)["criteria"],
+        investigation=investigation,
         role=role,
         work={
             k: t.get(k)
@@ -476,6 +484,10 @@ def brief(c, t, role):
                 "id",
                 "rev",
                 "title",
+                "instructions",
+                "source",
+                "external",
+                "tracker_revision",
                 "acceptance",
                 "scope",
                 "dependencies",
@@ -487,7 +499,8 @@ def brief(c, t, role):
             )
         },
         intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
-        pins=pins(c, t, at),
+        pins=current_pins,
+        **checkpoint_context.external_wait(c, t, current_pins),
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
@@ -671,6 +684,10 @@ def handle(c, op, a):
             dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
             a["expected"],
         )
+        if new["policy"].get("review", {}).get("signals"):
+            # A newly installed mapping may apply to links that predate this controller.
+            import ticket_investigation
+            ticket_investigation.index_links(c)
         quality.ingest(c, new)
         intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
         return curate(c, "project", new)

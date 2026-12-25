@@ -10,7 +10,7 @@ import signal
 import tempfile
 import time
 
-from factory_common import encode, require, run, unique, valid
+from factory_common import Invalid, encode, require, run, unique, valid
 
 BAD = "invalid_github_app"
 DENIED = "github_app_denied"
@@ -93,9 +93,19 @@ def _check(value, expected):
             value["permissions"] in (expected, dict(expected, metadata="read")), DENIED)
 
 
+class PolicyExpiring(Invalid):
+    """The current policy cannot cover another full token lifetime."""
+
+
+def require_window(expires):
+    if not time.time() + 3600 < expires:
+        raise PolicyExpiring(DENIED)
+
+
 def issue(github, permissions, secret, expires):
     validate(github)
-    require(_subset(permissions, github["permissions"]) and time.time() + 3600 < expires, DENIED)
+    require(_subset(permissions, github["permissions"]), DENIED)
+    require_window(expires)
     jwt = _jwt(github["app_id"], secret)
     name = github["repository"]
     owner = name.split("/")[0]

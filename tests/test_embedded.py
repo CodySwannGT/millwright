@@ -3,9 +3,12 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from helper import BIN, Factory, ROOT
 from test_control import git, repo
@@ -48,6 +51,40 @@ class Embedded(unittest.TestCase):
             self.assertEqual((self.path / path).read_bytes(), (ROOT / "skills/millwright/SKILL.md").read_bytes())
         self.assertIn("Bitter Lesson", (self.path / "AGENTS.md").read_text())
         self.assertNotIn("CodySwannGT/millwright", (self.path / "AGENTS.md").read_text())
+
+    def test_read_only_example(self):
+        self.enterContext(patch.dict(os.environ, MW_HOME=str(self.base / "home")))
+        sys.path.insert(0, str(ROOT / "engine"))
+        self.addCleanup(sys.path.remove, str(ROOT / "engine"))
+        import controller
+        import core
+        import embedded
+
+        package = self.base / "package"
+        example = package / "examples/product"
+        example.mkdir(parents=True)
+        (package / "engine").symlink_to(ROOT / "engine", target_is_directory=True)
+        for name in ("AGENTS.md", "skills/millwright/SKILL.md"):
+            (package / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / name, package / name)
+        (example / "hello").write_text("example")
+        example.chmod(0o555)
+        self.addCleanup(example.chmod, 0o700)
+        seed = embedded.seed
+
+        def check_private(path, root):
+            self.assertEqual(path.stat().st_mode & 0o777, 0o700)
+            return seed(path, root)
+
+        controller.invoke(dict(schema=1, op="setup"))
+        with patch.object(core, "ROOT", package), patch.object(embedded, "seed", check_private):
+            created = controller.invoke(dict(schema=1, op="project.create", args=dict(id="sample")))
+        self.assertTrue(created["ok"], created)
+        mirror = Path(created["result"]["mirrors"]["app"])
+        self.assertEqual(git(mirror, "show", "HEAD:hello"), "example")
+        self.assertIn("millwright", git(mirror, "show", "HEAD:" + RECEIPT))
+        self.assertEqual(example.stat().st_mode & 0o777, 0o555)
+        self.assertEqual(list(example.iterdir()), [example / "hello"])
 
     def test_greenfield_clone(self):
         f = Factory()

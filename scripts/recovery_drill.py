@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import selectors
 import shlex
 import stat
 import subprocess
@@ -12,7 +13,7 @@ import tempfile
 import time
 
 import factory_cloud as cloud
-from factory_common import SCRIPTS, encode, read, require, run, save, valid
+from factory_common import AGE_IDENTITY, AGE_RECIPIENT, Invalid, SCRIPTS, encode, read, require, run, save, valid
 
 # A copy of the active writer marker can validate a drill but must never authorize live failover.
 # Only its digest is required for the lock, never the controller's writer token.
@@ -33,10 +34,10 @@ def key(path, recipient):
     require(stat.S_ISREG(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
             and st.st_nlink == 1 and st.st_size < 4096, "private_recovery_identity_required")
     lines = [s for s in path.read_text().splitlines() if s and not s.startswith("#")]
-    require(len(lines) == 1 and lines[0].startswith("AGE-SECRET-KEY-1"), "single_age_identity_required")
+    require(len(lines) == 1 and valid(AGE_IDENTITY, lines[0]), "single_age_identity_required")
     data = lines[0] + "\n"
     public = run(["age-keygen", "-y"], "invalid_age_identity", input=data.encode()).decode().strip()
-    require(public == recipient, "wrong_recovery_identity")
+    require(valid(AGE_RECIPIENT, public) and public == recipient, "wrong_recovery_identity")
     return data
 
 
@@ -61,6 +62,36 @@ def isolated_command(cmd, image):
             "--entrypoint=python3", image, "-IB", "-c", (SCRIPTS / "recovery_guest.py").read_text()]
 
 
+def transfer(proc, source, request, timeout):
+    """The restore deadline includes backpressure while sending a large archive."""
+    end = time.monotonic() + timeout
+    fd = proc.stdin.fileno()
+    os.set_blocking(fd, False)
+    chunk = encode(request) + b"\n"
+    try:
+        with selectors.DefaultSelector() as ready:
+            ready.register(fd, selectors.EVENT_WRITE)
+            while chunk:
+                pending = memoryview(chunk)
+                while pending:
+                    left = end - time.monotonic()
+                    require(left > 0 and ready.select(left), "isolated_restore_timeout")
+                    try:
+                        written = os.write(fd, pending)
+                    except BlockingIOError:
+                        continue
+                    require(written > 0, "isolated_restore_failed")
+                    pending = pending[written:]
+                chunk = source.read(1024 * 1024)
+        output = proc.communicate(timeout=max(0, end - time.monotonic()))[0]
+    except BrokenPipeError:
+        raise Invalid("isolated_restore_failed") from None
+    except subprocess.TimeoutExpired:
+        raise Invalid("isolated_restore_timeout") from None
+    require(not proc.returncode, "isolated_restore_failed")
+    return output
+
+
 def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
     with archive.open("rb") as source:
         require(hashlib.file_digest(source, "sha256").hexdigest() == latest["sha256"], "download_mismatch")
@@ -71,14 +102,10 @@ def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
             request["routine"] = routine
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             try:
-                proc.stdin.write(encode(request) + b"\n")
-                for data in iter(lambda: source.read(1024 * 1024), b""):
-                    proc.stdin.write(data)
-                output = proc.communicate(timeout=1800)[0]
+                output = transfer(proc, source, request, 1800)
             finally:
                 if proc.poll() is None:
                     proc.kill()
-            require(not proc.returncode, "isolated_restore_failed")
     proof = json.loads(output)
     require(proof["paused"] is True and proof["controller"] == latest["controller"]
             and proof["sha256"] == latest["sha256"] and all(type(proof[k]) is int and proof[k] >= 0
@@ -89,7 +116,28 @@ def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
         require(all(type(proof[k]) is int and proof[k] >= 0 for k in keys[-3:]), "invalid_restore_proof")
         require(valid("[a-f0-9]{64}", proof["heads_sha256"]), "invalid_restore_proof")
         keys.append("heads_sha256")
+        validate_audit(latest.get("snapshot_audit"), proof)
+        keys.append("snapshot_audit")
+        if "storage" in routine:
+            validate_storage(routine, proof.get("storage"))
+            keys.append("storage")
     return {k: proof[k] for k in keys}
+
+
+def validate_audit(source, proof):
+    require(isinstance(source, dict) and set(source) == {"count", "head"}
+            and type(source["count"]) is int and 0 < source["count"] < proof.get("events", 0)
+            and valid("[0-9a-f]{64}", source["head"])
+            and encode(proof.get("snapshot_audit")) == encode(source), "snapshot_audit_mismatch")
+
+
+def validate_storage(routine, observed):
+    expected = routine["storage"]
+    require(routine.get("disk") is True and isinstance(observed, dict)
+            and type(observed.get("start")) is int and observed["start"] >= expected["required"]
+            and type(observed.get("finish")) is int and observed["finish"] >= expected["reserve"]
+            and encode(observed) == encode(dict(expected, start=observed["start"], finish=observed["finish"])),
+            "invalid_guest_storage_proof")
 
 
 def drill(path, c, receipt, image, identity):

@@ -37,6 +37,156 @@ class CaseEvidence(unittest.TestCase):
                       verification={claim: {"check": self.rule, "cases": names or self.names}},
                       edits=edits or [patch("value", self.old, self.new)])["id"]
 
+    def test_preserved_file_requires_a_linked_change_on_the_real_base(self):
+        f = self.f
+        self.adopt(compare_paths=["site/value"])
+        claim, guard = "Make the value positive", "Keep the helper"
+        notice = dict(path="site/helper", equals="same\n")
+
+        def attempt(link):
+            tid = f("ticket.submit", project="garden", title=claim, authorized=True,
+                    acceptance=[claim, guard], scope=["site/**"], verification={claim: link, guard: notice},
+                    edits=[patch("value", self.old, self.new)])["id"]
+            return f("run", ticket=tid)
+
+        positive = dict(check=self.rule, cases=["boundary", "positive0"])
+        missing = attempt(positive)
+        self.assertEqual((missing["state"], missing["cause"]), ("repair", "acceptance_unchanged"))
+        baseline = f("check.baseline", project="garden")
+        self.assertFalse(baseline["passed"])
+        # Other cases in this check changed from failing to passing. They are not the named outcome.
+        for link in ([self.rule], dict(check=self.rule, cases=["positive0"])):
+            failed = attempt(link)
+            self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+            prior = f("ticket.refine", ticket=failed["id"])["prior_failure"]
+            self.assertTrue(prior["failures"][0]["matched_before"])
+        self.assertEqual(f("list", kind="release"), [])
+        fixed = f("run", ticket=missing["id"])
+        self.assertEqual(fixed["state"], "completed", fixed.get("cause"))
+        view = f("ticket.refine", ticket=fixed["id"], baseline=baseline["id"])["evidence"]
+        self.assertEqual([c["regression"] for c in view["criteria"][0]["cases"]], ["fail_to_pass", "pass_to_pass"])
+        self.assertEqual(view["criteria"][0]["change"],
+                         dict(baseline=baseline["id"], check=self.rule, case="boundary"))
+        self.assertTrue(view["criteria"][1]["matched_before"])
+        self.assertEqual(len(f("list", kind="release")), 1)
+
+    def test_unrelated_passing_case_cannot_turn_an_old_fact_into_a_fix(self):
+        f = self.f
+        command = "from pathlib import Path\nreport_case('notice',Path('helper').read_text().strip()=='same')"
+        self.adopt(command=command, cases=["notice"], compare_paths=["site/value"])
+        base = f("check.baseline", project="garden")
+        self.assertTrue(base["passed"])
+        claim, keep = "Replace the value", "Preserve the notice"
+        link = dict(check=self.rule, cases=["notice"])
+        t = f("ticket.submit", project="garden", title=claim, authorized=True, scope=["site/**"],
+              acceptance=[claim, keep], verification={claim: dict(path="site/value", contains="0"), keep: link},
+              edits=[patch("value", self.old, "0.0\n")])
+        failed = f("run", ticket=t["id"])
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        self.assertEqual(f("list", kind="release"), [])
+        f("ticket.revise", ticket=t["id"], expected=failed["rev"], changes=dict(
+            verification={claim: dict(path="site/value", equals=self.new), keep: link},
+            edits=[patch("value", self.old, self.new)]))
+        good = f("run", ticket=t["id"])
+        self.assertEqual(good["state"], "completed", good.get("cause"))
+        row, preserved = f("ticket.refine", ticket=t["id"], baseline=base["id"])["evidence"]["criteria"]
+        self.assertFalse(row["matched_before"])
+        self.assertEqual(preserved["cases"][0]["regression"], "pass_to_pass")
+
+    def test_stale_or_different_inputs_cannot_prove_a_mixed_change(self):
+        f = self.f
+        p = self.adopt(compare_paths=["site/value"])
+        f("check.baseline", project="garden")
+        f("project.policy", project="garden", expected=p["rev"], policy=dict(p["policy"], timeout=71))
+        changes = [patch("value", self.old, self.new)]
+        t = f("ticket.submit", project="garden", title="Make the value positive", authorized=True,
+              acceptance=["positive", "notice"], scope=["site/**"], verification={
+                  "positive": dict(check=self.rule, cases=["boundary"]),
+                  "notice": dict(path="site/helper", contains="same")}, edits=changes)
+        first = f("run", ticket=t["id"])
+        self.assertEqual((first["state"], first["cause"]), ("repair", "acceptance_unchanged"))
+        baseline = f("check.baseline", project="garden")
+        self.assertFalse(baseline["passed"])
+        f("ticket.revise", ticket=t["id"], expected=first["rev"],
+          changes=dict(edits=[changes[0] + patch("helper", "same\n", "same plus another input\n")]))
+        second = f("run", ticket=t["id"])
+        self.assertEqual((second["state"], second["cause"]), ("repair", "acceptance_unchanged"))
+        receipt = f("ticket.refine", ticket=t["id"], baseline=baseline["id"])["evidence"]
+        self.assertEqual(receipt["criteria"][0]["cases"][0]["reason"], "inputs_changed")
+        self.assertEqual(f("list", kind="release"), [])
+
+    def test_change_is_measured_even_without_a_file_guard(self):
+        f = self.f
+        p = self.adopt(compare_paths=["site/value"])
+        claim, keep = "Handle both boundaries", "Keep positive inputs"
+        link = dict(check=self.rule, cases=["boundary", "rounding"], must_change=True)
+        verify = {claim: link, keep: dict(check=self.rule, cases=["positive0"])}
+        t = f("ticket.submit", project="garden", title=claim, authorized=True, scope=["site/**"],
+              acceptance=[claim, keep], verification=verify, edits=[patch("value", self.old, self.new)])
+        req = dict(ticket=t["id"])
+        self.assertIn("change_baseline_required", f("ticket.refine", **req)["blockers"])
+        self.assertFalse(f("check.baseline", project="garden")["passed"])
+        ready = f("ticket.refine", **req)
+        self.assertTrue(ready["implementation"]["ready"], ready["blockers"])
+        self.assertTrue(ready["criteria"][0]["must_change"])
+        self.assertEqual(ready["criteria"][0]["link"], link)
+        self.assertNotIn("must_change", ready["criteria"][1])
+        wider = dict(link, cases=["boundary", "positive0"])
+        proposal = f("ticket.refine", **req, changes=dict(verification={claim: wider, keep: verify[keep]}))
+        self.assertIn("change_not_reproduced", proposal["blockers"])
+        self.assertEqual(f("list", kind="reservation"), [])
+        f("project.policy", project="garden", expected=p["rev"], policy=dict(p["policy"], timeout=71))
+        self.assertIn("change_baseline_required", f("ticket.refine", **req)["blockers"])
+        base = f("check.baseline", project="garden")
+        done = f("run", **req)
+        self.assertEqual(done["state"], "completed", done.get("cause"))
+        fixed, guard = f("ticket.refine", **req, baseline=base["id"])["evidence"]["criteria"]
+        self.assertEqual(fixed["change"], dict(baseline=base["id"], check=self.rule, cases=link["cases"]))
+        self.assertEqual([c["regression"] for c in fixed["cases"]], ["fail_to_pass"] * 2)
+        self.assertNotIn("change", guard)
+        self.assertEqual(guard["cases"][0]["regression"], "pass_to_pass")
+
+    def test_a_changed_file_cannot_mask_incomparable_behavior(self):
+        f = self.f
+        self.adopt(compare_paths=["site/value"])
+        before = f("check.baseline", project="garden")
+        claim, phone = "Correct the boundary", "Add the phone number"
+        t = f("ticket.submit", project="garden", title=claim, authorized=True, scope=["site/**"],
+              acceptance=[claim, phone], verification={
+                  claim: dict(check=self.rule, cases=["boundary"], must_change=True),
+                  phone: dict(path="site/helper", contains="555-0110", must_change=True)},
+              edits=[patch("value", self.old, self.new) + patch("helper", "same\n", "555-0110\n")])
+        failed = f("run", ticket=t["id"])
+        self.assertEqual((failed["state"], failed["cause"]), ("repair", "acceptance_unchanged"))
+        view = f("ticket.refine", ticket=t["id"], baseline=before["id"])
+        self.assertEqual(view["prior_failure"]["failures"],
+                         [dict(index=0, ticket=t["id"], change_problem="inputs_changed")])
+        repaired, new = view["evidence"]["criteria"]
+        self.assertFalse(new["matched_before"])
+        self.assertEqual(repaired["cases"][0]["reason"], "inputs_changed")
+        self.assertEqual(f("list", kind="release"), [])
+
+    def test_an_explicit_change_observes_the_candidate_even_after_cache_priming(self):
+        f = self.f
+        self.adopt(components=["site"], compare_paths=["site/value"])
+        base = f("check.baseline", project="garden")
+        t = f("ticket.submit", project="garden", title="Fix the boundary", authorized=True, scope=["site/**"],
+              acceptance=["positive"], verification={
+                  "positive": dict(check=self.rule, cases=["boundary"], must_change=True)},
+              edits=[patch("value", self.old, self.new)])
+        verified = f("run", ticket=t["id"], until="verify")
+        self.assertEqual(verified["state"], "integrating", verified.get("cause"))
+        scope = dict(ticket=t["id"], attempt=verified["attempt"])
+        value = Path(f("record", kind="workspace", id=verified["attempt"])["paths"]["site"]) / "value"
+        for body in (self.old + "\n", self.new):
+            value.write_text(body)
+            cid = f("git.commit", **scope)["id"]
+            report = f("check.run", candidate=cid)
+        self.assertTrue(report["passed"])
+        self.assertFalse(report["tests"][0]["cached"])
+        change = report["review"]["criteria"][0]["change"]
+        self.assertEqual(change, dict(baseline=base["id"], check=self.rule, cases=["boundary"]))
+
     def test_matching_baseline_preserves_all_thirteen_observations(self):
         f = self.f
         self.adopt(compare_paths=["site/value"])

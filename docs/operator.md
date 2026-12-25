@@ -21,6 +21,8 @@ The agent can use the commands below. One factory belongs to one trust domain. U
 
 For optional account creation, private networking or a separate runner fleet, see [independent deployments](aws-deployment.md).
 
+For unattended operators on multiple machines, [enroll a device for renewable AWS profiles](aws-profiles.md). The same profile name works across trusted clients without sharing a human SSO login.
+
 ## Choose an AWS target when placement is open
 
 Skip this section for SSH. If the operator already knows the target, go directly to resource discovery. No organization or Control Tower access is needed for ordinary setup.
