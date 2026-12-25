@@ -12,6 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_baseline import Parser, Unavailable, page, timing
 from factory_common import ID, Invalid, SCRIPTS, directory, encode, lock, private, read, require, save, sha, valid
 
+MAX_RUNS = 100
 RUN = "id,run_attempt,status,conclusion,path,updated_at,repository_id:.repository.id,repo:.repository.full_name"
 JOB = "id,run_id,run_attempt,status,conclusion,started_at,completed_at"
 TIMED = {"success", "neutral", "failure", "timed_out"}
@@ -50,7 +51,7 @@ def timestamp(raw):
 
 
 def binding(args):
-    require(valid(ID, args.project) and valid(ID, args.objective) and 1 <= args.limit <= 30
+    require(valid(ID, args.project) and valid(ID, args.objective) and 1 <= args.limit <= MAX_RUNS
             and valid(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9_.-]{1,100}", args.repository)
             and not args.repository.lower().endswith((".", ".git")), "invalid_ci_scope_or_limit")
     source = "github-actions:" + args.repository.lower()
@@ -179,7 +180,8 @@ def main():
     p.add_argument("repository", metavar="OWNER/REPO")
     p.add_argument("--project", required=True)
     p.add_argument("--objective", required=True)
-    p.add_argument("--limit", type=int, default=30, help="latest completed runs, 1–30 (default 30)")
+    p.add_argument("--limit", type=int, default=30,
+                   help=f"latest completed runs, 1–{MAX_RUNS} (default 30)")
     p.add_argument("--workflow", help="workflow filename, for example checks.yml")
     p.add_argument("--record", action="store_true", help="append this bounded sample to the local objective")
     p.add_argument("--allow-gap", action="store_true", help="accept missing history since the last recorded head")
