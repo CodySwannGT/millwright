@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.15", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id": "held-1.40.14", "title": "Delivers the unpublished 1.40.14", "body": "1.40.14 was not published: its build stopped at signing because a release hold was placed while it ran. Nothing was signed or drafted. Its 26 changes ship here unchanged."}
+      ]
+    },
+    {
       "version":"1.40.14", "date":"2026-12-25",
       "audience":"operators",
       "changes":[
