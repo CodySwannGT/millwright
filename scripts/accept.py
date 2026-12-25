@@ -133,7 +133,9 @@ def main():
                         check=True,
                         env=env,
                     )
-        cmd = [sys.executable, "-B", "-m", "unittest", *MODES[a.mode]]
+        cases = evidence / "cases.json"
+        cmd = [sys.executable, "-B", str(ROOT / "scripts/accept_suite.py"), str(cases),
+               "complete" if prepared else "local", *MODES[a.mode]]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
         with (evidence / "tests.log").open("w") as log:
@@ -160,6 +162,13 @@ def main():
             exit_code=rc,
             trace_sha256=hashlib.sha256((evidence / "trace.jsonl").read_bytes()).hexdigest(),
         )
+        if rc == 0:
+            content = cases.read_bytes()
+            report = json.loads(content)
+            data.update(cases_sha256=hashlib.sha256(content).hexdigest(),
+                        tests_sha256=hashlib.sha256((evidence / "tests.log").read_bytes()).hexdigest(),
+                        passed=len(report["passed"]), skipped=len(report["skipped"]),
+                        complete=not report["skipped"])
         (evidence / "run.json").write_text(json.dumps(data, indent=2))
         return rc
 

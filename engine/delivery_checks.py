@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from contextlib import nullcontext
 import functools
 import hashlib
 import io
@@ -56,19 +57,24 @@ def private_docker():
     return endpoint
 
 
-def cmd(*args, stdin=b"", timeout=60, env=None, check=True):
-    # Avoid buffering unbounded candidate output in the controller.
-    with tempfile.TemporaryFile() as log:
+def cmd(*args, stdin=b"", timeout=60, env=None, check=True, diagnostics=None):
+    # Structured trials accept only stdout as an answer. Keep one limit for both streams.
+    errors = nullcontext(subprocess.STDOUT) if diagnostics is None else tempfile.TemporaryFile()
+    with tempfile.TemporaryFile() as log, errors as err:
         try:
             result = subprocess.run(
-                args, input=stdin, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=timeout
+                args, input=stdin, stdout=log, stderr=err, env=env, timeout=timeout
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Error("executor_unavailable", str(args[0]) + " " + type(e).__name__) from e
-        size = log.tell()
+        size = log.seek(0, 2)
+        extra = err.seek(0, 2) if diagnostics is not None else 0
+        require(size + extra <= 1024 * 1024, "excess_output", str(size + extra))
+        if extra:
+            err.seek(0)
+            diagnostics.update(bytes=extra, sha256=digest(err.read(extra)))
         log.seek(0)
-        data = log.read(1024 * 1024)
-        require(size <= len(data), "excess_output", str(size))
+        data = log.read(size)
         data = SECRET.sub(b"[redacted]", data).decode(errors="replace")
         if check:
             require(result.returncode == 0, "executor_failed", data[-1200:])
@@ -261,7 +267,7 @@ def remove(name, *, endpoint=None):
 
 
 def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b"", *,
-           endpoint=None, deadline=None, guard=None):
+           endpoint=None, deadline=None, guard=None, diagnostics=None):
     name = name or "mw-" + uid()
     require(re.fullmatch("[a-zA-Z0-9_.-]+", cwd) and cwd != "..", "invalid_directory")
     require(
@@ -309,7 +315,12 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     if deadline is not None:
         timeout = min(timeout, deadline - time.monotonic())
         require(timeout > 0, "budget_exhausted")
-    rc, output = cmd(*args, *payload, stdin=stdin, timeout=timeout, check=persistent)
+    # Detached stdout is a container ID. A request on stdin expects a JSON
+    # response, including when dispatched through an execution provider.
+    # Ordinary test logs must keep both streams for skip and failure details.
+    if (persistent or stdin) and diagnostics is None:
+        diagnostics = {}
+    rc, output = cmd(*args, *payload, stdin=stdin, timeout=timeout, check=persistent, diagnostics=diagnostics)
     if marker and rc == 0:
         require(output.count(marker) == 1 and marker + "\n" in output, "executor_unavailable")
         output = output.partition(marker + "\n")[2]

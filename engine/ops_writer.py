@@ -15,17 +15,21 @@ from core import Error, canonical, digest, require, uid
 def write(path, data, exclusive=False):
     if isinstance(data, str):
         data = data.encode()
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
-        f.write(data)
-        f.flush()
-        os.fsync(f.fileno())
-    if exclusive:
-        try:
-            os.link(f.name, path)
-        finally:
-            os.unlink(f.name)
-    else:
-        os.replace(f.name, path)
+    staged = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    moved = False
+    try:
+        with staged:
+            staged.write(data)
+            staged.flush()
+            os.fsync(staged.fileno())
+        if exclusive:
+            os.link(staged.name, path)
+        else:
+            os.replace(staged.name, path)
+            moved = True
+    finally:
+        if not moved:
+            Path(staged.name).unlink(missing_ok=True)
 
 
 def private(path):

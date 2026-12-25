@@ -34,10 +34,11 @@ def collect(c, source, probe, peer, recipe):
         cmd("docker", "run", "--rm", "--name", app, *RUNTIME, "-d", PYTHON, "sleep", "150")
         cmd("docker", "exec", "-i", app, "tar", "xf", "-", "-C", "/tmp", stdin=payload)
         cmd("docker", "exec", "-d", app, "python3", "/tmp/peer.py")
+        diagnostics = {}
         code, out = cmd(
             "docker", "run", "--rm", "--name", container, *runtime, "-i", PYTHON,
             "sh", "-ec", 'cd /tmp && tar xf - && python3 probe.py "$1"', "--",
-            canonical(recipe), stdin=driver, timeout=90, check=False,
+            canonical(recipe), stdin=driver, timeout=90, check=False, diagnostics=diagnostics,
         )
     finally:
         try:
@@ -45,12 +46,15 @@ def collect(c, source, probe, peer, recipe):
         finally:
             c.lock()
     if code != 0:
-        return dict(valid=False, error="probe_failed", log_digest=digest(out))
-    try:
-        data = json.loads(out)
-        return assess(c, data, recipe)
-    except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
-        return dict(valid=False, error="invalid_sample", log_digest=digest(out))
+        sample = dict(valid=False, error="probe_failed", log_digest=digest(out))
+    else:
+        try:
+            sample = assess(c, json.loads(out), recipe)
+        except (KeyError, TypeError, ValueError, IndexError, ZeroDivisionError):
+            sample = dict(valid=False, error="invalid_sample", log_digest=digest(out))
+    if diagnostics:
+        sample["stderr"] = diagnostics
+    return sample
 
 
 def stats(values):

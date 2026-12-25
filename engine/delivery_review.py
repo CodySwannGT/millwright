@@ -111,6 +111,7 @@ def unique_keys(items):
 
 def exercise(c, artifact, policy, case, choice=None):
     """Execute one deterministic input in a fresh networkless artifact instance."""
+    diagnostics = {}
     name = "mw-" + uid()
     stdin = (canonical(case["input"]) + "\n").encode()
     receipt = {}
@@ -120,7 +121,8 @@ def exercise(c, artifact, policy, case, choice=None):
                                                   stdin)
     else:
         try:
-            rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name, stdin=stdin)
+            rc, output = checks.launch(artifact, policy, case["argv"], case["cwd"], name=name, stdin=stdin,
+                                       diagnostics=diagnostics)
         finally:
             checks.remove(name)
     # Never let command failures, fabricated 'OK' messages or ambiguous output
@@ -128,6 +130,8 @@ def exercise(c, artifact, policy, case, choice=None):
     require(rc not in (125, 126, 127), "executor_unavailable", case["id"])
     base = dict(case=case["id"], input=digest(case["input"]), output=digest(output),
                 obligations=case["obligations"], rc=rc)
+    if diagnostics:
+        base["stderr"] = diagnostics
     if receipt:
         base["execution"] = receipt
     if rc:
