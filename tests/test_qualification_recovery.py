@@ -361,3 +361,47 @@ class QualificationRace(unittest.TestCase):
         self.assertIsNone(c.call("learning.scan", {})["evaluation"])
         self.assertEqual(c.need("suite", "ordinary")["state"], "finished")
         self.assertEqual(len(c.all("reservation")), 2)
+
+
+class TrialOutput(unittest.TestCase):
+    """Use real process streams without needing an image or daemon."""
+
+    def evaluate(self, output, warning, code=0):
+        trials = exchange.economy_trials
+        run = trials.checks.cmd
+
+        def child(*args, **options):
+            self.assertEqual(args[:2], ("docker", "run"))
+            script = "import sys; sys.stderr.write(sys.argv[2]); sys.stdout.write(sys.argv[1]); sys.exit(int(sys.argv[3]))"
+            return run(sys.executable, "-ISc", script, output, warning, str(code), **options)
+
+        with patch.object(trials.checks, "cmd", child):
+            return trials.execute({"argv": ["solver"]}, {"input": [[1, 0], [2, 0]]}, "distance", [], {})
+
+    def test_only_stdout_answers_the_trial(self):
+        self.assertFalse(self.evaluate("", "[0,1]")["accepted"])
+        self.assertFalse(self.evaluate("[0,", "1]")["accepted"])
+        self.assertFalse(self.evaluate("extra[0,1]", "")["accepted"])
+        self.assertFalse(self.evaluate("[0,1]", "warning", 1)["accepted"])
+        with self.assertRaises(Error) as failure:
+            self.evaluate("[0,1]", "warning", 125)
+        self.assertEqual(failure.exception.code, "instrument_unavailable")
+
+    def test_runtime_warning_does_not_change_the_score(self):
+        quiet = self.evaluate("[0,1]", "")
+        warning = "example diagnostic\n"
+        noisy = self.evaluate("[0,1]", warning)
+        self.assertTrue(quiet["accepted"] and noisy["accepted"])
+        self.assertEqual(noisy["attempts"], [4])
+        self.assertEqual(noisy["output"], quiet["output"])
+        self.assertEqual(noisy["stderr"], dict(bytes=len(warning), sha256=digest(warning.encode())))
+        self.assertNotIn("example diagnostic", str(noisy))
+        self.assertNotIn("stderr", quiet)
+
+    def test_both_streams_share_the_output_limit(self):
+        run = exchange.economy_trials.checks.cmd
+        emit = "import sys; sys.stdout.write('x'); sys.stderr.write('y' * 1048576); sys.stderr.seek(0)"
+        with self.assertRaises(Error) as failure:
+            run(sys.executable, "-ISc", emit, diagnostics={})
+        self.assertEqual(failure.exception.code, "excess_output")
+        self.assertEqual(run(sys.executable, "-ISc", "import sys; sys.stderr.write('ok')"), (0, "ok"))

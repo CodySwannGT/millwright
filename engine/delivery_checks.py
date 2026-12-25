@@ -2,6 +2,7 @@
 
 import ast
 import base64
+from contextlib import nullcontext
 import functools
 import io
 import json
@@ -54,19 +55,24 @@ def private_docker():
     return endpoint
 
 
-def cmd(*args, stdin=b"", timeout=60, env=None, check=True):
-    # Avoid buffering unbounded candidate output in the controller.
-    with tempfile.TemporaryFile() as log:
+def cmd(*args, stdin=b"", timeout=60, env=None, check=True, diagnostics=None):
+    # Structured trials accept only stdout as an answer. Keep one limit for both streams.
+    errors = nullcontext(subprocess.STDOUT) if diagnostics is None else tempfile.TemporaryFile()
+    with tempfile.TemporaryFile() as log, errors as err:
         try:
             result = subprocess.run(
-                args, input=stdin, stdout=log, stderr=subprocess.STDOUT, env=env, timeout=timeout
+                args, input=stdin, stdout=log, stderr=err, env=env, timeout=timeout
             )
         except (OSError, subprocess.TimeoutExpired) as e:
             raise Error("executor_unavailable", str(args[0]) + " " + type(e).__name__) from e
-        size = log.tell()
+        size = log.seek(0, 2)
+        extra = err.seek(0, 2) if diagnostics is not None else 0
+        require(size + extra <= 1024 * 1024, "excess_output", str(size + extra))
+        if extra:
+            err.seek(0)
+            diagnostics.update(bytes=extra, sha256=digest(err.read(extra)))
         log.seek(0)
-        data = log.read(1024 * 1024)
-        require(size <= len(data), "excess_output", str(size))
+        data = log.read(size)
         data = SECRET.sub(b"[redacted]", data).decode(errors="replace")
         if check:
             require(result.returncode == 0, "executor_failed", data[-1200:])
