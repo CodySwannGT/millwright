@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.13", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id":"held-1.40.12","title":"Delivers the unpublished 1.40.11 and 1.40.12","body":"Neither was published: 1.40.11 stopped at its release notes, and the 1.40.12 build stopped before it started because the release checkout had been moved. Their changes ship here: a starved factory host no longer rolls back a good release, and the 1.40.10 changes are included."}
+      ]
+    },
+    {
       "version":"1.40.12", "date":"2026-12-25",
       "audience":"operators",
       "changes":[
