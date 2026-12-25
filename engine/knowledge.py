@@ -679,6 +679,10 @@ def handle(c, op, a):
             dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
             a["expected"],
         )
+        if new["policy"].get("review", {}).get("signals"):
+            # A newly installed mapping may apply to links that predate this controller.
+            import ticket_investigation
+            ticket_investigation.index_links(c)
         quality.ingest(c, new)
         intent.reconcile(c, new, set(project["policy"].get("intent", {})) | set(new["policy"].get("intent", {})))
         return curate(c, "project", new)

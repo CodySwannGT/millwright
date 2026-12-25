@@ -268,6 +268,64 @@ class Routes(unittest.TestCase):
         self.assertEqual(report["source"]["tracker_revision"], "2026-12-13")
         self.assertFalse(f("status", ticket=reply["ticket"])["authorized"])
 
+    def test_imported_alerts_do_not_hide_conflicts_behind_repeats(self):
+        f = self.f
+        self.route("github", ["sync"], hosted=True)
+        self.route("sentry", ["intake"], creator="tracker")
+        current = f("record", kind="project", id="east")
+        first, second = "Publish weekday hours", "Publish holiday hours"
+
+        def policy(revision, other):
+            rules = [dict(match=dict(route="sentry", service="guide", metric=k), outcome=v)
+                     for k, v in (("regular", first), ("special", other))]
+            review = dict(bindings={first: ["hours"], second: ["hours"]}, signals=rules)
+            f("project.policy", project="east", expected=revision,
+              policy=dict(review=review, checks=[dict(id="hours", argv=["python3", "hours.py"])]))
+
+        def alert(i, metric):
+            payload = dict(action="created", external="github/42", service="guide", metric=metric,
+                           data=dict(issue=dict(id=i)), body="private report description")
+            event = self.signed("sentry", payload)
+            result = f("signals.accept", **event)
+            self.assertEqual(f("signals.accept", **event), result)
+            return result["id"]
+
+        policy(current["rev"], second)
+        early = alert(1, "special")
+        self.issues = [dict(number=42, title="Guide", state="open", updated_at="2026-12-13")]
+        self.assertTrue(f("integrations.sync", id="github")["complete"])
+        ticket, = f("list", kind="ticket")
+
+        def brief():
+            return f("ticket.refine", ticket=ticket["id"])["investigation"]
+
+        self.assertEqual(brief()["proposal"]["acceptance"], [second])
+        for i in range(2, 12):
+            latest = alert(i, "regular")
+        report = brief()
+        self.assertFalse(report["proposal"])
+        self.assertEqual(report["linked"], dict(visible=8, more=True, mapping="conflict"))
+        self.assertEqual(report["signals"][0]["id"], latest)
+        self.assertIn(early, [row["id"] for row in report["signals"]])
+        self.assertNotIn("private report description", json.dumps(report))
+        policy(f("record", kind="project", id="east")["rev"], first)
+        self.assertEqual(brief()["proposal"]["acceptance"], [first])
+        for i in range(12, 20):
+            alert(i, "other-" + str(i))
+        alert(20, "regular")
+        truncated = brief()
+        self.assertTrue(truncated["ready"])
+        self.assertEqual(truncated["linked"], dict(visible=8, more=True, mapping="unique"))
+        self.assertEqual(len(truncated["signals"]), 8)
+        self.assertEqual(truncated["proposal"]["acceptance"], [first])
+        policy(f("record", kind="project", id="east")["rev"], second)
+        final = brief()
+        self.assertEqual(final["linked"]["mapping"], "conflict")
+        self.assertIn(early, [row["id"] for row in final["signals"]])
+        self.assertFalse(final["proposal"])
+        self.assertFalse(f("status", ticket=ticket["id"])["authorized"])
+        self.assertFalse(f("list", kind="reservation"))
+
     def test_hosted(self):
         self.route("github", ["sync"], hosted=True)
         self.pages = True

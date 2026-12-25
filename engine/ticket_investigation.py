@@ -26,6 +26,11 @@ def validate(policy):
                 and review["bindings"][rule["outcome"]], "invalid_signal_review")
 
 
+def mapped_outcomes(review, signals):
+    return {rule["outcome"] for rule in review.get("signals", [])
+            if any(all(s.get(k) == v for k, v in rule["match"].items()) for s in signals)}
+
+
 def suggest(p, t, signals):
     """Offer only missing fields. Never infer permissions from paths, titles or alerts."""
     policy = p["policy"]
@@ -36,8 +41,7 @@ def suggest(p, t, signals):
     proposal = {}
     if not claims:
         if signals:
-            matches = {rule["outcome"] for rule in review.get("signals", [])
-                       if any(all(s.get(k) == v for k, v in rule["match"].items()) for s in signals)}
+            matches = mapped_outcomes(review, signals)
             if len(matches) != 1:
                 return {}
             claim, = matches
@@ -161,6 +165,7 @@ def current(c, p, t):
     episode = episode_for(c, t)
     summary = None
     signals = []
+    more = False
     if episode:
         summary = {k: episode[k] for k in ("id", "rev", "first", "at", "count", "recovered")}
         signals = [c.get("signal", key, {}) for key in episode.get("recent", [])]
@@ -173,11 +178,16 @@ def current(c, p, t):
         if t.get("episode") and not witnessed(c, t, episode):
             signals = []
     elif t.get("external"):
-        links = c.get("ticket_signals", t["id"], {})
-        signals = [c.need("signal", key) for key in links.get("recent", [])]
-        signals = [s for s in signals if s["disposition"] == "linked"]
+        signals, more = tracker_signals(c, p, t)
     signals = [s for s in signals if s["project"] == p["id"] and s.get("ticket") == t["id"]]
-    return draft(p, t, signals, summary)
+    result = draft(p, t, signals, summary)
+    if not episode and t.get("external") and signals:
+        outcomes = mapped_outcomes(p["policy"].get("review", {}), signals)
+        mapping = "conflict" if len(outcomes) > 1 else "unique" if outcomes else "unmapped"
+        result["linked"] = dict(visible=len(signals), more=more, mapping=mapping)
+        if mapping == "conflict":
+            result["proposal"] = {}
+    return result
 
 
 def query(t, report):
@@ -185,11 +195,50 @@ def query(t, report):
     return " ".join([t["title"], *hints])
 
 
+LINKED = """kind='signal' AND json_extract(data,'$.disposition')='linked'"""
+TICKET = LINKED + " AND json_extract(data,'$.project')=? AND json_extract(data,'$.ticket')=?"
+OWNER = "json_extract(data,'$.project'),json_extract(data,'$.ticket')"
+SOURCE = "json_extract(data,'$.route'),json_extract(data,'$.service')"
+
+
+def index_links(c):
+    """Index the original links, including those written by older controllers."""
+    c.db.execute(f"CREATE INDEX IF NOT EXISTS tracker_recent ON records({OWNER}) WHERE {LINKED}")
+    # Route and service are required. Either optional field can be the next equality.
+    c.db.execute(f"""CREATE INDEX IF NOT EXISTS tracker_metric ON records(
+        {OWNER},{SOURCE},json_extract(data,'$.metric'),json_extract(data,'$.environment')) WHERE {LINKED}""")
+    c.db.execute(f"""CREATE INDEX IF NOT EXISTS tracker_environment ON records(
+        {OWNER},{SOURCE},json_extract(data,'$.environment')) WHERE {LINKED}""")
+
+
 def linked(c, signal):
-    """Tracker links can arrive before the source. Only index confirmed associations."""
-    tid = signal.get("ticket")
-    if tid and signal["disposition"] == "linked":
-        prior = c.get("ticket_signals", tid, {})
-        c.put("ticket_signals", tid, dict(project=signal["project"],
-              recent=([signal["id"]] + prior.get("recent", []))[:LIMIT]))
+    if signal.get("ticket") and signal["disposition"] == "linked":
+        index_links(c)
     return signal
+
+
+def tracker_signals(c, p, t):
+    """Keep the newest link and enough evidence to decide agreement at this revision."""
+    args = (p["id"], t["id"])
+    recent = [row[0] for row in c.db.execute(
+        f"SELECT rowid FROM records WHERE {TICKET} ORDER BY rowid DESC LIMIT ?", (*args, LIMIT + 1))]
+    more = len(recent) > LIMIT
+    if more:
+        witnesses = {}
+        for rule in p["policy"].get("review", {}).get("signals", []):
+            if rule["outcome"] in witnesses:
+                continue
+            # Only constant field names enter SQL. Bind all project-supplied values.
+            fields = sorted(MATCH.intersection(rule["match"]))
+            where = " AND ".join(f"json_extract(data,'$.{k}')=?" for k in fields)
+            row = c.db.execute(f"SELECT rowid FROM records WHERE {TICKET} AND {where} LIMIT 1",
+                               (*args, *(rule["match"][k] for k in fields))).fetchone()
+            if row:
+                witnesses[rule["outcome"]] = row[0]
+                if len(witnesses) == 2:
+                    break  # Two distinct outcomes suffice to disprove agreement.
+        recent = list(dict.fromkeys([recent[0], *witnesses.values(), *recent]))[:LIMIT]
+    # Row numbers are private to this snapshot. Only durable signal IDs leave it.
+    signals = [json.loads(c.db.execute("SELECT data FROM records WHERE rowid=?", (i,)).fetchone()[0])
+               for i in sorted(recent, reverse=True)]
+    return signals, more
