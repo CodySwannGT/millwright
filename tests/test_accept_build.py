@@ -4,6 +4,7 @@ import importlib.util
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -152,3 +153,50 @@ class SelfCheckout(unittest.TestCase):
 
     def test_detached_candidate(self):
         self.check(True)
+
+
+class InstalledCases(unittest.TestCase):
+    def run_fixture(self, body, *, complete=False, ok=False):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cases = root / "cases.json"
+            (root / "test_example.py").write_text(
+                "import unittest\nclass Case(unittest.TestCase):\n    def test_one(self): pass\n" + body
+            )
+            command = [sys.executable, "-B", script.with_name("accept_suite.py"),
+                       cases, "complete" if complete else "local", "discover", "-v"]
+            proc = subprocess.run(command, cwd=root, text=True, capture_output=True)
+            self.assertEqual(proc.returncode == 0, ok, proc.stderr)
+            return json.loads(cases.read_text()) if cases.exists() else None, proc.stderr
+
+    def test_passes_are_exact_and_subtests_count_once(self):
+        data, _ = self.run_fixture("    def test_two(self):\n        for i in range(3):\n"
+                                   "            with self.subTest(i=i): self.assertLess(i, 4)\n", complete=True, ok=True)
+        self.assertEqual(data["passed"], ["test_example.Case.test_one", "test_example.Case.test_two"])
+        self.assertEqual(data["skipped"], [])
+
+    def test_green_result_cannot_omit_or_substitute_a_discovered_test(self):
+        for action in ("", "        self._tests[0](result)\n"):
+            body = ("    def test_two(self): self.fail('must not silently disappear')\n"
+                    "class Missing(unittest.TestSuite):\n    def run(self, result, debug=False):\n"
+                    "        self._tests[0](result)\n" + action + "        return result\n"
+                    "def load_tests(loader, tests, pattern):\n"
+                    "    return Missing(loader.loadTestsFromTestCase(Case))\n")
+            report, log = self.run_fixture(body)
+            self.assertIsNone(report)
+            self.assertIn("OK", log)
+            self.assertIn("case inventory", log)
+
+    def test_optional_skip_is_partial_and_cannot_pass_prepared_acceptance(self):
+        body = "    @unittest.skip('optional tool')\n    def test_optional(self): pass\n"
+        report, _ = self.run_fixture(body, ok=True)
+        self.assertEqual(report["skipped"], ["test_example.Case.test_optional"])
+        self.assertNotIn("optional tool", json.dumps(report))
+        self.assertIn("skipped", self.run_fixture(body, complete=True)[1])
+
+    def test_empty_duplicate_and_expected_failure_never_pass(self):
+        for body in ("def load_tests(loader, tests, pattern): return unittest.TestSuite()\n",
+                     "def load_tests(loader, tests, pattern): return unittest.TestSuite([Case('test_one')]*2)\n",
+                     "    @unittest.expectedFailure\n    def test_two(self): self.fail()\n"):
+            report, _ = self.run_fixture(body)
+            self.assertIsNone(report)

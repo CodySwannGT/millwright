@@ -32,3 +32,9 @@ The restore cases exercise a relocated encrypted backup, an unchanged path, an e
 ## Recovery across age versions
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_factory_recovery test_recovery_change test_factory_access test_gateway_service` with the matching CLI. Repeat with age 1.3 and 1.4. A default key on just one version can hide an incompatibility. Verify a round trip with each supported native format, rejection of multi-key and mismatched identities, the original recipient on reconfiguration, and refusal before installation on a writer without the required format. Keep the deployment bootstrap and the separate operational recovery schedule distinct.
+
+## Confirming the installed test selection ran
+
+The installed runner records test identities before execution and checks each against the actual unittest results. A missing case, duplicate, empty selection or expected failure cannot satisfy the selection. Successful runs write the passed and skipped identities to `cases.json`. The `run.json` receipt includes their counts, the completion flag and SHA-256 digests for both that list and the verbose test log. A local run with missing optional tools reports partial coverage. A prepared release cannot pass with skips.
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_accept_build.InstalledCases` to exercise omitted and repeated cases, including a suite that reports the right count while omitting a failing case. This checks delivery of the selected tests. Independently compare the selection with the reviewed requirements and the previous release. Removing a test before discovery or weakening its assertions needs that separate review.
