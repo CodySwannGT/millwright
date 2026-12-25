@@ -83,7 +83,8 @@ class Recovery(unittest.TestCase):
         subprocess.run(["age-keygen", "-o", self.key], check=True, capture_output=True)
         self.cfg["recipient"] = subprocess.check_output(["age-keygen", "-y", self.key], text=True).strip()
         identity = recovery_drill.key(self.key, self.cfg["recipient"])
-        self.assertTrue(identity.startswith("AGE-SECRET-KEY-1"))
+        derived = subprocess.check_output(["age-keygen", "-y"], input=identity, text=True)
+        self.assertEqual(derived.strip(), self.cfg["recipient"])
         with self.assertRaises(Invalid):
             recovery_drill.key(self.key, "other")
         self.key.chmod(0o640)
@@ -93,6 +94,87 @@ class Recovery(unittest.TestCase):
             recovery_drill.container("ubuntu:latest")
         with self.assertRaises(Invalid):
             recovery_drill.rehearse([], dict(self.record, sha256="0"*64), identity, "", self.archive)
+
+    def test_native_recovery_identity_and_schedule(self):
+        # Exercise the default on every supported installation, plus the hybrid format on age 1.3.
+        help_text = subprocess.run(["age-keygen", "-h"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout
+        formats = [[], ["-pq"]] if b"-pq" in help_text else [[]]
+        for flags in formats:
+            with self.subTest(flags=flags):
+                private = subprocess.check_output(["age-keygen", *flags], stderr=subprocess.DEVNULL)
+                public = subprocess.check_output(["age-keygen", "-y"], input=private, stderr=subprocess.DEVNULL)
+                recipient = public.decode().strip()
+                if flags:
+                    self.assertTrue(recipient.startswith("age1pq1"))
+                self.key.write_bytes(private)
+                self.key.chmod(0o600)
+                actual = recovery_drill.key(self.key, recipient)
+                with self.assertRaisesRegex(Invalid, "wrong_recovery_identity"):
+                    recovery_drill.key(self.key, recipient + "x")
+                self.assertEqual(len(actual.splitlines()), 1)
+                encrypted = subprocess.run(["age", "-r", recipient], input=b"fixture",
+                                           capture_output=True, check=True).stdout
+                self.assertEqual(subprocess.run(["age", "-d", "-i", self.key], input=encrypted,
+                                                capture_output=True, check=True).stdout, b"fixture")
+                # Reject malformed identities locally, before passing anything to the CLI.
+                header, separator, _ = actual.partition("1")
+                for other in (actual + actual, "foreign\n" + actual, actual.replace("AGE-", "PLUGIN-"),
+                              header + separator, actual.lower(), actual.replace("KEY-", "KEY-X-"),
+                              actual.rstrip() + "!", actual.rstrip() + " "):
+                    self.key.write_text(other)
+                    with self.assertRaisesRegex(Invalid, "single_age_identity"):
+                        recovery_drill.key(self.key, recipient)
+                self.preview_recipient(recipient)
+
+    def preview_recipient(self, recipient):
+        c = dict(backupRecipient="", account="0"*12, region="us-east-1")
+        receipt = dict(instance="fixture", controller="b"*32)
+        entry = dict(id="stack", bucket="archive", ready_after=0)
+        with patch.object(recovery, "storage_check", return_value=entry), patch.object(recovery.cloud, "remote") as remote:
+            result = recovery.schedule(self.work, c, receipt, recipient, None)
+            self.assertEqual(result["proposal"]["recipient"], recipient)
+            remote.assert_not_called()
+            self.assertFalse((self.work/"recovery.json").exists())
+        cfg = recovery.configuration(c, receipt, entry, recipient)
+        self.assertLessEqual(sum(len(k)+len(cfg[k]) for k in ("controller", "recipient")), 2048)
+        script = recovery.command(recovery.scripts(), cfg, "apply")
+        if recipient.startswith("age1pq1"):
+            self.assertLess(script.index("age -r"), script.index('"$d/upload.py" apply'))
+            self.assertNotIn(recipient, script)
+            self.assertNotIn("AGE-SECRET", script)
+            helper = (recovery.SCRIPTS / "aws_producer.py").read_bytes()
+            upgrade = recovery.command(recovery.scripts(), cfg, "upgrade", "f"*64, helper)
+            self.assertLess(upgrade.index("age -r"), upgrade.index('"$d/change.py" upgrade'))
+            self.assertLess(len(upgrade), 15000)
+        self.assertLess(len(script), 15000)
+
+    def test_hybrid_preview_checks_command_size_and_preserves_previous_custody(self):
+        recipient = "age1pq1" + "p"*1952
+        receipt = dict(instance="fixture", controller="b"*32)
+        entry = dict(id="stack", bucket="archive", ready_after=0)
+        cfg = dict(backupRecipient="", account="0"*12, region="us-east-1")
+        files = dict(recovery.scripts())
+        files["produce.py"] = os.urandom(16000)
+        with patch.object(recovery, "storage_check", return_value=entry), patch.object(recovery, "run"), \
+                patch.object(recovery, "scripts", return_value=files), patch.object(recovery.cloud, "remote") as remote:
+            with self.assertRaisesRegex(Invalid, "invalid_recovery_command"):
+                recovery.schedule(self.work, cfg, receipt, recipient, None)
+            self.assertFalse((self.work / "recovery.json").exists())
+            with self.assertRaisesRegex(Invalid, "bootstrap_recipient_conflict"):
+                recovery.schedule(self.work, dict(cfg, backupRecipient="age1"+"a"*58), receipt, recipient, None)
+            save(self.work / "recovery.json", dict(recipient="age1"+"a"*58))
+            with self.assertRaisesRegex(Invalid, "recovery_recipient_conflict"):
+                recovery.schedule(self.work, cfg, receipt, recipient, None)
+            remote.assert_not_called()
+
+    def test_recipient_shape_stops_before_any_external_lookup(self):
+        with patch.object(recovery, "storage_check") as lookup, patch.object(recovery, "run") as run:
+            for bad in (None, "age1pq1" + "p"*1951, "age1pq1" + "p"*1953,
+                        "age1pq1" + "b"*1952, "age1pq1" + "p"*1952 + "\n", "age1" + "p"*1952):
+                with self.assertRaisesRegex(Invalid, "public_age_recipient_required"):
+                    recovery.schedule(self.work, {}, {}, bad, None)
+            lookup.assert_not_called()
+            run.assert_not_called()
 
     def test_unattended_drill_is_isolated_and_pinned(self):
         image = "sha256:" + "a"*64

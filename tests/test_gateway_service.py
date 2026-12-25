@@ -14,6 +14,23 @@ import gateway_service as service
 
 
 class Enrollment(unittest.TestCase):
+    def test_unknown_recipient_never_reaches_encryption(self):
+        from unittest.mock import patch
+        from factory_common import Invalid
+        for other in ["age1pq1" + "p"*1951, "age1" + "a"*57, "x"*1959, 27]:
+            with patch.object(service, "run") as run:
+                calls = []
+
+                def reply(script):
+                    calls.append(script)
+                    return dict(recipient=other)
+
+                with self.assertRaisesRegex(Invalid, "bad_enrollment_recipient"):
+                    service.enroll(reply, b"unused", "a"*64)
+                run.assert_not_called()
+                self.assertEqual(len(calls), 2)
+                self.assertIn("rm -f", calls[-1])
+
     def test_only_ciphertext_crosses_command_boundary(self):
         with tempfile.TemporaryDirectory() as tmp:
             key = Path(tmp) / "private"
