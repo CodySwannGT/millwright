@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.12", "date":"2026-12-25",
+      "audience":"operators",
+      "changes":[
+        {"id":"held-1.40.11","title":"Delivers the unpublished 1.40.11","body":"1.40.11 passed its installed macOS and Linux suites but stopped before publication because its release notes kept a placeholder. It was closed unpublished, and its changes ship here: a starved factory host no longer rolls back a good release, and the 1.40.10 changes are included."}
+      ]
+    },
+    {
       "version":"1.40.11", "date":"2026-12-25",
       "audience":"operators",
       "changes":[
