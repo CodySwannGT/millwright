@@ -28,21 +28,17 @@ jobs:
         run: |
           make build NPM_CACHE_MODE=--prefer-offline
           python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
-      - name: Prepare the worker image and check the sandboxed browser
+      - name: Prepare the worker image and check the runner's sandboxed Chrome
         run: |
           make worker-image
-          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/worker-browser"
-          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
-          node node_modules/playwright/cli.js install chromium --only-shell
-          # Use the runner's existing Chrome sandbox for this private browser installation.
-          helper=/opt/google/chrome/chrome-sandbox
-          test "$(stat -c '%u:%a' "$helper")" = 0:4755
-          mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell)
-          test "${#shells[@]}" -eq 1
-          ln -s "$helper" "$(dirname "${shells[0]}")/chrome-sandbox"
           node -e 'const {chromium} = require("playwright")
-            chromium.launch({chromiumSandbox: true}).then(browser => browser.close())'
+            chromium.launch({channel: "chrome", chromiumSandbox: true}).then(async browser => {
+              console.log(browser.version())
+              await browser.close()
+            })'
       - name: Exercise the installed CLI and loopback transports
+        env:
+          MW_CHECK_BROWSER: chrome
         working-directory: ${{ runner.temp }}/platform/current
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
@@ -66,7 +62,7 @@ jobs:
             test_ci_outcomes test_standing_outcomes test_outcome_samples \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \
             test_ushr_host.UshrHost.test_private_session_observations test_operator_agent test_embedded \
-            test_checkpoint_context test_transfer test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
+            test_checkpoint_context test_verification_browser test_transfer test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
             test_work_evidence.WorkEvidence.test_static_mixed_inventory \
             test_worker_constraints.WorkerConstraints.test_native_budget_and_identity \
             test_worker_constraints.WorkerConstraints.test_funding_intersection_and_parallelism \

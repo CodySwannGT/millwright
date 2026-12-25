@@ -6,6 +6,8 @@ Use a private Docker engine with an unprivileged user, current Git, OpenSSL 3, P
 
 Preload the default Python image and browser before disconnecting.
 
+For the integrated delivery UI check, a Linux controller can set `MW_CHECK_BROWSER=chrome` to select Playwright's stable Chrome channel. Use this on runners that already provide a sandboxed installation at `/opt/google/chrome/chrome`. The executable and its directories must be root owned and protected from group and other writes. The check records the executable digest, keeps Chromium sandboxing enabled and fails if the selected browser is unavailable. Project and ticket fields cannot set this option. Other browser exercises still use the bundled Chromium installation.
+
 ```sh
 docker pull python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016
 npx playwright install chromium --only-shell
