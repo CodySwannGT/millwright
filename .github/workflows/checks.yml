@@ -31,7 +31,15 @@ jobs:
       - name: Prepare the worker image and check the sandboxed browser
         run: |
           make worker-image
+          export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/worker-browser"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$PLAYWRIGHT_BROWSERS_PATH" >> "$GITHUB_ENV"
           node node_modules/playwright/cli.js install chromium --only-shell
+          # Use the runner's existing Chrome sandbox for this private browser installation.
+          helper=/opt/google/chrome/chrome-sandbox
+          test "$(stat -c '%u:%a' "$helper")" = 0:4755
+          mapfile -t shells < <(find "$PLAYWRIGHT_BROWSERS_PATH" -type f -name chrome-headless-shell)
+          test "${#shells[@]}" -eq 1
+          ln -s "$helper" "$(dirname "${shells[0]}")/chrome-sandbox"
           node -e 'const {chromium} = require("playwright")
             chromium.launch({chromiumSandbox: true}).then(browser => browser.close())'
       - name: Exercise the installed CLI and loopback transports
