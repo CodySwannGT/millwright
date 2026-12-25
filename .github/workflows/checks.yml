@@ -28,8 +28,12 @@ jobs:
         run: |
           make build NPM_CACHE_MODE=--prefer-offline
           python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
-      - name: Preload the pinned Python image for the worker transfer test
-        run: make worker-image
+      - name: Prepare the worker image and check the sandboxed browser
+        run: |
+          make worker-image
+          node node_modules/playwright/cli.js install chromium --only-shell
+          node -e 'const {chromium} = require("playwright")
+            chromium.launch({chromiumSandbox: true}).then(browser => browser.close())'
       - name: Exercise the installed CLI and loopback transports
         working-directory: ${{ runner.temp }}/platform/current
         run: |
