@@ -91,7 +91,8 @@ def outcome(c, o, experiment=None, *, history=False, as_of=None):
 
 def objective_coverage(c, project):
     """Current objectives use indexed windows and exclude treatment cohorts."""
-    results = [outcome(c, o) for o in c.all("objective") if o["project"] == project]
+    at = now()
+    results = [outcome(c, o, as_of=at) for o in c.all("objective") if o["project"] == project]
     measured = sum(r["state"] == "measured" for r in results)
     missing = sum(not r["events"] for r in results)
     return dict(defined=len(results), measured=measured, missing=missing,
@@ -182,9 +183,10 @@ def objective(c, op, a):
         if "revision" in a and a["revision"] != o["rev"]:
             d = c.need("definition", oid + "-" + str(a["revision"]))
             o = dict(d, rev=d["revision"], id=oid)
-        result = outcome(c, o, trial)
+        at = now()
+        result = outcome(c, o, trial, as_of=at)
         if a.get("history") and o.get("standing") and not trial:
-            result["history"] = outcome(c, o, history=True)
+            result["history"] = outcome(c, o, history=True, as_of=at)
         return result
     require(a["revision"] == o["rev"], "stale_objective")
     for row in a["events"]:
@@ -225,11 +227,15 @@ def objective(c, op, a):
                     amount=row.get("amount", 1),
                 ),
             )
-    result = outcome(c, o, trial)
     if o.get("standing") and not trial:
         import readiness
-        readiness.reconcile(c, c.need("project", o["project"]), only={oid}, ingest=True)
+        import readiness_outcomes
+        observations = readiness_outcomes.measurements(c)
+        result = observations(o)
+        readiness.reconcile(c, c.need("project", o["project"]), only={oid}, ingest=True, observations=observations)
         protect_exposure(c, o["project"])
+    else:
+        result = outcome(c, o, trial)
     if trial and trial["state"] in ("canary", "adopted"):
         if result["state"] == "guardrail":
             reverse(c, trial, "guardrail")

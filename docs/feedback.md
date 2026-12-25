@@ -195,6 +195,18 @@ was detected. It cannot prove causality. Use separate product targets and
 experiment permissions. Mission scans create private, unapproved work for
 agent gaps and preserve independent human decisions.
 
+Each mission report, scan, discovery read or coverage summary takes one
+observation time for all its measurements. Each objective still uses its
+own delay and window. A standing measurement and its ticket decision share
+the same result. A history request reads both periods at the same instant.
+The next read advances the cutoff. Permissions and expiry checks use the
+live clock.
+
+For a declared proxy, a guardrail breach on either defined standing
+measure takes precedence even if the cohorts differ. When the populations
+differ, inspect the overlap and unmatched counts. Gains require the same
+nonempty set of subjects and releases.
+
 ### Inspect protected outcomes before declaring a proxy
 
 The read-only `product discover` result includes `protected_comparisons`.

@@ -1,8 +1,19 @@
 """Read directly protected outcomes without granting an investigation or trial."""
 
+import sys
 import unittest
+from unittest import mock
 
+from helper import ROOT
 import test_standing_outcomes
+
+sys.path.insert(0, str(ROOT / "engine"))
+try:
+    import core
+    import economy_learn
+    import readiness_outcomes
+finally:
+    sys.path.pop(0)
 
 
 class ProtectedDiscovery(unittest.TestCase):
@@ -190,3 +201,100 @@ class ProtectedDiscovery(unittest.TestCase):
         s.send([s.event(i, "duration", amount=1) for i in self.people], "speed")
         self.assertEqual(self.read()["state"], "incomplete")
         self.assertNotIn("shortfall", self.read())
+
+    def context(self):
+        self.enterContext(mock.patch.object(sys, "path", [str(ROOT / "engine"), *sys.path]))
+        c = core.Context(self.f.home, "rolling-observation")
+        self.addCleanup(c.close)
+        return c
+
+    def boundary(self, minimum=10):
+        s = self.shop
+        s.define(window=0, min_sample=minimum, baseline=.8, target=.4)
+        s.define("speed", **dict(s.duration, min_sample=minimum,
+                 standing=dict(statistic="mean", seconds=86400, protect=["visits"])))
+        # Both measures will lose the same subject one second after the first observation.
+        s.send(s.batch(self.people, paid=True) + s.batch(["old"], paid=True, age=86339))
+        s.send([s.event(i, "duration", amount=2) for i in self.people]
+               + [s.event("old", "duration", amount=2, age=86339)], "speed")
+        self.f("mission.set", id="wait", project="shop", title="Check visits",
+               needs=[dict(kind="proxy", id="speed", outcome="visits")])
+        return self.context(), s.at + 60
+
+    def test_record_and_reconciliation_share_the_measurement(self):
+        s = self.shop
+        s.define(**s.duration)
+        self.f("mission.set", project="shop", id="wait", title="Check duration",
+               needs=[dict(kind="objective", id="visits")])
+        c = self.context()
+        event = s.event("new", "duration", age=3600, amount=2)
+        clock = mock.Mock(side_effect=[s.at, s.at, s.at + 1])
+        with mock.patch.object(economy_learn, "now", clock), mock.patch.object(readiness_outcomes, "now", clock):
+            result = c.call("objective.record", dict(id="visits", revision=1, events=[event]))
+        self.assertEqual(result["state"], "measured")
+        self.assertFalse(c.all("ticket"))
+        with mock.patch.object(readiness_outcomes, "now", return_value=s.at + 1):
+            result = c.call("mission.scan", dict(project="shop"))
+        check, = result["missions"][0]["checks"]
+        self.assertEqual(check["reason"], "measurements_stale")
+        ticket, = c.all("ticket")
+        self.assertEqual(check["ticket"], ticket["id"])
+        self.assertFalse(ticket["authorized"])
+
+    def test_history_and_rolling_use_the_same_as_of_time(self):
+        s = self.shop
+        s.define(**s.duration)
+        s.send([s.event("new", "duration", age=3600, amount=2)])
+        c = self.context()
+        for offset, fresh in [(0, True), (1, False)]:
+            with mock.patch.object(economy_learn, "now", side_effect=[s.at + offset, s.at + offset + 1]):
+                result = c.call("objective.result", dict(id="visits", history=True))
+            self.assertIs(result["fresh"], fresh)
+            self.assertIs(result["history"]["fresh"], fresh)
+
+    def test_one_mission_scan_cannot_cross_the_population_boundary(self):
+        c, start = self.boundary()
+        for offset, size in [(0, 11), (1, 10)]:
+            clock = mock.Mock(side_effect=[start + offset, start + offset + 1])
+            with mock.patch.object(readiness_outcomes, "now", clock), mock.patch.object(economy_learn, "now", clock):
+                result = c.call("mission.scan", dict(project="shop"))
+            check = next(row for m in result["missions"] for row in m["checks"] if row["kind"] == "proxy")
+            self.assertEqual(check["reason"], "proxy_observed")
+            self.assertEqual(check["evidence"]["overlap"], size)
+            self.assertFalse(c.all("ticket"))
+
+    def test_one_coverage_report_uses_one_sample_cutoff(self):
+        c, start = self.boundary(minimum=11)
+        for offset, measured in [(0, 2), (1, 0)]:
+            with mock.patch.object(economy_learn, "now", side_effect=[start + offset, start + offset + 1]):
+                result = economy_learn.objective_coverage(c, "shop")
+            self.assertEqual(result["measured"], measured)
+
+    def test_declared_proxy_keeps_counts_without_unmatched_gains(self):
+        self.pair()
+        self.measured(self.people[:-1] + ["another"])
+        self.f("mission.set", id="wait", project="shop", title="Check visits",
+               needs=[dict(kind="proxy", id="speed", outcome="visits")])
+        for op in ("mission.status", "mission.scan"):
+            result = self.f(op, project="shop")
+            check = next(row for m in result["missions"] for row in m["checks"] if row["kind"] == "proxy")
+            self.assertEqual(check["reason"], "proxy_population_gap")
+            self.assertEqual(check["evidence"]["overlap"], 9)
+            self.assertNotIn("gains", check["evidence"])
+        result = self.f("product.discover", project="shop")
+        self.assertNotIn("gains", result["comparisons"][0]["evidence"])
+
+    def test_guardrail_takes_precedence_over_incompatible_cohorts(self):
+        s = self.shop
+        s.define()
+        s.define("speed", **dict(s.duration, cohort="other",
+                 standing=dict(statistic="mean", seconds=86400, protect=["visits"])))
+        self.f("mission.set", id="wait", project="shop", title="Check visits",
+               needs=[dict(kind="proxy", id="speed", outcome="visits")])
+        self.assertEqual(self.f("product.discover", project="shop")["comparisons"][0]["reason"],
+                         "proxy_incomparable")
+        s.send([s.event("pending", "complaint", age=1)])
+        comparison, = self.f("product.discover", project="shop")["comparisons"]
+        self.assertEqual((comparison["state"], comparison["reason"]), ("blocked", "proxy_harm"))
+        self.assertNotIn("gains", comparison["evidence"])
+        self.assertEqual(self.read()["state"], "guardrail")

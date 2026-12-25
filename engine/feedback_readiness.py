@@ -66,23 +66,23 @@ def proxy(c, p, need, observe):
         return result("unknown", "proxy_undefined", "agent",
                       "Define both standing measures with a baseline, population and harm checks.")
     left, right = pair
-    if left["cohort"] != right["cohort"] or left["metric"] == right["metric"]:
-        return result("partial", "proxy_incomparable", "agent",
-                      "Identify distinct measures for the same eligible cohort.")
     rows = [observe(o) for o in pair]
     data = dict(revisions=[o["rev"] for o in pair], states=[r["state"] for r in rows])
     if "guardrail" in data["states"]:
         return result("blocked", "proxy_harm", "agent", "Investigate the guardrail before further optimization.", **data)
+    if left["cohort"] != right["cohort"] or left["metric"] == right["metric"]:
+        return result("partial", "proxy_incomparable", "agent",
+                      "Identify distinct measures for the same eligible cohort.")
     if data["states"] != ["measured", "measured"]:
         return result("partial", "proxy_incomplete", "agent",
                       "Check source freshness, missing exposures, denominators and maturation.", **data)
     a, b = [population(c, o, r) for o, r in zip(pair, rows)]
-    data.update(only_proxy=len(a-b), only_outcome=len(b-a), overlap=len(a & b),
-                gains=[outcomes.gain(o, r["estimate"], o["baseline"]) for o, r in zip(pair, rows)])
+    data.update(only_proxy=len(a-b), only_outcome=len(b-a), overlap=len(a & b))
     if not a or a != b:
         return result("partial", "proxy_population_gap", "agent",
                       "Compare the missing people and releases. Include abandonments and check window boundaries.",
                       **data)
+    data["gains"] = [outcomes.gain(o, r["estimate"], o["baseline"]) for o, r in zip(pair, rows)]
     if data["gains"][0] > 0 and data["gains"][1] <= 0:
         return result("blocked", "proxy_divergence", "agent",
                       "The proxy improved without a better product result. Challenge it with a protected comparison.",

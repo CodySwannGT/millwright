@@ -280,7 +280,7 @@ def report(c, p, selected=None, observations=None, only=None):
     return result, actions, references
 
 
-def reconcile(c, p, *, create=True, only=None, ingest=False):
+def reconcile(c, p, *, create=True, only=None, ingest=False, observations=None):
     """Track one open episode per cause, even when several missions share it."""
     import work
     project = p["id"]
@@ -290,7 +290,7 @@ def reconcile(c, p, *, create=True, only=None, ingest=False):
                   and g["action"].get("id") in only}
     if not create and not active:
         return
-    result, actions, references = report(c, p, only=only)
+    result, actions, references = report(c, p, only=only, observations=observations)
     for key, gap in active.items():
         if key in actions:
             continue
