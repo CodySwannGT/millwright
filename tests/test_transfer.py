@@ -86,6 +86,7 @@ class Transfer(unittest.TestCase):
             )
             dest = root / "external"
             send(1, "pull", "--ticket", a["id"], "--expected", "1", "--workspace", dest)
+            dest_brief = (dest / "context.json").read_bytes()
             (dest / "source/app/count.py").write_text("n=2\n")
             result = send(1, "return", "--workspace", dest)
             candidate = f("record", kind="candidate", id=result["candidate"])
@@ -101,7 +102,7 @@ class Transfer(unittest.TestCase):
                 number=1,
                 check="status",
             )
-            f("suspend", attempt=lease["attempt"], fence=lease["fence"], wait=wait)
+            paused = f("suspend", attempt=lease["attempt"], fence=lease["fence"], wait=wait)
             f("worker.revoke", id="line")
             shutil.rmtree(dest)
             shutil.rmtree(local)
@@ -114,6 +115,16 @@ class Transfer(unittest.TestCase):
             newer = root / "recovered"
             revision = f("status", ticket=a["id"])["rev"]
             send(2, "pull", "--ticket", a["id"], "--expected", str(revision), "--workspace", newer)
+            brief = json.loads((newer / "context.json").read_bytes())
+            saved = brief["checkpoint"]
+            self.assertEqual(saved["id"], paused["checkpoint"])
+            self.assertEqual(saved["candidate"], candidate["id"])
+            self.assertEqual(saved["prior_check"], dict(
+                receipt=receipt["id"], commit=wait["commit"], number=1, result="success"))
+            self.assertFalse(saved["intent_changed"])
+            self.assertTrue(saved["verification_required"])
+            self.assertNotIn("earlier_failure", saved)
+            self.assertNotIn("checkpoint", json.loads(dest_brief))
             restored = newer / "source/app/regression.py"
             self.assertIn("count.n==2", restored.read_text())
             restored.write_text(restored.read_text() + "assert count.n > 0\n")

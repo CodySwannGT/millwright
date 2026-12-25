@@ -62,6 +62,16 @@ millwright explain --ticket COPY-8
 
 `authorization` should still be present here. Only enable work within the delegated boundary. `explain` checks live admission including budget and capacity. An authorized draft with `["looks good"]` alone remains blocked by `unverified_acceptance`. The controller checks the evidence plan again before work, on resume and at delivery.
 
+## Resume after an external check
+
+After an external wait, read `checkpoint` in the ticket context or the worker's `context.json`. It identifies the saved tree and any candidate that preceded the draft. The controller checks the last assignment and the saved file list before showing it. Restore separately checks the files it uses.
+
+* `prior_check`, when present, describes a receipt for the exact waiting commit and attempt number. A successful result can predate uncommitted changes. The draft still requires its own verification.
+* `intent_changed` flags a change to the ticket version or governing revisions. Work from the current decisions, scope, budget and repository state.
+* `earlier_failure` references a failed candidate and verification run from the brief before the wait. It is historical. Current feedback remains in `prior_failure`. A missing or damaged earlier brief can leave `prior_context_unavailable` without preventing recovery of an intact draft.
+
+These references convey no permission. Missing references give no evidence of success. The previous lease, protected commands, raw check names and old briefing stay with the controller.
+
 ## Choose evidence
 
 * For behavior, map each acceptance string to a nonempty array of applicable check IDs, e.g. `{"Customer can decline":["checkout-decline","orders"]}`. A criterion equal to a registered check ID can use that ID directly. A check limited to another scope cannot satisfy the request. Register executable checks through trusted project policy. Ticket input cannot install commands.
