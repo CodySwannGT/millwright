@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.17", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-115", "title": "Verify clean installs from private migration checkouts", "body": "The private migration rehearsal sends only the three regular files from a fresh private checkout to its network-disabled container, so it passes under umask 077. Production code is unchanged."}
+      ]
+    },
+    {
       "version":"1.40.16", "date":"2026-12-25",
       "audience":"operators",
       "changes":[
