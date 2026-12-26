@@ -5,6 +5,7 @@ from pathlib import Path
 
 import delivery
 import delivery_cases
+import execution
 import delivery_checks as checks
 from delivery_scope import selected_files
 from core import Error, digest, now, require, uid
@@ -32,8 +33,9 @@ def checked(c, project, pins, baseline):
     """Read a complete independent measurement for these sources and this verifier."""
     require(isinstance(baseline, str), "upstream_baseline")
     report = c.get("check_baseline", baseline, {})
-    plan = resolve(project, pins)
+    plan = execution.attach(c, resolve(project, pins), project)
     require(pins == delivery.heads(project) == report.get("pins")
+            and report.get("execution") == plan.get("execution")
             and report.get("project") == project["id"] and report.get("revision") == project["rev"]
             and report.get("policy") == digest(project["policy"])
             and report.get("verifier") == c.instance and report.get("passed") is True
@@ -118,12 +120,14 @@ def measure(c, args):
     require(not project.get("gaps"), "missing_sources")
     pins = delivery.heads(project)
     policy = project["policy"]
-    plan = resolve(project, pins)
+    plan = execution.attach(c, resolve(project, pins), project)
     require(not plan["conflicts"], "control_conflict", str(plan["conflicts"][:3]))
     require(plan["commands"], "missing_check", "Register local checks first")
     report = dict(project=project["id"], revision=project["rev"], policy=digest(policy), pins=pins,
                   verifier=c.instance, inputs=digest(plan["inputs"]), image=plan["image"], start=now(),
                   scope="local checks only", controls=plan["controls"], tests=[], passed=False)
+    if "execution" in plan:
+        report["execution"] = plan["execution"]
     report["observations"] = observations(c, project, pins)
     if "preserved_assets" in plan:
         report["preserved_assets"] = plan["preserved_assets"]
@@ -148,13 +152,14 @@ def measure(c, args):
                         identity = digest(body)
                         del body
                         previous = key
-                    test = checks.test_command(artifact, policy, spec)
+                    test = execution.run(c, plan, artifact, policy, spec)
                     delivery_cases.pin(test, spec, plan, policy, selection)
                     test.pop("argv")
                     report["tests"].append(dict(test, artifact=identity))
     finally:
         c.lock()
     current = c.need("project", project["id"])
+    require(execution.resolve(c, current) == plan.get("execution"), "superseded")
     require(current["rev"] == project["rev"] and delivery.heads(current) == pins
             and observations(c, current, pins) == report["observations"], "superseded")
     for test in report["tests"]:

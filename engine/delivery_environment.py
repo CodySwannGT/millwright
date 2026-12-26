@@ -157,11 +157,20 @@ def plan(c, args, previous=None):
         capabilities = [x for x in capabilities if x != "seed"]
     missing = sorted(set(requires) - set(capabilities))
     outcome = "unsupported" if not supported else "unmet_requirements" if missing else "planned"
-    if run and (not run["passed"] or run["manifest"]["policy"] != digest(policy)):
+    import execution
+    tid = run["ticket"] if run else args.get("ticket")
+    require(args.get("ticket", tid) == tid, "wrong_ticket")
+    ticket = c.need("ticket", tid) if tid else None
+    require(not ticket or ticket["project"] == project["id"], "wrong_project")
+    route = execution.resolve(c, project, ticket)
+    if route and route["selected"] != "docker":
+        outcome = "unsupported"
+    if run and (run.get("plan", {}).get("execution") != route or not run["passed"] or run["manifest"]["policy"] != digest(policy)):
         outcome = "proof_required"
     return dict(
         project=project["id"], project_revision=project["rev"], candidate=candidate,
         artifact=run.get("manifest", {}).get("artifact") if run else None,
+        **({"execution":route} if route else {}),
         policy=digest(policy), adapter=adapter, target=target, image=checks.image(policy),
         baseline=baseline, capabilities=capabilities if supported else [], missing=missing,
         steps=[*steps, "verify isolation, archive and fixture"], argv=command, cwd=cwd,
@@ -306,6 +315,8 @@ def handle(c, op, args):
             return receipt
         if op == "environment.native":
             require(old["state"] != "quarantined" and c.role == "owner", "denied")
+            outcome = plan(c, {}, old)["outcome"]
+            require(outcome == "planned", "proof_required" if outcome == "proof_required" else "execution_requirements")
             try:
                 inspect_runtime(old)
             except Error as err:

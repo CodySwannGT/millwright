@@ -262,6 +262,15 @@ def protect_exposure(c, project):
 
 
 def paired(c, rows, minimum=0.05):
+    return _score_pairs(c, rows, minimum, held_out=True)
+
+
+def replay_score(c, rows):
+    """Compare previously observed outcomes without conferring holdout credit."""
+    return _score_pairs(c, rows, 0.05, held_out=False)
+
+
+def _score_pairs(c, rows, minimum, *, held_out):
     require(c.role == "owner" and 1 <= len(rows) <= 5000, "protected_evaluation")
     # Positive gain means less cost per successful result. Unsuccessful work counts against the arm.
     if any(not r.get("instrument") or r.get("old") is None or r.get("new") is None for r in rows):
@@ -274,7 +283,7 @@ def paired(c, rows, minimum=0.05):
     for r in rows:
         old, new = r["old"], r["new"]
         require(
-            r["held_out"] is True
+            r["held_out"] is held_out
             and old["budget"] == new["budget"]
             and old["budget"] > 0
             and old.get("guardrails") is True

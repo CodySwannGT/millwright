@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.18", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-111", "title": "Choose local check providers by capability, with opt-in Firecracker microVMs", "body": "Factories keep ordinary checks on restricted Docker by default. After an approved execution.configure, projects and tickets can require a private daemon, a separate kernel or a fresh VM from a pre-provisioned Firecracker kit, and a missing capability stops admission. Approving the opt-in permanently requires database reader 3 and backup format 4, so upgrade rollback and recovery first; until then, project and ticket execution fields are refused."}
+      ]
+    },
+    {
       "version":"1.40.17", "date":"2026-12-26",
       "audience":"operators",
       "changes":[

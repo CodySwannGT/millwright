@@ -80,7 +80,7 @@ def expand(directory, meta):
     if meta["schema"] == 1:
         require("copies" not in meta, "INVALID_BACKUP")
         return
-    require(meta["schema"] in (2, 3) and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
+    require(meta["schema"] in (2, 3, 4) and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
 
     def workspace(name):
         path = Path(name)

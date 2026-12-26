@@ -240,26 +240,34 @@ def input_directory(name):
     return Path(os.environ.get("MW_HOME") or tempfile.gettempdir()).resolve() / (".input-" + name)
 
 
-def container_exists(name):
+def docker_cli(endpoint):
+    if endpoint is None:
+        return ["docker"]
+    require(endpoint.startswith("unix:///"), "private_docker_required")
+    return ["docker", "--host", endpoint]
+
+
+def container_exists(name, *, endpoint=None):
     # Docker filters by substring. Always compare the returned names exactly
     # and include stopped containers. An unavailable daemon must fail the check.
     require(re.fullmatch(r"mw-[a-f0-9]+", name), "invalid_environment")
-    _, names = cmd("docker", "ps", "-a", "--filter", "name=" + name, "--format", "{{.Names}}")
+    _, names = cmd(*docker_cli(endpoint), "ps", "-a", "--filter", "name=" + name, "--format", "{{.Names}}")
     return name in names.splitlines()
 
 
-def remove(name):
+def remove(name, *, endpoint=None):
     if name:
         directory = input_directory(name)
-        cmd("docker", "rm", "-f", name, check=False)
-        require(not container_exists(name), "quarantine", name)
+        cmd(*docker_cli(endpoint), "rm", "-f", name, check=False)
+        require(not container_exists(name, endpoint=endpoint), "quarantine", name)
         if directory.exists():
             require(not directory.is_symlink() and directory.stat().st_uid == os.getuid(), "invalid_environment")
             (directory / "input.tar").unlink(missing_ok=True)
             directory.rmdir()
 
 
-def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b"", diagnostics=None):
+def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_id="", stdin=b"", *,
+           endpoint=None, deadline=None, guard=None, diagnostics=None):
     name = name or "mw-" + uid()
     require(re.fullmatch("[a-zA-Z0-9_.-]+", cwd) and cwd != "..", "invalid_directory")
     require(
@@ -274,16 +282,20 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
         access = "exec" if policy.get("check_scratch_exec") else "noexec"
         runtime += [f"--memory={memory}m", f"--memory-swap={memory}m",
                     f"--tmpfs=/tmp:size={scratch}m,mode=1777,nosuid,nodev,{access}"]
-    args = ["docker", "run", "--name", name, "--label", "millwright=" + runtime_id, *runtime]
+    args = [*docker_cli(endpoint), "run", "--name", name, "--label", "millwright=" + runtime_id, *runtime]
     args += ["--entrypoint", "/bin/sh"]
     if stdin:
         args.append("-i")
     if persistent:
         args.append("-d")
+    # The runtime can emit diagnostics before startup. For JSON observations
+    # establish the boundary before exec, then require the entire application stream.
+    marker = "mw-application-" + uid() if stdin else ""
+    announce = "echo " + marker + " && " if marker else ""
     payload = [
         image(policy),
         "-ec",
-        'mkdir /tmp/app && cd /tmp/app && tar xf /input.tar && cd "$1" && shift && exec "$@"',
+        'mkdir /tmp/app && cd /tmp/app && tar xf /input.tar && cd "$1" && shift && ' + announce + 'exec "$@"',
         "millwright",
         cwd,
         *command,
@@ -297,13 +309,22 @@ def launch(artifact, policy, command, cwd, persistent=False, name=None, runtime_
     shutil.copyfile(artifact, mounted)
     mounted.chmod(0o444)
     args += ["--mount", f"type=bind,src={mounted},dst=/input.tar,readonly"]
+    if guard:
+        guard(digest(mounted.read_bytes()))
+    timeout = min(300, policy.get("timeout", 90))
+    if deadline is not None:
+        timeout = min(timeout, deadline - time.monotonic())
+        require(timeout > 0, "budget_exhausted")
     # Detached stdout is a container ID. A request on stdin expects a JSON
     # response, including when dispatched through an execution provider.
     # Ordinary test logs must keep both streams for skip and failure details.
     if (persistent or stdin) and diagnostics is None:
         diagnostics = {}
-    return cmd(*args, *payload, stdin=stdin, timeout=min(300, policy.get("timeout", 90)),
-               check=persistent, diagnostics=diagnostics)
+    rc, output = cmd(*args, *payload, stdin=stdin, timeout=timeout, check=persistent, diagnostics=diagnostics)
+    if marker and rc == 0:
+        require(output.count(marker) == 1 and marker + "\n" in output, "executor_unavailable")
+        output = output.partition(marker + "\n")[2]
+    return rc, output
 
 
 def driver_digest():
@@ -356,7 +377,7 @@ def observations(mode, payloads, rc):
     return empty
 
 
-def test_command(artifact, policy, spec):
+def test_command(artifact, policy, spec, *, executor=None):
     start = time.monotonic()
     name, marker = "mw-" + uid(), "mw-results-" + uid() + ":"
     argv = spec["argv"]
@@ -373,10 +394,13 @@ def test_command(artifact, policy, spec):
             command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
                        (ROOT / "delivery_unittest.py").read_text(), argv[2],
                        str(int("I" in argv[1])), *argv[3:]]
-    try:
-        rc, text = launch(artifact, policy, command, spec.get("cwd", "."), name=name)
-    finally:
-        remove(name)
+    if executor is not None:
+        rc, text = executor(command, spec.get("cwd", "."))
+    else:
+        try:
+            rc, text = launch(artifact, policy, command, spec.get("cwd", "."), name=name)
+        finally:
+            remove(name)
     expected = spec.get("cases", [])
     payloads = [line[len(marker):] for line in text.splitlines() if line.startswith(marker)]
     try:
