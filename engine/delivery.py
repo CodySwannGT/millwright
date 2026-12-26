@@ -978,6 +978,8 @@ def verify(c, a):
         checks_by_candidate = dict(slot.get("direct_checks", {}))
         checks_by_candidate[cid] = run["run"]
         c.put("attempt", slot["id"], dict(slot, direct_checks=checks_by_candidate), slot["rev"])
+    import check_placement
+    check_placement.bind(c, run, old)
     started_proof = c.put("proof", cid, run, old.get("rev", 0))
     c.commit()
     try:

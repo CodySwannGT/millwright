@@ -562,7 +562,7 @@ def view(c, a):
         placement[check] = shown
     out.update(tier=eff["tier"], effective=eff, approved=approval_valid(p, entry), approval=entry.get("approval"),
                placement=placement, progressive=rollout.enabled(p["policy"]),
-               not_built=dict(agent_placement="agent-chosen placement, issue #125"))
+               agent_placement="shadow")
     if t:
         import delivery
 
@@ -673,7 +673,8 @@ def measure(c, p, release_id, check):
                 # Only an observed failure is evidence of a defect. A skipped, inconclusive or unknown
                 # result says nothing about the release and must not become an escape.
                 state=state if state in ("passed", "failed") else "unavailable",
-                observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"))
+                observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"),
+                evidence={k: test[k] for k in ("observed", "missing", "elapsed") if k in test})
 
 
 def target_of(trace):
@@ -980,6 +981,9 @@ def schedule(c):
 
 
 def handle(c, op, a):
+    if op in ("check.predict", "check.calibration"):
+        import check_placement
+        return (check_placement.predict if op == "check.predict" else check_placement.calibration)(c, a)
     if op == "assurance.plan":
         return view(c, a)
     if op == "check.debt":

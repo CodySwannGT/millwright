@@ -659,6 +659,8 @@ def remote(c, op, a):
         economy.check_storage(c, x["id"], ws["paths"])
         brief = json.loads(c.read(x["context"]))
         brief["budget"] = launch_budget(c, x, brief)
+        import assurance
+        brief["predictable_checks"] = sorted(assurance.local_checks(project["policy"]))
         c.put("attempt", x["id"], dict(x, transfer_budget=brief["budget"]))
         return dict(
             attempt=x["id"],
@@ -683,7 +685,11 @@ def remote(c, op, a):
     launch(c, t, ws, x, returned=a["patches"], expected_tree=a["tree"])
     cand = c.call("git.commit", dict(ticket=t["id"], attempt=x["id"]))
     work.transition(c, t, "verifying", "remote patch awaiting independent verification", candidate=cand["id"])
-    return dict(candidate=cand["id"], state="submitted")
+    result = dict(candidate=cand["id"], state="submitted")
+    if "prediction" in a:
+        import check_placement
+        result["prediction"] = check_placement.returned(c, cand, a["prediction"])
+    return result
 
 
 def handle(c, op, a):

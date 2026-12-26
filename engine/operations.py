@@ -221,7 +221,7 @@ AGENTS = {
     "shell.clone": "Copy a diagnostic tree {attempt}",
     "preview": "Temporary private preview of {environment,generation,ttl?}",
     "worker.pull": "Lease authorized remote work",
-    "worker.return": "Submit fenced remote patch",
+    "worker.return": "Submit fenced remote patch and optional shadow prediction",
     "worker.heartbeat": "Inspect generation and lease",
 }
 
@@ -340,6 +340,8 @@ EXECUTION = {
 }
 
 ASSURANCE = {
+    "check.predict": "Preview or seal a shadow forecast before verification {candidate,scope?,choices?}",
+    "check.calibration": "Compare forecasts to first-run results and confirmed escapes {project}",
     "assurance.plan": "Read the client quality policy, placements, debt and ratchets {project|ticket}",
     "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}; expected is the assurance record revision",
     "check.debt": "List deferred checks per deployed release {project}",

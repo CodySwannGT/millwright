@@ -72,4 +72,4 @@ Every escape adds an `assurance_ratchet` entry, so its paths and classes block f
 
 Use `mode: post_deploy` on a local check only after enrolling the project in [progressive delivery](progressive-delivery.md). The first release establishes a fully checked baseline. Later canaries can defer eligible checks to the period of limited exposure. A check that needs component comparisons, prior paths or the built-in product harness still runs before exposure. Remote checks, browser journeys and PRD conformance always block.
 
-The project owner sets live placements. Agent recommendations and their evaluation are tracked in issue #125.
+The owner sets live placements. Agents can [record a forecast before verification](check-placement.md) to measure the outcomes their choices would have missed. Forecasts cannot change the plan or release.
