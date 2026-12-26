@@ -288,7 +288,11 @@ def delivery(c, p, *, include_readback=True):
     executors = {x["id"] for x in [*checks, *remote]}
     if policy.get("product"):
         executors.add("product")
-    if (not executors and not policy.get("static_only")) or set(policy.get("required", [])) - executors:
+    import delivery_readiness
+    mandatory = set(policy.get("required", []))
+    if delivery_readiness.contract(policy)["active"]:
+        mandatory.discard(delivery_readiness.CONTROL)
+    if (not executors and not policy.get("static_only")) or mandatory - executors:
         return result("blocked", "delivery_checks_missing", "agent",
                       "Identify the missing check executors and propose a project policy update.")
     baseline = order(c, "project", p["id"])
