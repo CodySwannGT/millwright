@@ -1,8 +1,9 @@
 """Client quality policy: which checks block a release, and debt for those that do not.
 
-The client's tier is a human-owned outcome policy. A project without `policy.assurance`
-runs every registered check before release, exactly as before this module existed.
-Older readers ignore the key and the record kinds below, which only makes them stricter.
+The client's tier is a human-owned outcome policy, stored in its own `assurance` record so the
+project policy and every digest derived from it stay exactly as an older reader computes them.
+A project without that record runs every registered check before release, as before.
+Older readers ignore the record kinds below, which only makes them stricter.
 """
 import copy
 import fnmatch
@@ -14,25 +15,27 @@ from operations import ASSURANCE as OPS
 
 SEVERITY = ("none", "low", "medium", "high")
 MODES = ("blocking", "periodic", "post_deploy")
-RISKS_JUDGED_LOW = ("routine", "low")
-# Unresolved escapes from changes judged low-risk lower trust in non-blocking placement.
-# Two of them put the score below the floor, and every check blocks until an owner
-# reviews the escapes in assurance.configure.
+# Each unresolved escape lowers trust in non-blocking placement. Two put the score below the
+# floor, and every check blocks until an owner reviews the escapes in assurance.configure.
 PENALTY = 0.3
 FLOOR = 0.5
 MAX_RUNS = 12
 DEFAULT_CADENCE = 86400
+# A step is one check run, bounded by the 300 s command limit, plus packaging.
+LEASE_SECONDS = 900
 
-# Hard-to-undo changes always block. Globs match "repo/path", lowercased; `*` crosses `/`.
-# Owners can add globs or classes. Built-in globs cannot be removed.
+# Hard-to-undo changes always block. Lowercase globs match lowercased "repo/path"; `*` crosses `/`.
+# Owners can add globs or classes. Built-in globs cannot be removed. Over-matching only blocks.
 CLASSES = {
-    "migration": ["*/migrations/*", "*/migrate/*", "*/alembic/*", "*.sql", "*/db/schema*", "*schema.prisma",
-                  "*/schema.rb"],
-    "auth": ["*auth*", "*permission*", "*/rbac/*", "*/acl/*", "*/roles/*", "*login*", "*session*", "*sso*"],
+    "migration": ["*migrat*", "*alembic*", "*.sql", "*/db/schema*", "*schema.prisma", "*/schema.rb",
+                  "*/db/changelog*", "*changelog*.xml", "*changelog*.yaml", "*changelog*.yml"],
+    "auth": ["*auth*", "*permission*", "*/rbac/*", "*/acl/*", "*/roles/*", "*login*", "*session*", "*sso*",
+             "*password*", "*passwd*", "*token*", "*jwt*", "*mfa*", "*otp*", "*2fa*"],
     "payments": ["*payment*", "*billing*", "*checkout*", "*stripe*", "*invoice*", "*refund*", "*subscription*"],
-    "secrets": ["*secret*", "*credential*", "*.env", "*.env.*", "*/.env*", "*.pem", "*.key", "*vault*", "*/keys/*"],
+    "secrets": ["*secret*", "*credential*", "*.env", "*.env.*", "*/.env*", "*.pem", "*.key", "*.p12", "*.pfx",
+                "*vault*", "*/keys/*"],
     "customer_sends": ["*email*", "*mailer*", "*/mail/*", "*notif*", "*sms*", "*newsletter*", "*webhook*"],
-    "deletion": ["*delete*", "*purge*", "*retention*", "*erase*", "*destroy*", "*gdpr*"],
+    "deletion": ["*delete*", "*remove*", "*drop*", "*purge*", "*retention*", "*erase*", "*destroy*", "*gdpr*"],
 }
 
 PRESETS = {
@@ -45,7 +48,7 @@ PRESETS = {
 }
 FIELDS = {"tier", "max_unverified_severity", "rollback_objective_seconds", "first_exposure_percent",
           "obligations", "deferral", "placement", "classes"}
-DEPLOYED = ("canary", "paused", "active", "retired")
+EXPOSING = ("canary", "paused", "active", "retired")
 
 
 def implementation():
@@ -76,7 +79,7 @@ def effective(settings):
     out["placement"] = copy.deepcopy(settings.get("placement", {}))
     classes = {name: list(globs) for name, globs in CLASSES.items()}
     for name, globs in settings.get("classes", {}).items():
-        classes[name] = sorted(set(classes.get(name, [])) | set(globs))
+        classes[name] = sorted(set(classes.get(name, [])) | {g.lower() for g in globs})
     out["classes"] = classes
     return out
 
@@ -113,7 +116,8 @@ def _shape(settings):
 
 
 def named(obligation, check):
-    return re.search(r"(?<![\w.-])" + re.escape(check) + r"(?![\w.-])", obligation) is not None
+    """An obligation names a check by token, ignoring case. Punctuation such as a hyphen separates tokens."""
+    return re.search(r"(?<!\w)" + re.escape(check.lower()) + r"(?!\w)", obligation.lower()) is not None
 
 
 def constraints(policy, eff, check, item):
@@ -121,11 +125,13 @@ def constraints(policy, eff, check, item):
     reasons = []
     if check not in local_checks(policy):
         reasons.append("unknown_check")
+    if check in policy.get("required", []):
+        reasons.append("required_check")
     review = policy.get("review", {}) if isinstance(policy.get("review"), dict) else {}
     bound = {rule for rules in review.get("bindings", {}).values() if isinstance(rules, list) for rule in rules}
     contracts = policy.get("note_contracts", {}) if isinstance(policy.get("note_contracts"), dict) else {}
     noted = {rule for contract in contracts.values() if isinstance(contract, dict)
-             for rule in contract.get("checks", []) if isinstance(contract.get("checks"), list)}
+             and isinstance(contract.get("checks"), list) for rule in contract["checks"]}
     if check in bound or check in noted:
         # Verification would fail with unverified_note or incomplete_coverage.
         reasons.append("bound_check")
@@ -153,12 +159,20 @@ def placed(policy, settings):
     return {check: checks.get(check) for check in sorted(settings.get("placement", {}))}
 
 
-def stored(p):
-    return p["policy"].get("assurance")
+def stored(c, p):
+    return c.get("assurance", p["id"])
 
 
-def approval_valid(p):
-    entry = stored(p)
+def settings_of(c, p):
+    """Effective settings, or None when unset or unreadable. Debt is still traced either way."""
+    entry = stored(c, p)
+    try:
+        return effective(entry["settings"])
+    except (Error, KeyError, TypeError, AttributeError):
+        return None
+
+
+def approval_valid(p, entry):
     try:
         approval = entry["approval"]
         return (approval["settings"] == digest(entry["settings"])
@@ -182,8 +196,9 @@ def migrations(c, p):
 
 def classify(c, p, eff, paths):
     found = set()
+    lowered = [path.lower() for path in paths]
     for name, globs in eff["classes"].items():
-        if any(fnmatch.fnmatchcase(path.lower(), glob.lower()) for path in paths for glob in globs):
+        if any(fnmatch.fnmatchcase(path, glob) for path in lowered for glob in globs):
             found.add(name)
     active = c.get("deployment", p["id"], {}).get("active")
     previous = c.need("release", active)["manifest"].get("migrations", []) if active else []
@@ -197,18 +212,24 @@ def ratchets(c, project, state="active"):
                    and (state is None or r["state"] == state)), key=lambda r: (r["created"], r["id"]))
 
 
+def escapes(c, project, state=None):
+    return sorted((e for e in c.all("escape") if e["project"] == project
+                   and (state is None or e.get("state", "open") == state)), key=lambda e: (e["recorded"], e["id"]))
+
+
 def calibration(c, project):
-    unresolved = len(ratchets(c, project))
+    unresolved = len(escapes(c, project, "open"))
     score = round(max(0.0, 1.0 - PENALTY * unresolved), 2)
     return dict(score=score, floor=FLOOR, penalty=PENALTY, unresolved_escapes=unresolved, below_floor=score < FLOOR)
 
 
-def escapes(c, project):
-    return sorted((e for e in c.all("escape") if e["project"] == project), key=lambda e: (e["recorded"], e["id"]))
-
-
 def position(release):
     return (release["manifest"].get("deployment", 0), release["created"], release["id"])
+
+
+def exposed(release):
+    """Users saw it, including a release later withdrawn by rollback."""
+    return release["state"] in EXPOSING or (release["state"] == "withdrawn" and bool(release.get("receipt")))
 
 
 def ran(c, release):
@@ -220,7 +241,7 @@ def ran(c, release):
 
 
 def ledger(c, p):
-    """Every deferral with its effective status. Debt is outstanding or escaped deployed change."""
+    """Every deferral with its effective status. Debt is outstanding or escaped exposed change."""
     stored_rows = [row for row in c.all("deferral") if row["project"] == p["id"]]
     if not stored_rows:
         return []
@@ -231,8 +252,8 @@ def ledger(c, p):
     for row in stored_rows:
         release = releases.get(row["release"])
         status = row["state"]
-        if not release or release["state"] not in DEPLOYED:
-            status = "withdrawn" if release and release["state"] == "withdrawn" else "pending"
+        if not release or not exposed(release):
+            status = "pending" if release and release["state"] == "installing" else "unexposed"
         elif status in ("outstanding", "escaped"):
             # A later release that passed this check before exposure verified everything up to it,
             # whichever reader verified it.
@@ -265,19 +286,16 @@ def budget(eff, rows, at):
                 exceeded=reasons)
 
 
-def decide(c, p, t, candidate, ids, required=()):
+def decide(c, p, t, candidate, paths, ids, required=()):
     """Place each check for this change. Anything uncertain blocks."""
-    entry = stored(p)
+    entry = stored(c, p)
     reasons = {check: [] for check in ids}
     common = []
-    try:
-        eff = effective(entry["settings"])
-    except (Error, KeyError, TypeError, AttributeError):
-        eff = None
+    eff = settings_of(c, p)
+    if eff is None:
         common.append("invalid_settings")
-    if eff and not approval_valid(p):
+    elif not approval_valid(p, entry):
         common.append("approval_stale")
-    paths = changed(candidate)
     classes = []
     if paths is None:
         common.append("unknown_impact")
@@ -285,13 +303,15 @@ def decide(c, p, t, candidate, ids, required=()):
         classes = classify(c, p, eff, paths)
         if classes:
             common.append("hard_to_undo")
-        covered = [r["id"] for r in ratchets(c, p["id"])
-                   if set(r["paths"]) & set(paths) or set(r["classes"]) & set(classes)]
-        if covered:
+        if any(set(r["paths"]) & set(paths) or set(r["classes"]) & set(classes) for r in ratchets(c, p["id"])):
             common.append("ratchet")
-    score = calibration(c, p["id"])
-    if score["below_floor"]:
+    if sum(1 for names in ((candidate or {}).get("changed") or {}).values() if names) > 1:
+        # Landings between the first and last repository are never released alone, so no
+        # deployed pins exist to trace a failure to. Verify the batch before release instead.
+        common.append("multi_landing")
+    if calibration(c, p["id"])["below_floor"]:
         common.append("calibration")
+    unresolved = {e["check"] for e in escapes(c, p["id"], "open")}
     rows = ledger(c, p) if eff else []
     at = now()
     deferred = []
@@ -307,13 +327,18 @@ def decide(c, p, t, candidate, ids, required=()):
             why.extend(constraints(p["policy"], eff, check, item))
             if check in required:
                 why.append("acceptance")
+            if check in unresolved:
+                why.append("open_escape")
             why.extend(budget(eff, debt(rows, check), at)["exceeded"])
         if not why:
             deferred.append(check)
-    return dict(tier=(eff or {}).get("tier"), approved="approval_stale" not in common and eff is not None,
+    if ids and len(deferred) == len(ids):
+        # Never release with no executed check. Keep the first registered one blocking.
+        deferred.remove(ids[0])
+        reasons[ids[0]].append("last_blocking_check")
+    return dict(tier=(eff or {}).get("tier"), approved=eff is not None and "approval_stale" not in common,
                 impact="unknown" if paths is None else "known", classes=classes, deferred=deferred,
-                blocking=[x for x in ids if x not in deferred], reasons={k: sorted(set(v)) for k, v in reasons.items()},
-                paths=paths)
+                blocking=[x for x in ids if x not in deferred], reasons={k: sorted(set(v)) for k, v in reasons.items()})
 
 
 def acceptance_checks(spec):
@@ -325,33 +350,41 @@ def acceptance_checks(spec):
 
 
 def apply(c, p, t, candidate, spec):
-    """Split resolved commands. A project without assurance is returned unchanged."""
-    if stored(p) is None:
+    """Split resolved commands. A project without an assurance record is returned unchanged."""
+    entry = stored(c, p)
+    if entry is None:
         return spec
     commands = spec["commands"]
-    decision = decide(c, p, t, candidate, [x["id"] for x in commands], acceptance_checks(spec))
+    decision = decide(c, p, t, candidate, changed(candidate), [x["id"] for x in commands], acceptance_checks(spec))
     spec["commands"] = [x for x in commands if x["id"] not in decision["deferred"]]
     spec["deferred"] = [x for x in commands if x["id"] in decision["deferred"]]
+    # The settings and approval are part of every plan, so a configure change needs fresh proof.
     spec["assurance"] = dict({k: decision[k] for k in ("tier", "approved", "impact", "classes", "deferred",
                                                         "blocking", "reasons")},
-                             approval=(stored(p).get("approval") or {}).get("digest"),
+                             settings=digest(entry.get("settings")),
+                             approval=(entry.get("approval") or {}).get("digest"),
                              risk=(t or {}).get("risk"))
     return spec
 
 
-def restore(spec, ids, reason):
-    """Require deferred checks that another binding (such as a companion) depends on."""
-    if "assurance" not in spec:
-        return spec
-    back = [x for x in spec["deferred"] if x["id"] in ids]
-    if back:
-        summary = spec["assurance"]
-        spec["deferred"] = [x for x in spec["deferred"] if x["id"] not in ids]
-        spec["commands"] = spec["commands"] + back
-        for x in back:
-            summary["reasons"][x["id"]] = sorted(set(summary["reasons"][x["id"]]) | {reason})
-        summary["deferred"] = [x["id"] for x in spec["deferred"]]
-        summary["blocking"] = [x for x in summary["blocking"]] + [x["id"] for x in back]
+def widen(c, p, t, candidate, spec, reconciliation):
+    """Re-place deferred checks over everything the release ships: earlier unreleased landings,
+    the candidate, and surviving companions' acceptance. Only ever moves checks back to blocking."""
+    summary = spec["assurance"]
+    paths = changed(candidate)
+    if paths is not None:
+        paths = sorted(set(paths) | set(reconciliation.get("material", [])))
+    required = acceptance_checks(spec).union(*(acceptance_checks(dict(acceptance=binding))
+                                               for binding in spec.get("companions", {}).values()))
+    ids = [x["id"] for x in spec["commands"]] + [x["id"] for x in spec["deferred"]]
+    decision = decide(c, p, t, candidate, paths, ids, required)
+    back = [x for x in spec["deferred"] if x["id"] not in decision["deferred"]]
+    for x in back:
+        summary["reasons"][x["id"]] = decision["reasons"][x["id"]]
+    spec["deferred"] = [x for x in spec["deferred"] if x["id"] in decision["deferred"]]
+    spec["commands"] = spec["commands"] + back
+    summary.update(deferred=[x["id"] for x in spec["deferred"]], blocking=[x["id"] for x in spec["commands"]],
+                   classes=sorted(set(summary["classes"]) | set(decision["classes"])))
     return spec
 
 
@@ -363,6 +396,7 @@ def record(c, release):
         return
     candidate = c.need("candidate", release["manifest"]["candidate"])
     ticket = c.need("ticket", release["manifest"]["ticket"])
+    shipped = set(changed(candidate) or []) | set(release["manifest"].get("reconciliation", {}).get("material", []))
     for check in summary["deferred"]:
         key = digest([release["id"], check])[:32]
         if c.get("deferral", key):
@@ -370,27 +404,31 @@ def record(c, release):
         c.put("deferral", key, dict(
             project=release["project"], release=release["id"], check=check, pins=release["manifest"]["pins"],
             version=release["manifest"]["version"], recorded=now(), ticket=ticket["id"], risk=ticket.get("risk"),
-            classes=summary["classes"], paths=changed(candidate) or [], state="outstanding"))
+            classes=summary["classes"], paths=sorted(shipped), state="outstanding"))
 
 
 # Owner configuration ------------------------------------------------------------------------------
 
-def scope_of(c, p, settings, clear):
-    """The approval binds the request, the project revision and the escape ledger. Ratchets change only
-    with a new escape or through this RPC, so the ledger and revision determine everything reviewed."""
+def scope_of(c, p, entry, settings, clear):
+    """The approval binds the request, both revisions and the escape ledger. Escapes and their ratchets
+    change only with a new escape or through this RPC, so these determine everything reviewed."""
     eff = None if settings is None else validate(settings, p["policy"])
     history = escapes(c, p["id"])
-    scope = dict(project=p["id"], expected=p["rev"], settings=settings, effective=eff,
+    scope = dict(project=p["id"], expected=(entry or {}).get("rev", 0), project_revision=p["rev"],
+                 settings=settings, effective=eff,
                  placed=None if settings is None else digest(placed(p["policy"], settings)),
-                 current=stored(p), implementation=implementation(), clears=sorted(clear),
+                 current=entry, implementation=implementation(), clears=sorted(clear),
                  ledger=digest([e["id"] for e in history]))
+    rows = ledger(c, p)
     review = dict(
-        ratchets=[dict(id=r["id"], check=r["check"], release=r["release"], paths=r["paths"],
-                       classes=r["classes"], escape=r["escape"]) for r in ratchets(c, p["id"])],
         escapes=[dict(id=e["id"], check=e["check"], release=e["release"], version=e.get("version"),
-                      ticket=e.get("ticket"), incident=e.get("incident"), risk=e.get("risk"),
-                      classes=e.get("classes", []), ratchet=e.get("ratchet")) for e in history],
-        calibration=calibration(c, p["id"]))
+                      state=e.get("state", "open"), ticket=e.get("ticket"), incident=e.get("incident"),
+                      risk=e.get("risk"), classes=e.get("classes", [])) for e in history],
+        ratchets=[dict(id=r["id"], check=r["check"], release=r["release"], paths=r["paths"], classes=r["classes"])
+                  for r in ratchets(c, p["id"])],
+        calibration=calibration(c, p["id"]),
+        debt=dict(records=len(debt(rows)), releases=len({r["release"] for r in debt(rows)}),
+                  checks=sorted({r["check"] for r in debt(rows)})))
     return scope, review
 
 
@@ -398,18 +436,18 @@ def configure(c, a):
     require(set(a) <= {"project", "expected", "settings", "approve", "clear"} and "settings" in a,
             "invalid_assurance")
     p = c.need("project", a["project"])
-    require(type(a.get("expected")) is int and a["expected"] == p["rev"], "stale_revision")
+    entry = stored(c, p)
+    require(type(a.get("expected")) is int and a["expected"] == (entry or {}).get("rev", 0), "stale_revision")
     settings = a["settings"]
     if settings is not None:
         validate(settings, p["policy"])
         require(not any(item["mode"] == "post_deploy" for item in settings.get("placement", {}).values()),
                 "post_deploy_requires_progressive_delivery", "see issue #124")
     clear = a.get("clear", [])
-    active = {r["id"] for r in ratchets(c, p["id"])}
-    require(isinstance(clear, list) and len(set(clear)) == len(clear) and set(clear) <= active, "invalid_clear")
-    # A pending canary's readback compares the whole policy digest. Never change it underneath one.
-    require(not c.get("deployment", p["id"], {}).get("pending"), "pending_deployment")
-    scope, review = scope_of(c, p, settings, clear)
+    open_escapes = {e["id"] for e in escapes(c, p["id"], "open")}
+    require(isinstance(clear, list) and len(set(clear)) == len(clear) and set(clear) <= open_escapes,
+            "invalid_clear")
+    scope, review = scope_of(c, p, entry, settings, clear)
     if "approve" not in a:
         return dict(scope=scope, review=review, approve=digest(scope), applied=False)
     if a["approve"] != digest(scope):
@@ -418,17 +456,22 @@ def configure(c, a):
         # Escapes are append-only. An approval of an earlier ledger missed a newer escape.
         require(a["approve"] not in earlier, "superseded", "an escape was recorded after the preview")
         raise Error("approval_changed")
-    policy = dict(p["policy"])
+    for eid in clear:
+        item = c.need("escape", eid)
+        c.put("escape", eid, dict(item, state="cleared", cleared_by=a["approve"], cleared_at=now()))
+        if ratchet := c.get("assurance_ratchet", eid):
+            c.put("assurance_ratchet", eid, dict(ratchet, state="cleared", cleared_by=a["approve"],
+                                                 cleared_at=now()))
     if settings is None:
-        policy.pop("assurance", None)
+        if entry:
+            c.delete("assurance", p["id"])
+        result = None
     else:
-        policy["assurance"] = dict(settings=settings, approval=dict(
-            digest=a["approve"], settings=digest(settings), placed=scope["placed"], actor=c.actor, at=now()))
-    for rid in clear:
-        ratchet = c.need("assurance_ratchet", rid)
-        c.put("assurance_ratchet", rid, dict(ratchet, state="cleared", cleared_by=a["approve"], cleared_at=now()))
-    new = c.put("project", p["id"], dict(p, policy=policy), p["rev"])
-    return dict(project=new, applied=True, cleared=sorted(clear))
+        result = c.put("assurance", p["id"], dict(
+            project=p["id"], settings=settings,
+            approval=dict(digest=a["approve"], settings=digest(settings), placed=scope["placed"],
+                          project_revision=p["rev"], actor=c.actor, at=now())), (entry or {}).get("rev", 0))
+    return dict(assurance=result, applied=True, cleared=sorted(clear))
 
 
 # Read-only views ----------------------------------------------------------------------------------
@@ -438,32 +481,31 @@ def view(c, a):
     t = c.need("ticket", a["ticket"]) if "ticket" in a else None
     p = c.need("project", a.get("project") or t["project"])
     require(not t or t["project"] == p["id"], "wrong_project")
-    entry = stored(p)
-    out = dict(project=p["id"], configured=entry is not None, calibration=calibration(c, p["id"]),
-               ratchets=ratchets(c, p["id"]), escapes=escapes(c, p["id"]))
+    entry = stored(c, p)
+    rows = ledger(c, p)
+    out = dict(project=p["id"], configured=entry is not None, revision=(entry or {}).get("rev", 0),
+               calibration=calibration(c, p["id"]), ratchets=ratchets(c, p["id"]), escapes=escapes(c, p["id"]),
+               debt=dict(releases=len({r["release"] for r in debt(rows)}), records=len(debt(rows))),
+               trace=running(c, p["id"]))
     if entry is None:
         return dict(out, tier=None, effective=None, placement={},
                     note="No client quality policy. Every registered check blocks release.")
-    try:
-        eff = effective(entry["settings"])
-    except (Error, KeyError, TypeError, AttributeError) as exc:
-        return dict(out, tier=None, effective=None, placement={}, invalid=getattr(exc, "code", "invalid_settings"))
-    rows = ledger(c, p)
+    eff = settings_of(c, p)
+    if eff is None:
+        return dict(out, tier=None, effective=None, placement={}, invalid=True)
     at = now()
-    ids = list(local_checks(p["policy"]))
     placement = {}
-    for check in ids:
+    for check in local_checks(p["policy"]):
         item = eff["placement"].get(check, {"mode": "blocking"})
-        entry_view = dict(item, severity=item.get("severity", "high") if item["mode"] != "blocking" else None)
+        shown = dict(item, severity=item.get("severity", "high") if item["mode"] != "blocking" else None)
         if item["mode"] == "periodic":
-            entry_view["cadence_seconds"] = item.get("cadence_seconds", DEFAULT_CADENCE)
-            entry_view["constraints"] = constraints(p["policy"], eff, check, item)
-        entry_view["debt"] = len(debt(rows, check))
-        entry_view["budget"] = budget(eff, debt(rows, check), at)
-        placement[check] = entry_view
-    out.update(tier=eff["tier"], effective=eff, approved=approval_valid(p), approval=entry.get("approval"),
-               placement=placement, debt=dict(releases=len({r["release"] for r in debt(rows)}),
-                                              records=len(debt(rows))),
+            shown["cadence_seconds"] = item.get("cadence_seconds", DEFAULT_CADENCE)
+            shown["constraints"] = constraints(p["policy"], eff, check, item)
+        shown["debt"] = len(debt(rows, check))
+        shown["budget"] = budget(eff, debt(rows, check), at)
+        placement[check] = shown
+    out.update(tier=eff["tier"], effective=eff, approved=approval_valid(p, entry), approval=entry.get("approval"),
+               placement=placement,
                not_built=dict(post_deploy="progressive delivery, issue #124",
                               agent_placement="agent-chosen placement, issue #125",
                               rollback_objective_seconds="recorded, not enforced until #124",
@@ -483,166 +525,263 @@ def debt_view(c, a):
     require(set(a) == {"project"}, "invalid_assurance")
     p = c.need("project", a["project"])
     rows = ledger(c, p)
-    entry = stored(p)
-    result = dict(project=p["id"], records=rows, outstanding=len(debt(rows)))
-    if entry:
-        try:
-            eff = effective(entry["settings"])
-            result["budget"] = {check: budget(eff, debt(rows, check), now())
-                                for check in sorted({r["check"] for r in rows})}
-        except (Error, KeyError, TypeError, AttributeError):
-            result["budget"] = None
+    result = dict(project=p["id"], records=rows, outstanding=len(debt(rows)), trace=running(c, p["id"]))
+    eff = settings_of(c, p)
+    if eff:
+        result["budget"] = {check: budget(eff, debt(rows, check), now()) for check in sorted({r["check"] for r in rows})}
     return result
 
 
 # Periodic verification against deployed releases --------------------------------------------------
+#
+# A trace is a persisted state machine. Each step runs at most one check, under a lease with a holder
+# and an expiry that is renewed per step. The scheduler takes one step per tick. A crash leaves the
+# lease to expire, and the next holder resumes from the persisted state.
 
-def measure(c, p, release, check):
-    """One check against one release's deployed pins. Never against mirror heads."""
+def running(c, project):
+    return next((x for x in c.all("assurance_trace") if x["project"] == project and x["state"] == "running"), None)
+
+
+def leased(trace, holder):
+    lease = trace.get("lease") or {}
+    return lease.get("holder") not in (None, holder) and lease.get("expires", 0) > now()
+
+
+def take(c, trace, holder):
+    require(not leased(trace, holder), "busy", "another holder is tracing this project")
+    return c.put("assurance_trace", trace["id"], dict(trace, lease=dict(holder=holder, expires=now() + LEASE_SECONDS)),
+                 trace["rev"])
+
+
+def start(c, p, check, holder):
+    """Plan a trace for one check: the active release, then a verified baseline, then bisection."""
+    active = c.need("release", c.need("deployment", p["id"])["active"])
+    rows = [r for r in debt(ledger(c, p), check) if r["position"] <= list(position(active))]
+    releases = sorted((r for r in c.all("release") if r["project"] == p["id"] and exposed(r)), key=position)
+    chain = []
+    for row in rows:
+        if row["release"] not in chain:
+            chain.append(row["release"])
+    if not chain or chain[-1] != active["id"]:
+        chain.append(active["id"])
+    first = c.need("release", chain[0])
+    baseline = next((r["id"] for r in reversed(releases) if position(r) < position(first)), None) if rows else None
+    trace = dict(project=p["id"], check=check, state="running", active=active["id"], revision=p["rev"],
+                 deferrals=[r["id"] for r in rows], chain=chain, baseline=baseline, phase="active",
+                 lo=0, hi=len(chain) - 1, runs=[], started=now(), lease=dict(holder=holder,
+                                                                             expires=now() + LEASE_SECONDS))
+    watch = c.get("assurance_watch", p["id"], dict(checks={}))
+    c.put("assurance_watch", p["id"], dict(watch, checks=dict(watch["checks"], **{check: now()})))
+    return c.put("assurance_trace", uid(), trace)
+
+
+def measure(c, p, release_id, check):
+    """One check against one release's deployed source pins. Never against mirror heads."""
     import delivery_baseline
 
+    release = c.need("release", release_id)
     try:
         test, = delivery_baseline.run_at(c, p, release["manifest"]["pins"], [check])
     except Error as exc:
         if exc.code == "superseded":
             raise
-        return dict(release=release["id"], state="unavailable", reason=exc.code)
+        return dict(release=release_id, state="unavailable", reason=exc.code, at=now())
     state = test["state"]
-    return dict(release=release["id"], pins=release["manifest"]["pins"],
+    return dict(release=release_id, pins=release["manifest"]["pins"], at=now(),
                 state="passed" if state == "passed" else "unavailable" if state == "unavailable" else "failed",
                 observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"))
 
 
-def periodic(c, a):
-    require(c.role == c.actor == "owner", "denied")
-    require(set(a) <= {"project", "check"}, "invalid_assurance")
-    p = c.need("project", a["project"])
-    require(stored(p) is not None, "assurance_not_configured")
-    deployment = c.get("deployment", p["id"], {})
-    require(deployment.get("active"), "no_active_release")
-    rows = ledger(c, p)
-    if "check" in a:
-        require(a["check"] in local_checks(p["policy"]), "unknown_check")
-        selected = [a["check"]]
-    else:
-        selected = sorted({r["check"] for r in debt(rows)} & set(local_checks(p["policy"])))
-    guard = c.get("assurance_run", p["id"], {})
-    require(guard.get("state") != "running" or guard["updated"] + 600 < now(), "busy")
-    c.put("assurance_run", p["id"], dict(state="running", checks=selected))
+def step(c, trace_id, holder):
+    """Run at most one measurement and persist the result. Returns the trace."""
+    trace = take(c, c.need("assurance_trace", trace_id), holder)
+    p = c.need("project", trace["project"])
+    if (p["rev"] != trace["revision"] or c.get("deployment", p["id"], {}).get("active") != trace["active"]
+            or trace["check"] not in local_checks(p["policy"])):
+        return finish(c, trace, "superseded")
+    phase = trace["phase"]
+    target = {"active": trace["active"], "baseline": trace["baseline"]}.get(phase)
+    if phase == "bisect":
+        target = trace["chain"][(trace["lo"] + trace["hi"]) // 2]
+    # Keep the lease durable before releasing the writer for the run.
     c.commit()
-    results = []
-    try:
-        for check in selected:
-            results.append(trace(c, p, check))
-    except BaseException:
-        # Keep nothing from an interrupted trace except that it is no longer running.
-        c.db.rollback()
-        c.lock()
-        c.put("assurance_run", p["id"], dict(state="idle", checks=selected, interrupted=True))
-        c.commit()
-        raise
-    c.put("assurance_run", p["id"], dict(state="idle", checks=selected))
-    return dict(project=p["id"], release=deployment["active"], results=results)
-
-
-def trace(c, p, check):
-    """Run at the active release. On failure, bisect over deferred releases to the first failing one."""
-    deployment = c.need("deployment", p["id"])
-    active = c.need("release", deployment["active"])
-    rows = [r for r in debt(ledger(c, p), check) if r["position"] <= list(position(active))]
-    runs = [measure(c, p, active, check)]
-    report = dict(project=p["id"], check=check, release=active["id"], pins=active["manifest"]["pins"],
-                  runs=runs, at=now())
-    if runs[0]["state"] != "failed":
-        if runs[0]["state"] == "passed":
-            verified = clear(c, rows, "periodic")
-            report.update(outcome="passed", verified=verified)
-        else:
-            report.update(outcome="unavailable")
-        return c.put("check_periodic", uid(), report)
-    chain = [c.need("release", r["release"]) for r in rows]
-    if not chain or chain[-1]["id"] != active["id"]:
-        chain.append(active)
-    lo, hi, bounded = 0, len(chain) - 1, False
-    while lo < hi:
-        if len(runs) >= MAX_RUNS:
-            bounded = True
-            break
-        mid = (lo + hi) // 2
-        result = measure(c, p, chain[mid], check)
-        runs.append(result)
-        if result["state"] == "passed":
-            lo = mid + 1
-        elif result["state"] == "failed":
-            hi = mid
-        else:
-            bounded = True
-            break
-    responsible = chain[hi] if bounded else chain[lo]
-    current = c.need("project", p["id"])
-    require(current["rev"] == p["rev"] and c.need("deployment", p["id"])["active"] == active["id"], "superseded")
-    passed_before = [r for r in rows if r["position"] < list(position(responsible))] if not bounded else []
-    report.update(outcome="failed", responsible=responsible["id"], bounded=bounded,
-                  verified=clear(c, passed_before, "bisection"))
-    deferred = next((r for r in rows if r["release"] == responsible["id"]), None)
-    if deferred:
-        report["escape"] = escape(c, p, check, responsible, deferred, runs)
+    result = measure(c, p, target, trace["check"])
+    trace = c.need("assurance_trace", trace_id)
+    if (trace.get("lease") or {}).get("holder") != holder or trace["state"] != "running":
+        return trace  # Another holder took over after the lease expired. Its result stands.
+    trace = dict(trace, runs=[*trace["runs"], result])
+    state = result["state"]
+    if phase == "active":
+        if state == "passed":
+            return finish(c, trace, "passed")
+        if state != "failed":
+            return finish(c, trace, "unavailable")
+        if not trace["deferrals"]:
+            return finish(c, trace, "no_debt")
+        if trace["baseline"]:
+            return save(c, dict(trace, phase="baseline"))
+        trace = dict(trace, phase="bisect")
+    elif phase == "baseline":
+        if state == "failed":
+            return finish(c, trace, "baseline_failing")
+        if state != "passed":
+            return finish(c, trace, "inconclusive")
+        trace = dict(trace, phase="bisect", baseline_passed=True)
     else:
-        report["note"] = "the responsible release ran this check before exposure"
-    return c.put("check_periodic", uid(), report)
+        mid = (trace["lo"] + trace["hi"]) // 2
+        if state == "passed":
+            trace = dict(trace, lo=mid + 1)
+        elif state == "failed":
+            trace = dict(trace, hi=mid)
+        else:
+            return finish(c, trace, "inconclusive")
+    if trace["lo"] >= trace["hi"]:
+        # An escape needs a passing predecessor observed in this trace.
+        if trace["lo"] > 0 or trace.get("baseline_passed"):
+            return finish(c, trace, "escape", responsible=trace["chain"][trace["lo"]])
+        return finish(c, trace, "inconclusive")
+    if len(trace["runs"]) >= MAX_RUNS:
+        return finish(c, trace, "inconclusive")
+    return save(c, dict(trace, phase="bisect"))
+
+
+def save(c, trace):
+    return c.put("assurance_trace", trace["id"], dict(trace, lease=dict(trace["lease"], expires=now() + LEASE_SECONDS)))
+
+
+def finish(c, trace, outcome, responsible=None):
+    p = c.need("project", trace["project"])
+    check = trace["check"]
+    rows = {r["id"]: r for r in debt(ledger(c, p), check) if r["id"] in trace["deferrals"]}
+    report = dict(outcome=outcome, finished=now())
+    if outcome == "passed":
+        report["verified"] = clear(c, rows.values(), "periodic")
+    elif outcome == "escape":
+        order = trace["chain"].index(responsible)
+        report["responsible"] = responsible
+        report["verified"] = clear(c, [r for r in rows.values() if r["release"] in trace["chain"][:order]],
+                                   "bisection")
+        row = next((r for r in rows.values() if r["release"] == responsible), None)
+        report["escape"] = escape(c, p, check, c.need("release", responsible), row, trace)
+    elif outcome in ("no_debt", "baseline_failing", "inconclusive"):
+        # No ratchet and no escape: the evidence cannot name a deferred change.
+        report["incident"] = incident(c, p, check, trace, outcome)
+    state = "superseded" if outcome == "superseded" else "finished"
+    return c.put("assurance_trace", trace["id"], dict(trace, **report, state=state, lease=None))
 
 
 def clear(c, rows, how):
     verified = []
     for row in rows:
-        stored_row = c.need("deferral", row["id"])
-        if stored_row["state"] != "verified":
-            c.put("deferral", row["id"], dict(stored_row, state="verified", verified_by=how, verified_at=now()))
+        current = c.need("deferral", row["id"])
+        if current["state"] != "verified":
+            c.put("deferral", row["id"], dict(current, state="verified", verified_by=how, verified_at=now()))
             verified.append(row["id"])
     return verified
 
 
-def escape(c, p, check, release, row, runs):
+def incident(c, p, check, trace, kind):
     import work
 
+    release = c.need("release", trace["active"])
+    key = digest([p["id"], check, kind, trace["active"]])
+    ticket = work.submit(c, dict(
+        project=p["id"], source="assurance", kind="incident", dedup=key,
+        title=f"Periodic check {check} {kind.replace('_', ' ')} on release {release['manifest']['version']}",
+        value=f"Restore the outcome checked by {check} in production"),
+        incident=dict(id=key, provider="assurance", release=trace["active"], state=kind, at=now(), metric=check))
+    return ticket["id"]
+
+
+def escape(c, p, check, release, row, trace):
+    """One open escape per check. A repeat failure points at the open one until configure clears it."""
+    import work
+
+    current = next((e for e in escapes(c, p["id"], "open") if e["check"] == check), None)
+    if current:
+        return current
     key = digest([p["id"], check, release["id"]])
-    existing = c.get("escape", key)
-    if existing:
+    if existing := c.get("escape", key):
         return existing
-    item = stored(p)["settings"].get("placement", {}).get(check, {})
+    eff = settings_of(c, p)
+    item = (eff or {}).get("placement", {}).get(check, {})
     ticket = work.submit(c, dict(
         project=p["id"], source="assurance", kind="incident", dedup=key,
         title=f"Deferred check {check} failed from release {release['manifest']['version']}",
         value=f"Restore the outcome checked by {check} in production"),
-        incident=dict(id=key, provider="assurance", release=release["id"], state="failed", at=now(),
+        incident=dict(id=key, provider="assurance", release=release["id"], state="escape", at=now(),
                       metric=check, severity=item.get("severity", "high"),
                       commit=",".join(sorted(release["manifest"]["pins"].values()))))
-    judged_low = row.get("risk") in RISKS_JUDGED_LOW or not row.get("classes")
+    paths = (row or {}).get("paths", [])
+    # Record the judgment as it was made. A deferred change matched no hard-to-undo class when it was
+    # placed, so every escape ratchets; the classes it matches under today's globs are recorded too.
     entry = c.put("escape", key, dict(
         project=p["id"], check=check, release=release["id"], version=release["manifest"]["version"],
-        pins=release["manifest"]["pins"], ticket=row["ticket"], risk=row.get("risk"), classes=row.get("classes", []),
-        paths=row.get("paths", []), incident=ticket["id"], runs=runs, recorded=now(), ratchet=judged_low))
-    stored_row = c.need("deferral", row["id"])
-    c.put("deferral", row["id"], dict(stored_row, state="escaped", escape=key))
-    if judged_low:
-        c.put("assurance_ratchet", key, dict(
-            project=p["id"], escape=key, check=check, release=release["id"], paths=row.get("paths", []),
-            classes=row.get("classes", []), state="active", created=now()))
+        pins=release["manifest"]["pins"], ticket=(row or {}).get("ticket"), risk=(row or {}).get("risk"),
+        classes=(row or {}).get("classes", []), classes_now=classify(c, p, eff, paths) if eff and paths else [],
+        paths=paths, incident=ticket["id"], runs=trace["runs"], trace=trace["id"], recorded=now(), state="open"))
+    if row:
+        current_row = c.need("deferral", row["id"])
+        c.put("deferral", row["id"], dict(current_row, state="escaped", escape=key))
+    c.put("assurance_ratchet", key, dict(
+        project=p["id"], escape=key, check=check, release=release["id"], paths=paths,
+        classes=sorted(set(entry["classes"]) | set(entry["classes_now"])), state="active", created=now()))
     return entry
 
 
-def due(c, p):
-    """The most overdue check with debt, by its cadence since the last run or the oldest deferral."""
-    entry = stored(p)
+def periodic(c, a):
+    """Owner RPC: resume or start traces and run them to completion, respecting another holder's lease."""
+    require(c.role == c.actor == "owner", "denied")
+    require(set(a) <= {"project", "check"}, "invalid_assurance")
+    p = c.need("project", a["project"])
+    require(c.get("deployment", p["id"], {}).get("active"), "no_active_release")
+    holder = "rpc:" + (c.request or uid())
+    if "check" in a:
+        require(a["check"] in local_checks(p["policy"]), "unknown_check")
+        selected = [a["check"]]
+    else:
+        selected = sorted({r["check"] for r in debt(ledger(c, p))} & set(local_checks(p["policy"])))
+    results = []
+    current = running(c, p["id"])
+    if current:
+        require(not leased(current, holder), "busy", "another holder is tracing this project")
+        results.append(complete(c, current["id"], holder))
+        selected = [x for x in selected if x != current["check"]]
+    for check in selected:
+        results.append(complete(c, start(c, p, check, holder)["id"], holder))
+    return dict(project=p["id"], release=c.need("deployment", p["id"])["active"], results=results)
+
+
+def complete(c, trace_id, holder):
+    trace = c.need("assurance_trace", trace_id)
     try:
-        eff = effective(entry["settings"])
-    except (Error, KeyError, TypeError, AttributeError):
-        return None
+        while trace["state"] == "running" and (trace.get("lease") or {}).get("holder", holder) == holder:
+            trace = step(c, trace_id, holder)
+            c.commit()
+    except BaseException:
+        release(c, trace_id, holder)
+        raise
+    return trace
+
+
+def release(c, trace_id, holder):
+    """Drop an interrupted step and hand the lease back, so the next holder resumes at once."""
+    c.db.rollback()
+    c.lock()
+    trace = c.get("assurance_trace", trace_id)
+    if trace and (trace.get("lease") or {}).get("holder") == holder:
+        c.put("assurance_trace", trace_id, dict(trace, lease=None))
+    c.commit()
+
+
+def due(c, p):
+    """The most overdue check with debt, by cadence since its last trace or its oldest deferral."""
+    eff = settings_of(c, p)
     watch = c.get("assurance_watch", p["id"], {}).get("checks", {})
-    best = None
     rows = debt(ledger(c, p))
+    best = None
     for check in sorted({r["check"] for r in rows} & set(local_checks(p["policy"]))):
-        cadence = eff["placement"].get(check, {}).get("cadence_seconds", DEFAULT_CADENCE)
+        cadence = (eff or {}).get("placement", {}).get(check, {}).get("cadence_seconds", DEFAULT_CADENCE)
         since = watch.get(check) or min(r["recorded"] for r in rows if r["check"] == check)
         if best is None or since + cadence < best[0]:
             best = (since + cadence, check)
@@ -650,46 +789,57 @@ def due(c, p):
 
 
 def schedule(c):
-    """At most one project and one check per tick. A failure never holds up dispatch."""
+    """One measurement per tick, for at most one project. A failure never holds up dispatch."""
+    holder = "tick:" + uid()
+    chosen = None
     c.db.execute("SAVEPOINT assurance_watch")
     try:
         items = []
         for p in c.all("project"):
-            if stored(p) is not None and c.get("deployment", p["id"], {}).get("active"):
-                found = due(c, p)
-                if found:
-                    items.append((found[0], p["id"], found[1]))
-        chosen = min(items) if items else None
-        if chosen:
+            if not c.get("deployment", p["id"], {}).get("active"):
+                continue
+            trace = running(c, p["id"])
+            if trace:
+                if leased(trace, holder):
+                    c.wake_by(trace["lease"]["expires"])
+                else:
+                    items.append((0, p["id"], trace["id"], None))
+            elif found := due(c, p):
+                items.append((found[0], p["id"], None, found[1]))
+        if items:
+            chosen = min(items, key=lambda x: (x[0], x[1]))
             c.wake_by(chosen[0])
-        if chosen and chosen[0] > now():
-            chosen = None
+            if chosen[0] > now():
+                chosen = None
         if chosen and any(x["state"] == "running" and x["updated"] + 600 > now() for x in c.all("proof")):
             # Candidate verification has the verifier first.
             c.wake_by(now() + 300)
             chosen = None
-        if chosen:
-            watch = c.get("assurance_watch", chosen[1], dict(checks={}))
-            c.put("assurance_watch", chosen[1], dict(watch, checks=dict(watch["checks"], **{chosen[2]: now()})))
+        if chosen and chosen[2] is None:
+            chosen = (*chosen[:2], start(c, c.need("project", chosen[1]), chosen[3], holder)["id"], chosen[3])
     except (Error, OSError, ValueError, TypeError, KeyError) as exc:
         c.db.execute("ROLLBACK TO assurance_watch")
-        c.event("assurance.deferred", "schedule", dict(reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
+        c.event("assurance.deferred", "schedule",
+                dict(reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
         chosen = None
     finally:
         c.db.execute("RELEASE assurance_watch")
     if not chosen:
         return
-    _, project, check = chosen
-    # Running a check releases the writer, so the due mark is committed first. A failure rolls
-    # back only the run and leaves the next attempt one cadence away.
+    project, trace_id = chosen[1], chosen[2]
+    # Running a check releases the writer, so the lease is committed first. A failure rolls back
+    # only this step. The lease expires and a later tick resumes from the persisted state.
     c.commit()
     try:
-        periodic(c, dict(project=project, check=check))
+        trace = step(c, trace_id, holder)
+        if trace["state"] == "running" and (trace.get("lease") or {}).get("holder") == holder:
+            # The tick holds the lease for one step only. The next tick continues at once.
+            c.put("assurance_trace", trace_id, dict(trace, lease=None))
+            c.wake_by(now())
     except (Error, OSError, ValueError, TypeError, KeyError) as exc:
-        c.db.rollback()
-        c.lock()
+        release(c, trace_id, holder)
         c.event("assurance.deferred", project,
-                dict(check=check, reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
+                dict(trace=trace_id, reason=exc.code if isinstance(exc, Error) else type(exc).__name__))
 
 
 def handle(c, op, a):

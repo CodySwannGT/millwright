@@ -22,41 +22,51 @@ Fields: `tier`, `max_unverified_severity` (none, low, medium, high), `rollback_o
 
 A check runs before release, and the plan records why, when any of these holds:
 
-- The change matches a hard-to-undo class: `migration`, `auth`, `payments`, `secrets`, `customer_sends` or `deletion`. Globs match `repo/path` in lowercase, and `*` crosses directories. A schema change since the active release also counts as a migration. Owners can add globs and classes. Built-in globs cannot be removed.
+- The release matches a hard-to-undo class: `migration`, `auth`, `payments`, `secrets`, `customer_sends` or `deletion`. The match covers everything the release ships, including earlier landings that were never released. Globs are lowercase and match lowercased `repo/path`. `*` crosses directories. A schema change since the active release also counts as a migration. Owners can add globs and classes. Built-in globs cannot be removed. Over-matching only makes a check block.
 - The plan has no changed-path information, so the impact is unknown. Release requests of current heads fall in this group.
+- The candidate changes more than one repository. Intermediate landings are never deployed, so a later failure could not be traced to them.
 - The stored approval no longer matches the settings or the placed check's command.
-- The check is bound by a review binding, a note contract, the ticket's acceptance or a surviving companion's acceptance.
-- An obligation names the check as a whole word, for example `"PCI DSS 11.3: pentest"`.
+- The check is listed in `required`, or bound by a review binding, a note contract, the ticket's acceptance or a surviving companion's acceptance.
+- An obligation names the check. Matching ignores case and treats punctuation, including hyphens, as a separator. For example, `"PCI DSS 11.3: Load-test"` names `load`.
 - The placement's severity is above `max_unverified_severity`.
 - The deferral budget for that check is spent.
-- An escape ratchet covers the changed paths or class.
-- Calibration is below the floor.
+- The check has an unresolved escape, an escape ratchet covers the changed paths or class, or calibration is below the floor.
 
-Configuration refuses a non-blocking placement that would break any of the policy rules above.
+If every check would be deferred, the first registered check still blocks. A release never ships with no executed check. Configuration refuses a non-blocking placement that would break any of the policy rules above.
 
 ## Configure
 
-`assurance.configure` follows the same preview-then-approve pattern as `execution.configure`. Only the owner can configure it. A preview returns `scope`, `review` and `approve`. Repeat the request with `approve` to store the policy. Use the project revision as `expected`. A new escape recorded after the preview returns `superseded`. Preview again. Configuration is refused while a deployment or canary is pending, because the canary's readback compares the whole policy digest. `settings: null` removes the policy.
+The policy is stored in its own `assurance` record for the project, not in `project.policy`. Project policy digests, release readback and rollback therefore stay exactly as before. The settings digest and approval are part of every plan, so a change requires fresh verification of pending work.
+
+`assurance.configure` follows the same preview-then-approve pattern as `execution.configure`. Only the owner can configure it. Use the `assurance` record's revision as `expected`, starting at 0. A preview returns `scope`, `review` and `approve`. `review` lists escapes, ratchets, calibration and outstanding debt. Repeat the request with `approve` to store the policy. A project policy change after the preview returns `approval_changed`. A new escape returns `superseded`. Preview again in both cases. A pending deployment or canary does not block configuration. The canary keeps the decision and debt recorded when its release was created. `settings: null` removes the policy. Outstanding debt is still traced.
 
 ```json
-{"schema":1,"op":"assurance.configure","args":{"project":"site","expected":7,"settings":{"tier":"standard","placement":{"load":{"mode":"periodic","severity":"low"}}}}}
+{"schema":1,"op":"assurance.configure","args":{"project":"site","expected":0,"settings":{"tier":"standard","placement":{"load":{"mode":"periodic","severity":"low"}}}}}
 ```
 
-`project.policy` refuses an `assurance` field with `use_assurance_configure` and keeps the stored value. Changing a placed check's command through `project.policy` invalidates the approval, so every check blocks until an owner approves again.
-
-`assurance.plan {project}` or `{ticket}` shows the effective tier, placement, debt and budget for each check, ratchets and calibration. With a ticket, it also shows its changed paths, matched classes and the decision with reasons. `check.plan` returns `commands` (blocking) and `deferred`.
+`assurance.plan {project}` or `{ticket}` shows the effective tier, placement, debt and budget for each check, escapes, ratchets, calibration and any running trace. With a ticket, it also shows the changed paths, matched classes and decision reasons. `check.plan` returns `commands` (blocking) and `deferred`.
 
 ## Deferral budget and periodic runs
 
-Each release that defers a check records a `deferral` with the release, pins, ticket, ticket risk, matched classes and changed paths. The record is written when the release is created, so it survives activation by any version. Releases that never reach users are not debt. A later release that passed the check before exposure clears the debt behind it.
+Each release that defers a check records a `deferral` when the release is created. The record holds the pins, ticket, ticket risk, matched classes and every path the release ships, so the debt survives activation by any version. A release that users saw stays in the debt even after a rollback. A release that never reached users does not count. A later release that passed the check before exposure clears the debt behind it.
 
 The budget counts outstanding releases and the age of the oldest outstanding deferral, separately for each check. Once one more deferral would exceed `days` or `deploys`, the check blocks again.
 
-The scheduler runs at most one due check per tick, on its cadence. Use `check.periodic {project, check?}` to run one now, and `check.debt {project}` to list the records. A periodic run uses the active release's deployed pins, never the mirror heads, so landed but undeployed work is not blamed. A pass clears the debt up to the active release. A failure is bisected across the deferred releases to the first failing one, in at most 12 runs. Releases before it are marked verified. The run records an `escape` and opens one deduplicated incident ticket for that project, check and release.
+Periodic work is a persisted trace that runs one check per step. The scheduler takes one step per tick, on each check's cadence. `check.periodic {project, check?}` runs traces to completion. Each step holds a lease with a holder and an expiry, renewed per step. Another holder gets `busy` until the lease expires. After a crash, the next holder resumes from the saved state.
+
+A trace first runs the check on the active release's deployed source pins, never the mirror heads, so landed but undeployed work is not blamed. A pass clears the debt up to the active release. On a failure, it runs the check on the last fully verified release before the first deferral, then bisects the deferred releases in at most 12 runs. It records an `escape` with one deduplicated incident ticket only when a passing predecessor was observed. Releases before the responsible one are marked verified. Other failures open one incident ticket without an escape or ratchet:
+
+- `baseline_failing`: the verified baseline also fails, for example from environment drift, a changed command or a flaky check.
+- `inconclusive`: no passing predecessor, an unavailable run or the 12-run bound.
+- `no_debt`: a manual run fails with nothing deferred.
+
+A check with an open escape gets no second escape until the first is cleared.
+
+Known limitation (#123): a periodic run uses the current check definition on the release's source pins. It does not use the signed release artifact.
 
 ## Escape ratchet and calibration
 
-If the escaping change was judged routine or low risk, or matched no hard-to-undo class, its paths and classes become blocking for this client through an `assurance_ratchet` entry. Each unresolved ratchet lowers the project's calibration by 0.3 from 1.0. Below 0.5 (two unresolved escapes), every non-blocking placement blocks. Only an approved `assurance.configure` with `clear` set to ratchet IDs clears them. Its preview lists the escapes behind them.
+Every escape adds an `assurance_ratchet` entry, so its paths and classes block for this client. A deferred change matched no hard-to-undo class when it was placed. The escape records the ticket's risk, the classes at placement and the classes under today's globs. An open escape also makes its check block everywhere in the project. Each open escape lowers calibration by 0.3 from 1.0. Below 0.5 (two open escapes), every non-blocking placement blocks. Only an approved `assurance.configure` with `clear` set to escape IDs clears an escape and its ratchet. Its preview lists them.
 
 ## Not built yet
 

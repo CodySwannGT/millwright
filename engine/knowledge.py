@@ -245,8 +245,6 @@ def adopt(c, op, a):
     import quality
 
     quality.validate(policy)
-    # The client's tier needs an owner-approved preview. Configure it after adoption.
-    require(not isinstance(policy, dict) or "assurance" not in policy, "use_assurance_configure")
     intent.validate(c, id, policy)
     assets = a.get("preserved_assets", {})
     if "preserved_assets" in a:
@@ -690,16 +688,10 @@ def handle(c, op, a):
             import execution
             execution.require_configured(c)
         require("quality_retired" not in a["policy"], "use_quality_retire")
-        require("assurance" not in a["policy"], "use_assurance_configure")
-        policy = a["policy"]
-        if "assurance" in project["policy"]:
-            # Only assurance.configure changes the client's tier. Keep the approved value unchanged.
-            # A changed placed check invalidates the approval at plan time, so every check blocks.
-            policy = dict(policy, assurance=project["policy"]["assurance"])
         new = c.put(
             "project",
             project["id"],
-            dict(project, policy=policy, quality_revision=project.get("quality_revision", 1) + 1),
+            dict(project, policy=a["policy"], quality_revision=project.get("quality_revision", 1) + 1),
             a["expected"],
         )
         if new["policy"].get("review", {}).get("signals"):

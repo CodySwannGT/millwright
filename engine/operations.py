@@ -192,7 +192,7 @@ KNOWLEDGE = {
     "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
-    "project.policy": "Replace owner-controlled policy except assurance {project,expected,policy}",
+    "project.policy": "Replace owner-controlled policy {project,expected,policy}",
     "ontology.rebuild": "Restore missing curated pages from verified history and regenerate the source index {project}",
     "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
     "ontology.index": "Rebuild revision index {project}",
@@ -340,7 +340,7 @@ EXECUTION = {
 
 ASSURANCE = {
     "assurance.plan": "Read the client quality policy, placements, debt and ratchets {project|ticket}",
-    "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}",
+    "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}; expected is the assurance record revision",
     "check.debt": "List deferred checks per deployed release {project}",
     "check.periodic": "Run deferred checks on the active release and trace failures {project,check?}",
 }

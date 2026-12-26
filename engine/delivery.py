@@ -357,10 +357,9 @@ def validate_note(note):
 
 
 def serving_policy(policy):
-    # Editing copy approvals or which checks block future releases does not change a previously
-    # signed deployment.
+    # Editing copy approvals does not change a previously signed deployment.
     return digest({key: value for key, value in policy.items()
-                   if key not in ("note_contracts", "require_note_contracts", "assurance")})
+                   if key not in ("note_contracts", "require_note_contracts")})
 
 
 def note_contract(policy, change):
@@ -728,10 +727,9 @@ def recipe(c, candidate, p, t, *, review=False):
     if "assurance" in spec:
         import assurance
 
-        # A surviving companion's acceptance must still be observed before release.
-        needed = set().union(*(assurance.acceptance_checks(dict(acceptance=binding))
-                               for binding in spec["companions"].values()))
-        assurance.restore(spec, needed, "companion")
+        # Place checks over everything this release ships, including earlier unreleased landings,
+        # and keep a surviving companion's acceptance observed before release.
+        assurance.widen(c, p, t, candidate, spec, reconciliation)
     record = dict(
         version="1." + str(d.get("sequence", 0) + 1) + ".0",
         date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
@@ -998,7 +996,7 @@ def verify(c, a):
         fresh = a.get("fresh") or "archive" in manifest["reconciliation"]
         planned = delivery_scope.authorize(c, run, files, policy, fresh, sources)
         require(
-            spec["commands"] or spec["remote"] or policy.get("static_only") is True or spec.get("deferred")
+            spec["commands"] or spec["remote"] or policy.get("static_only") is True
             or any(not group["pending"] for group in spec["prd_checks"].values()),
             "missing_check",
             "register protected checks",

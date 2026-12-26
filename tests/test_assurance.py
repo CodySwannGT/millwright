@@ -68,8 +68,11 @@ class Case(unittest.TestCase):
     def project(self):
         return self.c.need("project", "p")
 
+    def revision(self):
+        return self.c.get("assurance", "p", {}).get("rev", 0)
+
     def configure(self, settings=PERIODIC, **extra):
-        args = dict(project="p", expected=self.project()["rev"], settings=settings, **extra)
+        args = dict(project="p", expected=self.revision(), settings=settings, **extra)
         preview = self.c.call("assurance.configure", args)
         self.assertFalse(preview["applied"])
         return self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
@@ -97,13 +100,14 @@ class Case(unittest.TestCase):
             (self.src / name).write_text(text)
         git(self.src, "add", ".")
         git(self.src, "commit", "-qm", "change " + core.uid()[:6])
+        self.refresh()
         return {"src": git(self.src, "rev-parse", "HEAD")}
 
     def refresh(self):
         self.c.call("project.refresh", dict(project="p", expected=self.project()["rev"]))
 
     def release(self, pins, *, paths=("lib/view.py",), risk="routine", deferred=("load",), state="active",
-                recorded=None):
+                recorded=None, receipt=None):
         """A deployed release as promote leaves it, without the container or signature."""
         self.sequence += 1
         t = self.ticket(risk=risk)
@@ -116,10 +120,12 @@ class Case(unittest.TestCase):
         self.c.put("verification", run, dict(tests=[dict(rule="content", state="passed")]))
         manifest = dict(project="p", ticket=t["id"], candidate=cand["id"], pins=pins, version=f"1.{self.sequence}.0",
                         deployment=self.sequence, migrations=[], run=run, previous=d.get("active"),
+                        reconciliation=dict(material=["src/" + x for x in paths]),
                         assurance=dict(tier="standard", approval=None, deferred=list(deferred), blocking=["content"],
                                        classes=[], risk=risk))
         rid = core.digest(manifest)
-        r = self.c.put("release", rid, dict(project="p", manifest=manifest, created=core.now(), state=state))
+        r = self.c.put("release", rid, dict(project="p", manifest=manifest, created=core.now(), state=state,
+                                            **({"receipt": receipt} if receipt else {})))
         assurance.record(self.c, r)
         if recorded is not None:
             for row in self.c.all("deferral"):
@@ -132,11 +138,11 @@ class Case(unittest.TestCase):
 
 class Configure(Case):
     def test_preview_approve_and_revision_binding(self):
-        p = self.adopt()
-        args = dict(project="p", expected=p["rev"], settings=PERIODIC)
+        self.adopt()
+        args = dict(project="p", expected=0, settings=PERIODIC)
         preview = self.c.call("assurance.configure", args)
         self.assertFalse(preview["applied"])
-        self.assertNotIn("assurance", self.project()["policy"])
+        self.assertIsNone(self.c.get("assurance", "p"))
         self.assertEqual(preview["scope"]["effective"]["deferral"], dict(days=7, deploys=20))
         self.assertEqual(preview["review"]["escapes"], [])
         with self.code("approval_changed"):
@@ -146,20 +152,29 @@ class Configure(Case):
                                                     approve=preview["approve"]))
         done = self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
         self.assertTrue(done["applied"])
-        stored = self.project()["policy"]["assurance"]
-        self.assertEqual(stored["settings"], PERIODIC)
+        stored = self.c.need("assurance", "p")
+        self.assertEqual((stored["settings"], stored["rev"]), (PERIODIC, 1))
         self.assertEqual(stored["approval"]["digest"], preview["approve"])
         with self.code("stale_revision"):
             self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
         with self.code("denied"):
             self.c.role = "worker"
-            self.c.call("assurance.configure", dict(args, expected=self.project()["rev"]))
+            self.c.call("assurance.configure", dict(args, expected=1))
+
+    def test_a_policy_change_after_preview_needs_a_new_preview(self):
+        self.adopt()
+        args = dict(project="p", expected=0, settings=PERIODIC)
+        preview = self.c.call("assurance.configure", args)
+        self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
+                                           policy=dict(checks=[CONTENT, LOAD], timeout=60)))
+        with self.code("approval_changed"):
+            self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
 
     def test_new_escape_supersedes_a_preview(self):
         self.adopt()
-        args = dict(project="p", expected=self.project()["rev"], settings=PERIODIC)
+        args = dict(project="p", expected=0, settings=PERIODIC)
         preview = self.c.call("assurance.configure", args)
-        self.c.put("escape", "e1", dict(project="p", check="load", release="r", recorded=core.now()))
+        self.c.put("escape", "e1", dict(project="p", check="load", release="r", recorded=core.now(), state="open"))
         with self.code("superseded"):
             self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
         again = self.c.call("assurance.configure", args)
@@ -173,7 +188,7 @@ class Configure(Case):
         regulated = assurance.effective(dict(tier="regulated"))
         self.assertEqual((regulated["deferral"], regulated["max_unverified_severity"]), (dict(days=0, deploys=0), "none"))
         mixed = assurance.effective(dict(tier="prototype", deferral=dict(days=1), max_unverified_severity="high",
-                                         classes=dict(auth=["*/gate/*"], exports=["*/export/*"])))
+                                         classes=dict(auth=["*/Gate/*"], exports=["*/export/*"])))
         self.assertEqual(mixed["deferral"], dict(days=1, deploys=50))
         self.assertEqual(mixed["max_unverified_severity"], "high")
         self.assertIn("*/gate/*", mixed["classes"]["auth"])
@@ -188,12 +203,14 @@ class Configure(Case):
         assurance.validate(dict(tier="prototype", placement={"load": {"mode": "periodic", "severity": "medium"}}),
                            policy)
 
-    def test_validation_keeps_bound_and_obligated_checks_blocking(self):
+    def test_validation_keeps_bound_required_and_obligated_checks_blocking(self):
         base = dict(checks=[CONTENT, LOAD])
         cases = [
             (dict(base, review=dict(bindings={"Fast": ["load"]})), PERIODIC, "bound_check"),
             (dict(base, note_contracts={"T": dict(checks=["load"])}), PERIODIC, "bound_check"),
+            (dict(base, required=["load"]), PERIODIC, "required_check"),
             (base, dict(obligations=["SOC 2 CC7.1: load"], **PERIODIC), "obligation_check"),
+            (base, dict(obligations=["PCI DSS 11.3: LOAD-test before launch"], **PERIODIC), "obligation_check"),
             (base, dict(placement={"other": {"mode": "periodic", "severity": "low"}}), "unknown_check"),
             (base, dict(placement={"load": {"mode": "never"}}), "invalid_assurance"),
             (base, dict(tier="lenient"), "invalid_assurance"),
@@ -205,41 +222,46 @@ class Configure(Case):
             with self.subTest(code=code, settings=settings), self.code(code):
                 assurance.validate(settings, policy)
         # Obligations name checks as whole tokens.
-        assurance.validate(dict(obligations=["Download speed review"], **PERIODIC), base)
+        assurance.validate(dict(obligations=["Download speed review", "Overload drill"], **PERIODIC), base)
 
     def test_post_deploy_waits_for_progressive_delivery(self):
         p = self.adopt()
         settings = dict(placement={"load": {"mode": "post_deploy", "severity": "low"}})
         assurance.validate(settings, p["policy"])
         with self.code("post_deploy_requires_progressive_delivery"):
-            self.c.call("assurance.configure", dict(project="p", expected=p["rev"], settings=settings))
+            self.c.call("assurance.configure", dict(project="p", expected=0, settings=settings))
 
-    def test_pending_canary_refuses_configure(self):
+    def test_configure_leaves_the_policy_and_a_pending_canary_alone(self):
         p = self.adopt()
+        serving = delivery.serving_policy(p["policy"])
         self.c.put("deployment", "p", dict(sequence=1, pending="r1", active=None))
-        with self.code("pending_deployment"):
-            self.c.call("assurance.configure", dict(project="p", expected=p["rev"], settings=PERIODIC))
+        self.configure()
+        after = self.project()
+        self.assertEqual((after["rev"], after["policy"]), (p["rev"], p["policy"]))
+        self.assertEqual(delivery.serving_policy(after["policy"]), serving)
+        # project.policy has no special case: it neither refuses nor carries the key.
+        self.c.call("project.policy", dict(project="p", expected=p["rev"],
+                                           policy=dict(checks=[CONTENT, LOAD], timeout=60)))
+        self.assertEqual(self.c.need("assurance", "p")["settings"], PERIODIC)
+        self.assertEqual(self.placed(self.plan()), (["content"], ["load"]))
 
-    def test_project_policy_cannot_change_assurance(self):
-        with self.code("use_assurance_configure"):
-            self.adopt(assurance=dict(settings=PERIODIC))
+    def test_settings_change_changes_every_plan(self):
         self.adopt()
         self.configure()
-        stored = self.project()["policy"]["assurance"]
-        with self.code("use_assurance_configure"):
-            self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
-                                               policy=dict(checks=[CONTENT, LOAD], assurance=dict(settings={}))))
-        self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
-                                           policy=dict(checks=[CONTENT, LOAD], timeout=60)))
-        self.assertEqual(self.project()["policy"]["assurance"], stored)
-        self.assertEqual(self.project()["policy"]["timeout"], 60)
-        self.assertEqual(self.placed(self.plan()), (["content"], ["load"]))
+        t = self.ticket()
+        cand = self.candidate(t, ["lib/view.py"])
+        before = delivery.resolved_plan(self.c, self.project(), t, cand)
+        self.configure(dict(PERIODIC, tier="prototype"))
+        after = delivery.resolved_plan(self.c, self.project(), t, cand)
+        self.assertEqual(self.placed(before), self.placed(after))
+        self.assertNotEqual(before["assurance"]["settings"], after["assurance"]["settings"])
+        self.assertNotEqual(core.digest(before), core.digest(after))
 
     def test_settings_null_removes_the_policy(self):
         self.adopt()
         self.configure()
         self.configure(None)
-        self.assertNotIn("assurance", self.project()["policy"])
+        self.assertIsNone(self.c.get("assurance", "p"))
         self.assertNotIn("deferred", self.plan())
 
 
@@ -263,24 +285,48 @@ class Placement(Case):
         spec = self.plan()
         self.assertEqual(self.placed(spec), (["content"], ["load"]))
         self.assertEqual(spec["assurance"]["reasons"], dict(content=["placement"], load=[]))
-        # The ticket's own acceptance depends on the check, so it cannot be deferred.
         t = self.ticket(acceptance=["Fast"], verification={"Fast": ["load"]})
         spec = self.plan(t=t)
         self.assertEqual(self.placed(spec), (["content", "load"], []))
         self.assertIn("acceptance", spec["assurance"]["reasons"]["load"])
 
+    def test_required_checks_always_block(self):
+        self.adopt()
+        self.configure()
+        self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
+                                           policy=dict(checks=[CONTENT, LOAD], required=["load"])))
+        self.assertIn("required_check", self.plan()["assurance"]["reasons"]["load"])
+
+    def test_never_releases_with_zero_executed_checks(self):
+        self.adopt()
+        self.configure(dict(placement={"content": {"mode": "periodic", "severity": "low"},
+                                       "load": {"mode": "periodic", "severity": "low"}}))
+        t = self.ticket(acceptance=["Docs read well"], verification={})
+        spec = self.plan(t=t, paths=["lib/view.py"])
+        self.assertEqual(self.placed(spec), (["content"], ["load"]))
+        self.assertEqual(spec["assurance"]["reasons"]["content"], ["last_blocking_check"])
+
     def test_each_hard_to_undo_class_blocks(self):
         self.adopt()
         self.configure()
-        examples = dict(migration="db/migrations/0002_add.py", auth="app/auth/tokens.py",
-                        payments="billing/invoice.py", secrets="config/.env.production",
-                        customer_sends="jobs/send_email.py", deletion="tasks/purge_accounts.py")
-        for name, path in examples.items():
-            with self.subTest(name=name):
-                spec = self.plan([path])
-                self.assertEqual(self.placed(spec), (["content", "load"], []))
-                self.assertEqual(spec["assurance"]["classes"], [name])
-                self.assertIn("hard_to_undo", spec["assurance"]["reasons"]["load"])
+        examples = dict(
+            migration=["db/migrations/0002_add.py", "src/migration/1700000000000-AddUser.ts",
+                       "db/migration/V2__add_index.sql", "src/main/resources/db/changelog/db.changelog-master.yaml",
+                       "app/Migrator.java"],
+            auth=["app/auth/tokens.py", "app/users/PasswordReset.ts", "api/jwt.go", "app/mfa/enroll.py",
+                  "app/otp/verify.rb"],
+            payments=["billing/invoice.py"],
+            secrets=["config/.env.production", "certs/Server.PFX", "certs/client.p12", "deploy/tls.key",
+                     "certs/ca.pem"],
+            customer_sends=["jobs/send_email.py"],
+            deletion=["tasks/purge_accounts.py", "api/RemoveUser.cs", "db/drop_legacy.rb"])
+        for name, paths in examples.items():
+            for path in paths:
+                with self.subTest(name=name, path=path):
+                    spec = self.plan([path])
+                    self.assertEqual(self.placed(spec), (["content", "load"], []))
+                    self.assertIn(name, spec["assurance"]["classes"])
+                    self.assertIn("hard_to_undo", spec["assurance"]["reasons"]["load"])
 
     def test_owner_classes_and_schema_changes_block(self):
         self.adopt()
@@ -289,6 +335,17 @@ class Placement(Case):
         self.c.put("schema", "s1", dict(project="p", phase="expand", read="old"))
         self.assertEqual(self.plan()["assurance"]["classes"], ["migration"])
 
+    def test_more_than_one_landing_blocks(self):
+        self.adopt()
+        self.configure()
+        t = self.ticket()
+        cand = self.c.put("candidate", "two", dict(project="p", ticket=t["id"], attempt="a", created=core.now(),
+                                                    bases=delivery.heads(self.project()),
+                                                    pins=delivery.heads(self.project()),
+                                                    changed={"src": ["lib/a.py"], "api": ["lib/b.py"]}))
+        spec = delivery.resolved_plan(self.c, self.project(), t, cand)
+        self.assertIn("multi_landing", spec["assurance"]["reasons"]["load"])
+
     def test_unknown_impact_and_stale_approval_fail_closed(self):
         self.adopt()
         self.configure()
@@ -296,22 +353,19 @@ class Placement(Case):
         self.assertEqual(spec["assurance"]["impact"], "unknown")
         self.assertIn("unknown_impact", spec["assurance"]["reasons"]["load"])
         self.assertEqual(self.placed(spec)[1], [])
-        # Changing the settings without approval.
-        p = self.project()
-        tampered = dict(p["policy"], assurance=dict(p["policy"]["assurance"], settings=dict(tier="prototype", **PERIODIC)))
-        self.c.put("project", "p", dict(p, policy=tampered))
+        entry = self.c.need("assurance", "p")
+        self.c.put("assurance", "p", dict(entry, settings=dict(tier="prototype", **PERIODIC)))
         spec = self.plan()
         self.assertFalse(spec["assurance"]["approved"])
         self.assertIn("approval_stale", spec["assurance"]["reasons"]["load"])
         self.assertEqual(self.placed(spec)[1], [])
-        self.c.put("project", "p", p)
+        self.c.put("assurance", "p", entry)
         self.assertEqual(self.placed(self.plan())[1], ["load"])
         # Changing the placed check's command through project.policy also needs a new approval.
         faster = dict(LOAD, argv=["python3", "-ISc", 'report_case("fast",True)'])
         self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
                                            policy=dict(checks=[CONTENT, faster])))
         self.assertIn("approval_stale", self.plan()["assurance"]["reasons"]["load"])
-        # A new review binding forces the check back to blocking at plan time too.
         self.configure()
         self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
                                            policy=dict(checks=[CONTENT, faster], review=dict(bindings={"F": ["load"]}))))
@@ -324,8 +378,7 @@ class Placement(Case):
         self.release(pins)
         self.assertEqual(self.placed(self.plan())[1], ["load"])
         self.release(pins)
-        reasons = self.plan()["assurance"]["reasons"]["load"]
-        self.assertEqual(reasons, ["deferral_budget_deploys"])
+        self.assertEqual(self.plan()["assurance"]["reasons"]["load"], ["deferral_budget_deploys"])
         debt = self.c.call("check.debt", dict(project="p"))
         self.assertEqual(debt["outstanding"], 2)
         self.assertEqual(debt["budget"]["load"]["exceeded"], ["deferral_budget_deploys"])
@@ -344,14 +397,15 @@ class Placement(Case):
         self.assertEqual(self.plan()["assurance"]["reasons"]["load"],
                          ["deferral_budget_days", "deferral_budget_deploys"])
 
-    def test_withdrawn_and_unexposed_releases_are_not_debt(self):
+    def test_exposed_withdrawn_releases_stay_debt(self):
         self.adopt()
         self.configure()
         pins = delivery.heads(self.project())
+        self.release(pins, state="withdrawn", receipt=dict(artifact="x"))
         self.release(pins, state="withdrawn")
         self.release(pins, state="installing")
         statuses = sorted(r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"])
-        self.assertEqual(statuses, ["pending", "withdrawn"])
+        self.assertEqual(statuses, ["outstanding", "pending", "unexposed"])
 
 
 class Periodic(Case):
@@ -360,102 +414,152 @@ class Periodic(Case):
         self.adopt()
         self.configure()
 
+    def run_periodic(self, **args):
+        return self.c.call("check.periodic", dict(project="p", **args))["results"]
+
     def test_runs_against_deployed_pins_not_heads(self):
         deployed = delivery.heads(self.project())
         self.release(deployed)
         self.commit(load="slow")  # Landed, not yet deployed. It must not be blamed.
         self.refresh()
         self.assertNotEqual(delivery.heads(self.project()), deployed)
-        result = self.c.call("check.periodic", dict(project="p"))
-        report, = result["results"]
-        self.assertEqual(report["outcome"], "passed")
-        self.assertEqual(report["pins"], deployed)
-        self.assertEqual(len(report["verified"]), 1)
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "passed")
+        self.assertEqual(trace["runs"][0]["pins"], deployed)
+        self.assertEqual(len(trace["verified"]), 1)
         self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
         self.assertEqual(self.c.all("escape"), [])
 
     def bisect(self):
-        first = delivery.heads(self.project())
-        r1 = self.release(first)
+        base = self.release(delivery.heads(self.project()), deferred=())  # Fully verified.
+        r1 = self.release(self.commit(notes="one"), paths=["lib/one.py"])
         r2 = self.release(self.commit(notes="list"), paths=["lib/list.py"])
         r3 = self.release(self.commit(load="slow"), paths=["lib/cache.py"])
         r4 = self.release(self.commit(notes="other"), paths=["lib/other.py"], deferred=())
         self.refresh()
-        return r1, r2, r3, r4
+        return base, r1, r2, r3, r4
 
     def test_failure_is_traced_to_the_first_failing_release(self):
-        r1, r2, r3, r4 = self.bisect()
-        report, = self.c.call("check.periodic", dict(project="p", check="load"))["results"]
-        self.assertEqual(report["outcome"], "failed")
-        self.assertEqual(report["responsible"], r3["id"])
-        self.assertEqual([run["state"] for run in report["runs"]][0], "failed")
-        self.assertLessEqual(len(report["runs"]), 3)
-        escape = report["escape"]
+        base, r1, r2, r3, r4 = self.bisect()
+        trace, = self.run_periodic(check="load")
+        self.assertEqual((trace["outcome"], trace["responsible"], trace["baseline"]), ("escape", r3["id"], base["id"]))
+        self.assertEqual([run["release"] for run in trace["runs"]][:2], [r4["id"], base["id"]])
+        self.assertLessEqual(len(trace["runs"]), 4)
+        escape = trace["escape"]
         self.assertEqual((escape["release"], escape["check"], escape["paths"]), (r3["id"], "load", ["src/lib/cache.py"]))
-        self.assertEqual(escape["pins"], r3["manifest"]["pins"])
+        self.assertEqual((escape["risk"], escape["classes"], escape["classes_now"]), ("routine", [], []))
         ticket = self.c.need("ticket", escape["incident"])
-        self.assertEqual((ticket["kind"], ticket["project"]), ("incident", "p"))
-        self.assertEqual(ticket["dedup"], core.digest(["p", "load", r3["id"]]))
-        self.assertIn(r3["manifest"]["version"], ticket["title"])
+        self.assertEqual((ticket["kind"], ticket["dedup"]), ("incident", core.digest(["p", "load", r3["id"]])))
         rows = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
         self.assertEqual(rows, {r1["id"]: "verified", r2["id"]: "verified", r3["id"]: "escaped"})
-        # Repeated failures keep one escape and one incident.
+        # Until configure clears it, the same check cannot open a second escape or incident.
         tickets = len(self.c.all("ticket"))
-        again, = self.c.call("check.periodic", dict(project="p", check="load"))["results"]
+        again, = self.run_periodic(check="load")
         self.assertEqual(again["escape"]["id"], escape["id"])
-        self.assertEqual(len(self.c.all("ticket")), tickets)
-        self.assertEqual(len(self.c.all("escape")), 1)
+        self.assertEqual((len(self.c.all("ticket")), len(self.c.all("escape"))), (tickets, 1))
+
+    def test_unresolved_escape_blocks_its_check_everywhere(self):
+        self.bisect()
+        self.run_periodic()
+        self.assertIn("open_escape", self.plan(["lib/unrelated.py"])["assurance"]["reasons"]["load"])
+
+    def test_baseline_failure_is_not_an_escape(self):
+        self.release(self.commit(load="slow"), deferred=())  # The environment or command drifted.
+        self.release(self.commit(notes="x"))
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "baseline_failing")
+        self.assertEqual((self.c.all("escape"), assurance.ratchets(self.c, "p")), ([], []))
+        self.assertEqual(self.c.need("ticket", trace["incident"])["kind"], "incident")
+
+    def test_no_passing_predecessor_is_inconclusive(self):
+        self.release(self.commit(load="slow"))  # The first release ever deferred the check.
+        trace, = self.run_periodic()
+        self.assertEqual((trace["outcome"], trace["baseline"]), ("inconclusive", None))
+        self.assertIn("incident", trace)
+        self.assertEqual((self.c.all("escape"), assurance.ratchets(self.c, "p")), ([], []))
+
+    def test_manual_failure_without_debt_opens_a_no_debt_incident(self):
+        self.release(self.commit(load="slow"), deferred=())
+        trace, = self.run_periodic(check="load")
+        self.assertEqual(trace["outcome"], "no_debt")
+        self.assertIn("no debt", self.c.need("ticket", trace["incident"])["title"])
+        self.assertEqual(self.c.all("escape"), [])
+
+    def test_withdrawn_exposed_release_is_in_the_chain(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        bad = self.release(self.commit(load="slow"), paths=["lib/cache.py"], state="withdrawn",
+                           receipt=dict(artifact="x"))
+        self.release(self.commit(notes="after"))
+        trace, = self.run_periodic()
+        self.assertIn(bad["id"], trace["chain"])
+        self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", bad["id"]))
 
     def test_escape_ratchets_and_lowers_calibration(self):
-        r1, r2, r3, r4 = self.bisect()
-        self.c.call("check.periodic", dict(project="p"))
+        base, r1, r2, r3, r4 = self.bisect()
+        self.run_periodic()
         ratchet, = assurance.ratchets(self.c, "p")
         self.assertEqual((ratchet["paths"], ratchet["release"]), (["src/lib/cache.py"], r3["id"]))
         state = self.c.call("assurance.plan", dict(project="p"))
-        self.assertEqual(state["calibration"]["score"], 0.7)
-        self.assertFalse(state["calibration"]["below_floor"])
+        self.assertEqual((state["calibration"]["score"], state["calibration"]["below_floor"]), (0.7, False))
         self.assertIn("ratchet", self.plan(["lib/cache.py"])["assurance"]["reasons"]["load"])
-        self.assertEqual(self.placed(self.plan(["lib/view.py"]))[1], ["load"])
-        # A second unresolved escape puts every placement below the calibration floor.
-        self.c.put("assurance_ratchet", "second", dict(ratchet, id="second", escape="second", paths=["src/x"]))
+        self.c.put("escape", "second", dict(project="p", check="other", release="r", recorded=core.now(), state="open"))
         self.assertTrue(assurance.calibration(self.c, "p")["below_floor"])
         self.assertIn("calibration", self.plan(["lib/view.py"])["assurance"]["reasons"]["load"])
 
-    def test_only_an_approved_configure_clears_the_ratchet(self):
+    def test_only_an_approved_configure_clears_the_escape(self):
         self.bisect()
-        self.c.call("check.periodic", dict(project="p"))
-        ratchet, = assurance.ratchets(self.c, "p")
-        # A policy edit carries the ratchet forward untouched.
+        self.run_periodic()
+        escape, = assurance.escapes(self.c, "p", "open")
         self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
                                            policy=dict(checks=[CONTENT, LOAD], timeout=60)))
-        self.assertEqual(assurance.ratchets(self.c, "p"), [ratchet])
-        args = dict(project="p", expected=self.project()["rev"], settings=PERIODIC)
+        self.assertEqual(len(assurance.ratchets(self.c, "p")), 1)
+        args = dict(project="p", expected=self.revision(), settings=PERIODIC)
         with self.code("invalid_clear"):
             self.c.call("assurance.configure", dict(args, clear=["unknown"]))
         plain = self.c.call("assurance.configure", args)
-        preview = self.c.call("assurance.configure", dict(args, clear=[ratchet["id"]]))
-        self.assertEqual([e["id"] for e in preview["review"]["escapes"]], [ratchet["escape"]])
-        self.assertEqual(preview["scope"]["clears"], [ratchet["id"]])
+        preview = self.c.call("assurance.configure", dict(args, clear=[escape["id"]]))
+        self.assertEqual([e["id"] for e in preview["review"]["escapes"]], [escape["id"]])
+        self.assertEqual(preview["review"]["debt"]["checks"], ["load"])
         with self.code("approval_changed"):
-            self.c.call("assurance.configure", dict(args, clear=[ratchet["id"]], approve=plain["approve"]))
-        done = self.c.call("assurance.configure", dict(args, clear=[ratchet["id"]], approve=preview["approve"]))
-        self.assertEqual(done["cleared"], [ratchet["id"]])
-        self.assertEqual(assurance.ratchets(self.c, "p"), [])
-        self.assertEqual(self.c.need("assurance_ratchet", ratchet["id"])["cleared_by"], preview["approve"])
+            self.c.call("assurance.configure", dict(args, clear=[escape["id"]], approve=plain["approve"]))
+        done = self.c.call("assurance.configure", dict(args, clear=[escape["id"]], approve=preview["approve"]))
+        self.assertEqual(done["cleared"], [escape["id"]])
+        self.assertEqual((assurance.ratchets(self.c, "p"), assurance.escapes(self.c, "p", "open")), ([], []))
         self.assertEqual(self.placed(self.plan(["lib/cache.py"]))[1], ["load"])
 
-    def test_tick_runs_one_due_check(self):
-        deployed = delivery.heads(self.project())
-        self.release(deployed, recorded=core.now() - 2 * 86400)
+    def test_debt_is_traced_after_the_settings_are_removed(self):
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        self.configure(None)
         self.c.call("tick", {})
-        report, = self.c.all("check_periodic")
-        self.assertEqual((report["check"], report["outcome"]), ("load", "passed"))
-        self.assertIn("load", self.c.need("assurance_watch", "p")["checks"])
-        # Nothing is due until the next deferral reaches its cadence.
-        self.release(deployed)
+        trace, = self.c.all("assurance_trace")
+        self.assertEqual(trace["outcome"], "passed")
+
+    def test_tick_takes_one_measurement_and_resumes(self):
+        base, r1, r2, r3, r4 = self.bisect()
+        for row in self.c.all("deferral"):
+            self.c.put("deferral", row["id"], dict(row, recorded=core.now() - 2 * 86400))
+        self.c.call("tick", {})
+        trace, = self.c.all("assurance_trace")
+        self.assertEqual((trace["state"], len(trace["runs"]), trace["phase"]), ("running", 1, "baseline"))
+        # A crash mid-step leaves a lease. Another holder waits for it, then resumes.
+        self.c.put("assurance_trace", trace["id"], dict(trace, lease=dict(holder="crashed", expires=core.now() + 60)))
+        with self.code("busy"):
+            self.run_periodic()
+        self.c.call("tick", {})
+        self.assertEqual(len(self.c.need("assurance_trace", trace["id"])["runs"]), 1)
+        self.c.put("assurance_trace", trace["id"], dict(self.c.need("assurance_trace", trace["id"]),
+                                                       lease=dict(holder="crashed", expires=core.now() - 1)))
+        for _ in range(6):
+            self.c.call("tick", {})
+        trace = self.c.need("assurance_trace", trace["id"])
+        self.assertEqual((trace["state"], trace["outcome"], trace["responsible"]), ("finished", "escape", r3["id"]))
+        self.assertEqual(len(self.c.all("assurance_trace")), 1)
+
+    def test_tick_waits_for_the_cadence(self):
+        self.release(delivery.heads(self.project()))
         self.c.recheck = core.now() + 10 * 86400
         self.c.call("tick", {})
-        self.assertEqual(len(self.c.all("check_periodic")), 1)
+        self.assertEqual(self.c.all("assurance_trace"), [])
         self.assertLessEqual(self.c.recheck, core.now() + 86400)
 
     def test_owner_only(self):
@@ -467,18 +571,20 @@ class Periodic(Case):
 class Delivery(Case):
     """The whole local pipeline in process: dispatch, verify, land, promote and trace."""
 
-    def change(self, **files):
+    def change(self, scope=None, **files):
         work = self.root / ("patch-" + core.uid()[:6])
         shutil.copytree(self.src, work)
+        git(work, "fetch", "-q", self.project()["mirrors"]["src"], "main")
+        git(work, "reset", "-q", "--hard", "FETCH_HEAD")
         for name, text in files.items():
             (work / name).parent.mkdir(parents=True, exist_ok=True)
             (work / name).write_text(text)
         git(work, "add", ".")
-        return self.ticket(edits=[{"src": git(work, "diff", "--cached") + "\n"}])
+        return self.ticket(edits=[{"src": git(work, "diff", "--cached") + "\n"}], **({"scope": scope} if scope else {}))
 
-    def deliver(self, **files):
-        t = self.change(**files)
-        result = self.c.call("run", dict(ticket=t["id"]))
+    def deliver(self, until=None, scope=None, **files):
+        t = self.change(scope, **files)
+        result = self.c.call("run", dict(ticket=t["id"], **({"until": until} if until else {})))
         return t, result
 
     def test_without_assurance_every_check_runs(self):
@@ -494,26 +600,46 @@ class Delivery(Case):
 
     def test_deferred_check_is_debt_until_traced(self):
         self.adopt()
+        self.assertEqual(self.deliver(**{"lib/first.py": "A = 1\n"})[1]["state"], "completed")
         self.configure()
-        # The deferred check would fail. Verification runs only the blocking check, so it ships.
         t, result = self.deliver(**{"lib/view.py": "VIEW = 1\n", "load": "slow"})
         self.assertEqual(result["state"], "completed")
-        proof, = self.c.all("proof")
+        proof = self.c.need("proof", self.c.need("ticket", t["id"])["candidate"])
         self.assertEqual([x["rule"] for x in proof["tests"]], ["content"])
         self.assertEqual([x["id"] for x in proof["plan"]["deferred"]], ["load"])
-        release, = self.c.all("release")
-        self.assertEqual(release["state"], "active")
+        release = self.c.need("release", self.c.need("deployment", "p")["active"])
         self.assertEqual(release["manifest"]["assurance"]["deferred"], ["load"])
         row, = self.c.all("deferral")
         self.assertEqual((row["release"], row["ticket"], row["state"]), (release["id"], t["id"], "outstanding"))
         self.assertEqual(sorted(row["paths"]), ["src/lib/view.py", "src/load"])
-        report, = self.c.call("check.periodic", dict(project="p"))["results"]
-        self.assertEqual((report["outcome"], report["responsible"]), ("failed", release["id"]))
-        self.assertEqual(report["escape"]["ticket"], t["id"])
-        # The same paths now block for this client, so the fix must pass the check before release.
+        trace, = self.c.call("check.periodic", dict(project="p"))["results"]
+        self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", release["id"]))
+        self.assertEqual(trace["escape"]["ticket"], t["id"])
         spec = self.plan(["load"])
         self.assertEqual(self.placed(spec), (["content", "load"], []))
-        self.assertEqual(spec["assurance"]["reasons"]["load"], ["ratchet"])
+        self.assertIn("ratchet", spec["assurance"]["reasons"]["load"])
+
+    def test_unreleased_landings_count_toward_the_release(self):
+        self.c.call("setup", dict(slots=2))  # The landed ticket keeps its slot until it is released.
+        self.adopt()
+        self.configure()
+        landed, result = self.deliver(until="land", scope=["src/billing/**"], **{"billing/charge.py": "AMOUNT = 1\n"})
+        self.assertEqual(result["state"], "staging")
+        t, result = self.deliver(scope=["src/lib/**"], **{"lib/view.py": "VIEW = 1\n"})
+        proof = self.c.need("proof", self.c.need("ticket", t["id"])["candidate"])
+        self.assertEqual([x["rule"] for x in proof["tests"]], ["content", "load"])
+        self.assertIn("payments", proof["plan"]["assurance"]["classes"])
+        self.assertEqual(self.c.all("deferral"), [])
+
+    def test_deferral_records_everything_the_release_ships(self):
+        self.c.call("setup", dict(slots=2))  # The landed ticket keeps its slot until it is released.
+        self.adopt()
+        self.configure()
+        self.deliver(until="land", scope=["src/lib/first.py"], **{"lib/first.py": "A = 1\n"})
+        t, result = self.deliver(scope=["src/lib/second.py"], **{"lib/second.py": "B = 1\n"})
+        self.assertEqual(result["state"], "completed")
+        row, = self.c.all("deferral")
+        self.assertEqual(row["paths"], ["src/lib/first.py", "src/lib/second.py"])
 
     def test_hard_to_undo_change_runs_the_check_before_release(self):
         self.adopt()
@@ -529,7 +655,6 @@ class Delivery(Case):
 
 class Baseline(Case):
     def test_baseline_still_runs_every_check_on_heads(self):
-        # check.baseline and periodic runs share one runner. A baseline never splits or defers.
         self.adopt()
         self.configure()
         report = self.c.call("check.baseline", dict(project="p"))
@@ -542,20 +667,10 @@ class Baseline(Case):
 
 
 class Pieces(unittest.TestCase):
-    def test_restore_returns_a_companion_check_to_blocking(self):
-        spec = dict(commands=[dict(id="content")], deferred=[dict(id="load")],
-                    assurance=dict(deferred=["load"], blocking=["content"], reasons=dict(content=[], load=[])))
-        assurance.restore(spec, {"load"}, "companion")
-        self.assertEqual([x["id"] for x in spec["commands"]], ["content", "load"])
-        self.assertEqual((spec["deferred"], spec["assurance"]["deferred"]), ([], []))
-        self.assertEqual(spec["assurance"]["reasons"]["load"], ["companion"])
-        self.assertEqual(assurance.restore(dict(commands=[]), {"load"}, "companion"), dict(commands=[]))
-
-    def test_class_globs_match_case_insensitively_across_directories(self):
-        eff = assurance.effective({})
-        hits = {name for name, globs in eff["classes"].items()
-                for glob in globs if fnmatch.fnmatchcase("app/src/Auth/Token.py".lower(), glob)}
-        self.assertEqual(hits, {"auth"})
+    def test_obligations_match_tokens_ignoring_case(self):
+        self.assertTrue(assurance.named("PCI 11.3: LOAD-test", "load"))
+        self.assertTrue(assurance.named("run Load.Test weekly", "load.test"))
+        self.assertFalse(assurance.named("Overload drill", "load"))
 
 
 if __name__ == "__main__":
