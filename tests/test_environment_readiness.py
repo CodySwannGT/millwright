@@ -1,11 +1,46 @@
 """Admission, execution and proof through the public controller on disposable projects."""
 import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 
-from helper import Factory
+from helper import Factory, ROOT
 from test_control import repo
+
+sys.path.insert(0, str(ROOT / "engine"))
+try:
+    import delivery_readiness as readiness
+    from core import Error
+finally:
+    sys.path.pop(0)
+
+
+class Evidence(unittest.TestCase):
+    def test_only_one_complete_controller_observation_is_accepted(self):
+        token = ("test-nonce:", "a" * 64, {"fixture.sqlite": {"tasks": 1}})
+        row = dict(sha256="b" * 64, counts={"tasks": 1})
+        actual = dict(artifact=token[1], uid=65534, interfaces=["lo"], databases={"fixture.sqlite": row})
+        header = token[0] + json.dumps(actual) + "\n"
+        output, proof = readiness.unwrap(token, "diagnostic\n" + header + "test result")
+        self.assertEqual(output, "diagnostic\ntest result")
+        self.assertEqual(proof["baseline"]["databases"], actual["databases"])
+        for data in ["", header + header, header.strip(), "x" + header, token[0] + "{\n"]:
+            with self.assertRaises(Error):
+                readiness.unwrap(token, data)
+        for change in [dict(uid=0), dict(interfaces=["lo", "eth0"]), dict(artifact="e" * 64),
+                       dict(databases={}), dict(databases={"fixture.sqlite": dict(row, counts={"tasks": True})})]:
+            with self.assertRaises(Error):
+                readiness.unwrap(token, token[0] + json.dumps(dict(actual, **change)) + "\n")
+
+    def test_browser_staging_rejects_reuse_or_different_data(self):
+        original = dict(id="first", databases={"db": "a"})
+        proof = dict(plan=dict(environment=dict(active=True, adapter="orchard")),
+                     integrated=dict(baseline=original))
+        readiness.confirm_staging(proof, dict(baseline=dict(original, id="second")))
+        for invalid in [original, {}, dict(id="other", databases={"db": "b"})]:
+            with self.assertRaises(Error):
+                readiness.confirm_staging(proof, dict(baseline=invalid))
 
 
 def sqlite_policy(**changes):
@@ -231,3 +266,18 @@ print('positive')"""
         row = self.status()
         self.assertEqual(row["state"], "blocked")
         self.assertIn("remote_attestation", row["evidence"]["missing"])
+
+    def test_unregistered_residue_cannot_make_a_weak_check_look_effective(self):
+        code = """from app.model import value
+from pathlib import Path
+observed = value()
+scratch = Path('/tmp/flag')
+assert not scratch.exists()
+scratch.touch()
+assert observed > 0
+print('positive')"""
+        self.adopt(environment=dict(mode="required"),
+                   checks=[dict(id="case", argv=["python3", "-c", code], cases=["positive"])])
+        run = self.f("check.run", candidate=self.candidate())
+        self.assertEqual(run["tests"][0]["state"], "inconclusive")
+        self.assertFalse(run["passed"])

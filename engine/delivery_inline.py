@@ -114,13 +114,14 @@ def run(trial=None):
 
 
 def main():
+    guarded = int(sys.argv.pop(2))
     marker, source = sys.argv[1:3]
     cwd = Path.cwd().relative_to("/tmp/app")
     # Fork before loading any application modules. Re-extract the controller's
     # archive so writes made by the ordinary check cannot prime its challenge.
     helpers = {"__name__": "protected"}
     exec(source, helpers)
-    reset = helpers["fixture_reset"]()
+    reset = helpers["fixture_reset"](guarded)
     if not (child := os.fork()):
         run()
         sys.exit(1)

@@ -128,22 +128,30 @@ os.execvp(sys.argv[4],sys.argv[4:])
 """
 
 
-def wrap(artifact, policy, command):
+def wrap(artifact, policy, command, *, driver=False):
     spec = contract(policy)
     require(not spec["missing"], FAILURE)
-    if not spec["active"] or spec["adapter"] == "orchard":
+    protect = spec["active"] and spec["adapter"] != "orchard"
+    if driver:
+        # The controller driver consumes this before forking or importing user code.
+        command = [*command[:4], str(int(protect)), *command[4:]]
+    if not protect:
         return command, None
     cfg = policy.get("environment", {})
     expected = artifact.name if re.fullmatch("[0-9a-f]{64}", artifact.name) else digest(artifact.read_bytes())
     nonce = "mw-baseline-" + uid() + ":"
     payload = canonical(dict(cfg, empty=spec["baseline"] == "empty"))
-    return ["/usr/local/bin/python3", "-ISBc", START, nonce, expected, payload, *command], (nonce, expected)
+    tables = cfg.get("counts", {})
+    if spec["baseline"] == "empty":
+        tables = dict.fromkeys(tables, 0)
+    databases = {"fixture.sqlite": tables} if tables else {}
+    return ["/usr/local/bin/python3", "-ISBc", START, nonce, expected, payload, *command], (nonce, expected, databases)
 
 
 def unwrap(token, text):
     if not token:
         return text, {}
-    nonce, expected = token
+    nonce, expected, databases = token
     # Docker may report host warnings on stderr before stdout. Preserve these
     # in the test log, and consume exactly one controller-issued observation.
     prefix, found, tail = text.partition(nonce)
@@ -161,7 +169,13 @@ def unwrap(token, text):
             "fixture": "Check SQLite schema, seed, table names, row counts and integrity.",
             "repeat": "Two independent fixture builds produced different contents.",
         }.get(observed["failed"], "Unexpected starting state."))
-    require(observed.get("artifact") == expected, FAILURE)
+    # Require the same independent facts on receipt, including the empty set.
+    rows = observed.get("databases")
+    require(observed.get("artifact") == expected and observed.get("uid") == 65534
+            and observed.get("interfaces") == ["lo"] and isinstance(rows, dict)
+            and rows.keys() == databases.keys() and all(
+                isinstance(row, dict) and canonical(row.get("counts")) == canonical(databases[name])
+                and re.fullmatch("[0-9a-f]{64}", str(row.get("sha256"))) for name, row in rows.items()), FAILURE)
     return prefix + output, {"baseline": dict(observed, id=nonce, probe=digest(START))}
 
 
@@ -252,6 +266,7 @@ def confirm(c, run, expected):
     info = run["manifest"].get("environment", {})
     ref = info.get("receipt")
     require(ref and ref in run["evidence"] and info == dict(expected, receipt=ref)
+            and run["plan"]["drivers"] == checks.driver_digest()
             and run["plan"].get("environment") == expected and c.read(ref) == receipt(run), FAILURE)
 
 

@@ -395,7 +395,7 @@ def test_command(artifact, policy, spec, *, executor=None):
                        (ROOT / "delivery_unittest.py").read_text(), argv[2],
                        str(int("I" in argv[1])), *argv[3:]]
     import delivery_readiness
-    command, token = delivery_readiness.wrap(artifact, policy, command)
+    command, token = delivery_readiness.wrap(artifact, policy, command, driver=bool(mode))
     if executor is not None:
         rc, text = executor(command, spec.get("cwd", "."))
     else:
