@@ -5,6 +5,7 @@ import capabilities
 import delivery_checks
 import delivery_inputs
 from core import Error, digest, require, safe
+from operations import CODE_REVIEW as OPS
 from review_protocol import EFFORTS, OPERATION, packet, validate
 
 
