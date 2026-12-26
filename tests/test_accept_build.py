@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 
 script = Path(__file__).resolve().parents[1] / "scripts/accept.py"
@@ -263,6 +264,15 @@ class ParallelCases(unittest.TestCase):
         # Shard traces join in module order, largest module first, whatever finished first.
         self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
         self.assertEqual(sorted(trace.splitlines()), sorted(serial_trace.splitlines()))
+
+    def test_busy_host_admits_one_module_at_a_time(self):
+        # A ceiling of zero means the host always looks busy: modules must still all run, one at a time.
+        serial, expected, _ = self.run_suite(1)
+        with mock.patch.dict(os.environ, MW_ACCEPT_MAX_LOAD="0"):
+            proc, report, trace = self.run_suite(4)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(report, expected)
+        self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
 
     def test_selected_names_are_grouped_by_module(self):
         proc, report, _ = self.run_suite(4, selectors=("-v", "test_beta", "test_alpha.Alpha.test_two"))

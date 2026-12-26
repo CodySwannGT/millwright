@@ -114,7 +114,7 @@ blkid -p -o export "$f"
             name = "mw-" + uid()
             try:
                 code, output = checks.launch(path, {}, ["sh", "-ec",
-                    "test $(id -u) = 65534 && test ! -w /input.tar && cat ok"], ".", name=name)
+                    "test $(id -u) = 65534 && test ! -w /input.tar && cat ok"], ".", name=name, diagnostics={})
                 self.assertEqual((code, output), (0, "visible"))
                 self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
             finally:

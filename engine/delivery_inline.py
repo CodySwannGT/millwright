@@ -114,18 +114,21 @@ def run(trial=None):
 
 
 def main():
+    guarded = int(sys.argv.pop(2))
     marker, source = sys.argv[1:3]
     cwd = Path.cwd().relative_to("/tmp/app")
     # Fork before loading any application modules. Re-extract the controller's
     # archive so writes made by the ordinary check cannot prime its challenge.
+    helpers = {"__name__": "protected"}
+    exec(source, helpers)
+    reset = helpers["fixture_reset"](guarded)
     if not (child := os.fork()):
         run()
         sys.exit(1)
     status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
     if status:
         sys.exit(0 if status == 3 else 1)
-    helpers = {"__name__": "protected"}
-    exec(source, helpers)
+    reset()
     with tempfile.TemporaryDirectory() as root:
         subprocess.run(["tar", "xf", "/input.tar", "-C", root], check=True)
         os.chdir(Path(root) / cwd)

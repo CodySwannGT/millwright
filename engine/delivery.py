@@ -16,6 +16,7 @@ import delivery_cases
 import delivery_checks as checks
 import delivery_environment
 import delivery_inputs
+import delivery_readiness
 import delivery_review
 import delivery_scope
 import ticket_refinement
@@ -281,12 +282,18 @@ def plan(p, t=None):
     ids = [s["id"] for s in [*tests, *remote]]
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
+    environment = delivery_readiness.contract(policy)
+    if delivery_readiness.CONTROL in ids:
+        conflicts.append("reserved environment control")
+    elif environment["active"]:
+        ids.append(delivery_readiness.CONTROL)
     for rule in policy.get("required", []):
         if rule not in ids:
             conflicts.append("missing executor " + rule)
     assets = p.get("preserved_assets", {})
     return dict(
         **({"preserved_assets": quality_assets.summary(assets)} if assets else {}),
+        environment=environment,
         quality=quality.plan(p),
         commands=tests,
         remote=remote,
@@ -636,6 +643,7 @@ def resolved_plan(c, p, t, candidate=None):
     if not t.get("release_request") and (mixed or any(r.get("must_change") for r in linked)):
         spec["change_baseline"] = delivery_cases.latest_base(c, p, candidate.get("bases", candidate["pins"]))
     knowledge.bind_checks(c, t, spec, p["policy"])
+    delivery_readiness.attach_commands(spec, p["policy"])
     if spec["outside_scope"]:
         delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
@@ -826,6 +834,9 @@ def report(c, candidate, key):
     require(run["passed"] and run["key"] == key and run["verifier"] == c.instance, "proof_required")
     for ref in run["evidence"]:
         c.read(ref)
+    project = c.need("project", run["project"])
+    require(not delivery_readiness.failed(c, project), delivery_readiness.FAILURE)
+    delivery_readiness.confirm(c, run, delivery_readiness.contract(project["policy"]))
     return run
 
 
@@ -908,7 +919,8 @@ def verify(c, a):
     if "execution" in spec:
         require(spec["execution"]["selected"], "execution_requirements")
     old = c.get("proof", cid, {})
-    if not a.get("fresh") and old.get("key") == key and old["passed"]:
+    if (not a.get("fresh") and old.get("key") == key and old["passed"]
+            and not delivery_readiness.failed(c, p)):
         return dict(report(c, cid, key), cached=True)
     require(old.get("state") != "running" or old["updated"] + 600 < now(), "busy")
     require(
@@ -946,6 +958,8 @@ def verify(c, a):
     started_proof = c.put("proof", cid, run, old.get("rev", 0))
     c.commit()
     try:
+        require(not spec["environment"]["missing"], delivery_readiness.FAILURE,
+                canonical(spec["environment"]["missing"]))
         require(not spec["conflicts"], "control_conflict", str(spec["conflicts"]))
         files = source(p, cand["pins"])
         assertions = spec["acceptance"]["criteria"]
@@ -982,7 +996,7 @@ def verify(c, a):
         manifest.update(artifact=artifact, inventory=scan["inventory"])
         run.update(manifest=manifest, evidence=[*run["evidence"], artifact], tests=[])
         # Accepting external history needs a new candidate run, even for unchanged components.
-        fresh = a.get("fresh") or "archive" in manifest["reconciliation"]
+        fresh = a.get("fresh") or "archive" in manifest["reconciliation"] or spec["environment"]["active"]
         planned = delivery_scope.authorize(c, run, files, policy, fresh, sources)
         require(
             spec["commands"] or spec["remote"] or policy.get("static_only") is True
@@ -1007,6 +1021,8 @@ def verify(c, a):
             c.lock()
         require(preflight(c, cand, review=True)[-1] == key, "superseded")
         delivery_review.record(c, p, t, run)
+        if all(x["state"] == "passed" for x in run["tests"]):
+            delivery_readiness.seal(c, run)
         for remote in spec["remote"]:
             if all(x["state"] == "passed" for x in run["tests"]):
                 run["tests"].append(transport.attest(c, p, remote, manifest))
@@ -1050,7 +1066,7 @@ def verify(c, a):
         unavailable = ("service_unavailable", "executor_unavailable", "pack_unavailable",
                        "superseded", "stale_intent", "stale_policy", "unconfirmed_guest",
                        "execution_requirements", "private_docker_required", "budget_exhausted",
-                       "artifact_changed", "artifact_corrupt", "missing_artifact")
+                       "artifact_changed", "artifact_corrupt", "missing_artifact", delivery_readiness.FAILURE)
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")
@@ -1067,6 +1083,7 @@ def verify(c, a):
     delivery_scope.retain(c, run)
     run["seconds"] = time.monotonic() - started
     c.put("verification", run["run"], run)
+    delivery_readiness.record(c, run, policy)
     return c.put("proof", cid, run)
 
 
@@ -1435,6 +1452,7 @@ def promote(c, a):
         and c.need("deployment", p["id"]).get("pending") == rid,
         "stale_candidate",
     )
+    delivery_readiness.confirm_staging(proof, r["staging"])
     if r.get("container"):
         review_remote(c, p, proof)
     receipt = production(c, r, True)

@@ -183,6 +183,11 @@ class Delivery(unittest.TestCase):
         self.assertEqual(standard("/")[0], rid)
         self.assertNotIn(b"Sign in update", standard("/notes.json")[1])
         self.assertEqual(active["staging"]["ui"]["evidence"][0]["browsed"], 2)
+        proof = f("record", kind="verification", id=active["manifest"]["run"])
+        checked = proof["integrated"]["baseline"]
+        staged = active["staging"]["baseline"]
+        self.assertNotEqual(checked["id"], staged["id"])
+        self.assertEqual(checked["databases"], staged["databases"])
         self.assertNotIn("Sign in update", json.dumps(f("notes.feed", project="orchard")))
         self.assertIn("Sign in update", json.dumps(f("notes.feed", project="orchard", audience="beta")))
         self.assertEqual(
@@ -603,6 +608,8 @@ const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
         cid, root = self.candidate("instructions.txt", "appointment procedure")
         verdict = f("check.run", candidate=cid)
         self.assertTrue(verdict["passed"], verdict)
+        self.assertEqual(verdict["manifest"]["environment"]["adapter"], "orchard")
+        self.assertEqual(verdict["integrated"]["baseline"]["databases"]["visit.sqlite"]["counts"]["orders"], 0)
         ticket = f("record",kind="candidate",id=cid)["ticket"]
         for operation in ("check","test","verification","reproduction","delivery","unknown"):
             description=f("operation.plan",ticket=ticket,operation=operation)
