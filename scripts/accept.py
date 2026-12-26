@@ -139,6 +139,17 @@ def main():
                "complete" if prepared else "local", *MODES[a.mode]]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
+        # Executor health first: timing-sensitive cases fail falsely on an overloaded host (1.40.17's J6
+        # trial timed out at load 12-15 on 18 CPUs). Wait, bounded, for the host to settle, and record it.
+        ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
+        patience = float(os.environ.get("MW_ACCEPT_WAIT_SECONDS", 600))
+        waited, settled = 0.0, os.getloadavg()[0] <= ceiling
+        while not settled and waited < patience:
+            print(f"Host load {os.getloadavg()[0]:.1f} above {ceiling:.1f}; waiting before acceptance", flush=True)
+            time.sleep(30)
+            waited += 30
+            settled = os.getloadavg()[0] <= ceiling
+        preflight = dict(ceiling=ceiling, waited=waited, settled=settled, load_1m=round(os.getloadavg()[0], 2))
         # Host load is evidence too: a timing-sensitive case that fails under contention should say so.
         load, done = [], threading.Event()
 
@@ -176,6 +187,7 @@ def main():
             exit_code=rc,
             cpus=os.cpu_count(),
             jobs=os.environ.get("MW_ACCEPT_JOBS"),
+            preflight=preflight,
             load=dict(samples=load, max_1m=max(x[1] for x in load), mean_1m=round(sum(x[1] for x in load) / len(load), 2)),
             trace_sha256=hashlib.sha256((evidence / "trace.jsonl").read_bytes()).hexdigest(),
         )
