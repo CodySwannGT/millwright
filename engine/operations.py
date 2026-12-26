@@ -85,7 +85,7 @@ ACCESS = {
 }
 
 WORK = {
-    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?}",
+    "ticket.submit": "Capture {project,title,scope?,acceptance?,verification?,authorized?,edits?,rules?,dependencies?,risk?,budget?,execution?}",
     "ticket.refine": "Inspect local investigation, implementation readiness and proof gaps without writing {ticket,project?,changes?,baseline?}",
     "ticket.revise": "Refine {ticket,expected,changes,prd_revision?}",
     "ticket.hold": "Set persistent {ticket,expected,hold}",
@@ -331,7 +331,15 @@ OPS = {
     "migration.callback": "Gate writer callback {id,generation,source,key}",
 }
 
+EXECUTION = {
+    "execution.plan": "Preview local check providers and exclusions {project|ticket}",
+    "execution.configure": "Preview or qualify local providers {expected,settings,approve?}",
+    "execution.sandbox": "Preview or run a fresh offline command {candidate,argv,approve?}",
+    "execution.compare": "Preview or run a bounded offline comparison {verification,check,challenger,seconds,approve?}",
+}
+
 HANDLERS = {
+    "execution": EXECUTION,
     "publication": PUBLICATION,
     "github_app": GITHUB_APP,
     "github_actions": GITHUB_ACTIONS,

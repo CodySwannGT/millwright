@@ -34,6 +34,9 @@ def document_scope(scope):
 
 
 def validate(c, project, policy):
+    if "execution" in policy:
+        import execution
+        execution.validate(policy["execution"])
     for command in policy.get("checks", []):
         for index, arg in enumerate(command.get("argv", [])):
             if isinstance(arg, dict):

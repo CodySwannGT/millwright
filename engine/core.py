@@ -101,7 +101,7 @@ class Context:
         home = self.home
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("pragma user_version").fetchone()[0]
-        require(version in (0, 1, 2), "schema")
+        require(version in (0, 1, 2, 3), "schema")
         if init:
             # Repeated setup must never lower the minimum reader of an existing home.
             if not version:
