@@ -2,12 +2,14 @@
 
 import hashlib
 import http.server
+import io
 import json
 import os
 import secrets
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import threading
 import time
@@ -206,21 +208,33 @@ class Recovery(unittest.TestCase):
             clean = p / ("clean-" + root.name)
             run("git", "-c", "core.hooksPath=/dev/null", "clone", "--no-local", path, clean)
             self.assertNotIn("postinstall", json.loads((clean / "package.json").read_text())["scripts"])
-            run(
-                "docker",
-                "run",
-                "--pull=never",
-                "--rm",
-                "--network=none",
-                "--user=65534:65534",
-                "--mount",
-                "type=bind,src=" + str(clean) + ",dst=/source,readonly",
-                "-e",
-                "HOME=/tmp",
-                "node@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d",
-                "sh",
-                "-ec",
-                "cd /tmp; cp /source/package*.json /source/lisa-install.js .; npm install --offline --no-audit; test ! -e REAWAKENED",
+            # Exercise the fresh checkout even with umask 077. The offline installer
+            # runs as another uid and needs only these files, never the clone itself.
+            bundle = io.BytesIO()
+            with tarfile.open(fileobj=bundle, mode="w") as archive:
+                for name in ("package.json", "package-lock.json", "lisa-install.js"):
+                    source = clean / name
+                    self.assertTrue(source.is_file() and not source.is_symlink(), name)
+                    archive.add(source, arcname=name, recursive=False)
+            subprocess.run(
+                [
+                    "docker",
+                    "run",
+                    "--pull=never",
+                    "--rm",
+                    "-i",
+                    "--network=none",
+                    "--user=65534:65534",
+                    "-e",
+                    "HOME=/tmp",
+                    "node@sha256:5ec23b7c622b00547753bc6ffd78085dd868a68aeb41c8e0a1418f033e13d96d",
+                    "sh",
+                    "-ec",
+                    "cd /tmp; tar xf -; npm install --offline --no-audit; test ! -e REAWAKENED",
+                ],
+                input=bundle.getvalue(),
+                stdout=subprocess.DEVNULL,
+                check=True,
             )
             args = dict(id=m, source="millwright", generation=result["generation"], key="check")
             self.assertEqual(f("migration.callback", **args), f("migration.callback", **args))
