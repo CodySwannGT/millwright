@@ -13,6 +13,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import warnings
@@ -28,10 +29,15 @@ def inventory(test):
         yield test
 
 
+def ceiling():
+    """The 1-minute load above which no further module starts while another is still running."""
+    return float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
+
+
 def jobs():
     value = os.environ.get(JOBS)
     if value is None:
-        return max(1, min(6, os.cpu_count() or 1))
+        return max(1, min(4, os.cpu_count() or 1))
     if not value.isdigit() or int(value) < 1:
         raise ValueError(JOBS + " must be a positive integer")
     return int(value)
@@ -76,6 +82,22 @@ class Shards(unittest.TestSuite):
         known = {}
         for case in inventory(self):
             known[case.id()] = case
+        # Timing-sensitive cases fail falsely when the host is oversubscribed (1.40.20: load 120 on 18 CPUs).
+        # A module starts only while the load is under the ceiling, unless nothing else is running.
+        limit, gate, running = ceiling(), threading.Lock(), [0]
+
+        def admit():
+            while True:
+                with gate:
+                    if running[0] == 0 or os.getloadavg()[0] < limit:
+                        running[0] += 1
+                        return
+                time.sleep(2)
+
+        def leave():
+            with gate:
+                running[0] -= 1
+
         with tempfile.TemporaryDirectory(prefix="mw-accept-") as tmp:
             trace = self.env.get("MW_TRACE")
 
@@ -86,10 +108,14 @@ class Shards(unittest.TestSuite):
                     p for p in (path, self.env.get("PYTHONPATH")) if p))
                 if trace:
                     env["MW_TRACE"] = str(Path(tmp) / f"{index}.trace")
-                started = time.monotonic()
-                proc = subprocess.run(
-                    [sys.executable, "-B", __file__, "--shard", str(report), *selectors],
-                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                admit()
+                try:
+                    started = time.monotonic()
+                    proc = subprocess.run(
+                        [sys.executable, "-B", __file__, "--shard", str(report), *selectors],
+                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                finally:
+                    leave()
                 return module, proc, report, time.monotonic() - started
 
             with ThreadPoolExecutor(max_workers=self.jobs) as pool:
