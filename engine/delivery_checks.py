@@ -394,6 +394,8 @@ def test_command(artifact, policy, spec, *, executor=None):
             command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
                        (ROOT / "delivery_unittest.py").read_text(), argv[2],
                        str(int("I" in argv[1])), *argv[3:]]
+    import delivery_readiness
+    command, token = delivery_readiness.wrap(artifact, policy, command)
     if executor is not None:
         rc, text = executor(command, spec.get("cwd", "."))
     else:
@@ -401,6 +403,7 @@ def test_command(artifact, policy, spec, *, executor=None):
             rc, text = launch(artifact, policy, command, spec.get("cwd", "."), name=name)
         finally:
             remove(name)
+    text, preparation = delivery_readiness.unwrap(token, text)
     expected = spec.get("cases", [])
     payloads = [line[len(marker):] for line in text.splitlines() if line.startswith(marker)]
     try:
@@ -429,6 +432,7 @@ def test_command(artifact, policy, spec, *, executor=None):
         else "passed"
     )
     return dict(
+        **preparation,
         rule=spec["id"],
         argv=argv,
         adapter=mode or "unattested",
@@ -575,8 +579,10 @@ def browser(name, history, design, expected_script, scenario):
 def integrated(artifact, policy, ticket, history, expected_script):
     name = "mw-" + uid()
     try:
-        launch(artifact, policy, ["python3", "server.py"], "app", True, name, name)
+        import delivery_readiness
+        _, instance = launch(artifact, policy, ["python3", "server.py"], "app", True, name, name)
         readback(name, name, artifact.name)
+        preparation = delivery_readiness.browser(name, instance.strip(), artifact, policy)
         scenario = ticket.get("scenario", "basic")
         require(scenario in ("basic", "checkout", "waitlist"), "unknown_scenario")
         runner = "mw-" + uid()
@@ -603,6 +609,7 @@ def integrated(artifact, policy, ticket, history, expected_script):
             remove(runner)
         require(rc == 0, "journey_failed", log[-1200:])
         return {
+            **preparation,
             "scenario": scenario,
             "driver": log[-1200:],
             "ui": browser(name, history, ticket.get("design"), expected_script, scenario),

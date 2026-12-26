@@ -58,6 +58,7 @@ jobs:
           age-keygen --version
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
+            test_environment_readiness \
             test_backup_reader test_backup_storage test_backup_producer test_recovery_change \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
             test_backup_concurrency.SnapshotBoundary.test_frozen_tar_releases_consumed_space_and_preserves_bytes \

@@ -16,43 +16,46 @@ ORCHARD_COUNTS = {
 }
 
 # This code runs only inside the pinned image. The signed app does not supply its own verdict.
-PROBE = """
+INSPECT = """
 import hashlib,json,sqlite3,tarfile,os,sys
 from pathlib import Path
-spec=json.load(sys.stdin)
-other=[p for p in os.listdir('/proc') if p.isdecimal() and int(p) not in (1,os.getpid())]
-if len(other)!=1:raise RuntimeError('unexpected processes')
-files=set()
-with tarfile.open('/input.tar') as tf:
-    for m in tf:
-        path=Path('/tmp/app')/m.name
-        if not path.is_file() or path.is_symlink() or path.read_bytes()!=tf.extractfile(m).read():
-            raise RuntimeError('source drift')
-        files.add(path)
-for p in Path('/tmp/app').rglob('*'):
-    if p.is_symlink() or (not p.is_dir() and p not in files):
-        raise RuntimeError('unexpected source')
-expected={'app',*spec}
-if {p.name for p in Path('/tmp').iterdir()}!=expected:
-    raise RuntimeError('unregistered state')
-out={}
-for filename,tables in spec.items():
-    p=Path('/tmp')/filename
-    if not p.is_file() or p.is_symlink():raise RuntimeError('missing database')
-    db=sqlite3.connect('file:'+str(p)+'?mode=ro',uri=True)
-    db.execute('PRAGMA trusted_schema=OFF')
-    names={x[0] for x in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
-    if names!=set(tables) or db.execute('PRAGMA quick_check').fetchone()[0]!='ok':
-        raise RuntimeError('schema drift')
-    counts={t:db.execute('SELECT count(*) FROM "' + t + '"').fetchone()[0] for t in tables}
-    if filename=='visit.sqlite':
-        rows=db.execute('SELECT sku,n,cents FROM stock ORDER BY sku').fetchall()
-        if rows!=[(i,100,i+100) for i in range(256)]:raise RuntimeError('stock drift')
-    db.close()
-    out[filename]=dict(counts=counts,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
-print(json.dumps(dict(files=len(files),databases=out,artifact=hashlib.sha256(Path('/input.tar').read_bytes()).hexdigest(),
-    interfaces=sorted(x.name for x in Path("/sys/class/net").iterdir() if x.is_dir() and int((x/"flags").read_text(),16)&1),uid=os.getuid(),sqlite=sqlite3.sqlite_version)))
+
+def observe(spec, expected_processes):
+    other=[p for p in os.listdir('/proc') if p.isdecimal() and int(p) not in (1,os.getpid())]
+    if len(other)!=expected_processes:raise RuntimeError('unexpected processes')
+    files=set()
+    with tarfile.open('/input.tar') as tf:
+        for m in tf:
+            path=Path('/tmp/app')/m.name
+            if not path.is_file() or path.is_symlink() or path.read_bytes()!=tf.extractfile(m).read():
+                raise RuntimeError('source drift')
+            files.add(path)
+    for p in Path('/tmp/app').rglob('*'):
+        if p.is_symlink() or (not p.is_dir() and p not in files):
+            raise RuntimeError('unexpected source')
+    expected={'app',*spec}
+    if {p.name for p in Path('/tmp').iterdir()}!=expected:
+        raise RuntimeError('unregistered state')
+    out={}
+    for filename,tables in spec.items():
+        p=Path('/tmp')/filename
+        if not p.is_file() or p.is_symlink():raise RuntimeError('missing database')
+        db=sqlite3.connect('file:'+str(p)+'?mode=ro',uri=True)
+        db.execute('PRAGMA trusted_schema=OFF')
+        names={x[0] for x in db.execute("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
+        if names!=set(tables) or db.execute('PRAGMA quick_check').fetchone()[0]!='ok':
+            raise RuntimeError('schema drift')
+        counts={t:db.execute('SELECT count(*) FROM "' + t + '"').fetchone()[0] for t in tables}
+        if filename=='visit.sqlite':
+            rows=db.execute('SELECT sku,n,cents FROM stock ORDER BY sku').fetchall()
+            if rows!=[(i,100,i+100) for i in range(256)]:raise RuntimeError('stock drift')
+        db.close()
+        out[filename]=dict(counts=counts,sha256=hashlib.sha256(p.read_bytes()).hexdigest())
+    return dict(files=len(files),databases=out,artifact=hashlib.sha256(Path('/input.tar').read_bytes()).hexdigest(),
+        interfaces=sorted(x.name for x in Path("/sys/class/net").iterdir() if x.is_dir() and int((x/"flags").read_text(),16)&1),uid=os.getuid(),sqlite=sqlite3.sqlite_version)
 """
+
+PROBE = INSPECT + "\nprint(json.dumps(observe(json.load(sys.stdin), 1)))\n"
 
 INIT = """
 import sqlite3,sys,time
@@ -103,6 +106,18 @@ def with_clock(command, stamp):
     return ["python3", "-Bc", CLOCK, str(stamp), *command[1:]]
 
 
+def capabilities(adapter, cfg, baseline):
+    """Fixture capabilities shared by experimental environments and protected starts."""
+    supplied = ["source", "reset", "attest"]
+    if adapter == "orchard":
+        supplied += ["sqlite", "seed", "http", "queue", "sink"]
+    elif adapter == "sqlite":
+        supplied += ["sqlite", "empty"]
+        if cfg.get("seed") and baseline != "empty":
+            supplied.append("seed")
+    return supplied
+
+
 def plan(c, args, previous=None):
     candidate = args.get("candidate") or (previous or {}).get("candidate")
     run = c.need("proof", candidate) if candidate else None
@@ -112,7 +127,7 @@ def plan(c, args, previous=None):
     cfg = policy.get("environment", {})
     adapter = "orchard" if policy.get("product") else cfg.get("adapter", "archive")
     baseline = args.get("baseline", (previous or {}).get("baseline", "ready"))
-    requires = args.get("requires", [])
+    requires = args.get("requires", cfg.get("requires", []))
     require(isinstance(requires, list) and all(isinstance(x, str) for x in requires), "invalid_capability")
     if args.get("empty") or args.get("empty_intermediate"):
         requires = [*requires, "empty"]
@@ -122,7 +137,7 @@ def plan(c, args, previous=None):
     require(baseline in ("ready", "empty"), "invalid_baseline")
     target = args.get("target", "sandbox")
     require(target == "sandbox" and not args.get("release"), "sandbox_only")
-    capabilities = ["source", "native", "reset", "attest", "clock"]
+    available = [*capabilities(adapter, cfg, baseline), "native", "clock"]
     stamp = args.get("clock", (previous or {}).get("plan", {}).get("clock"))
     if stamp is None and "clock" in requires:
         stamp = 1704067200
@@ -131,12 +146,10 @@ def plan(c, args, previous=None):
     supported = checks.image(policy) == checks.PYTHON
     command = ["sleep", "86400"]
     if adapter == "orchard":
-        capabilities += ["sqlite", "seed", "http", "queue", "sink"]
         cwd, command = "app", with_clock(["python3", "server.py"], stamp)
         counts = ORCHARD_COUNTS
         steps.append("start HTTP server with inseparable reset and seed")
     elif adapter == "sqlite":
-        capabilities += ["sqlite", "empty"]
         sql = cfg["schema"]
         expected = cfg["counts"]
         require(isinstance(expected, dict) and expected and all(
@@ -145,7 +158,6 @@ def plan(c, args, previous=None):
         ), "invalid_fixture")
         steps.append("create SQLite schema")
         if cfg.get("seed"):
-            capabilities.append("seed")
             if baseline != "empty":
                 steps.append("seed fixture")
                 sql += "\n" + cfg["seed"]
@@ -154,8 +166,8 @@ def plan(c, args, previous=None):
     elif adapter != "archive":
         supported = False
     if baseline == "empty":
-        capabilities = [x for x in capabilities if x != "seed"]
-    missing = sorted(set(requires) - set(capabilities))
+        available = [x for x in available if x != "seed"]
+    missing = sorted(set(requires) - set(available))
     outcome = "unsupported" if not supported else "unmet_requirements" if missing else "planned"
     import execution
     tid = run["ticket"] if run else args.get("ticket")
@@ -167,12 +179,14 @@ def plan(c, args, previous=None):
         outcome = "unsupported"
     if run and (run.get("plan", {}).get("execution") != route or not run["passed"] or run["manifest"]["policy"] != digest(policy)):
         outcome = "proof_required"
+    import delivery_readiness
     return dict(
+        readiness=delivery_readiness.contract(policy),
         project=project["id"], project_revision=project["rev"], candidate=candidate,
         artifact=run.get("manifest", {}).get("artifact") if run else None,
         **({"execution":route} if route else {}),
         policy=digest(policy), adapter=adapter, target=target, image=checks.image(policy),
-        baseline=baseline, capabilities=capabilities if supported else [], missing=missing,
+        baseline=baseline, capabilities=available if supported else [], missing=missing,
         steps=[*steps, "verify isolation, archive and fixture"], argv=command, cwd=cwd,
         expected=counts, outcome=outcome, executed=False, clock=stamp,
         clock_scope="Python time.time/time_ns, datetime and date. OS, SQL and monotonic clocks remain real.",
@@ -194,12 +208,10 @@ def inspect_runtime(env):
     return info
 
 
-def attest(c, env):
-    start = time.monotonic()
+def observe(env, *, service_checked=False):
     spec = env["plan"]
-    c.read(env["artifact"])
     inspect_runtime(env)
-    if spec["adapter"] == "orchard":
+    if spec["adapter"] == "orchard" and not service_checked:
         checks.readback(env["container"], env["id"])
     rc, output = checks.cmd(
         "docker", "exec", "-i", env["container"], "/usr/local/bin/python3", "-ISc", PROBE,
@@ -217,6 +229,14 @@ def attest(c, env):
         actual["artifact"] == env["artifact"] and actual["interfaces"] == ["lo"]
         and actual["uid"] == 65534 and counts == spec["expected"], "dirty_baseline",
     )
+    return actual
+
+
+def attest(c, env):
+    start = time.monotonic()
+    spec = env["plan"]
+    c.read(env["artifact"])
+    actual = observe(env)
     if env.get("attestation"):
         require(actual == env["attestation"]["actual"], "dirty_baseline")
     receipt = dict(
@@ -263,7 +283,7 @@ def operation_plan(c, args):
         spec = delivery.inspection_plan(c, task)
         request["executor"] = spec
         request["command"] = "check.run"
-        if spec["conflicts"] or (not (spec["commands"] or spec["remote"]) and
+        if spec["environment"]["missing"] or spec["conflicts"] or (not (spec["commands"] or spec["remote"]) and
                                   not project["policy"].get("static_only")):
             request["outcome"] = "unmet_requirements"
     elif operation == "reproduction":

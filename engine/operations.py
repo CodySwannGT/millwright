@@ -6,7 +6,7 @@ Only trusted module names from this table are eligible for dispatch.
 
 DELIVERY_ENVIRONMENT = {
     "operation.plan": "ticket,operation • inspect environment/check/test/verification/reproduction/delivery",
-    "environment.plan": "project or candidate[,requires,baseline] • resolve capabilities without launching",
+    "environment.plan": "project or candidate[,requires,baseline] • preview fixture capabilities and readiness without launching",
     "environment.prepare": "candidate[,requires,baseline] • start an independently checked disposable runtime",
     "environment.reset": "environment,generation[,requires,baseline] • replace isolated runtime",
     "environment.attest": "environment,generation • recheck source, isolation and data independently",

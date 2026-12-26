@@ -10,6 +10,8 @@ millwright mission status --project garden
 
 These owner queries read current controller records. Each check reports a state, reason, evidence, who acts next and what to do. Shared gaps list affected missions. The [project-scoped MCP tool and skill](../skills/millwright-readiness/SKILL.md) omit mission titles and underlying evidence. They cannot change a mission, read another project or open work.
 
+The owner status includes `environment` even when no mission requires it. Use `environment.plan` to see the available starting conditions. A supported plan stays unproven until the controller checks the actual candidate and the verified revision lands. A missing capability or failed setup blocks that proof. `mission.scan` can propose work for the gap without authorizing it. An explicit opt-out reports a restriction. A successful check can still miss a dependency the project has never declared.
+
 ## Declare a mission
 
 For example, separate measuring a booking outcome from authorizing experiments to improve it. Run these commands against an enrolled project with your own IDs.
@@ -38,6 +40,7 @@ Until a project declares a mission, status shows local or selected tracker intak
 | `integration` with route `id` and optional `action` | Consent, grants and receipts for the selected action or each configured action. Receipts must follow configuration changes and be at most five minutes old. A quiet route may need a fresh observation. |
 | `worker` with `id` | Enrollment, generation and qualification within a day. Remote liveness needs separate confirmation. Dispatch rechecks the runtime. |
 | `automation` | Operator permission, holds, local qualification and recent scheduler activity. Omit this for manual operation. |
+| `environment` | [Verified starting state](delivery.md#verify-the-starting-state) for the current integrated revision. Delivery missions include this check when a fixture, PRD journey, browser product or explicit mode calls for it. |
 | `delivery` | Check configuration, scoped external grants and an active signed deployment with a receipt matching current pins and policy within a day. Use `release.readback` to verify the active target and refresh its one-day observation. |
 | `check` with check `id` | A passed review of the named protected check on the current project heads, policy and decision pins. Use a real check for a capability specific to the product. |
 | `decision` with rule `id` | Effective governing answer. A pending question points to its authorized answer channel. |

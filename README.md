@@ -46,7 +46,7 @@ This build targets local evaluation. Read the [operator guide](docs/ops.md), [wo
 
 ## Build and exercise
 
-For local checks, [choose an execution provider](docs/execution.md). Restricted Docker is the default. A dedicated Linux verifier can opt in to disposable Firecracker microVMs.
+Millwright automatically [verifies the starting state](docs/delivery.md#verify-the-starting-state) for declared fixtures, PRD journeys and the built-in browser product. For local checks, [choose an execution provider](docs/execution.md). Restricted Docker is the default. A dedicated Linux verifier can opt in to disposable Firecracker microVMs.
 
 Use a private, non-root account with an encrypted volume and Docker access. Keep unrelated tenants in separate VMs. The build requires a Git checkout, Make, a stable Rust toolchain supporting edition 2024 and File::try_lock (1.89+), Python 3.11+ with SQLite JSON functions, Node 22 and npm, Git, OpenSSL 3+ with Ed25519, age and age-keygen. Full offline conformance also uses bws 2.1.0 for a loopback TLS negative control. Playwright needs supported Chromium sandboxing and system libraries. Put the intended tools first on PATH. Reserve a few GB for the test images, browsers and working copies.
 

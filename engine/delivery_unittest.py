@@ -234,12 +234,32 @@ def normal(marker, compare):
         sys.exit(3)
 
 
+def fixture_reset():
+    """Keep pristine bytes in the parent, outside the normal arm's filesystem."""
+    path = Path("/tmp/fixture.sqlite")
+    if not path.exists():
+        return lambda: None
+    pristine = path.read_bytes()
+
+    def reset():
+        # Never replay with live writers, a journal or other unregistered state.
+        if (any(p.isdecimal() and int(p) not in (1, os.getpid()) for p in os.listdir("/proc"))
+                or any(p.name not in ("app", path.name) for p in path.parent.iterdir())):
+            raise RuntimeError("cannot isolate fixture for challenge")
+        path.unlink(missing_ok=True)
+        with path.open("xb") as f:
+            f.write(pristine)
+
+    return reset
+
+
 def main():
     marker, settings, compare = sys.argv[1:4]
     sys.argv[:] = ["-c"]
     cwd = Path.cwd().relative_to("/tmp/app")
     # Fork before discovery. No application code or imported test state from the
     # original arm survives into the challenge. Both read the same immutable tar.
+    reset = fixture_reset()
     child = os.fork()
     if child == 0:
         normal(marker, compare == "1")
@@ -247,6 +267,7 @@ def main():
     status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
     if status:
         sys.exit(0 if status == 3 else 1)
+    reset()
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["tar", "xf", "/input.tar", "-C", temp], check=True)
         os.chdir(Path(temp) / cwd)

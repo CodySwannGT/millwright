@@ -228,6 +228,39 @@ An announced release may need a separate correction on withdrawal. Inspect the i
 
 To land a verified component and free its assignment while holding delivery, call `git.land` with `defer_release:true`. The next release candidate compares all repository changes since the prior served manifest or adoption. Each contributing commit must be anchored by a verifiable candidate. The verifier checks associated evidence, access holds and decision revisions again. Net-zero path changes are recorded as superseded. Related tickets sharing a PRD or parent, audience and approved text become one change entry. Retain the original tickets and evidence privately. Use change and audience on release.correct if the release contains multiple entries. This reconciliation operates at file granularity. Semantic reversions inside a file that also has surviving changes need explicit review.
 
+### Verify the starting state
+
+Use a reproducible starting condition for tests that depend on data or services. For example, two checkout journeys that both buy the last seat should each start with that seat available. Running the second journey on the first one's leftover database would test a different claim.
+
+Set `environment` in the owner-approved project policy. Use `project.adopt` or `project.create` for a new project. For an existing one, read the project first and pass the **whole** policy and expected revision to `project.policy`. Preserve the other checks and limits. Millwright manages the reserved `millwright.environment` requirement for explicit fixtures and strict mode. A controller that lacks this check will report a missing executor.
+
+| Mode | Behavior |
+| --- | --- |
+| `automatic` (default) | Check declared fixtures, registered PRD journeys and the built-in browser product. Ordinary projects without those inputs keep their existing checks and report that no additional starting state was requested. |
+| `required` | Require a protected observation even for static-only work. With no fixture, verify a clean extraction of the source. Declare additional dependencies in `requires`. Remote checks lack starting-state evidence and block this mode. |
+| `disabled` | Skip the additional check and disclose the limitation. Remove explicit environment requirements when opting out. Existing isolation, case checks and release controls still apply. |
+
+For example, put this entry alongside the project's existing policy fields.
+
+```json
+{
+  "environment": {
+    "mode": "required",
+    "adapter": "sqlite",
+    "requires": ["sqlite", "seed"],
+    "schema": "CREATE TABLE seats(id INTEGER PRIMARY KEY);",
+    "seed": "INSERT INTO seats VALUES (1);",
+    "counts": {"seats": 1}
+  }
+}
+```
+
+Use synthetic data only. The controller validates the archive, scratch contents, process count, network interfaces and user ID inside the same sandbox that runs the command. For SQLite it builds the fixture twice, compares file hashes and row counts, then hands the second copy to the check at `/tmp/fixture.sqlite`. Request `empty` instead of `seed` for a schema with no rows. Each local command or JSON case starts separately. The fault challenge restores the original fixture before testing whether the check catches a wrong result. The built-in browser path inspects its running server before the journey. A local observation covers only that local environment. The remote verifier remains responsible for any remote checks.
+
+Use `mission.status`, `check.plan` and `environment.plan` to see requirements without launching anything. A requirement such as a queue that no enabled adapter can supply blocks verification. The project stays editable. Inspect or propose the missing capability and repeat `check.run` with `fresh: true`. A check that needs a declared baseline runs against a fresh instance even if a previous component result could be reused. A repeat request for the same successful proof can reuse the complete proof. Its manifest references the starting-state evidence, and landing and release verify that evidence. An experimental environment or a passing setup alone cannot certify a product outcome.
+
+The [execution provider](execution.md) controls where each check runs. Choosing a database fixture does not enable a provider, provision a machine, copy live data or grant access. A required provider that is unavailable still blocks dispatch.
+
 ### Plan and validate a disposable environment
 
 Use `operation.plan` with a ticket ID and operation environment, check, test, verification, reproduction or delivery to see the selected controller, current policy and missing prerequisites without dispatching work. A planned operation still rechecks mutable authority before running. Inspect `environment.plan` directly with project or candidate. Both plans leave execution disabled.

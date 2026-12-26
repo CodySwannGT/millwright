@@ -111,6 +111,9 @@ def unique_keys(items):
 
 def exercise(c, artifact, policy, case, choice=None):
     """Execute one deterministic input in a fresh networkless artifact instance."""
+    import delivery_readiness
+    command, token = delivery_readiness.wrap(artifact, policy, case["argv"])
+    case = dict(case, argv=command)
     diagnostics = {}
     name = "mw-" + uid()
     stdin = (canonical(case["input"]) + "\n").encode()
@@ -129,7 +132,8 @@ def exercise(c, artifact, policy, case, choice=None):
     # Never let command failures, fabricated 'OK' messages or ambiguous output
     # act as a passed case. Do not persist returned private values in reports.
     require(rc not in (125, 126, 127), "executor_unavailable", case["id"])
-    base = dict(case=case["id"], input=digest(case["input"]), output=digest(output),
+    output, preparation = delivery_readiness.unwrap(token, output)
+    base = dict(**preparation, case=case["id"], input=digest(case["input"]), output=digest(output),
                 obligations=case["obligations"], rc=rc)
     if diagnostics:
         base["stderr"] = diagnostics

@@ -91,6 +91,9 @@ if __name__ == "__main__":
         self.assertEqual(failed["reason"], "prd_conformance", failed)
         review = failed["prd_reviews"]["sales"]
         returning, guest = review["observations"]
+        self.assertEqual(plan["environment"]["mode"], "automatic")
+        self.assertNotEqual(returning["baseline"]["id"], guest["baseline"]["id"])
+        self.assertEqual(returning["baseline"]["artifact"], review["artifact"])
         self.assertEqual(returning["state"], "passed")
         self.assertEqual(guest["mismatches"], ["receipt"])
         self.assertEqual(guest["forbidden"], ["address"])

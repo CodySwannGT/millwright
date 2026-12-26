@@ -2,6 +2,7 @@
 
 from collections import Counter
 
+import delivery_readiness
 import knowledge
 import standing
 from core import Error, canonical, digest, now, require, safe, uid
@@ -22,7 +23,7 @@ def validate(a):
     for item in needs:
         require(isinstance(item, dict) and isinstance(item.get("kind"), str), "invalid_need")
         kind = item["kind"]
-        require(kind in OPERATIONS | OUTCOMES | NAMED | {"embedded"}, "invalid_need")
+        require(kind in OPERATIONS | OUTCOMES | NAMED | {"embedded", "environment"}, "invalid_need")
         keys = {"kind"}
         if kind in NAMED:
             safe(item.get("id"))
@@ -150,6 +151,8 @@ def assess(c, p, n, observations):
     if kind == "measurement":
         import metrics
         return [metrics.check(c,p,n)]
+    if kind == "environment":
+        return [delivery_readiness.assess(c, p)]
     if kind == "embedded":
         import readiness_inventory
         return readiness_inventory.embedded(c, p)
@@ -216,13 +219,20 @@ def report(c, p, selected=None, observations=None, only=None):
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
     declared = definitions(c, p)
+    env = dict(kind="environment")
+    if only is None:
+        cache[canonical(env)] = [delivery_readiness.assess(c, p)]
     restricted = {(n["id"], n["environment"]) for m in declared for n in m["needs"]
                   if n["kind"] == "capability" and n.get("expect") == "restricted"}
     for m in declared:
         if selected and selected != m["id"]:
             continue
         checks = []
-        for need in m["needs"]:
+        needs = m["needs"]
+        if (only is None and env not in needs and dict(kind="delivery") in needs
+                and cache[canonical(env)][0]["reason"] != "environment_not_requested"):
+            needs = [*needs, env]
+        for need in needs:
             if only is not None and (need["kind"] != "objective" or need["id"] not in only):
                 continue
             key = canonical(need)
@@ -277,6 +287,8 @@ def report(c, p, selected=None, observations=None, only=None):
     result = dict(project=p["id"], state=state(missions), missions=missions,
                   human=[x for x in actions.values() if x["owner"] == "human"],
                   agent=[x for x in actions.values() if x["owner"] == "agent"])
+    if only is None:
+        result["environment"] = cache[canonical(env)][0]
     return result, actions, references
 
 
