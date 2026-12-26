@@ -689,7 +689,13 @@ def handle(c, op, a):
         require(c.role == "owner" and isinstance(a["policy"], dict), "denied")
         import quality
         import delivery_readiness
+        import delivery_rollout
 
+        if delivery_rollout.enabled(project["policy"]):
+            deployment = c.get("deployment", project["id"], {})
+            require(not deployment.get("pending"), "pending_release")
+            if active := deployment.get("active"):
+                require(not c.need("release", active).get("restoring"), "pending_release")
         a = dict(a, policy=delivery_readiness.enroll(a["policy"], project["policy"]))
         quality.validate(a["policy"])
         intent.validate(c, project["id"], a["policy"])

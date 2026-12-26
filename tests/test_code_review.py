@@ -49,11 +49,11 @@ class CodeReview(unittest.TestCase):
         return self.f("capability.bind", project="shop", id=RULE, environment=provider,
                       expected=expected, source=source or self.source)
 
-    def candidate(self, until="verify", extra=""):
+    def candidate(self, until="verify", extra="", canary=False):
         changes = [patch("guide.md", "before\n", "after\n")]
         if extra:
             changes.append(patch("AGENTS.md", "Check examples.\n", extra))
-        self.f("ticket.submit", project="shop", id="BUG", title="Edit guide", authorized=True,
+        self.f("ticket.submit", project="shop", id="BUG", title="Edit guide", authorized=True, canary=canary,
                scope=["web/guide.md", "web/AGENTS.md"], acceptance=["Update guide"],
                verification={"Update guide": {"path": "web/guide.md", "equals": "after\n"}},
                edits=[{"web": "".join(changes)}])
@@ -230,6 +230,17 @@ class CodeReview(unittest.TestCase):
         self.f("git.land", candidate=self.cid)
         self.bind(expected=1, source={"kind": "none"})
         self.assertEqual(self.f.fail("release.run", candidate=self.cid), "code_review_required")
+
+    def test_canary_requires_the_same_review_when_widening(self):
+        self.candidate(until=None, canary=True)
+        self.f("review.record", **self.signed(self.report(self.request())))
+        canary = self.resume()
+        self.assertEqual(canary["state"], "observing")
+        self.bind(expected=1, source={"kind": "none"})
+        self.assertEqual(self.f.fail("release.observe", release=canary["release"], event="healthy",
+                                    samples=125, errors=0, p95=11, healthy=True, duplicates=0),
+                         "code_review_required")
+        self.assertEqual(self.f("record", kind="release", id=canary["release"])["state"], "canary")
 
     def test_predeclared_replay_counts_misses_and_rejects_unmatched_findings(self):
         (self.src / "guide.md").unlink()

@@ -39,6 +39,8 @@ def explicit(cfg):
 def enroll(policy, prior=None):
     """Older controllers reject an unknown required executor. Keep that fence project-local."""
     require(isinstance(policy, dict), "invalid_environment_policy")
+    import delivery_rollout
+    delivery_rollout.enabled(policy)
     cfg = policy.get("environment", {})
     validate(cfg)
     for key in ("checks", "remote_checks"):

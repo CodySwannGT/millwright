@@ -1095,6 +1095,11 @@ def handle(c, op, a):
             import readiness
             readiness.schedule(c)
             import assurance
+            import delivery
+            import delivery_rollout
+            # Recovery of exposure must not wait for a qualified dispatch worker.
+            delivery.expire_flags(c, progressive_only=not c.need("system", "instance")["autonomous"])
+            delivery_rollout.schedule(c)
             # Deferred checks run against deployed releases on their cadence, one per tick.
             assurance.schedule(c)
         s = c.need("system", "instance")
@@ -1108,9 +1113,6 @@ def handle(c, op, a):
                 c.commit()
                 raise
             import friction
-            import delivery
-
-            delivery.expire_flags(c)
 
             eligible = []
             reads = _QueueReads(c)

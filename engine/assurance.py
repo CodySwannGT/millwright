@@ -13,6 +13,7 @@ import re
 
 from core import Error, digest, now, require, uid
 from operations import ASSURANCE as OPS
+import delivery_rollout as rollout
 
 SEVERITY = ("none", "low", "medium", "high")
 MODES = ("blocking", "periodic", "post_deploy")
@@ -175,6 +176,7 @@ def approval_valid(p, entry):
     try:
         approval = entry["approval"]
         return (approval["settings"] == digest(entry["settings"])
+                and (not rollout.enabled(p["policy"]) or approval.get("rollout") == digest(p["policy"]))
                 and approval["placed"] == digest(placed(p["policy"], entry["settings"])))
     except (KeyError, TypeError, AttributeError):
         return False
@@ -319,9 +321,16 @@ def decide(c, p, t, candidate, paths, ids, required=()):
         why = reasons[check]
         if item["mode"] == "blocking":
             why.append("placement")
-        elif item["mode"] == "post_deploy":
-            why.append("post_deploy_unavailable")
         else:
+            if rollout.enabled(p["policy"]):
+                if not c.get("deployment", p["id"], {}).get("active"):
+                    why.append("initial_baseline")
+            elif item["mode"] == "post_deploy":
+                why.append("post_deploy_unavailable")
+            if item["mode"] == "post_deploy":
+                command = local_checks(p["policy"]).get(check, {})
+                if command.get("builtin") or command.keys() & {"components", "compare_paths"}:
+                    why.append("requires_pre_deploy_input")
             why.extend(common)
             why.extend(constraints(p["policy"], eff, check, item))
             if check in required:
@@ -443,7 +452,9 @@ def record(c, release):
         c.put("deferral", key, dict(
             project=release["project"], release=release["id"], check=check, pins=release["manifest"]["pins"],
             version=release["manifest"]["version"], recorded=now(), ticket=ticket["id"], risk=ticket.get("risk"),
-            classes=classes, paths=sorted(shipped), state="outstanding"))
+            classes=classes, paths=sorted(shipped), state="outstanding",
+            mode="post_deploy" if check in release["manifest"].get("rollout", {}).get("post_deploy", [])
+            else "periodic"))
 
 
 # Owner configuration ------------------------------------------------------------------------------
@@ -458,6 +469,8 @@ def scope_of(c, p, entry, settings, clear):
                  placed=None if settings is None else digest(placed(p["policy"], settings)),
                  current=entry, implementation=implementation(), clears=sorted(clear),
                  ledger=digest([e["id"] for e in history]))
+    if rollout.enabled(p["policy"]):
+        scope["rollout"] = digest(p["policy"])
     rows = ledger(c, p)
     review = dict(
         escapes=[dict(id=e["id"], check=e["check"], release=e["release"], version=e.get("version"),
@@ -480,8 +493,8 @@ def configure(c, a):
     settings = a["settings"]
     if settings is not None:
         validate(settings, p["policy"])
-        require(not any(item["mode"] == "post_deploy" for item in settings.get("placement", {}).values()),
-                "post_deploy_requires_progressive_delivery", "see issue #124")
+        if any(item["mode"] == "post_deploy" for item in settings.get("placement", {}).values()):
+            require(rollout.enabled(p["policy"]), "post_deploy_requires_progressive_delivery", rollout.CONTROL)
     clear = a.get("clear", [])
     open_escapes = {e["id"] for e in escapes(c, p["id"], "open")}
     require(isinstance(clear, list) and len(set(clear)) == len(clear) and set(clear) <= open_escapes,
@@ -512,7 +525,8 @@ def configure(c, a):
         result = c.put("assurance", p["id"], dict(
             project=p["id"], settings=settings,
             approval=dict(digest=a["approve"], settings=digest(settings), placed=scope["placed"],
-                          project_revision=p["rev"], actor=c.actor, at=now())), (entry or {}).get("rev", 0))
+                          project_revision=p["rev"], actor=c.actor, at=now(),
+                          **({"rollout": scope["rollout"]} if "rollout" in scope else {}))), (entry or {}).get("rev", 0))
     return dict(assurance=result, applied=True, cleared=sorted(clear))
 
 
@@ -547,11 +561,8 @@ def view(c, a):
         shown["budget"] = budget(eff, debt(rows, check), at)
         placement[check] = shown
     out.update(tier=eff["tier"], effective=eff, approved=approval_valid(p, entry), approval=entry.get("approval"),
-               placement=placement,
-               not_built=dict(post_deploy="progressive delivery, issue #124",
-                              agent_placement="agent-chosen placement, issue #125",
-                              rollback_objective_seconds="recorded, not enforced until #124",
-                              first_exposure_percent="recorded, not enforced until #124"))
+               placement=placement, progressive=rollout.enabled(p["policy"]),
+               not_built=dict(agent_placement="agent-chosen placement, issue #125"))
     if t:
         import delivery
 
@@ -595,7 +606,8 @@ def running(c, project):
 def owes(c, project=None):
     """Projects with outstanding or escaped deferrals, read without scanning the ledger."""
     rows = c.db.execute("select distinct json_extract(data, '$.project') from records where kind='deferral' "
-                        "and json_extract(data, '$.state') in ('outstanding','escaped')").fetchall()
+                        "and json_extract(data, '$.state') in ('outstanding','escaped') "
+                        "and json_extract(data, '$.mode') is not 'post_deploy'").fetchall()
     found = {r[0] for r in rows}
     return found if project is None else project in found
 
@@ -625,7 +637,7 @@ def start(c, p, check, holder):
     if current:
         return current
     active = c.need("release", c.need("deployment", p["id"])["active"])
-    rows = debt(ledger(c, p), check)
+    rows = [r for r in debt(ledger(c, p), check) if r.get("mode") != "post_deploy"]
     before = [r for r in rows if r["position"] <= list(position(active))]
     after = [r for r in rows if r["position"] > list(position(active))]  # Rolled back after exposure.
     chain = []
@@ -857,7 +869,8 @@ def periodic(c, a):
         require(a["check"] in local_checks(p["policy"]), "unknown_check")
         selected = [a["check"]]
     else:
-        selected = sorted({r["check"] for r in debt(ledger(c, p))} & set(local_checks(p["policy"])))
+        selected = sorted({r["check"] for r in debt(ledger(c, p)) if r.get("mode") != "post_deploy"}
+                          & set(local_checks(p["policy"])))
     results = []
     for current in unfinished(c, p["id"]):
         require(not leased(current, holder), "busy", "another holder is tracing this project")
@@ -894,7 +907,7 @@ def due(c, p):
     """The most overdue check with debt, by cadence since its last trace or its oldest deferral."""
     eff = settings_of(c, p)
     watch = c.get("assurance_watch", p["id"], {}).get("checks", {})
-    rows = debt(ledger(c, p))
+    rows = [r for r in debt(ledger(c, p)) if r.get("mode") != "post_deploy"]
     best = None
     for check in sorted({r["check"] for r in rows} & set(local_checks(p["policy"]))):
         cadence = (eff or {}).get("placement", {}).get(check, {}).get("cadence_seconds", DEFAULT_CADENCE)

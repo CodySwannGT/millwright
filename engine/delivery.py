@@ -18,6 +18,7 @@ import delivery_environment
 import delivery_inputs
 import delivery_readiness
 import delivery_review
+import delivery_rollout as rollout
 import code_review
 import delivery_scope
 import ticket_refinement
@@ -285,6 +286,8 @@ def plan(p, t=None):
     review = code_review.policy(policy)
     if review:
         ids.append(code_review.OPERATION)
+    if rollout.enabled(policy):
+        ids.append(rollout.CONTROL)
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
     environment = delivery_readiness.contract(policy)
@@ -727,7 +730,8 @@ def inspection_plan(c, t, cid=None):
 def recipe(c, candidate, p, t, *, review=False):
     ttl = p["policy"].get("canary_seconds", 86400)
     require(type(ttl) is int and 1 <= ttl <= 30 * 86400, "invalid_canary_period")
-    require(not (t.get("canary") and p["policy"].get("remote_target")), "unsupported_remote_canary")
+    require(not (t.get("canary") and p["policy"].get("remote_target"))
+            or rollout.enabled(p["policy"]), "unsupported_remote_canary")
     spec = resolved_plan(c, p, t, candidate)
     d = c.get("deployment", p["id"], {})
     previous = d.get("active")
@@ -775,6 +779,8 @@ def recipe(c, candidate, p, t, *, review=False):
     if "assurance" in spec:
         # Only the placement and settings: the manifest is part of the proof key.
         manifest["assurance"] = {k: spec["assurance"][k] for k in ("tier", "settings", "deferred", "blocking")}
+    if exposure := rollout.plan(c, p, t, spec, previous):
+        manifest["rollout"] = exposure
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
@@ -1119,7 +1125,8 @@ def disclosure(t, p, cand, proof):
         pins = {k: v["pin"] for k, v in proof["manifest"]["reconciliation"].get("upstream", {}).items()}
         return dict(result, review_only=True, upstream=pins)
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
-    return dict(result, rollout=dict(canary=bool(t.get("canary")), order=order,
+    exposure = proof["manifest"].get("rollout")
+    return dict(result, rollout=dict(canary=bool(t.get("canary") or exposure), order=order, **(exposure or {}),
                     requires=["verified combination", "signed staging", "target readback"]))
 
 
@@ -1244,7 +1251,7 @@ def authenticate(c, r):
     return c.home / "artifacts" / m["artifact"]
 
 
-def remote(c, r, target, send=False, recovery=None):
+def remote(c, r, target, send=False, recovery=None, promotion=None):
     import hmac
     import urllib.error
     import urllib.request
@@ -1255,8 +1262,11 @@ def remote(c, r, target, send=False, recovery=None):
     origin = target["origin"].rstrip("/")
     require(origin == c.need("grant", ref).get("url"), "unapproved_target")
     token = ops.secret(c, ref, "deploy", r["project"])
-    effect = r["id"] if recovery is None else recovery["id"]
-    path = ("/releases/" if recovery is None else "/rollbacks/") + effect
+    spec = r["manifest"].get("rollout")
+    canary = spec and r["state"] in ("installing", "canary", "paused") and not (recovery or promotion)
+    effect = (recovery or promotion or r)["id"]
+    endpoint = "rollbacks" if recovery else "promotions" if promotion else "canaries" if canary else "releases"
+    path = "/" + endpoint + "/" + effect
 
     def request(method, data=b""):
         mac = hmac.new(
@@ -1272,8 +1282,19 @@ def remote(c, r, target, send=False, recovery=None):
             with urllib.request.build_opener(ops.NoRedirect, urllib.request.ProxyHandler({})).open(
                 req, timeout=10
             ) as reply:
-                return json.loads(reply.read(100000))
+                body = reply.read(100000)
+                if method == "PUT" and not body:
+                    return None
+                if spec or target.get("progressive") is True:
+                    signature = hmac.new(token.encode(), ("RECEIPT\n" + path + "\n" + digest(body)).encode(),
+                                         "sha256").hexdigest()
+                    require(hmac.compare_digest(reply.headers.get("X-Signature", ""), signature),
+                            "deployment_uncertain")
+                data = json.loads(body)
+                require(isinstance(data, dict), "deployment_uncertain")
+                return data
         except urllib.error.HTTPError as e:
+            e.close()
             if e.code == 404 and method == "GET":
                 return None
             raise Error("deployment_uncertain", str(e.code))
@@ -1281,6 +1302,15 @@ def remote(c, r, target, send=False, recovery=None):
             raise Error("deployment_uncertain")
 
     receipt = request("GET")
+    if promotion:
+        if send and receipt is None:
+            require(now() < promotion["payload"]["expires"], "stale_release")
+            request("PUT", canonical(promotion["payload"]).encode())
+            receipt = request("GET")
+        expected = dict(promotion["payload"], effect=effect, applied=True)
+        require(receipt and receipt.keys() == expected.keys() and all(
+            type(receipt[k]) is type(v) and receipt[k] == v for k, v in expected.items()), "deployment_uncertain")
+        return receipt
     if recovery is not None:
         if receipt is None:
             request("PUT", canonical(recovery["payload"]).encode())
@@ -1301,16 +1331,28 @@ def remote(c, r, target, send=False, recovery=None):
             signature=base64.b64encode(c.read(r["signature"])).decode(),
             artifact=base64.b64encode(c.read(r["manifest"]["artifact"])).decode(),
         )
+        if canary:
+            require(now() < r["canary_until"], "stale_release")
+            envelope["expires"] = r["canary_until"]
         request("PUT", canonical(envelope).encode())
         receipt = request("GET")
     require(
         receipt
         and receipt.get("release") == r["id"]
         and receipt.get("artifact") == r["manifest"]["artifact"]
-        and receipt.get("healthy") is True,
+        and (receipt.get("healthy") is True or canary and receipt.get("healthy") is False),
         "deployment_uncertain",
     )
-    return {k: receipt[k] for k in ("release", "artifact", "healthy")}
+    result = {k: receipt[k] for k in ("release", "artifact", "healthy")}
+    if canary:
+        expected = dict(expires=r["canary_until"], previous=r["manifest"]["previous"],
+                        exposure=spec["first_exposure_percent"])
+        require(all(type(receipt.get(k)) is type(v) and receipt[k] == v for k, v in expected.items()),
+                "deployment_uncertain")
+        result.update(expected)
+    elif spec:
+        require(type(receipt.get("exposure")) is int and receipt["exposure"] == 100, "deployment_uncertain")
+    return result
 
 
 def production(c, r, install=False):
@@ -1319,9 +1361,9 @@ def production(c, r, install=False):
     artifact = authenticate(c, r)
     require(digest(policy) == r["manifest"]["policy"]
             or (r["state"] in ("active", "retired")
-                and r["manifest"].get("serving_policy") == serving_policy(policy)), "policy_changed")
+                and rollout.compatible(policy, r["manifest"].get("serving_policy"))), "policy_changed")
     if "remote_target" in policy:
-        require(not r.get("canary"), "unsupported_remote_canary")
+        require(not r.get("canary") or r["manifest"].get("rollout"), "unsupported_remote_canary")
         return remote(c, r, policy["remote_target"], install)
     if not policy.get("product"):
         root = c.home / "targets" / safe(p["id"]) / r["id"]
@@ -1381,6 +1423,7 @@ def readback(c, r):
 
 
 def activate(c, r):
+    require(rollout.complete(c, r) and not r.get("restoring"), "post_deploy_pending")
     d = c.need("deployment", r["project"])
     require(d.get("pending") == r["id"] and d.get("active") == r["manifest"]["previous"], "stale_activation")
     if d.get("active"):
@@ -1437,9 +1480,15 @@ def promote(c, a):
         delivery_baseline.confirm_heads(c, archive)
     if not existing:
         require(not d.get("pending"), "pending_canary")
+        if d.get("active"):
+            require(not c.need("release", d["active"]).get("restoring"), "pending_release")
         manifest = dict(
             proof["manifest"], evidence=proof["evidence"], verifier=proof["verifier"], run=proof["run"], **review
         )
+        if "rollout" in manifest:
+            # Only a controller aware of this contract can find the acceptance binding.
+            # Earlier readers stop at acceptance_reverification_required on a healthy sample.
+            manifest["rollout"] = dict(manifest["rollout"], acceptance=manifest.pop("acceptance"))
         rid = digest(manifest)
         r = c.put(
             "release",
@@ -1448,7 +1497,7 @@ def promote(c, a):
                 project=p["id"],
                 manifest=manifest,
                 created=now(),
-                canary=bool(t.get("canary")),
+                canary=bool(t.get("canary") or manifest.get("rollout")),
                 state="installing",
                 stages=["development"],
                 container="mw-" + uid() if p["policy"].get("product") else None,
@@ -1485,15 +1534,33 @@ def promote(c, a):
     delivery_readiness.confirm_staging(proof, r["staging"])
     if r.get("container"):
         review_remote(c, p, proof)
+    if exposure := r["manifest"].get("rollout"):
+        prior = c.need("release", r["manifest"]["previous"])
+        require(production(c, prior) == prior["receipt"], "rollback_target_unavailable")
+        if "canary_until" not in r:
+            r = c.put("release", rid, dict(r, canary_until=now()+exposure["ttl_seconds"]), r["rev"])
+            c.commit()
+            require(preflight(c, cand)[-1] == key and c.need("release", rid)["rev"] == r["rev"],
+                    "stale_candidate")
+        rollout.check_observer(c, p)
     receipt = production(c, r, True)
+    return installed(c, p, t, d, r, receipt)
+
+
+def installed(c, p, t, d, r, receipt):
+    rid = r["id"]
     r = dict(r, receipt=receipt, stages=[*r["stages"], "production-equivalent"])
     c.put("deployment", p["id"], dict(d, pending=rid, sequence=d["sequence"] + 1))
     if r["canary"]:
         ttl = p["policy"].get("canary_seconds", 86400)
+        limit = r["manifest"].get("rollout", {}).get("first_exposure_percent", 5)
         r = dict(
-            r, state="canary", exposure=5,
-            flag=dict(owner=t["id"], expires=now() + ttl, goal=t["acceptance"]),
+            r, state="canary", exposure=limit, exposed_at=now(),
+            flag=dict(owner=t["id"], expires=r.get("canary_until", now() + ttl), goal=t["acceptance"]),
         )
+        if "rollout" in r["manifest"] and receipt.get("healthy") is False:
+            rollback(c, c.put("release", rid, r), "unhealthy target")
+            raise Error("target_unhealthy")
         if t.get("experiment") and c.get("experiment", t["experiment"]):
             import economy_learn
             return economy_learn.bind_canary(c, r, t)
@@ -1508,7 +1575,7 @@ def reconcile_delivery(c, a):
     """
     import work
     r = c.need("release", a["release"])
-    require(c.role == "owner" and not r["canary"], "denied")
+    require(c.role == c.actor == "owner" and (not r["canary"] or r["manifest"].get("rollout")), "denied")
     if r["state"] == "active":
         require(production(c, r) == r["receipt"], "target_mismatch")
         return r
@@ -1517,6 +1584,13 @@ def reconcile_delivery(c, a):
     t = c.need("ticket", m["ticket"])
     cand = c.need("candidate", m["candidate"])
     p = c.need("project", r["project"])
+    if r.get("activating") and r["state"] in ("canary", "paused"):
+        active = rollout.activate_remote(c, r, reconcile=True)
+        work.transition(c, t, "completed", "promotion reconciled", release=r["id"])
+        return active
+    if r["state"] in ("canary", "paused") and not r.get("restoring"):
+        rollout.current(c, r)
+        return r
     require(r["state"] == "installing" and "staging" in r["stages"]
             and d.get("pending") == r["id"] and d["sequence"] == m["deployment"]
             and t["state"] == "suspended" and t.get("cause") == "deployment_uncertain"
@@ -1534,11 +1608,13 @@ def reconcile_delivery(c, a):
     proof = report(c, cand["id"], key)
     require(proof["run"] == m["run"], "proof_required")
     review_remote(c, p, proof)
+    require(code_review.gate(c, p, cand).get("code_review") == m.get("code_review"), "review_changed")
     receipt = production(c, r)
-    c.put("deployment", p["id"], dict(d, sequence=d["sequence"] + 1))
-    active = activate(c, dict(r, receipt=receipt, stages=[*r["stages"], "production-equivalent"]))
-    work.transition(c, t, "completed", "delivery reconciled", release=r["id"])
-    return active
+    result = installed(c, p, t, d, r, receipt)
+    work.transition(c, t, "observing" if r["canary"] else "completed", "delivery reconciled", release=r["id"])
+    if r["canary"] and result["flag"]["expires"] <= now():
+        return rollback(c, result, "expired canary")
+    return result
 
 
 def rollback(c, r, reason):
@@ -1548,6 +1624,10 @@ def rollback(c, r, reason):
         "stale_release",
     )
     previous = r["manifest"]["previous"]
+    if r["manifest"].get("rollout"):
+        r = rollout.begin_restore(c, r, reason)
+        reason = r["restoring"]["reason"]
+        require(c.need("deployment", r["project"])["rev"] == d["rev"], "stale_release")
     p = c.need("project", r["project"])
     target = p["policy"].get("remote_target")
     if target:
@@ -1567,10 +1647,12 @@ def rollback(c, r, reason):
         old = c.need("release", previous)
         c.put("release", previous, dict(old, state="active", receipt=production(c, old, not target)))
     c.put("deployment", r["project"], dict(d, active=previous, pending=None))
+    r = rollout.restored(r)
     c.put(
         "incident",
         r["id"],
         dict(project=r["project"], ticket=r["manifest"]["ticket"], cause=reason, restored=previous,
+             **({"restoration": r["restoration"]} if "restoration" in r else {}),
              announcements=[item["id"] for item in c.all("announcement") if item["release"] == r["id"]]),
     )
     result = c.put("release", r["id"], dict(r, state="withdrawn", exposure=0, flag=None, reason=reason))
@@ -1589,13 +1671,14 @@ def rollback(c, r, reason):
     return result
 
 
-def expire_flags(c):
-    """Expiration cannot depend on a healthy observer reporting back."""
-    for deployment in c.all("deployment"):
-        if not deployment.get("pending"):
+def expire_flags(c, *, progressive_only=False):
+    """Expiration and an interrupted restoration do not depend on worker admission."""
+    for rid in rollout.watching(c):
+        release = c.need("release", rid)
+        if progressive_only and "rollout" not in release["manifest"]:
             continue
-        release = c.need("release", deployment["pending"])
-        if release["state"] not in ("paused", "canary") or release["flag"]["expires"] > now():
+        if not release.get("restoring") and (release["state"] not in ("paused", "canary")
+                or release["flag"]["expires"] > now()):
             continue
         try:
             rollback(c, release, "expired canary")
@@ -1664,10 +1747,16 @@ def observe(c, a):
         a.get("healthy") is False
         or a.get("duplicates", 0) > 0
         or (complete and a["samples"] > 0 and (a["errors"] / a["samples"] > 0.02 or a["p95"] > 1000))
+        or ("rollout" in r["manifest"] and (a.get("p95", 0) > 1000 or
+            a.get("samples", 0) > 0 and a.get("errors", 0) * 100 > 2 * a["samples"]))
     ):
         return rollback(c, r, "health regression")
     if r["state"] == "active":
         return r
+    if "remote_target" in p["policy"] and "rollout" in r["manifest"] and (
+            outcome is False or not complete or a["samples"] < minimum):
+        # The local gateway can pause exposure. A remote target must explicitly restore it.
+        return rollback(c, r, "insufficient remote telemetry")
     if outcome is False:
         return c.put("release", r["id"], dict(r, state="paused", reason="insufficient exposure"))
     if not complete or a["samples"] < minimum:
@@ -1676,21 +1765,41 @@ def observe(c, a):
     import work
 
     t = c.need("ticket", r["manifest"]["ticket"])
-    require("acceptance" in r["manifest"], "acceptance_reverification_required")
+    scope = r["manifest"].get("rollout", r["manifest"])
+    require("acceptance" in scope, "acceptance_reverification_required")
+    if "rollout" in r["manifest"]:
+        try:
+            rollout.current(c, r)
+        except Error as exc:
+            if exc.code == "target_unhealthy":
+                return rollback(c, r, "unhealthy target")
+            raise
+        if not rollout.complete(c, r):
+            return dict(r, reason="post-deploy checks pending")
+        if "telemetry" in p["policy"]:
+            last = c.get("post_deploy", r["id"], {}).get("runs", [])
+            require(a["at"] >= max([r["exposed_at"], *[test["finished"] for test in last]]),
+                    "stale_telemetry")
     require(
         r["manifest"]["intent"] == knowledge.pins(c, t) and not work.blockers(c, t, False)
-        and r["manifest"]["acceptance"] == ticket_refinement.fingerprint(t), "stale_intent"
+        and scope["acceptance"] == ticket_refinement.fingerprint(t), "stale_intent"
     )
     require(r["manifest"]["pins"] == heads(c.need("project", r["project"])), "stale_candidate")
     cand = c.need("candidate", r["manifest"]["candidate"])
     _, reconciliation = reconcile(c, c.need("project", r["project"]), cand, r["manifest"]["previous"])
     require(reconciliation == r["manifest"]["reconciliation"], "stale_companion")
     review_remote(c, p, c.need("proof", cand["id"]))
-    require(production(c, r) == r["receipt"], "target_mismatch")
+    if "rollout" not in r["manifest"]:
+        require(code_review.gate(c, p, cand).get("code_review") == r["manifest"].get("code_review"),
+                "review_changed")
+        require(production(c, r) == r["receipt"], "target_mismatch")
     if t.get("experiment") and c.get("experiment", t["experiment"]):
         import economy_learn
         return economy_learn.healthy(c, r, t, a)
-    result = activate(c, dict(r, reason="healthy cohort"))
+    if "rollout" in r["manifest"] and "remote_target" in p["policy"]:
+        result = rollout.activate_remote(c, r, observation=key)
+    else:
+        result = activate(c, dict(r, reason="healthy cohort"))
     if t.get("state") == "observing" and t.get("release") == r["id"]:
         work.transition(c, t, "completed", "healthy cohort")
     return result
@@ -1889,6 +1998,8 @@ def handle(c, op, a):
         return verify(c, a)
     if op == "check.show":
         return [r for r in c.all("verification") if r["candidate"] == a["candidate"]]
+    if op == "check.post_deploy":
+        return rollout.run(c, a)
     if op == "release.run":
         return promote(c, a)
     if op == "release.reconcile":

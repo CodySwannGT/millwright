@@ -292,6 +292,22 @@ def delivery(c, p, *, include_readback=True):
     mandatory = set(policy.get("required", []))
     if delivery_readiness.contract(policy)["active"]:
         mandatory.discard(delivery_readiness.CONTROL)
+    import delivery_rollout
+    if delivery_rollout.CONTROL in mandatory:
+        try:
+            delivery_rollout.enabled(policy)
+        except Error:
+            return result("blocked", "progressive_unavailable", "agent", "Check rollout and observer support.")
+        import assurance
+        if not assurance.approval_valid(p, assurance.stored(c, p)):
+            return result("blocked", "rollout_approval_required", "human",
+                          "Review the rollout limits and approve the current assurance policy.")
+        if "remote_target" in policy:
+            observer = policy["telemetry"]
+            problem = grant(c, p, observer["credential"], "telemetry:" + observer["source"], {})
+            if problem:
+                return problem
+        mandatory.discard(delivery_rollout.CONTROL)
     if "code_review" in policy:
         import code_review
         if not code_review.binding(c, p):

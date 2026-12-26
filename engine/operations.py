@@ -258,6 +258,7 @@ DELIVERY = {
     "release.history": "project,baseline • inspect the measured upstream range for a local source archive",
     "release.request": "project,expected,pins,authorized,[history] • queue a release of the exact current heads without edits",
     "release.run": "candidate • promote verified artifact",
+    "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
     "release.list": "project • inspect manifests, receipts and exposure",

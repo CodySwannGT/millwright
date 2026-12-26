@@ -37,7 +37,8 @@ def container(artifact, policy, spec, *, executor=None):
         observed = archive.extractfile(path).read().decode()
     passed = observed == expected
     return dict(rule=spec["id"], argv=spec["argv"], state="passed" if passed else "failed", rc=0 if passed else 1,
-                missing=[] if passed else spec["cases"], controls=[], log=f"{path}={observed}\n")
+                missing=[] if passed else spec["cases"], controls=[], log=f"{path}={observed}\n",
+                observed=len(spec["cases"]) if passed else 0, passed_cases=spec["cases"] if passed else [])
 
 
 class Case(unittest.TestCase):

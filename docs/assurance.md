@@ -2,7 +2,7 @@
 
 Each client decides how much verification a change needs before users see it. Agents choose methods within that policy. A project without a policy runs every registered check before release, exactly as before.
 
-The policy separates time to deploy from time to confidence. A check can move off the release path. It is never skipped. A deferred check runs later against what was actually deployed. A failure is traced to the release that caused it and opens an incident ticket.
+The policy separates time to deploy from time to confidence. A deferred check creates a debt record. A periodic trace works through released source revisions. With [progressive delivery](progressive-delivery.md), a post-deployment check runs against the signed artifact while exposure is limited. Missing evidence never earns a pass.
 
 ## Tiers
 
@@ -36,7 +36,7 @@ If every check would be deferred, the first check in `project.policy` order stil
 
 ## Configure
 
-The policy is stored in its own `assurance` record for the project, not in `project.policy`. Project policy digests, release readback and rollback therefore stay exactly as before. The proof key covers only the settings digest and the blocking and deferred lists. Reasons are shown in the plan but are not keyed, so time passing, a new escape or another release's debt invalidates proof only when it moves a check. Resuming an installing release reuses the placement recorded in its manifest.
+The project stores tolerance in its own `assurance` record. For ordinary projects the assurance part of the proof key covers the settings digest and the blocking and deferred lists. Projects that require `millwright.progressive` also bind the rollout limits, approval and deferred commands to the release. Review the tolerance again after changing such a project's policy. Reasons are shown in the plan but are not keyed, so time passing, a new escape or another release's debt invalidates proof only when it moves a check. Resuming an installing release reuses the placement recorded in its manifest.
 
 `assurance.configure` follows the same preview-then-approve pattern as `execution.configure`. Only the owner can configure it. Use the `assurance` record's revision as `expected`, starting at 0. A preview returns `scope`, `review` and `approve`. `review` lists escapes, ratchets, calibration and outstanding debt. Repeat the request with `approve` to store the policy. A project policy change after the preview returns `approval_changed`. A new escape returns `superseded`. Preview again in both cases. While any release of the project is installing, canary or paused, configuration returns `pending_release`. Retry after it finishes. `settings: null` removes the policy. Outstanding debt is still traced.
 
@@ -68,9 +68,8 @@ Known limitation (#123): a periodic run uses the current check definition on the
 
 Every escape adds an `assurance_ratchet` entry, so its paths and classes block for this client. A deferred change matched no hard-to-undo class when it was placed. The escape records the ticket's risk, the classes at placement and the classes under today's globs. An open escape also makes its check block everywhere in the project. Each open escape lowers calibration by 0.3 from 1.0. Below 0.5 (two open escapes), every non-blocking placement blocks. Only an approved `assurance.configure` with `clear` set to escape IDs clears an escape and its ratchet. Its preview lists them.
 
-## Not built yet
+## Timing and scope
 
-- `post_deploy` placement is accepted by validation but refused by `assurance.configure` with `post_deploy_requires_progressive_delivery` until progressive delivery lands (issue #124).
-- `rollback_objective_seconds` and `first_exposure_percent` are recorded but not enforced until #124.
-- Agent-chosen placement, scored against escapes, is issue #125. Today only the owner places checks.
-- Remote checks, browser journeys and PRD conformance always block.
+Use `mode: post_deploy` on a local check only after enrolling the project in [progressive delivery](progressive-delivery.md). The first release establishes a fully checked baseline. Later canaries can defer eligible checks to the period of limited exposure. A check that needs component comparisons, prior paths or the built-in product harness still runs before exposure. Remote checks, browser journeys and PRD conformance always block.
+
+The project owner sets live placements. Agent recommendations and their evaluation are tracked in issue #125.
