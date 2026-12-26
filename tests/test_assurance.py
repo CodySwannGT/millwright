@@ -121,8 +121,8 @@ class Case(unittest.TestCase):
         manifest = dict(project="p", ticket=t["id"], candidate=cand["id"], pins=pins, version=f"1.{self.sequence}.0",
                         deployment=self.sequence, migrations=[], run=run, previous=d.get("active"),
                         reconciliation=dict(material=["src/" + x for x in paths]),
-                        assurance=dict(tier="standard", approval=None, deferred=list(deferred), blocking=["content"],
-                                       classes=[], risk=risk))
+                        assurance=dict(tier="standard", deferred=list(deferred), blocking=["content"],
+                                       settings=core.digest(self.c.get("assurance", "p", {}).get("settings"))))
         rid = core.digest(manifest)
         r = self.c.put("release", rid, dict(project="p", manifest=manifest, created=core.now(), state=state,
                                             **({"receipt": receipt} if receipt else {})))
@@ -244,6 +244,19 @@ class Configure(Case):
                                            policy=dict(checks=[CONTENT, LOAD], timeout=60)))
         self.assertEqual(self.c.need("assurance", "p")["settings"], PERIODIC)
         self.assertEqual(self.placed(self.plan()), (["content"], ["load"]))
+
+    def test_configure_waits_for_an_installing_or_canary_release(self):
+        self.adopt()
+        self.configure()
+        pending = self.release(delivery.heads(self.project()), state="installing")
+        args = dict(project="p", expected=self.revision(), settings=None)
+        with self.code("pending_release"):
+            self.c.call("assurance.configure", args)
+        self.c.put("release", pending["id"], dict(self.c.need("release", pending["id"]), state="canary"))
+        with self.code("pending_release"):
+            self.c.call("assurance.configure", args)
+        self.c.put("release", pending["id"], dict(self.c.need("release", pending["id"]), state="active"))
+        self.assertIn("approve", self.c.call("assurance.configure", args))
 
     def test_settings_change_changes_every_plan(self):
         self.adopt()
@@ -408,6 +421,40 @@ class Placement(Case):
         self.assertEqual(statuses, ["outstanding", "pending", "unexposed"])
 
 
+class ProofKey(Case):
+    def test_reasons_that_leave_the_placement_alone_keep_the_key(self):
+        self.adopt()
+        both = dict(placement={x: {"mode": "periodic", "severity": "low"} for x in ("content", "load")})
+        self.configure(both)
+        t = self.ticket()
+        cand = self.candidate(t, ["lib/view.py"])
+        before = delivery.resolved_plan(self.c, self.project(), t, cand)
+        # An escape on the check already kept blocking adds a reason but moves nothing.
+        self.c.put("escape", "e1", dict(project="p", check="content", release="r", recorded=core.now(), state="open"))
+        after = delivery.resolved_plan(self.c, self.project(), t, cand)
+        self.assertEqual(self.placed(before), (["content"], ["load"]))
+        self.assertEqual(self.placed(after), self.placed(before))
+        self.assertNotEqual(before["assurance"]["reasons"], after["assurance"]["reasons"])
+        self.assertEqual(assurance.keyed(before), assurance.keyed(after))
+        self.assertEqual(set(assurance.keyed(after)["assurance"]), {"settings", "deferred", "blocking"})
+
+    def test_resuming_a_release_reuses_its_recorded_placement(self):
+        self.adopt()
+        self.configure()
+        installing = self.release(delivery.heads(self.project()), state="installing")
+        t = self.c.need("ticket", installing["manifest"]["ticket"])
+        cand = self.c.need("candidate", installing["manifest"]["candidate"])
+        # A new escape would now keep the check blocking, but the release keeps its placement.
+        self.c.put("escape", "e1", dict(project="p", check="load", release="r", recorded=core.now(), state="open"))
+        self.assertIn("open_escape", self.plan()["assurance"]["reasons"]["load"])
+        spec = delivery.resolved_plan(self.c, self.project(), t, cand)
+        self.assertEqual(self.placed(spec), (["content"], ["load"]))
+        self.assertEqual(spec["assurance"]["pinned"], installing["id"])
+        recorded = installing["manifest"]["assurance"]
+        self.assertEqual(assurance.keyed(spec)["assurance"],
+                         {k: recorded[k] for k in ("settings", "deferred", "blocking")})
+
+
 class Periodic(Case):
     def setUp(self):
         super().setUp()
@@ -493,6 +540,83 @@ class Periodic(Case):
         trace, = self.run_periodic()
         self.assertIn(bad["id"], trace["chain"])
         self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", bad["id"]))
+
+    def test_baseline_is_what_the_first_deferral_replaced(self):
+        base = self.release(delivery.heads(self.project()), deferred=())
+        # Rolled back after exposure, between the baseline and the debt. It is not the baseline.
+        self.release(self.commit(load="slow"), deferred=(), state="withdrawn", receipt=dict(artifact="x"))
+        r1 = self.release(self.commit(notes="one"), paths=["lib/one.py"])
+        self.assertEqual(r1["manifest"]["previous"], base["id"])
+        trace, = self.run_periodic()
+        self.assertEqual((trace["baseline"], trace["outcome"], trace["responsible"]), (base["id"], "escape", r1["id"]))
+
+    def test_rolled_back_release_after_the_active_one_is_traced(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        r1 = self.release(self.commit(notes="one"), paths=["lib/one.py"])
+        r2 = self.release(self.commit(load="slow"), paths=["lib/cache.py"], state="withdrawn",
+                          receipt=dict(artifact="x"))
+        self.assertEqual(self.c.need("deployment", "p")["active"], r1["id"])
+        trace, = self.run_periodic()
+        self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", r2["id"]))
+        self.assertEqual([run["release"] for run in trace["runs"]], [r1["id"], r2["id"]])
+        rows = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
+        self.assertEqual(rows, {r1["id"]: "verified", r2["id"]: "escaped"})
+
+    def test_rolled_back_release_that_passes_is_verified(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(notes="one"), paths=["lib/one.py"])
+        self.release(self.commit(notes="two"), paths=["lib/two.py"], state="withdrawn", receipt=dict(artifact="x"))
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "passed")
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+
+    def test_lease_is_renewed_before_the_run_and_outlasts_it(self):
+        self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
+                                           policy=dict(checks=[CONTENT, LOAD], timeout=200)))
+        self.release(delivery.heads(self.project()))
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        # A second start for the same check returns the unfinished trace.
+        self.assertEqual(assurance.start(self.c, self.project(), "load", "h")["id"], trace["id"])
+        self.c.put("assurance_trace", trace["id"], dict(trace, lease=dict(holder="h", expires=core.now() + 1)))
+        seen = []
+        measure = assurance.measure
+
+        def observed(c, p, release_id, check):
+            seen.append(c.need("assurance_trace", trace["id"])["lease"])
+            return measure(c, p, release_id, check)
+
+        with patch.object(assurance, "measure", observed):
+            assurance.step(self.c, trace["id"], "h")
+        self.assertEqual(seen[0]["holder"], "h")
+        self.assertGreaterEqual(seen[0]["expires"], core.now() + 200 + 500)
+
+    def test_tick_never_starts_a_second_trace_for_a_check(self):
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        trace = assurance.start(self.c, self.project(), "load", "elsewhere")
+        self.c.put("assurance_watch", "p", dict(checks={}))  # Due again, while the trace is still leased.
+        self.c.call("tick", {})
+        self.assertEqual([x["id"] for x in self.c.all("assurance_trace")], [trace["id"]])
+
+    def test_superseded_trace_leaves_the_check_due(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(load="slow"), recorded=core.now() - 2 * 86400)
+        self.c.call("tick", {})
+        first, = self.c.all("assurance_trace")
+        self.assertEqual(first["state"], "running")
+        self.c.call("project.policy", dict(project="p", expected=self.project()["rev"],
+                                           policy=dict(checks=[CONTENT, LOAD], timeout=60)))
+        self.c.call("tick", {})
+        self.assertEqual(self.c.need("assurance_trace", first["id"])["state"], "superseded")
+        self.assertLessEqual(assurance.due(self.c, self.project())[0], core.now())
+        self.c.call("tick", {})
+        self.assertEqual(len(self.c.all("assurance_trace")), 2)
+
+    def test_tick_skips_projects_without_debt_or_running_traces(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.c.put("assurance_trace", "old", dict(project="p", check="load", state="finished", started=core.now()))
+        with patch.object(assurance, "ledger", side_effect=AssertionError("scanned")):
+            self.c.call("tick", {})
+        self.assertEqual(assurance.unfinished(self.c), [])
 
     def test_escape_ratchets_and_lowers_calibration(self):
         base, r1, r2, r3, r4 = self.bisect()

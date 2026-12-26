@@ -7,6 +7,7 @@ Older readers ignore the record kinds below, which only makes them stricter.
 """
 import copy
 import fnmatch
+import json
 from pathlib import Path
 import re
 
@@ -21,8 +22,6 @@ PENALTY = 0.3
 FLOOR = 0.5
 MAX_RUNS = 12
 DEFAULT_CADENCE = 86400
-# A step is one check run, bounded by the 300 s command limit, plus packaging.
-LEASE_SECONDS = 900
 
 # Hard-to-undo changes always block. Lowercase globs match lowercased "repo/path"; `*` crosses `/`.
 # Owners can add globs or classes. Built-in globs cannot be removed. Over-matching only blocks.
@@ -349,12 +348,45 @@ def acceptance_checks(spec):
     return found
 
 
+KEYED = ("settings", "deferred", "blocking")
+PENDING = ("installing", "canary", "paused")
+
+
+def keyed(spec):
+    """The proof key covers the placement and the settings, never the reasons behind them.
+
+    Reasons move with time, escapes and other releases while the placement stays the same."""
+    if "assurance" not in spec:
+        return spec
+    return dict(spec, assurance={k: spec["assurance"][k] for k in KEYED})
+
+
+def recorded(c, candidate):
+    """The release already created for this candidate, if its promotion is still being resumed."""
+    cid = (candidate or {}).get("id")
+    if not cid:
+        return None
+    return next((r for r in c.all("release") if r["manifest"].get("candidate") == cid and r["state"] in PENDING), None)
+
+
 def apply(c, p, t, candidate, spec):
     """Split resolved commands. A project without an assurance record is returned unchanged."""
+    commands = spec["commands"]
+    release = recorded(c, candidate)
+    if release is not None:
+        # Resuming a release reuses the placement it was created with, so the proof key is stable.
+        summary = release["manifest"].get("assurance")
+        if summary is None:
+            return spec
+        spec["commands"] = [x for x in commands if x["id"] not in summary["deferred"]]
+        spec["deferred"] = [x for x in commands if x["id"] in summary["deferred"]]
+        spec["assurance"] = dict(settings=summary["settings"], deferred=summary["deferred"],
+                                 blocking=summary["blocking"], tier=summary.get("tier"),
+                                 reasons={x["id"]: ["recorded"] for x in commands}, pinned=release["id"])
+        return spec
     entry = stored(c, p)
     if entry is None:
         return spec
-    commands = spec["commands"]
     decision = decide(c, p, t, candidate, changed(candidate), [x["id"] for x in commands], acceptance_checks(spec))
     spec["commands"] = [x for x in commands if x["id"] not in decision["deferred"]]
     spec["deferred"] = [x for x in commands if x["id"] in decision["deferred"]]
@@ -371,6 +403,8 @@ def widen(c, p, t, candidate, spec, reconciliation):
     """Re-place deferred checks over everything the release ships: earlier unreleased landings,
     the candidate, and surviving companions' acceptance. Only ever moves checks back to blocking."""
     summary = spec["assurance"]
+    if summary.get("pinned"):
+        return spec
     paths = changed(candidate)
     if paths is not None:
         paths = sorted(set(paths) | set(reconciliation.get("material", [])))
@@ -397,6 +431,11 @@ def record(c, release):
     candidate = c.need("candidate", release["manifest"]["candidate"])
     ticket = c.need("ticket", release["manifest"]["ticket"])
     shipped = set(changed(candidate) or []) | set(release["manifest"].get("reconciliation", {}).get("material", []))
+    p = c.need("project", release["project"])
+    eff = settings_of(c, p)
+    classes = summary.get("classes")
+    if classes is None:
+        classes = classify(c, p, eff, sorted(shipped)) if eff and shipped else []
     for check in summary["deferred"]:
         key = digest([release["id"], check])[:32]
         if c.get("deferral", key):
@@ -404,7 +443,7 @@ def record(c, release):
         c.put("deferral", key, dict(
             project=release["project"], release=release["id"], check=check, pins=release["manifest"]["pins"],
             version=release["manifest"]["version"], recorded=now(), ticket=ticket["id"], risk=ticket.get("risk"),
-            classes=summary["classes"], paths=sorted(shipped), state="outstanding"))
+            classes=classes, paths=sorted(shipped), state="outstanding"))
 
 
 # Owner configuration ------------------------------------------------------------------------------
@@ -447,6 +486,9 @@ def configure(c, a):
     open_escapes = {e["id"] for e in escapes(c, p["id"], "open")}
     require(isinstance(clear, list) and len(set(clear)) == len(clear) and set(clear) <= open_escapes,
             "invalid_clear")
+    # A release being installed or exposed as a canary resumes with the settings it was created under.
+    require(not any(r["project"] == p["id"] and r["state"] in PENDING for r in c.all("release")),
+            "pending_release", "wait for the installing or canary release to finish")
     scope, review = scope_of(c, p, entry, settings, clear)
     if "approve" not in a:
         return dict(scope=scope, review=review, approve=digest(scope), applied=False)
@@ -538,8 +580,31 @@ def debt_view(c, a):
 # and an expiry that is renewed per step. The scheduler takes one step per tick. A crash leaves the
 # lease to expire, and the next holder resumes from the persisted state.
 
+def unfinished(c, project=None):
+    """Running traces, read without scanning finished ones."""
+    rows = c.db.execute("select data from records where kind='assurance_trace' "
+                        "and json_extract(data, '$.state')='running'").fetchall()
+    traces = sorted((json.loads(r[0]) for r in rows), key=lambda x: (x["started"], x["id"]))
+    return [x for x in traces if project is None or x["project"] == project]
+
+
 def running(c, project):
-    return next((x for x in c.all("assurance_trace") if x["project"] == project and x["state"] == "running"), None)
+    return next(iter(unfinished(c, project)), None)
+
+
+def owes(c, project=None):
+    """Projects with outstanding or escaped deferrals, read without scanning the ledger."""
+    rows = c.db.execute("select distinct json_extract(data, '$.project') from records where kind='deferral' "
+                        "and json_extract(data, '$.state') in ('outstanding','escaped')").fetchall()
+    found = {r[0] for r in rows}
+    return found if project is None else project in found
+
+
+def lease_seconds(p):
+    # Longer than one run: the command's own timeout plus packaging and readback.
+    timeout = p["policy"].get("timeout", 90)
+    timeout = min(timeout, 300) if isinstance(timeout, (int, float)) and timeout > 0 else 300
+    return int(timeout) + 600
 
 
 def leased(trace, holder):
@@ -547,30 +612,35 @@ def leased(trace, holder):
     return lease.get("holder") not in (None, holder) and lease.get("expires", 0) > now()
 
 
-def take(c, trace, holder):
+def take(c, trace, holder, p):
     require(not leased(trace, holder), "busy", "another holder is tracing this project")
-    return c.put("assurance_trace", trace["id"], dict(trace, lease=dict(holder=holder, expires=now() + LEASE_SECONDS)),
+    return c.put("assurance_trace", trace["id"], dict(trace, lease=dict(holder=holder, expires=now() + lease_seconds(p))),
                  trace["rev"])
 
 
 def start(c, p, check, holder):
-    """Plan a trace for one check: the active release, then a verified baseline, then bisection."""
+    """Plan a trace for one check: the active release, the baseline the first deferral replaced,
+    bisection, then exposed releases rolled back after the active one."""
+    current = next((x for x in unfinished(c, p["id"]) if x["check"] == check), None)
+    if current:
+        return current
     active = c.need("release", c.need("deployment", p["id"])["active"])
-    rows = [r for r in debt(ledger(c, p), check) if r["position"] <= list(position(active))]
-    releases = sorted((r for r in c.all("release") if r["project"] == p["id"] and exposed(r)), key=position)
+    rows = debt(ledger(c, p), check)
+    before = [r for r in rows if r["position"] <= list(position(active))]
+    after = [r for r in rows if r["position"] > list(position(active))]  # Rolled back after exposure.
     chain = []
-    for row in rows:
+    for row in before:
         if row["release"] not in chain:
             chain.append(row["release"])
     if not chain or chain[-1] != active["id"]:
         chain.append(active["id"])
-    first = c.need("release", chain[0])
-    baseline = next((r["id"] for r in reversed(releases) if position(r) < position(first)), None) if rows else None
-    trace = dict(project=p["id"], check=check, state="running", active=active["id"], revision=p["rev"],
-                 deferrals=[r["id"] for r in rows], chain=chain, baseline=baseline, phase="active",
-                 lo=0, hi=len(chain) - 1, runs=[], started=now(), lease=dict(holder=holder,
-                                                                             expires=now() + LEASE_SECONDS))
+    # The release the first deferral replaced was fully verified for this check.
+    baseline = c.need("release", chain[0])["manifest"].get("previous") if before else None
     watch = c.get("assurance_watch", p["id"], dict(checks={}))
+    trace = dict(project=p["id"], check=check, state="running", active=active["id"], revision=p["rev"],
+                 deferrals=[r["id"] for r in before], chain=chain, baseline=baseline, phase="active",
+                 rolled_back=[r["id"] for r in after], lo=0, hi=len(chain) - 1, runs=[], started=now(),
+                 cadence_mark=watch["checks"].get(check), lease=dict(holder=holder, expires=now() + lease_seconds(p)))
     c.put("assurance_watch", p["id"], dict(watch, checks=dict(watch["checks"], **{check: now()})))
     return c.put("assurance_trace", uid(), trace)
 
@@ -592,18 +662,28 @@ def measure(c, p, release_id, check):
                 observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"))
 
 
+def target_of(trace):
+    phase = trace["phase"]
+    if phase == "active":
+        return trace["active"]
+    if phase == "baseline":
+        return trace["baseline"]
+    if phase == "rolled_back":
+        return trace["rolled_back_releases"][0]
+    return trace["chain"][(trace["lo"] + trace["hi"]) // 2]
+
+
 def step(c, trace_id, holder):
     """Run at most one measurement and persist the result. Returns the trace."""
-    trace = take(c, c.need("assurance_trace", trace_id), holder)
+    trace = c.need("assurance_trace", trace_id)
+    require(not leased(trace, holder), "busy", "another holder is tracing this project")
     p = c.need("project", trace["project"])
     if (p["rev"] != trace["revision"] or c.get("deployment", p["id"], {}).get("active") != trace["active"]
             or trace["check"] not in local_checks(p["policy"])):
         return finish(c, trace, "superseded")
-    phase = trace["phase"]
-    target = {"active": trace["active"], "baseline": trace["baseline"]}.get(phase)
-    if phase == "bisect":
-        target = trace["chain"][(trace["lo"] + trace["hi"]) // 2]
-    # Keep the lease durable before releasing the writer for the run.
+    target = target_of(trace)
+    # Renew the lease immediately before the run and keep it durable while the writer is released.
+    trace = take(c, trace, holder, p)
     c.commit()
     result = measure(c, p, target, trace["check"])
     trace = c.need("assurance_trace", trace_id)
@@ -611,9 +691,10 @@ def step(c, trace_id, holder):
         return trace  # Another holder took over after the lease expired. Its result stands.
     trace = dict(trace, runs=[*trace["runs"], result])
     state = result["state"]
+    phase = trace["phase"]
     if phase == "active":
         if state == "passed":
-            return finish(c, trace, "passed")
+            return after_pass(c, trace)
         if state != "failed":
             return finish(c, trace, "unavailable")
         if not trace["deferrals"]:
@@ -627,6 +708,17 @@ def step(c, trace_id, holder):
         if state != "passed":
             return finish(c, trace, "inconclusive")
         trace = dict(trace, phase="bisect", baseline_passed=True)
+    elif phase == "rolled_back":
+        release = trace["rolled_back_releases"][0]
+        if state == "failed":
+            # The active release passed, so this rolled-back release introduced the failure.
+            return finish(c, trace, "escape", responsible=release)
+        if state != "passed":
+            return finish(c, trace, "inconclusive")
+        clear(c, [r for r in ledger(c, p) if r["id"] in trace["rolled_back"] and r["release"] == release],
+              "periodic")
+        rest = trace["rolled_back_releases"][1:]
+        return save(c, dict(trace, rolled_back_releases=rest)) if rest else finish(c, trace, "passed")
     else:
         mid = (trace["lo"] + trace["hi"]) // 2
         if state == "passed":
@@ -645,27 +737,52 @@ def step(c, trace_id, holder):
     return save(c, dict(trace, phase="bisect"))
 
 
+def after_pass(c, trace):
+    """The active release passed. Clear its debt, then trace exposed releases rolled back after it."""
+    p = c.need("project", trace["project"])
+    rows = {r["id"]: r for r in debt(ledger(c, p), trace["check"])}
+    verified = clear(c, [rows[x] for x in trace["deferrals"] if x in rows], "periodic")
+    later = sorted({rows[x]["release"]: rows[x]["position"] for x in trace["rolled_back"] if x in rows}.items(),
+                   key=lambda item: item[1])
+    if not later:
+        return finish(c, dict(trace, verified=verified), "passed")
+    return save(c, dict(trace, verified=verified, phase="rolled_back",
+                        rolled_back_releases=[release for release, _ in later]))
+
+
 def save(c, trace):
-    return c.put("assurance_trace", trace["id"], dict(trace, lease=dict(trace["lease"], expires=now() + LEASE_SECONDS)))
+    return c.put("assurance_trace", trace["id"], trace)
 
 
 def finish(c, trace, outcome, responsible=None):
     p = c.need("project", trace["project"])
     check = trace["check"]
-    rows = {r["id"]: r for r in debt(ledger(c, p), check) if r["id"] in trace["deferrals"]}
+    rows = {r["id"]: r for r in debt(ledger(c, p), check)
+            if r["id"] in trace["deferrals"] or r["id"] in trace.get("rolled_back", [])}
     report = dict(outcome=outcome, finished=now())
     if outcome == "passed":
-        report["verified"] = clear(c, rows.values(), "periodic")
+        report["verified"] = trace.get("verified", []) + clear(c, [r for r in rows.values()
+                                                                   if r["id"] in trace["deferrals"]], "periodic")
     elif outcome == "escape":
-        order = trace["chain"].index(responsible)
         report["responsible"] = responsible
-        report["verified"] = clear(c, [r for r in rows.values() if r["release"] in trace["chain"][:order]],
-                                   "bisection")
+        if responsible in trace["chain"]:
+            order = trace["chain"].index(responsible)
+            report["verified"] = clear(c, [r for r in rows.values() if r["release"] in trace["chain"][:order]],
+                                       "bisection")
         row = next((r for r in rows.values() if r["release"] == responsible), None)
         report["escape"] = escape(c, p, check, c.need("release", responsible), row, trace)
     elif outcome in ("no_debt", "baseline_failing", "inconclusive"):
         # No ratchet and no escape: the evidence cannot name a deferred change.
         report["incident"] = incident(c, p, check, trace, outcome)
+    elif outcome == "superseded":
+        # Nothing was learned. Leave the check due again instead of waiting a full cadence.
+        watch = c.get("assurance_watch", p["id"], dict(checks={}))
+        marks = dict(watch["checks"])
+        if trace.get("cadence_mark"):
+            marks[check] = trace["cadence_mark"]
+        else:
+            marks.pop(check, None)
+        c.put("assurance_watch", p["id"], dict(watch, checks=marks))
     state = "superseded" if outcome == "superseded" else "finished"
     return c.put("assurance_trace", trace["id"], dict(trace, **report, state=state, lease=None))
 
@@ -742,8 +859,7 @@ def periodic(c, a):
     else:
         selected = sorted({r["check"] for r in debt(ledger(c, p))} & set(local_checks(p["policy"])))
     results = []
-    current = running(c, p["id"])
-    if current:
+    for current in unfinished(c, p["id"]):
         require(not leased(current, holder), "busy", "another holder is tracing this project")
         results.append(complete(c, current["id"], holder))
         selected = [x for x in selected if x != current["check"]]
@@ -790,22 +906,28 @@ def due(c, p):
 
 def schedule(c):
     """One measurement per tick, for at most one project. A failure never holds up dispatch."""
+    traces = unfinished(c)
+    indebted = owes(c)
+    if not traces and not indebted:
+        return  # No debt and nothing to resume: no ledger scan.
     holder = "tick:" + uid()
     chosen = None
     c.db.execute("SAVEPOINT assurance_watch")
     try:
         items = []
-        for p in c.all("project"):
-            if not c.get("deployment", p["id"], {}).get("active"):
+        for project in sorted(indebted | {x["project"] for x in traces}):
+            if not c.get("deployment", project, {}).get("active"):
                 continue
-            trace = running(c, p["id"])
-            if trace:
-                if leased(trace, holder):
-                    c.wake_by(trace["lease"]["expires"])
+            open_traces = [x for x in traces if x["project"] == project]
+            if open_traces:
+                # Resume before starting anything new for this project.
+                free = [x for x in open_traces if not leased(x, holder)]
+                if free:
+                    items.append((0, project, free[0]["id"], None))
                 else:
-                    items.append((0, p["id"], trace["id"], None))
-            elif found := due(c, p):
-                items.append((found[0], p["id"], None, found[1]))
+                    c.wake_by(min(x["lease"]["expires"] for x in open_traces))
+            elif found := due(c, c.need("project", project)):
+                items.append((found[0], project, None, found[1]))
         if items:
             chosen = min(items, key=lambda x: (x[0], x[1]))
             c.wake_by(chosen[0])
@@ -828,7 +950,7 @@ def schedule(c):
         return
     project, trace_id = chosen[1], chosen[2]
     # Running a check releases the writer, so the lease is committed first. A failure rolls back
-    # only this step. The lease expires and a later tick resumes from the persisted state.
+    # only this step and hands the lease back.
     c.commit()
     try:
         trace = step(c, trace_id, holder)

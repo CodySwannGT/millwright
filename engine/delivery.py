@@ -22,6 +22,7 @@ import ticket_refinement
 import quality
 import quality_assets
 import delivery_transport as transport
+import assurance
 from core import Error, canonical, digest, now, require, uid
 from operations import DELIVERY as OPS
 
@@ -640,7 +641,6 @@ def resolved_plan(c, p, t, candidate=None):
         delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
-    import assurance
     import execution
     assurance.apply(c, p, t, candidate, spec)
     return inventory_controls(p, execution.attach(c, spec, p, t))
@@ -725,8 +725,6 @@ def recipe(c, candidate, p, t, *, review=False):
     spec["companions"] = {r["ticket"]: ticket_refinement.plan(c, p, c.need("ticket", r["ticket"]))
                           for r in reconciliation["companions"].values()}
     if "assurance" in spec:
-        import assurance
-
         # Place checks over everything this release ships, including earlier unreleased landings,
         # and keep a surviving companion's acceptance observed before release.
         assurance.widen(c, p, t, candidate, spec, reconciliation)
@@ -760,8 +758,8 @@ def recipe(c, candidate, p, t, *, review=False):
     if "preserved_assets" in spec:
         manifest.update(preserved_assets=spec["preserved_assets"], git_only=True)
     if "assurance" in spec:
-        manifest["assurance"] = {k: spec["assurance"][k] for k in ("tier", "approval", "deferred", "blocking",
-                                                                   "classes", "risk")}
+        # Only the placement and settings: the manifest is part of the proof key.
+        manifest["assurance"] = {k: spec["assurance"][k] for k in ("tier", "settings", "deferred", "blocking")}
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
@@ -828,7 +826,8 @@ def preflight(c, cand, *, review=False):
     require(review or not (p.get("preserved_assets") or t.get("review_target")), "git_review_only")
     validate_source(c, cand, t, p)
     spec, manifest, history = recipe(c, cand, p, t, review=review)
-    key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
+    key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
+                  t.get("dependencies")])
     return t, p, spec, manifest, history, key
 
 
@@ -1429,8 +1428,6 @@ def promote(c, a):
         )
         c.put("deployment", p["id"], dict(d, pending=rid))
         if "assurance" in manifest:
-            import assurance
-
             # Record debt with the release, so whichever reader activates it leaves a trace.
             assurance.record(c, r)
         c.commit()
@@ -1502,7 +1499,8 @@ def reconcile_delivery(c, a):
     import knowledge
     require(knowledge.pins(c, t) == m["intent"], "stale_intent")
     spec, manifest, history = recipe(c, cand, p, t)
-    key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
+    key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
+                  t.get("dependencies")])
     proof = report(c, cand["id"], key)
     require(proof["run"] == m["run"], "proof_required")
     review_remote(c, p, proof)
