@@ -658,7 +658,9 @@ def measure(c, p, release_id, check):
         return dict(release=release_id, state="unavailable", reason=exc.code, at=now())
     state = test["state"]
     return dict(release=release_id, pins=release["manifest"]["pins"], at=now(),
-                state="passed" if state == "passed" else "unavailable" if state == "unavailable" else "failed",
+                # Only an observed failure is evidence of a defect. A skipped, inconclusive or unknown
+                # result says nothing about the release and must not become an escape.
+                state=state if state in ("passed", "failed") else "unavailable",
                 observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"))
 
 

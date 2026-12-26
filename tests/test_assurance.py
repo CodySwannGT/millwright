@@ -17,6 +17,7 @@ try:
     import assurance
     import core
     import delivery
+    import delivery_baseline
     import delivery_checks as checks
 finally:
     sys.path.pop(0)
@@ -561,6 +562,26 @@ class Periodic(Case):
         self.assertEqual([run["release"] for run in trace["runs"]], [r1["id"], r2["id"]])
         rows = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
         self.assertEqual(rows, {r1["id"]: "verified", r2["id"]: "escaped"})
+
+    def test_incomplete_result_is_never_an_escape(self):
+        """A skipped or inconclusive run on the active release says nothing about it (#126 review)."""
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(notes="one"), paths=["lib/one.py"], recorded=core.now() - 2 * 86400)
+        run_at = delivery_baseline.run_at
+        for observed in ("skipped", "inconclusive", "unknown"):
+            def incomplete(c, project, pins, ids, observed=observed):
+                tests = run_at(c, project, pins, ids)
+                if pins == self.c.need("release", self.c.get("deployment", "p")["active"])["manifest"]["pins"]:
+                    tests = [dict(t, state=observed, rc=0) for t in tests]
+                return tests
+
+            with patch.object(delivery_baseline, "run_at", incomplete):
+                trace = assurance.start(self.c, self.project(), "load", "h")
+                trace = assurance.step(self.c, trace["id"], "h")
+            self.assertEqual((observed, trace["state"], trace.get("outcome")), (observed, "finished", "unavailable"))
+            self.assertEqual(trace["runs"][0]["observed"], observed)
+            self.assertNotIn("escaped", {r["status"] for r in
+                                         self.c.call("check.debt", dict(project="p"))["records"]})
 
     def test_rolled_back_release_that_passes_is_verified(self):
         self.release(delivery.heads(self.project()), deferred=())
