@@ -32,6 +32,9 @@ def check_attempt_limit(limit, used=0):
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
+    if "execution" in a:
+        import execution
+        execution.validate(a["execution"], ticket=True)
     require(not {"review_target", "review_submission", "review_handoff"} & a.keys(), "review_requires_revision")
     require(isinstance(a["title"], str) and a["title"].strip(), "title")
     # Source connectors have their own stable delivery IDs. Free-form requests
@@ -45,8 +48,11 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
         if (prior.get("dedup") == identity and prior["project"] == a["project"]
                 and prior.get("episode") == (identity if incident else None)
                 and prior.get("release_request") == release):
+            require(prior.get("execution") == a.get("execution"), "execution_conflict")
             c.event("duplicate", prior["id"], dict(source=a.get("source", "local")))
             return prior
+    if "execution" in a:
+        execution.require_configured(c)
     id = safe(a.get("id", "MW-" + uid()[:10]))
     parent = a.get("parent")
     depth = 0
@@ -79,7 +85,7 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
     )
     for key in (
         "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions "
-        "edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions"
+        "execution edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions"
     ).split():
         if key in a:
             t[key] = a[key]
@@ -322,6 +328,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             or scopes.overlaps(t["scope"], o["scope"])
         ):
             reasons.append("conflict:" + o["id"])
+    if not reasons:
+        import execution
+        decision = execution.resolve(c, p, t)
+        if decision and not decision["selected"]:
+            reasons.append("execution_requirements")
     if not reasons and (problem := ticket_refinement.change_blocker(c, p, t, evidence["criteria"])):
         reasons.append(problem)
     return reasons
@@ -881,7 +892,11 @@ def handle(c, op, a):
         require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected"), "active_or_complete")
         changes = a["changes"]
         worker_policy.validate(changes)
-        allowed = "scope acceptance verification dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
+        if "execution" in changes:
+            import execution
+            execution.validate(changes["execution"], ticket=True)
+            execution.require_configured(c)
+        allowed = "execution scope acceptance verification dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
         if t.get("release_request"):
             allowed = "acceptance verification dependencies rules authorized risk value recovery priority budget".split()
         elif t["role"] == "implementation" and c.actor == c.role == "owner":

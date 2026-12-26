@@ -36,9 +36,10 @@ def pin(test, check, plan, policy, files):
     for name, (mode, content) in files.items():
         targets = selected if name in subject else fixed
         targets[name] = [mode, digest(content)]
+    runtime = {k:v for k,v in plan.get("execution", {}).items() if k not in ("ticket", "ticket_version")}
     test["comparison"] = dict(
         subject=digest(selected),
-        context=digest([fixed, check, policy, plan["image"], plan["inputs"], plan["controls"], sys.version]),
+        context=digest([fixed, check, policy, plan["image"], plan["inputs"], plan["controls"], sys.version, runtime]),
     )
 
 
@@ -117,6 +118,8 @@ def comparable(old, new):
 
 def latest_base(c, project, pins):
     """Pin the latest local measurement. Do not search older runs for a convenient failure."""
+    import execution
+
     row = c.db.execute(
         "select id from records where kind='check_baseline' and json_extract(data, '$.project')=? "
         "order by rowid desc limit 1", (project["id"],)
@@ -124,6 +127,7 @@ def latest_base(c, project, pins):
     if row:
         base = c.need("check_baseline", row[0])
         if (base.get("verifier") == c.instance and base.get("pins") == pins
+                and base.get("execution") == execution.resolve(c, project)
                 and base.get("policy") == digest(project["policy"]) and base.get("revision") == project["rev"]):
             return row[0]
     return None
