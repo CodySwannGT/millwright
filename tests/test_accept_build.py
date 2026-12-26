@@ -78,6 +78,26 @@ class AcceptanceBuild(unittest.TestCase):
             self.compare()
 
 
+class HostPower(unittest.TestCase):
+    """A laptop on battery or nearly empty can sleep mid-run; acceptance waits for power and says so."""
+
+    def reading(self, text, platform="darwin"):
+        done = subprocess.CompletedProcess(["pmset"], 0, stdout=text, stderr="")
+        with mock.patch.object(accept.sys, "platform", platform), \
+                mock.patch.object(accept.subprocess, "run", return_value=done):
+            return accept.power()
+
+    def test_power_source_and_charge(self):
+        self.assertEqual(self.reading("Now drawing from 'AC Power'\n -InternalBattery-0\t11%; charging;\n"),
+                         dict(ac=True, percent=11))
+        self.assertEqual(self.reading("Now drawing from 'Battery Power'\n -InternalBattery-0\t64%; discharging;\n"),
+                         dict(ac=False, percent=64))
+        # A desktop Mac has no battery line: it is on AC at full charge.
+        self.assertEqual(self.reading("Now drawing from 'AC Power'\n"), dict(ac=True, percent=100))
+        self.assertIsNone(self.reading("unexpected\n"))
+        self.assertIsNone(self.reading("Now drawing from 'AC Power'\n", platform="linux"))
+
+
 class AcceptanceComparison(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()

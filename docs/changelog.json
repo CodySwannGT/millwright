@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.22", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "acceptance-host-power", "title": "Wait for power before acceptance and record host sleep", "body": "On a Mac, installed acceptance waits up to ten minutes for AC power and at least 20% charge before starting, and records the power source. If the host sleeps during the run, run.json records how long and the run says that timing-sensitive failures were host interruptions. This release also delivers #118 and acceptance admission from the unpublished 1.40.21, whose acceptance was interrupted when the build Mac slept for four hours."}
+      ]
+    },
+    {
       "version":"1.40.21", "date":"2026-12-26",
       "audience":"operators",
       "changes":[

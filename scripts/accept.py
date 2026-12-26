@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import resource
 import shutil
 import subprocess
@@ -69,6 +70,20 @@ def compare_build(root, prepared, meta):
     return {k: prior[k] for k in ("ticket", "commit", "tree", "base", "platform")}
 
 
+
+def power():
+    """The power source and charge on macOS, or None where it cannot be read."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        text = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.search(r"(\d+)%", text)
+    if "Battery Power" not in text and "AC Power" not in text:
+        return None
+    return dict(ac="AC Power" in text, percent=int(found[1]) if found else 100)
+
 def main():
     arg = argparse.ArgumentParser()
     arg.add_argument("mode", choices=MODES)
@@ -80,7 +95,7 @@ def main():
     if a.prepared and a.mode != "accept":
         arg.error("--prepared requires full acceptance")
     os.umask(0o077)
-    start = time.monotonic()
+    start, wall = time.monotonic(), time.time()
     feed = a.feed.resolve()
     evidence = (a.evidence or ROOT / "target" / (a.mode + "-" + str(time.time_ns()))).resolve()
     evidence.mkdir(parents=True, exist_ok=False)
@@ -143,13 +158,22 @@ def main():
         # trial timed out at load 12-15 on 18 CPUs). Wait, bounded, for the host to settle, and record it.
         ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
         patience = float(os.environ.get("MW_ACCEPT_WAIT_SECONDS", 600))
-        waited, settled = 0.0, os.getloadavg()[0] <= ceiling
+        # A laptop on battery or nearly empty may sleep or shut down mid-run (1.40.21 slept for four hours).
+        charge = float(os.environ.get("MW_ACCEPT_MIN_CHARGE", 20))
+
+        def ready():
+            supply = power()
+            return os.getloadavg()[0] <= ceiling and (supply is None or (supply["ac"] and supply["percent"] >= charge))
+
+        waited, settled = 0.0, ready()
         while not settled and waited < patience:
-            print(f"Host load {os.getloadavg()[0]:.1f} above {ceiling:.1f}; waiting before acceptance", flush=True)
+            print(f"Host load {os.getloadavg()[0]:.1f} (ceiling {ceiling:.1f}), power {power()}; "
+                  "waiting before acceptance", flush=True)
             time.sleep(30)
             waited += 30
-            settled = os.getloadavg()[0] <= ceiling
-        preflight = dict(ceiling=ceiling, waited=waited, settled=settled, load_1m=round(os.getloadavg()[0], 2))
+            settled = ready()
+        preflight = dict(ceiling=ceiling, waited=waited, settled=settled, load_1m=round(os.getloadavg()[0], 2),
+                         power=power())
         # Host load is evidence too: a timing-sensitive case that fails under contention should say so.
         load, done = [], threading.Event()
 
@@ -172,6 +196,11 @@ def main():
             rc = proc.wait()
         done.set()
         sampler.join()
+        # The monotonic clock stops while the host sleeps; the wall clock does not.
+        paused = max(0, round((time.time() - wall) - (time.monotonic() - start)))
+        if paused > 60:
+            print(f"Host was suspended for {paused} s during acceptance (sleep or a closed lid). Timing-sensitive "
+                  "failures in this run are host interruptions, not product evidence.", file=sys.stderr, flush=True)
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         data = dict(
             package=meta,
@@ -188,6 +217,8 @@ def main():
             cpus=os.cpu_count(),
             jobs=os.environ.get("MW_ACCEPT_JOBS"),
             preflight=preflight,
+            paused_seconds=paused,
+            power=power(),
             load=dict(samples=load, max_1m=max(x[1] for x in load), mean_1m=round(sum(x[1] for x in load) / len(load), 2)),
             trace_sha256=hashlib.sha256((evidence / "trace.jsonl").read_bytes()).hexdigest(),
         )
