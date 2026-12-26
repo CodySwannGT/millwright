@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.21", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-118", "title": "Verify disposable test environments in project readiness and delivery", "body": "Readiness and delivery check declared fixtures, PRD journeys and the built-in browser product inside the actual disposable runner, compare repeated setups, and refuse to score a fault challenge whose data the normal run already changed. Missing evidence blocks delivery while ordinary editing stays available, and repairs are proposed without being authorized."},
+        {"id": "acceptance-admission", "title": "Start acceptance modules only while the host has capacity", "body": "Installed acceptance runs up to four modules at a time and starts a further module only while the 1-minute load is below three quarters of the CPU count (MW_ACCEPT_MAX_LOAD), so other work on the host slows acceptance instead of failing timing-sensitive cases. This release also delivers parallel acceptance from the unpublished 1.40.19 and 1.40.20."}
+      ]
+    },
+    {
       "version":"1.40.20", "date":"2026-12-26",
       "audience":"operators",
       "changes":[
