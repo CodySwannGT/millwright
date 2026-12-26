@@ -239,8 +239,10 @@ class ParallelCases(unittest.TestCase):
             (root / (name + ".py")).write_text(body)
         cases, trace = root / "cases.json", root / "trace.jsonl"
         env = dict(os.environ, MW_ACCEPT_JOBS=str(jobs), MW_TRACE=str(trace))
+        # unittest gained --durations in Python 3.12; the Linux guest runs 3.11, like accept.py allows.
+        durations = ["--durations", "3"] if sys.version_info >= (3, 12) else []
         proc = subprocess.run([sys.executable, "-B", script.with_name("accept_suite.py"), cases, "complete",
-                               *selectors, "--durations", "3"],
+                               *selectors, *durations],
                               cwd=root, text=True, capture_output=True, env=env)
         report = json.loads(cases.read_text()) if cases.exists() else None
         return proc, report, trace.read_text() if trace.exists() else ""
@@ -256,7 +258,8 @@ class ParallelCases(unittest.TestCase):
         self.assertEqual(re.findall(r"^OK.*$", proc.stderr, re.M), ["OK"])
         self.assertEqual(sorted(re.findall(r"^(test\w*) \((\w+\.\w+\.\1)\) \.\.\. ok$", proc.stderr, re.M)),
                          sorted(re.findall(r"^(test\w*) \((\w+\.\w+\.\1)\) \.\.\. ok$", serial.stderr, re.M)))
-        self.assertIn("Slowest test durations", proc.stderr)
+        if sys.version_info >= (3, 12):
+            self.assertIn("Slowest test durations", proc.stderr)
         # Shard traces join in module order, largest module first, whatever finished first.
         self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
         self.assertEqual(sorted(trace.splitlines()), sorted(serial_trace.splitlines()))
