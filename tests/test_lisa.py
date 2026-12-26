@@ -180,6 +180,35 @@ class Discovery(unittest.TestCase):
             self.assertNotIn(path, compact["replacements"])
         self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
 
+    def test_agent_registration_can_reactivate_lisa_without_a_top_level_instruction(self):
+        files = {
+            ".codex/agents/lisa/builder.toml": 'name = "project"',
+            ".opencode/agents/lisa-builder.md": "Project-specific edits",
+            ".opencode/lisa-rules/build.md": "Keep the build reversible.",
+            ".opencode/.lisa-managed.json": "{}",
+            ".codex/config.toml": "# Project settings\n# LISA MANAGED SERVERS",
+            "sub/opencode.jsonc": '{"mcp": {"example": {"_lisaManaged": true}}}',
+            "opencode.json": '{"instructions": [".lisa/notes.md"]}',
+            ".agents/rules/build.md": "Call Lisa at startup",
+            ".github/agents/example.agent.md": "Use lisa-wiki",
+            ".mcp.json": '{"mcpServers":{"lisa":{}}}',
+        }
+        for path, text in files.items():
+            self.write(path, text)
+        self.write(".codex/agents/melisa.toml", 'name = "Melisa"')
+        self.write(".opencode/agents/project.md", "Local review")
+        self.write("docs/lisa-builder.md", "Historical notes.")
+        plan = self.plan()
+        compact = self.f("project.migrate", status=plan["id"], summary=True)
+        self.assertEqual(set(compact["lisa_guidance"]), set(files))
+        self.assertEqual(compact["lisa_guidance"][".codex/config.toml"], dict(count=1, lines=[2]))
+        self.assertEqual(compact["lisa_guidance"][".opencode/agents/lisa-builder.md"], dict(count=0, lines=[]))
+        self.assertNotIn("Project-specific edits", json.dumps(plan))
+        for path in files:
+            self.assertIn("Lisa guidance:" + path, compact["holds"])
+            self.assertNotIn(path, compact["replacements"])
+        self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
+
     def test_gate_declarations(self):
         def sha(s):
             return hashlib.sha256(s.encode()).hexdigest()

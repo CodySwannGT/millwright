@@ -167,16 +167,19 @@ def lisa_call(ref):
 
 def guidance_lines(rel, snapshot):
     """Auto-loaded agent instructions can reactivate Lisa without a shell or workflow call."""
-    path = Path(rel)
-    if path.name.lower() not in {
+    # Tools also register agents, plugins and servers by path. Scan their project
+    # directories even when the top-level instructions have already been retired.
+    if Path(rel).name.lower() not in {
         "agents.md", "agents.override.md", "claude.md", "claude.local.md",
         "gemini.md", "copilot-instructions.md", ".cursorrules", "skill.md",
-    } and not re.search(r"(?:^|/)(?:\.claude/(?:rules|commands|skills|agents)|\.agents/skills|"
-                        r"\.codex/skills|\.cursor/rules|\.github/(?:instructions|prompts))/", rel, re.I):
+        "opencode.json", "opencode.jsonc", ".mcp.json", ".claude.json",
+    } and not re.search(r"(?:^|/)(?:\.(?:agents|claude|codex|cursor|gemini|opencode)|"
+                        r"\.github/(?:agents|instructions|prompts|skills|hooks))/", rel, re.I):
         return []
     # Report only locations. Mixed guidance is project property, including the parts
     # between generated delimiters. A marker is never permission to strip a block.
-    token = re.compile(rb"(?<![A-Za-z0-9])lisa(?![A-Za-z0-9])", re.I)
+    # A server entry can carry only the _lisaManaged flag, with no package name.
+    token = re.compile(rb"(?<![A-Za-z0-9])lisa(?:Managed)?(?![A-Za-z0-9])", re.I)
     count, lines = 0, []
     for i, line in enumerate(snapshot[rel].splitlines(), 1):
         if token.search(line):
