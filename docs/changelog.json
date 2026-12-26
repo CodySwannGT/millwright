@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.19", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-117", "title": "Run installed acceptance in parallel and record host load", "body": "Installed acceptance runs one process per test module, six at a time by default (MW_ACCEPT_JOBS), and merges the results into one standard log with the same exact case inventory. It waits up to ten minutes for the host to settle before starting and records the wait and load samples in run.json, so a timing failure under contention says so. On the 1.40.18 package the same 1,213 cases passed in 564 s instead of 2,573 s."}
+      ]
+    },
+    {
       "version":"1.40.18", "date":"2026-12-26",
       "audience":"operators",
       "changes":[
