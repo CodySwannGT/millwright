@@ -34,6 +34,9 @@ def document_scope(scope):
 
 
 def validate(c, project, policy):
+    if "code_review" in policy:
+        import code_review
+        code_review.policy(policy)
     if "execution" in policy:
         import execution
         execution.validate(policy["execution"])

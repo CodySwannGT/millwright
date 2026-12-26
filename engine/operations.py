@@ -338,7 +338,14 @@ EXECUTION = {
     "execution.compare": "Preview or run a bounded offline comparison {verification,check,challenger,seconds,approve?}",
 }
 
+CODE_REVIEW = {
+    "review.request": "Prepare private pinned diffs and base rules for the selected reviewer {candidate}",
+    "review.status": "Inspect independent review coverage before integration {candidate}",
+    "review.record": "Verify and retain one signed review {candidate,data,signature}",
+}
+
 HANDLERS = {
+    "code_review": CODE_REVIEW,
     "execution": EXECUTION,
     "publication": PUBLICATION,
     "github_app": GITHUB_APP,

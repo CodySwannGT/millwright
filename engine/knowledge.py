@@ -478,6 +478,11 @@ def brief(c, t, role):
     notes = feedback.shared(c, t)
     if notes:
         ctx["untrusted_handoff"] = notes
+    review = t.get("code_review")
+    if review and review["state"] == "changes_requested" and review["candidate"] == t.get("candidate"):
+        record = c.need("code_review", review["receipt"])
+        require(record["project"] == t["project"] and record["candidate"] == t["candidate"], "review_changed")
+        ctx["untrusted_review_findings"] = record["data"]["findings"]
     current_pins = pins(c, t, at)
     return dict(
         agent_mandate=mandate(c),

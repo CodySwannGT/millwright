@@ -91,12 +91,12 @@ class GitHubActions(unittest.TestCase):
         self.assertNotIn(PRIVATE, canonical(result))
         return result
 
-    def verified(self):
+    def verified(self, policy=None):
         # The publication record points to a real source commit and protected check.run evidence.
         c = self.c
         root = self.root / "checkout"
         repo(root, {"guide.md": "before\n"})
-        c.call("project.adopt", dict(id="shop", repos={"web": str(root)}, policy=dict(static_only=True)))
+        c.call("project.adopt", dict(id="shop", repos={"web": str(root)}, policy=policy or dict(static_only=True)))
         c.call("ticket.submit", dict(id="BUG", project="shop", title="Edit guide", acceptance=["Readable"],
                                      verification={"Readable": {"path": "web/guide.md", "equals": "after\n"}},
                                      scope=["web/guide.md"], authorized=True))
@@ -374,6 +374,15 @@ class GitHubActions(unittest.TestCase):
         self.assertEqual(confirmed["receipt"]["commit"], "f"*40)
         self.assertEqual(self.c.call("effects.reconcile", args), confirmed)
         self.assertEqual(self.writes, [dict(sha=self.head, merge_method="merge")])
+
+    def test_green_github_checks_and_approval_do_not_prove_review_coverage(self):
+        self.verified(dict(static_only=True, required=["millwright.code-review"],
+                           code_review=dict(providers=["codex"], effort="high")))
+        self.assertTrue(self.invoke("checks")["ready"])
+        with self.assertRaises(Error) as caught:
+            self.invoke("merge")
+        self.assertEqual(caught.exception.code, "code_review_required")
+        self.assertFalse(self.writes)
 
     def test_merge_rechecks_head_authority_and_recovers_lost_reply_once(self):
         self.verified()

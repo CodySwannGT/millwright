@@ -17,6 +17,7 @@ import delivery_checks as checks
 import delivery_environment
 import delivery_inputs
 import delivery_review
+import code_review
 import delivery_scope
 import ticket_refinement
 import quality
@@ -279,6 +280,9 @@ def plan(p, t=None):
                 conflicts.append("unregistered source hook " + hook)
     remote = policy.get("remote_checks", [])
     ids = [s["id"] for s in [*tests, *remote]]
+    review = code_review.policy(policy)
+    if review:
+        ids.append(code_review.OPERATION)
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
     for rule in policy.get("required", []):
@@ -289,6 +293,7 @@ def plan(p, t=None):
         **({"preserved_assets": quality_assets.summary(assets)} if assets else {}),
         quality=quality.plan(p),
         commands=tests,
+        **({"code_review": review} if review else {}),
         remote=remote,
         controls=controls,
         conflicts=conflicts,
@@ -312,6 +317,8 @@ def plan(p, t=None):
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
                       *checks.ROOT.glob("execution*.*"),
+                      *([checks.ROOT / name for name in ("code_review.py", "review_protocol.py", "capabilities.py")]
+                        if review else []),
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
                       checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
                       checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py",
@@ -1114,6 +1121,7 @@ def land(c, a):
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
     pr = dict(
         disclosure(t, p, cand, proof),
+        **code_review.gate(c, p, cand),
         project=p["id"],
         evidence=proof["evidence"],
         verified_run=None if waiver else proof["run"],
@@ -1125,6 +1133,7 @@ def land(c, a):
     for n in order:
         if n in cand["changed"] and current[n] != cand["pins"][n]:
             guard(c, cand["ticket"], cand["attempt"])
+            code_review.confirm(c, p, pr)
             git(
                 mirrors(p)[n],
                 "update-ref",
@@ -1137,6 +1146,7 @@ def land(c, a):
             c.event("land", cand["id"], dict(component=n, sha=cand["pins"][n]))
             c.commit()
     require(heads(p) == cand["pins"], "integration_race")
+    code_review.confirm(c, p, pr)
     # Rebind the integrated Git refs and evidence to the exact checked
     # combination after interruption or a partially resumed landing.
     if not waiver:
@@ -1385,6 +1395,8 @@ def promote(c, a):
     require(verified.get("candidate") == cid and heads(p) == cand["pins"]
             and verified["verification"] == proof["run"]
             and c.need("pr", cid).get("verified_run") == proof["run"], "stale_candidate")
+    review = code_review.gate(c, p, cand)
+    require(c.need("pr", cid).get("code_review") == review.get("code_review"), "review_changed")
     d = c.get("deployment", p["id"], dict(sequence=0))
     review_remote(c, p, proof)
     if archive := proof["manifest"]["reconciliation"].get("archive"):
@@ -1394,7 +1406,7 @@ def promote(c, a):
     if not existing:
         require(not d.get("pending"), "pending_canary")
         manifest = dict(
-            proof["manifest"], evidence=proof["evidence"], verifier=proof["verifier"], run=proof["run"]
+            proof["manifest"], evidence=proof["evidence"], verifier=proof["verifier"], run=proof["run"], **review
         )
         rid = digest(manifest)
         r = c.put(
