@@ -186,6 +186,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("protected_evaluation")
     if t.get("instrument") == "migration_readback":
         reasons.append("managed_migration")
+    if p.get("migration") or p["id"].startswith("lisa-"):
+        import ops_lisa
+        if not ops_lisa.source_ready(c, p):
+            reasons.append("migration_source")
     if request := t.get("release_request"):
         if request["revision"] != p["rev"]:
             reasons.append("stale_policy")
