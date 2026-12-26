@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -138,6 +139,17 @@ def main():
                "complete" if prepared else "local", *MODES[a.mode]]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
+        # Host load is evidence too: a timing-sensitive case that fails under contention should say so.
+        load, done = [], threading.Event()
+
+        def sample():
+            while True:
+                load.append([round(time.monotonic() - start), *(round(x, 2) for x in os.getloadavg())])
+                if done.wait(30):
+                    return
+
+        sampler = threading.Thread(target=sample, daemon=True)
+        sampler.start()
         with (evidence / "tests.log").open("w") as log:
             proc = subprocess.Popen(
                 cmd, cwd=package, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
@@ -147,6 +159,8 @@ def main():
                 log.write(line)
                 log.flush()
             rc = proc.wait()
+        done.set()
+        sampler.join()
         usage = resource.getrusage(resource.RUSAGE_CHILDREN)
         data = dict(
             package=meta,
@@ -160,6 +174,9 @@ def main():
             child_cpu=usage.ru_utime + usage.ru_stime,
             maxrss=usage.ru_maxrss,
             exit_code=rc,
+            cpus=os.cpu_count(),
+            jobs=os.environ.get("MW_ACCEPT_JOBS"),
+            load=dict(samples=load, max_1m=max(x[1] for x in load), mean_1m=round(sum(x[1] for x in load) / len(load), 2)),
             trace_sha256=hashlib.sha256((evidence / "trace.jsonl").read_bytes()).hexdigest(),
         )
         if rc == 0:
