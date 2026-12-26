@@ -84,6 +84,9 @@ def parse():
         sub.add_argument("name")
         if op in ("init", "adopt"):
             sub.add_argument("--config", type=Path, required=True)
+        if op == "plan":
+            sub.add_argument("--config", type=Path,
+                             help="Propose this changed configuration for a deployed AWS host, changed in place")
         if op in ("deploy", "adopt"):
             sub.add_argument("--approve", required=op == "deploy")
         if op == "prepare":
@@ -146,6 +149,29 @@ def handle(a):
         os.close(fd)
 
 
+def update(path, c, approve):
+    """Apply one approved in-place update, then let the saved configuration and receipt follow the host."""
+    import factory_update
+    saved = read(path / "update-plan.json")
+    new = validate(saved.pop("proposed"))
+    receipt_file = path / "deployment.json"
+    receipt = read(receipt_file)
+    if receipt["config"] == saved["config"] and c == new:
+        return dict(receipt, replayed=True, next="Historical update. Run factory status for live readiness.")
+    require(c == new or sha(encode(c)) == saved["previous_config"], "plan_changed")
+    if sha(encode(c)) == saved["previous_config"] and not (path / "update-intent.json").exists():
+        # Unless an earlier run already applied it, the plan must still be what this configuration proposes now.
+        require(factory_update.plan(path, new, c, receipt) == {k: v for k, v in saved.items()}, "plan_changed")
+    result = factory_update.apply(path, new, saved)
+    # Receipt first: host commands compare it with the saved configuration, which follows at once.
+    receipt.update(config=saved["config"], updates=receipt.get("updates", []) + [
+        dict(plan_sha256=approve, fields=saved["fields"], at=int(time.time()))])
+    save(receipt_file, receipt)
+    save(path / "factory.json", new)
+    (path / "update-intent.json").unlink(missing_ok=True)
+    return dict(result, name=path.name, next="Run factory status for live readiness.")
+
+
 def operate(a, path):
     config = path / "factory.json"
     if a.op == "init":
@@ -164,9 +190,20 @@ def operate(a, path):
         return cloud.prepare(path, a) if a.op == "prepare" else cloud.inspect(path, c)
     from factory_control import plan, deploy, observe, adopt
     if a.op == "plan":
+        if a.config is not None:
+            # The saved configuration stays until the host matches the new one, so host commands keep working.
+            import factory_update
+            new = validate(read(a.config))
+            require((path / "deployment.json").exists(), "deploy_first")
+            p = factory_update.plan(path, new, c, read(path / "deployment.json"))
+            save(path / "update-plan.json", dict(p, proposed=new))
+            return p
         p = plan(path, c)
         save(path / "plan.json", p)
         return p
+    if a.op == "deploy" and (path / "update-plan.json").exists() and \
+            read(path / "update-plan.json")["plan_sha256"] == a.approve:
+        return update(path, c, a.approve)
     if a.op == "deploy":
         approved = read(path / "plan.json")
         require(valid(r"[a-f0-9]{64}", a.approve) and approved["plan_sha256"] == a.approve, "approval_mismatch")
