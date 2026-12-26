@@ -2,7 +2,9 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -206,3 +208,103 @@ class InstalledCases(unittest.TestCase):
                      "    @unittest.expectedFailure\n    def test_two(self): self.fail()\n"):
             report, _ = self.run_fixture(body)
             self.assertIsNone(report)
+
+
+class ParallelCases(unittest.TestCase):
+    """Module shards must produce the same accounting and one standard log as a serial run."""
+
+    MODULES = {
+        "test_alpha": "import os, unittest\n"
+                      "def trace(name):\n"
+                      "    if os.getenv('MW_TRACE'):\n"
+                      "        open(os.environ['MW_TRACE'], 'a').write(name + '\\n')\n"
+                      "class Alpha(unittest.TestCase):\n"
+                      "    @classmethod\n"
+                      "    def setUpClass(cls): cls.shared = os.getpid()\n"
+                      "    def test_one(self): trace('alpha.one')\n"
+                      "    def test_two(self):\n"
+                      "        trace('alpha.two'); self.assertEqual(self.shared, os.getpid())\n",
+        "test_beta": "import os, unittest\n"
+                     "class Beta(unittest.TestCase):\n"
+                     "    def test_three(self):\n"
+                     "        if os.getenv('MW_TRACE'):\n"
+                     "            open(os.environ['MW_TRACE'], 'a').write('beta.three\\n')\n",
+    }
+
+    def run_suite(self, jobs, extra=None, selectors=("discover", "-v")):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for name, body in {**self.MODULES, **(extra or {})}.items():
+            (root / (name + ".py")).write_text(body)
+        cases, trace = root / "cases.json", root / "trace.jsonl"
+        env = dict(os.environ, MW_ACCEPT_JOBS=str(jobs), MW_TRACE=str(trace))
+        proc = subprocess.run([sys.executable, "-B", script.with_name("accept_suite.py"), cases, "complete",
+                               *selectors, "--durations", "3"],
+                              cwd=root, text=True, capture_output=True, env=env)
+        report = json.loads(cases.read_text()) if cases.exists() else None
+        return proc, report, trace.read_text() if trace.exists() else ""
+
+    def test_shards_match_a_serial_run_in_one_standard_log(self):
+        serial, expected, serial_trace = self.run_suite(1)
+        proc, report, trace = self.run_suite(4)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(report, expected)
+        self.assertEqual(report["passed"], ["test_alpha.Alpha.test_one", "test_alpha.Alpha.test_two",
+                                            "test_beta.Beta.test_three"])
+        self.assertEqual(re.findall(r"^Ran (\d+) tests? in ", proc.stderr, re.M), ["3"])
+        self.assertEqual(re.findall(r"^OK.*$", proc.stderr, re.M), ["OK"])
+        self.assertEqual(sorted(re.findall(r"^(test\w*) \((\w+\.\w+\.\1)\) \.\.\. ok$", proc.stderr, re.M)),
+                         sorted(re.findall(r"^(test\w*) \((\w+\.\w+\.\1)\) \.\.\. ok$", serial.stderr, re.M)))
+        self.assertIn("Slowest test durations", proc.stderr)
+        # Shard traces join in module order, largest module first, whatever finished first.
+        self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
+        self.assertEqual(sorted(trace.splitlines()), sorted(serial_trace.splitlines()))
+
+    def test_selected_names_are_grouped_by_module(self):
+        proc, report, _ = self.run_suite(4, selectors=("-v", "test_beta", "test_alpha.Alpha.test_two"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(report["passed"], ["test_alpha.Alpha.test_two", "test_beta.Beta.test_three"])
+
+    def test_failure_in_one_shard_fails_the_run(self):
+        extra = {"test_gamma": "import unittest\nclass Gamma(unittest.TestCase):\n"
+                               "    def test_bad(self): self.fail('must fail the run')\n"}
+        proc, report, _ = self.run_suite(4, extra)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(report)
+        self.assertIn("must fail the run", proc.stderr)
+        self.assertEqual(re.findall(r"^Ran (\d+) tests? in ", proc.stderr, re.M), ["4"])
+        self.assertRegex(proc.stderr, r"(?m)^FAILED \(failures=1\)$")
+
+    def test_lost_or_substituted_cases_never_pass(self):
+        for action in ("", "        self._tests[0](result)\n"):
+            body = ("import unittest\nclass Gamma(unittest.TestCase):\n"
+                    "    def test_one(self): pass\n    def test_two(self): pass\n"
+                    "class Missing(unittest.TestSuite):\n    def run(self, result, debug=False):\n"
+                    "        self._tests[0](result)\n" + action + "        return result\n"
+                    "def load_tests(loader, tests, pattern):\n"
+                    "    return Missing(loader.loadTestsFromTestCase(Gamma))\n")
+            proc, report, _ = self.run_suite(4, {"test_gamma": body})
+            self.assertIsNone(report)
+            self.assertIn("case inventory", proc.stderr)
+
+    def test_crashed_shard_fails_the_run(self):
+        extra = {"test_gamma": "import os, unittest\nclass Gamma(unittest.TestCase):\n"
+                               "    def test_exit(self): os._exit(3)\n"}
+        proc, report, _ = self.run_suite(4, extra)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(report)
+        self.assertIn("Shard exited 3 without a report", proc.stderr)
+
+    def test_unsupported_options_run_serially(self):
+        proc, report, _ = self.run_suite(4, selectors=("discover", "-v", "-k", "three"))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(report["passed"], ["test_beta.Beta.test_three"])
+
+    def test_job_count_must_be_positive(self):
+        for value in ("0", "-1", "two"):
+            proc = subprocess.run([sys.executable, "-B", script.with_name("accept_suite.py"), "x", "local",
+                                   "discover"], cwd=tempfile.gettempdir(), text=True, capture_output=True,
+                                  env=dict(os.environ, MW_ACCEPT_JOBS=value))
+            self.assertNotEqual(proc.returncode, 0)
+            self.assertIn("MW_ACCEPT_JOBS", proc.stderr)

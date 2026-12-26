@@ -1,9 +1,23 @@
-"""Run an installed unittest selection and account for each discovered case."""
+"""Run an installed unittest selection and account for each discovered case.
 
+With more than one job, each test module runs in its own process (as hosted CI does), and the
+parent merges the shard reports into one standard unittest log and result. The parent still owns
+the exact case inventory: every discovered case must be reported once by the shards, or the run
+fails, whatever the shards print.
+"""
+
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import os
 from pathlib import Path
+import subprocess
 import sys
+import tempfile
+import time
 import unittest
+import warnings
+
+JOBS = "MW_ACCEPT_JOBS"
 
 
 def inventory(test):
@@ -12,6 +26,15 @@ def inventory(test):
             yield from inventory(child)
     else:
         yield test
+
+
+def jobs():
+    value = os.environ.get(JOBS)
+    if value is None:
+        return max(1, min(6, os.cpu_count() or 1))
+    if not value.isdigit() or int(value) < 1:
+        raise ValueError(JOBS + " must be a positive integer")
+    return int(value)
 
 
 class Result(unittest.TextTestResult):
@@ -24,8 +47,142 @@ class Result(unittest.TextTestResult):
         self.passed.append(test)
 
 
+class Placeholder:
+    """Stands in for a shard's failed test, class fixture or subtest when the parent prints errors."""
+
+    failureException = AssertionError
+
+    def __init__(self, description):
+        self.description = description
+
+    def id(self):
+        return self.description
+
+    def __str__(self):
+        return self.description
+
+    def shortDescription(self):
+        return None
+
+
+class Shards(unittest.TestSuite):
+    """The selected cases, run as one child process per module."""
+
+    def __init__(self, cases, groups, jobs, env):
+        super().__init__(cases)
+        self.groups, self.jobs, self.env = groups, jobs, env
+
+    def run(self, result, debug=False):
+        known = {}
+        for case in inventory(self):
+            known[case.id()] = case
+        with tempfile.TemporaryDirectory(prefix="mw-accept-") as tmp:
+            trace = self.env.get("MW_TRACE")
+
+            def shard(item):
+                index, (module, path, selectors) = item
+                report = Path(tmp) / f"{index}.json"
+                env = dict(self.env, PYTHONPATH=os.pathsep.join(
+                    p for p in (path, self.env.get("PYTHONPATH")) if p))
+                if trace:
+                    env["MW_TRACE"] = str(Path(tmp) / f"{index}.trace")
+                started = time.monotonic()
+                proc = subprocess.run(
+                    [sys.executable, "-B", __file__, "--shard", str(report), *selectors],
+                    stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
+                return module, proc, report, time.monotonic() - started
+
+            with ThreadPoolExecutor(max_workers=self.jobs) as pool:
+                # The largest modules start first. Each module's output is printed whole as it finishes.
+                for job in as_completed([pool.submit(shard, item) for item in enumerate(self.groups)]):
+                    module, proc, report, elapsed = job.result()
+                    result.stream.write(proc.stdout.decode(errors="replace"))
+                    result.stream.flush()
+                    self.merge(result, known, module, proc, report)
+            if trace:
+                # One trace in the parent's module order, whatever order the shards finished in.
+                with open(trace, "ab") as out:
+                    for index in range(len(self.groups)):
+                        part = Path(tmp) / f"{index}.trace"
+                        if part.exists():
+                            out.write(part.read_bytes())
+        return result
+
+    def merge(self, result, known, module, proc, report):
+        if proc.returncode not in (0, 1) or not report.exists():
+            result.errors.append((Placeholder(f"module {module}"),
+                                  f"Shard exited {proc.returncode} without a report"))
+            return
+        data = json.loads(report.read_bytes())
+
+        def case(name):
+            if name not in known:
+                raise ValueError("Shard reported an unselected case: " + name)
+            return known[name]
+
+        result.testsRun += data["run"]
+        for name in data["passed"]:
+            result.passed.append(case(name))
+        for name, reason in data["skipped"]:
+            result.skipped.append((case(name), reason))
+        for kind in ("errors", "failures", "expectedFailures"):
+            for description, text in data[kind]:
+                getattr(result, kind).append((Placeholder(description), text))
+        for description in data["unexpectedSuccesses"]:
+            result.unexpectedSuccesses.append(Placeholder(description))
+        if hasattr(result, "collectedDurations"):
+            for description, elapsed in data["durations"]:
+                result.collectedDurations.append((description, elapsed))
+
+
+VALUED = {"-s", "--start-directory", "--durations"}
+FLAGS = {"-v", "--verbose"}
+
+
+def names(selectors):
+    """The test names given, or None when an option could change what a shard selects or prints."""
+    found, rest = [], list(selectors)
+    if rest[:1] == ["discover"]:
+        rest = rest[1:]
+    while rest:
+        token = rest.pop(0)
+        if token in VALUED and rest:
+            rest.pop(0)
+        elif token in FLAGS:
+            continue
+        elif token.startswith("-"):
+            return None
+        else:
+            found.append(token)
+    return found
+
+
+def groups(selected, selectors):
+    """One shard per module: the whole module after discovery, else the given selectors for it."""
+    chosen = names(selectors)
+    if chosen is None or (selectors[:1] == ["discover"] and chosen):
+        return None
+    modules = {}
+    for case in selected:
+        module = type(case).__module__
+        path = str(Path(sys.modules[module].__file__).resolve().parent)
+        modules.setdefault(module, [path, [], 0])[2] += 1
+    if selectors[:1] == ["discover"]:
+        for module, entry in modules.items():
+            entry[1] = [module]
+    else:
+        for selector in chosen:
+            name = selector.partition(".")[0]
+            if name not in modules:
+                return None
+            modules[name][1].append(selector)
+    order = sorted(modules.items(), key=lambda item: -item[1][2])
+    return [(module, path, ["-v", *chosen]) for module, (path, chosen, _) in order]
+
+
 class Runner(unittest.TextTestRunner):
     resultclass = Result
+    selectors = ()
 
     def run(self, test):
         # A suite normally discards each child after use. Capture the exact selection first.
@@ -36,6 +193,10 @@ class Runner(unittest.TextTestRunner):
         expected = sorted(names.values())
         if not expected or len(selected) != len(set(expected)):
             raise ValueError("Empty or duplicate acceptance case inventory")
+        count = jobs()
+        plan = groups(selected, list(self.selectors)) if count > 1 else None
+        if plan and len(plan) > 1:
+            test = Shards(selected, plan, count, dict(os.environ))
         result = super().run(test)
         if result.wasSuccessful():
             passed = sorted(names[id(case)] for case in result.passed)
@@ -47,9 +208,55 @@ class Runner(unittest.TextTestRunner):
         return result
 
 
+class ShardRunner(unittest.TextTestRunner):
+    """Run one module and write a structured report. The parent prints the only summary."""
+
+    resultclass = Result
+    report = None
+
+    def run(self, test):
+        selected = list(inventory(test))
+        names = {id(case): case.id() for case in selected}
+        result = self._makeResult()
+        unittest.registerResult(result)
+        with warnings.catch_warnings():
+            if self.warnings:
+                warnings.simplefilter(self.warnings)
+            result.startTestRun()
+            try:
+                test(result)
+            finally:
+                result.stopTestRun()
+        self.stream.flush()
+
+        def name(case):
+            return names.get(id(case)) or str(case)
+
+        data = dict(
+            run=result.testsRun,
+            passed=[names[id(case)] for case in result.passed],
+            skipped=[[names[id(case)], reason] for case, reason in result.skipped],
+            unexpectedSuccesses=[result.getDescription(case) for case in result.unexpectedSuccesses],
+            durations=[[d, e] for d, e in getattr(result, "collectedDurations", [])],
+        )
+        for kind in ("errors", "failures", "expectedFailures"):
+            data[kind] = [[result.getDescription(case), text] for case, text in getattr(result, kind)]
+        with Path(self.report).open("x") as f:
+            json.dump(data, f)
+        return result
+
+
+def shard(report, selectors):
+    ShardRunner.report = report
+    program = unittest.main(module=None, argv=["unittest", *selectors], testRunner=ShardRunner, exit=False)
+    return 0 if program.result.wasSuccessful() else 1
+
+
 def main(output, policy, selectors):
     if policy not in ("complete", "local"):
         raise ValueError("Unknown acceptance policy")
+    jobs()
+    Runner.selectors = tuple(selectors)
     program = unittest.main(module=None, argv=["unittest", *selectors], testRunner=Runner, exit=False)
     if not program.result.wasSuccessful():
         return 1
@@ -65,4 +272,6 @@ if __name__ == "__main__":
     # Match python -m unittest. Do not import helpers from the build checkout.
     if not sys.flags.safe_path:
         sys.path[0] = str(Path.cwd())
+    if sys.argv[1:2] == ["--shard"]:
+        sys.exit(shard(sys.argv[2], sys.argv[3:]))
     sys.exit(main(sys.argv[1], sys.argv[2], sys.argv[3:]))
