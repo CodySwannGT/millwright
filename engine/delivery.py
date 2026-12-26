@@ -315,7 +315,7 @@ def plan(p, t=None):
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
                       checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
                       checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py",
-                      checks.ROOT / "ticket_investigation.py"]
+                      checks.ROOT / "ticket_investigation.py", checks.ROOT / "assurance.py"]
         },
     )
 
@@ -357,9 +357,10 @@ def validate_note(note):
 
 
 def serving_policy(policy):
-    # Editing copy approvals does not change a previously signed deployment.
+    # Editing copy approvals or which checks block future releases does not change a previously
+    # signed deployment.
     return digest({key: value for key, value in policy.items()
-                   if key not in ("note_contracts", "require_note_contracts")})
+                   if key not in ("note_contracts", "require_note_contracts", "assurance")})
 
 
 def note_contract(policy, change):
@@ -640,7 +641,9 @@ def resolved_plan(c, p, t, candidate=None):
         delivery_scope.check_documents(spec, t, candidate)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
+    import assurance
     import execution
+    assurance.apply(c, p, t, candidate, spec)
     return inventory_controls(p, execution.attach(c, spec, p, t))
 
 
@@ -722,6 +725,13 @@ def recipe(c, candidate, p, t, *, review=False):
     spec["prd_checks"] = groups
     spec["companions"] = {r["ticket"]: ticket_refinement.plan(c, p, c.need("ticket", r["ticket"]))
                           for r in reconciliation["companions"].values()}
+    if "assurance" in spec:
+        import assurance
+
+        # A surviving companion's acceptance must still be observed before release.
+        needed = set().union(*(assurance.acceptance_checks(dict(acceptance=binding))
+                               for binding in spec["companions"].values()))
+        assurance.restore(spec, needed, "companion")
     record = dict(
         version="1." + str(d.get("sequence", 0) + 1) + ".0",
         date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
@@ -751,6 +761,9 @@ def recipe(c, candidate, p, t, *, review=False):
     )
     if "preserved_assets" in spec:
         manifest.update(preserved_assets=spec["preserved_assets"], git_only=True)
+    if "assurance" in spec:
+        manifest["assurance"] = {k: spec["assurance"][k] for k in ("tier", "approval", "deferred", "blocking",
+                                                                   "classes", "risk")}
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
@@ -985,7 +998,7 @@ def verify(c, a):
         fresh = a.get("fresh") or "archive" in manifest["reconciliation"]
         planned = delivery_scope.authorize(c, run, files, policy, fresh, sources)
         require(
-            spec["commands"] or spec["remote"] or policy.get("static_only") is True
+            spec["commands"] or spec["remote"] or policy.get("static_only") is True or spec.get("deferred")
             or any(not group["pending"] for group in spec["prd_checks"].values()),
             "missing_check",
             "register protected checks",
@@ -1035,6 +1048,11 @@ def verify(c, a):
             scope=t["scope"],
             claims=claims,
         )
+        if "deferred" in spec:
+            # Placement normally keeps bound checks blocking. Count any remaining one as deferred debt.
+            deferred = {x["id"] for x in spec["deferred"]}
+            run["review"]["deferred"] = sorted(set(required) & deferred)
+            run["review"]["unverified"] = sorted(set(run["review"]["unverified"]) - deferred)
         ticket_refinement.review(c, run, files, t, observed, before, authored)
         for change in manifest["changes"]:
             require(set(change["checks"]) <= set(observed)
@@ -1412,6 +1430,11 @@ def promote(c, a):
             ),
         )
         c.put("deployment", p["id"], dict(d, pending=rid))
+        if "assurance" in manifest:
+            import assurance
+
+            # Record debt with the release, so whichever reader activates it leaves a trace.
+            assurance.record(c, r)
         c.commit()
     else:
         r, rid = existing, existing["id"]

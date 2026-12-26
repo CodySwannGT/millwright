@@ -95,7 +95,9 @@ def plan(p, *, read_only=False):
     if not active:
         return controls
     policy = digest(
-        [{k: v for k, v in p["policy"].items() if k != "quality_retired"}, p.get("quality_revision", 1)]
+        # Assurance decides which checks block, not what a rule measures. Changing it keeps retirements.
+        [{k: v for k, v in p["policy"].items() if k not in ("quality_retired", "assurance")},
+         p.get("quality_revision", 1)]
     )
     try:
         engine = evaluator(active)
