@@ -290,6 +290,15 @@ archives imported history as private inactive records and keeps project-owned ov
 Treat mixed files and unproven replacements as holds. Leave their protections in place
 until the replacement passes both a good case and a deliberately broken one.
 
+Check `lisa_guidance` in the plan for agent instructions that could reactivate
+Lisa outside CI. Each entry identifies a file, a count and the first 32 matching
+line numbers. An empty list means the path itself references Lisa.
+Generated host rules, shared learning blocks, skill names and
+mixed project guidance need separate review. Inspect their source and local
+purpose. Preserve project instructions and retire obsolete automation in a
+reviewed change before planning again. The planner neither runs these
+instructions nor deletes text between generated markers.
+
 Start with a read-only inventory. Supply explicit project roots and keep the plans in a private factory home outside those roots. To see a compact report and then inspect one saved plan, run
 
 ```sh

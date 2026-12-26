@@ -165,6 +165,28 @@ def lisa_call(ref):
     return bool(re.search(r"/lisa(?:/|@)", ref, re.IGNORECASE))
 
 
+def guidance_lines(rel, snapshot):
+    """Auto-loaded agent instructions can reactivate Lisa without a shell or workflow call."""
+    path = Path(rel)
+    if path.name.lower() not in {
+        "agents.md", "agents.override.md", "claude.md", "claude.local.md",
+        "gemini.md", "copilot-instructions.md", ".cursorrules", "skill.md",
+    } and not re.search(r"(?:^|/)(?:\.claude/(?:rules|commands|skills|agents)|\.agents/skills|"
+                        r"\.codex/skills|\.cursor/rules|\.github/(?:instructions|prompts))/", rel, re.I):
+        return []
+    # Report only locations. Mixed guidance is project property, including the parts
+    # between generated delimiters. A marker is never permission to strip a block.
+    token = re.compile(rb"(?<![A-Za-z0-9])lisa(?![A-Za-z0-9])", re.I)
+    count, lines = 0, []
+    for i, line in enumerate(snapshot[rel].splitlines(), 1):
+        if token.search(line):
+            count += 1
+            if len(lines) < 32:
+                lines.append(i)
+    if count or token.search(rel.encode()):
+        return dict(count=count, lines=lines)
+
+
 def observe(p, control, sources=None, *, transferring=()):
     require((p / ".git").exists(), "NOT_GIT_ROOT")
     common = Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -192,6 +214,7 @@ def observe(p, control, sources=None, *, transferring=()):
         unknown.append("inherited configuration")
     calls = {}
     workflows = {}
+    guidance = {}
     records = []
     for root, dirs, names in os.walk(p):
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "vendor", ".bundle")]
@@ -270,6 +293,9 @@ def observe(p, control, sources=None, *, transferring=()):
                 replacement=digest(TEMPLATES[rel][1]) if cls == "managed" else None,
                 inverse=d if cls == "managed" else None,
             )
+            if evidence := guidance_lines(rel, snapshot):
+                guidance[rel] = evidence
+                unknown.append("Lisa guidance:" + rel)
     for path, match in templates.items():
         if match == "missing" and (path not in transferring or TEMPLATES[path][1]):
             unknown.append("missing template:" + path)
@@ -365,6 +391,7 @@ def observe(p, control, sources=None, *, transferring=()):
         config=digest(config),
         calls=calls,
         workflows=workflows,
+        **({"lisa_guidance": guidance} if guidance else {}),
         records=records,
         worktrees=git(p, "worktree", "list", "--porcelain").splitlines(),
         stashes=git(p, "stash", "list", "--format=%H").splitlines(),
@@ -557,6 +584,12 @@ def preserve_quality(m, p, control, *, rollback=False):
         scan["files"].get(GATE_CONFIG) == original_scan["files"].get(GATE_CONFIG)
     ):
         tolerated.add(GATE_HOLD)
+    if rollback:
+        # A pre-upgrade plan may not have recognized these instructions. Permit the
+        # original bytes only when returning control to the previous writer.
+        for name in scan.get("lisa_guidance", {}):
+            if scan["files"][name] == original_scan["files"].get(name):
+                tolerated.add("Lisa guidance:" + name)
     require(set(scan["unknown"]) <= tolerated, "CONTROL_DRIFT")
 
     wrappers = {p / name for name in changed}
@@ -749,7 +782,8 @@ def summary(plan):
                               unresolved=gates["unresolved"])
     return dict(id=plan["id"], root=plan["root"], phase=plan["phase"], head=obs["head"], **extra,
                 holds=dict(holds), replacements=sorted(k for k, v in obs["files"].items() if v["action"] == "replace"),
-                lisa_workflows=workflows, templates=obs.get("templates", {}),
+                lisa_workflows=workflows, lisa_guidance=obs.get("lisa_guidance", {}),
+                templates=obs.get("templates", {}),
                 **{k: obs.get(k) for k in ("declared", "pinned", "installed", "receipt", "apply_receipts",
                                            "packages", "version_gaps", "lisa_scripts")})
 

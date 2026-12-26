@@ -156,6 +156,30 @@ class Discovery(unittest.TestCase):
         self.assertIn("unresolved version source:bun.lock", obs["unknown"])
         self.assertNotIn("private.invalid", json.dumps(obs))
 
+    def test_agent_instructions_are_evidence_only_even_in_mixed_files(self):
+        files = {
+            "AGENTS.md": "# Project rules\nPreserve my wording\n<!-- LISA_HOST_RULES_START -->\n"
+                         "Private instruction\n<!-- LISA_HOST_RULES_END -->\n",
+            "CLAUDE.md": "@AGENTS.md\n<!-- Lisa: import the canonical rules -->\n",
+            "sub/AGENTS.override.md": "<!-- BEGIN lisa-cross-pollinate: rule:PROJECT_RULES -->",
+            ".claude/rules/service.md": "Read .lisa/PROJECT_LEARNINGS.md",
+            ".agents/skills/lisa-tools/SKILL.md": "Do something",
+        }
+        for name, content in files.items():
+            self.write(name, content)
+        self.write("docs/history.md", "Lisa was retired")
+        self.write("other/AGENTS.md", "Use the project's own examples.")
+        plan = self.plan()
+        compact = self.f("project.migrate", status=plan["id"], summary=True)
+        self.assertEqual(set(compact["lisa_guidance"]), files.keys())
+        self.assertEqual(compact["lisa_guidance"]["AGENTS.md"], dict(count=2, lines=[3, 5]))
+        self.assertEqual(compact["lisa_guidance"][".agents/skills/lisa-tools/SKILL.md"], dict(count=0, lines=[]))
+        self.assertNotIn("Private instruction", json.dumps(plan))
+        for path in files:
+            self.assertIn("Lisa guidance:" + path, compact["holds"])
+            self.assertNotIn(path, compact["replacements"])
+        self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
+
     def test_gate_declarations(self):
         def sha(s):
             return hashlib.sha256(s.encode()).hexdigest()

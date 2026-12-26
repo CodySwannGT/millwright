@@ -68,6 +68,16 @@ class SourceHandoff(unittest.TestCase):
         self.assertEqual(c.need("index", self.project)["sources"], {"app": prior})
         self.assertFalse(self.ready())
 
+    def test_mixed_guidance_arriving_during_handoff_is_preserved_and_blocks_activation(self):
+        path = self.root / "AGENTS.md"
+        content = "Keep local rules.\n<!-- LISA_PROJECT_LEARNINGS_START -->\n"
+        path.write_text(content)
+        with self.assertRaisesRegex(Error, "CONTROL_DRIFT"):
+            self.c.call("project.migrate", dict(resume=self.m["id"]))
+        self.assertEqual(path.read_text(), content)
+        self.assertEqual(json.loads(self.control.read_bytes())["writer"], "none")
+        self.assertFalse(self.ready())
+
     def test_unrelated_mirror_work_stops_before_the_checkout_changes(self):
         prior = self.m["observed"]["head"]
         tree = git(self.mirror, "rev-parse", prior + "^{tree}")
