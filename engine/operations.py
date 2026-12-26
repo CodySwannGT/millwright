@@ -338,7 +338,15 @@ EXECUTION = {
     "execution.compare": "Preview or run a bounded offline comparison {verification,check,challenger,seconds,approve?}",
 }
 
+ASSURANCE = {
+    "assurance.plan": "Read the client quality policy, placements, debt and ratchets {project|ticket}",
+    "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}; expected is the assurance record revision",
+    "check.debt": "List deferred checks per deployed release {project}",
+    "check.periodic": "Run deferred checks on the active release and trace failures {project,check?}",
+}
+
 HANDLERS = {
+    "assurance": ASSURANCE,
     "execution": EXECUTION,
     "publication": PUBLICATION,
     "github_app": GITHUB_APP,

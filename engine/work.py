@@ -1080,6 +1080,9 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import assurance
+            # Deferred checks run against deployed releases on their cadence, one per tick.
+            assurance.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             try:
