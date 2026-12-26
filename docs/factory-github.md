@@ -1,5 +1,9 @@
 # Connect an enrolled repository to GitHub
 
+For projects that require [independent code review](code-review.md), publishing a
+review branch lets an App examine it. Merge still requires signed coverage of
+the candidate, even when GitHub reports every required context as successful.
+
 Use this optional setup when the factory should work with GitHub independently of a workstation. The controller can fetch source, synchronize issues, publish verified changes and check a PR. You can grant issue editing and merging separately. Skip this step for local work or an existing connector. An agent needs no GitHub login to make a local commit.
 
 Use one private GitHub App for this trust boundary. Keep the runner registration App separate. The credential gateway holds access to the signing key in Bitwarden Secrets Manager. Only a dedicated controller identity can request a short-lived [installation token](https://docs.github.com/en/apps/creating-github-apps/authenticating-with-a-github-app/generating-an-installation-access-token-for-a-github-app). Keep that identity out of workers, CI, project checkouts, and backup exports. Anyone with the client key and access to the private gateway could request the approved permissions.

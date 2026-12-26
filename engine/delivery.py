@@ -18,11 +18,13 @@ import delivery_environment
 import delivery_inputs
 import delivery_readiness
 import delivery_review
+import code_review
 import delivery_scope
 import ticket_refinement
 import quality
 import quality_assets
 import delivery_transport as transport
+import assurance
 from core import Error, canonical, digest, now, require, uid
 from operations import DELIVERY as OPS
 
@@ -280,6 +282,9 @@ def plan(p, t=None):
                 conflicts.append("unregistered source hook " + hook)
     remote = policy.get("remote_checks", [])
     ids = [s["id"] for s in [*tests, *remote]]
+    review = code_review.policy(policy)
+    if review:
+        ids.append(code_review.OPERATION)
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
     environment = delivery_readiness.contract(policy)
@@ -296,6 +301,7 @@ def plan(p, t=None):
         environment=environment,
         quality=quality.plan(p),
         commands=tests,
+        **({"code_review": review} if review else {}),
         remote=remote,
         controls=controls,
         conflicts=conflicts,
@@ -319,10 +325,12 @@ def plan(p, t=None):
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
                       *checks.ROOT.glob("execution*.*"),
+                      *([checks.ROOT / name for name in ("code_review.py", "review_protocol.py", "capabilities.py")]
+                        if review else []),
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
                       checks.ROOT / "knowledge.py", checks.ROOT / "economy_verify.py",
                       checks.ROOT / "intent.py", checks.ROOT / "scopes.py", checks.ROOT / "ticket_refinement.py",
-                      checks.ROOT / "ticket_investigation.py"]
+                      checks.ROOT / "ticket_investigation.py", checks.ROOT / "assurance.py"]
         },
     )
 
@@ -649,6 +657,7 @@ def resolved_plan(c, p, t, candidate=None):
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
     import execution
+    assurance.apply(c, p, t, candidate, spec)
     return inventory_controls(p, execution.attach(c, spec, p, t))
 
 
@@ -730,6 +739,10 @@ def recipe(c, candidate, p, t, *, review=False):
     spec["prd_checks"] = groups
     spec["companions"] = {r["ticket"]: ticket_refinement.plan(c, p, c.need("ticket", r["ticket"]))
                           for r in reconciliation["companions"].values()}
+    if "assurance" in spec:
+        # Place checks over everything this release ships, including earlier unreleased landings,
+        # and keep a surviving companion's acceptance observed before release.
+        assurance.widen(c, p, t, candidate, spec, reconciliation)
     record = dict(
         version="1." + str(d.get("sequence", 0) + 1) + ".0",
         date=datetime.date.fromtimestamp(candidate["created"]).isoformat(),
@@ -759,6 +772,9 @@ def recipe(c, candidate, p, t, *, review=False):
     )
     if "preserved_assets" in spec:
         manifest.update(preserved_assets=spec["preserved_assets"], git_only=True)
+    if "assurance" in spec:
+        # Only the placement and settings: the manifest is part of the proof key.
+        manifest["assurance"] = {k: spec["assurance"][k] for k in ("tier", "settings", "deferred", "blocking")}
     from economy_replay import gate
 
     manifest["reproductions"] = gate(c, candidate)
@@ -825,7 +841,8 @@ def preflight(c, cand, *, review=False):
     require(review or not (p.get("preserved_assets") or t.get("review_target")), "git_review_only")
     validate_source(c, cand, t, p)
     spec, manifest, history = recipe(c, cand, p, t, review=review)
-    key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
+    key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
+                  t.get("dependencies")])
     return t, p, spec, manifest, history, key
 
 
@@ -1051,6 +1068,11 @@ def verify(c, a):
             scope=t["scope"],
             claims=claims,
         )
+        if "deferred" in spec:
+            # Placement normally keeps bound checks blocking. Count any remaining one as deferred debt.
+            deferred = {x["id"] for x in spec["deferred"]}
+            run["review"]["deferred"] = sorted(set(required) & deferred)
+            run["review"]["unverified"] = sorted(set(run["review"]["unverified"]) - deferred)
         ticket_refinement.review(c, run, files, t, observed, before, authored)
         for change in manifest["changes"]:
             require(set(change["checks"]) <= set(observed)
@@ -1131,6 +1153,7 @@ def land(c, a):
     order = list(dict.fromkeys([*p["policy"].get("landing_order", []), *cand["changed"]]))
     pr = dict(
         disclosure(t, p, cand, proof),
+        **code_review.gate(c, p, cand),
         project=p["id"],
         evidence=proof["evidence"],
         verified_run=None if waiver else proof["run"],
@@ -1142,6 +1165,7 @@ def land(c, a):
     for n in order:
         if n in cand["changed"] and current[n] != cand["pins"][n]:
             guard(c, cand["ticket"], cand["attempt"])
+            code_review.confirm(c, p, pr)
             git(
                 mirrors(p)[n],
                 "update-ref",
@@ -1154,6 +1178,7 @@ def land(c, a):
             c.event("land", cand["id"], dict(component=n, sha=cand["pins"][n]))
             c.commit()
     require(heads(p) == cand["pins"], "integration_race")
+    code_review.confirm(c, p, pr)
     # Rebind the integrated Git refs and evidence to the exact checked
     # combination after interruption or a partially resumed landing.
     if not waiver:
@@ -1402,6 +1427,8 @@ def promote(c, a):
     require(verified.get("candidate") == cid and heads(p) == cand["pins"]
             and verified["verification"] == proof["run"]
             and c.need("pr", cid).get("verified_run") == proof["run"], "stale_candidate")
+    review = code_review.gate(c, p, cand)
+    require(c.need("pr", cid).get("code_review") == review.get("code_review"), "review_changed")
     d = c.get("deployment", p["id"], dict(sequence=0))
     review_remote(c, p, proof)
     if archive := proof["manifest"]["reconciliation"].get("archive"):
@@ -1411,7 +1438,7 @@ def promote(c, a):
     if not existing:
         require(not d.get("pending"), "pending_canary")
         manifest = dict(
-            proof["manifest"], evidence=proof["evidence"], verifier=proof["verifier"], run=proof["run"]
+            proof["manifest"], evidence=proof["evidence"], verifier=proof["verifier"], run=proof["run"], **review
         )
         rid = digest(manifest)
         r = c.put(
@@ -1429,6 +1456,9 @@ def promote(c, a):
             ),
         )
         c.put("deployment", p["id"], dict(d, pending=rid))
+        if "assurance" in manifest:
+            # Record debt with the release, so whichever reader activates it leaves a trace.
+            assurance.record(c, r)
         c.commit()
     else:
         r, rid = existing, existing["id"]
@@ -1499,7 +1529,8 @@ def reconcile_delivery(c, a):
     import knowledge
     require(knowledge.pins(c, t) == m["intent"], "stale_intent")
     spec, manifest, history = recipe(c, cand, p, t)
-    key = digest([spec, manifest, history, t.get("design"), t.get("scenario"), t.get("dependencies")])
+    key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
+                  t.get("dependencies")])
     proof = report(c, cand["id"], key)
     require(proof["run"] == m["run"], "proof_required")
     review_remote(c, p, proof)

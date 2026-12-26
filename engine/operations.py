@@ -338,7 +338,22 @@ EXECUTION = {
     "execution.compare": "Preview or run a bounded offline comparison {verification,check,challenger,seconds,approve?}",
 }
 
+ASSURANCE = {
+    "assurance.plan": "Read the client quality policy, placements, debt and ratchets {project|ticket}",
+    "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}; expected is the assurance record revision",
+    "check.debt": "List deferred checks per deployed release {project}",
+    "check.periodic": "Run deferred checks on the active release and trace failures {project,check?}",
+}
+
+CODE_REVIEW = {
+    "review.request": "Prepare private pinned diffs and base rules for the selected reviewer {candidate}",
+    "review.status": "Inspect independent review coverage before integration {candidate}",
+    "review.record": "Verify and retain one signed review {candidate,data,signature}",
+}
+
 HANDLERS = {
+    "assurance": ASSURANCE,
+    "code_review": CODE_REVIEW,
     "execution": EXECUTION,
     "publication": PUBLICATION,
     "github_app": GITHUB_APP,

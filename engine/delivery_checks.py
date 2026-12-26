@@ -506,8 +506,9 @@ def check_browser_pin():
     return value
 
 
-@functools.lru_cache(maxsize=1)
 def chrome_digest(path, device, inode, changed):
+    # The inode and ctime can be identical across two different writes on a coarse
+    # filesystem clock. Validate the bytes at every protected readback.
     with path.open("rb") as f:
         info = os.fstat(f.fileno())
         require((info.st_dev, info.st_ino, info.st_ctime_ns) == (device, inode, changed), "changed_check_browser")

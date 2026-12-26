@@ -186,6 +186,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("protected_evaluation")
     if t.get("instrument") == "migration_readback":
         reasons.append("managed_migration")
+    if p.get("migration") or p["id"].startswith("lisa-"):
+        import ops_lisa
+        if not ops_lisa.source_ready(c, p):
+            reasons.append("migration_source")
     if request := t.get("release_request"):
         if request["revision"] != p["rev"]:
             reasons.append("stale_policy")
@@ -702,6 +706,16 @@ def run(c, a):
         if t["state"] == "integrating":
             if t.get("review_target"):
                 return t
+            import code_review
+            review = code_review.status(c, c.need("project", t["project"]), c.need("candidate", t["candidate"]))
+            if review and review["state"] == "changes_requested":
+                return finish(c, slot, "repair", "code_review", code_review=review)
+            if review and review["state"] != "approved":
+                # Waiting for an external decision is intentional. Recovery must not run a
+                # new driver on every poll. The lease and the original fence still apply.
+                active = c.need("attempt", slot["id"])
+                c.put("attempt", slot["id"], dict(active, automatic=False))
+                return dict(t, code_review=review)
             if c.need("proof", t["candidate"]).get("pending_prd"):
                 c.call("git.land", dict(args, defer_release=True))
                 return c.need("ticket", tid)
@@ -1080,6 +1094,9 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import assurance
+            # Deferred checks run against deployed releases on their cadence, one per tick.
+            assurance.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             try:

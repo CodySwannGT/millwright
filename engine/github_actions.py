@@ -249,7 +249,10 @@ def published(c, app, pr, baseline=None):
     require(not ticket.get("review_target"), "git_review_only")
     proof = delivery.report(c, candidate["id"], key)
     require(proof["run"] == effect["proof"] and not proof.get("pending_prd"), "proof_required")
-    verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid)
+    import code_review
+
+    verified = dict(ticket=effect["ticket"], proof=effect["proof"], publication=eid,
+                    **code_review.gate(c, project, candidate))
     if ticket["state"] == "integrating" and ticket.get("candidate") == candidate["id"]:
         verified["handoff"] = dict(attempt=candidate["attempt"], candidate=candidate["id"],
                                    acceptance=manifest["acceptance"], ticket=ticket["id"])

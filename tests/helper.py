@@ -64,6 +64,7 @@ class Factory:
                                     "credential",
                                     "access.grant",
                                     "preview",
+                                    "review.",
                                     "gateway",
                                 ]
                             )
