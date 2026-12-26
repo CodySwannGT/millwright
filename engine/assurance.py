@@ -645,6 +645,23 @@ def start(c, p, check, holder):
     return c.put("assurance_trace", uid(), trace)
 
 
+def measured_state(test, command):
+    """A missing observation can establish neither a regression nor a clean release."""
+    rc = test.get("rc")
+    if test.get("rule") != command["id"] or type(rc) is not int:
+        return "unavailable"
+    if test.get("state") == "failed" and rc > 0 and rc not in (125, 126, 127):
+        return "failed"
+    observed = test.get("observed")
+    passed = test.get("passed_cases")
+    if (test.get("state") == "passed" and rc == 0 and test.get("missing") == []
+            and type(observed) is int and observed >= max(1, command.get("minimum", 1))
+            and isinstance(passed, list) and all(isinstance(case, str) for case in passed)
+            and observed == len(set(passed))):
+        return "passed"
+    return "unavailable"
+
+
 def measure(c, p, release_id, check):
     """One check against one release's deployed source pins. Never against mirror heads."""
     import delivery_baseline
@@ -656,10 +673,9 @@ def measure(c, p, release_id, check):
         if exc.code == "superseded":
             raise
         return dict(release=release_id, state="unavailable", reason=exc.code, at=now())
-    state = test["state"]
+    state = measured_state(test, local_checks(p["policy"])[check])
     return dict(release=release_id, pins=release["manifest"]["pins"], at=now(),
-                state="passed" if state == "passed" else "unavailable" if state == "unavailable" else "failed",
-                observed=state, log_ref=test.get("log_ref"), rc=test.get("rc"))
+                state=state, observed=test.get("state"), log_ref=test.get("log_ref"), rc=test.get("rc"))
 
 
 def target_of(trace):

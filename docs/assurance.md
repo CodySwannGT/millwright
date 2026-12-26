@@ -57,7 +57,8 @@ Periodic work is a persisted trace that runs one check per step. The scheduler t
 A trace first runs the check on the active release's deployed source pins, never the mirror heads, so landed but undeployed work is not blamed. A pass clears the debt up to the active release. Exposed releases rolled back after the active release are then run in deployment order. A failure there is an escape of that release. On a failure of the active release, it runs the check on the release the first deferral replaced (its `previous`), then bisects the deferred releases in at most 12 runs. It records an `escape` with one deduplicated incident ticket only when a passing predecessor was observed. Releases before the responsible one are marked verified. Other failures open one incident ticket without an escape or ratchet:
 
 - `baseline_failing`: the verified baseline also fails, for example from environment drift, a changed command or a flaky check.
-- `inconclusive`: no passing predecessor, an unavailable run or the 12-run bound.
+- An `unavailable` result means the active check could not establish an outcome. A skipped check, inconclusive adapter result or empty pass leaves the debt open. Retry after restoring the check.
+- An `inconclusive` trace lacks a passing predecessor, has an unavailable comparison or reached the 12-run bound.
 - `no_debt`: a manual run fails with nothing deferred.
 
 A check with an open escape gets no second escape until the first is cleared.

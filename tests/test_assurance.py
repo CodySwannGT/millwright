@@ -37,7 +37,8 @@ def container(artifact, policy, spec, *, executor=None):
         observed = archive.extractfile(path).read().decode()
     passed = observed == expected
     return dict(rule=spec["id"], argv=spec["argv"], state="passed" if passed else "failed", rc=0 if passed else 1,
-                missing=[] if passed else spec["cases"], controls=[], log=f"{path}={observed}\n")
+                missing=[] if passed else spec["cases"], controls=[], log=f"{path}={observed}\n",
+                observed=len(spec["cases"]) if passed else 0, passed_cases=spec["cases"] if passed else [])
 
 
 class Case(unittest.TestCase):
@@ -463,6 +464,45 @@ class Periodic(Case):
 
     def run_periodic(self, **args):
         return self.c.call("check.periodic", dict(project="p", **args))["results"]
+
+    def test_skipped_and_unmeasured_periodic_runs_leave_debt_open(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(notes="extra"))
+        self.refresh()
+        for state in ("skipped", "inconclusive", "passed"):
+            def incomplete(*args, **kwargs):
+                result = container(*args, **kwargs)
+                # Only the active release has incomplete observations. Its predecessor passes.
+                with tarfile.open(args[0]) as archive:
+                    if "src/notes" in archive.getnames():
+                        result.update(state=state, observed=0, passed_cases=[], missing=[] if state == "passed"
+                                      else ["fast"])
+                return result
+            with self.subTest(state=state), patch.object(checks, "test_command", side_effect=incomplete):
+                trace, = self.run_periodic()
+                self.assertEqual(trace["outcome"], "unavailable")
+                self.assertEqual([row["observed"] for row in trace["runs"]], [state])
+                self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+                self.assertEqual(self.c.all("escape"), [])
+                self.assertEqual(self.c.all("assurance_ratchet"), [])
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "passed")
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+
+    def test_uncertain_predecessor_cannot_establish_an_escape(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(load="slow"))
+        self.refresh()
+        def uncertain(*args, **kwargs):
+            result = container(*args, **kwargs)
+            if result["state"] == "passed":
+                result.update(state="skipped", missing=["fast"])
+            return result
+        with patch.object(checks, "test_command", side_effect=uncertain):
+            trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "inconclusive")
+        self.assertEqual(self.c.all("escape"), [])
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
 
     def test_runs_against_deployed_pins_not_heads(self):
         deployed = delivery.heads(self.project())
