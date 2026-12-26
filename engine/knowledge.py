@@ -243,7 +243,9 @@ def adopt(c, op, a):
     branch = safe(a.get("branch", "main"))
     policy = a.get("policy", {})
     import quality
+    import delivery_readiness
 
+    policy = delivery_readiness.enroll(policy)
     quality.validate(policy)
     intent.validate(c, id, policy)
     assets = a.get("preserved_assets", {})
@@ -681,7 +683,9 @@ def handle(c, op, a):
         project = c.need("project", a["project"])
         require(c.role == "owner" and isinstance(a["policy"], dict), "denied")
         import quality
+        import delivery_readiness
 
+        a = dict(a, policy=delivery_readiness.enroll(a["policy"], project["policy"]))
         quality.validate(a["policy"])
         intent.validate(c, project["id"], a["policy"])
         if "execution" in a["policy"]:

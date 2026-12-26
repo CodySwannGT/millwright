@@ -234,12 +234,48 @@ def normal(marker, compare):
         sys.exit(3)
 
 
+def fixture_reset(guarded):
+    """Only an independent challenge can credit the check for detecting a fault."""
+    if not guarded:
+        return lambda: None
+    root = Path("/tmp/app")
+    path = root.parent / "fixture.sqlite"
+    pristine = path.read_bytes() if path.exists() else None
+
+    def inventory():
+        # Ignore access time. Include directories, symlinks and replacements.
+        files = {}
+        for p in (root, *root.rglob("*")):
+            s = p.lstat()
+            files[p] = (s.st_dev, s.st_ino, s.st_mode, s.st_size, s.st_mtime_ns, s.st_ctime_ns)
+        return files
+
+    original = inventory()
+
+    def reset():
+        # Do not interpret a dirty check's failure as evidence against a fault.
+        # Omit the second report so the controller returns inconclusive.
+        allowed = {root} if pristine is None else {root, path}
+        if (any(p.isdecimal() and int(p) not in (1, os.getpid()) for p in os.listdir("/proc"))
+                or set(root.parent.iterdir()) - allowed or inventory() != original):
+            print("Cannot isolate challenge after unregistered state changes.")
+            sys.exit(0)
+        if pristine is not None:
+            path.unlink(missing_ok=True)
+            with path.open("xb") as f:
+                f.write(pristine)
+
+    return reset
+
+
 def main():
+    guarded = int(sys.argv.pop(2))
     marker, settings, compare = sys.argv[1:4]
     sys.argv[:] = ["-c"]
     cwd = Path.cwd().relative_to("/tmp/app")
     # Fork before discovery. No application code or imported test state from the
     # original arm survives into the challenge. Both read the same immutable tar.
+    reset = fixture_reset(guarded)
     child = os.fork()
     if child == 0:
         normal(marker, compare == "1")
@@ -247,6 +283,7 @@ def main():
     status = os.waitstatus_to_exitcode(os.waitpid(child, 0)[1])
     if status:
         sys.exit(0 if status == 3 else 1)
+    reset()
     with tempfile.TemporaryDirectory() as temp:
         subprocess.run(["tar", "xf", "/input.tar", "-C", temp], check=True)
         os.chdir(Path(temp) / cwd)

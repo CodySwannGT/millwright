@@ -65,9 +65,20 @@ class Effectiveness(unittest.TestCase):
         self.blocked(vacant)
         self.assertEqual(vacant["tests"][0]["missing"], ["test_order"])
 
-        # A real, sensitive test can still be wrong. The external HTTP consumer
-        # must reject candidate-controlled changes to both behavior and oracle.
+        # A local test can detect a change and still demand the wrong price.
+        # Reject the altered stock before exposing it to the journey.
         unit.write_text(tests.replace("203", "205"))
+        dirty = self.verify()
+        self.blocked(dirty)
+        self.assertEqual(dirty["tests"][0]["observed"], 2)
+        self.assertEqual(dirty["reason"], "environment_unavailable")
+        self.assertNotIn("integrated", dirty)
+        self.assertEqual(self.f("mission.status", project="transit")["environment"]["reason"],
+                         "environment_failed")
+
+        # Restore the stock but overcharge at checkout. The independent HTTP
+        # consumer must still reject a coordinated change to behavior and oracle.
+        prices.write_text(before.replace("sum(row[1] for row in rows)", "sum(row[1]+1 for row in rows)"))
         changed = self.verify()
         self.blocked(changed)
         self.assertEqual(changed["tests"][0]["observed"], 2)
