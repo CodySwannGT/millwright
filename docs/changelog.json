@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.20", "date":"2026-12-26",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-117-py311", "title": "Run the parallel acceptance tests on Python 3.11", "body": "The parallel acceptance tests pass unittest's --durations option only on Python 3.12 and later, as installed acceptance already did, so the Linux release check on Python 3.11 runs them. This release also delivers parallel installed acceptance from the unpublished 1.40.19."}
+      ]
+    },
+    {
       "version":"1.40.19", "date":"2026-12-26",
       "audience":"operators",
       "changes":[
