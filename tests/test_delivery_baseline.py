@@ -30,6 +30,50 @@ class Baseline(unittest.TestCase):
         policy.update(changes)
         return self.f("project.adopt", id="site", repos={"src": str(self.source)}, policy=policy)
 
+    def test_disposable_execution_is_separate_from_release_evidence(self):
+        f = self.f
+        settings = dict(settings={"providers": ["docker"]}, expected=0)
+        registered = f("execution.configure", **settings, approve=f("execution.configure", **settings)["approve"])
+        p = self.adopt(execution={"providers": ["docker"], "max_seconds": 30})
+        baseline = f("check.baseline", project="site")
+        self.assertTrue(baseline["passed"])
+        self.assertEqual(baseline["tests"][0]["execution"]["provider"], "docker")
+        f("release.request", id="FIRST", project="site", authorized=True, expected=p["rev"],
+          pins={"src": self.pin})
+        done = f("run", ticket="FIRST")
+        self.assertEqual(done["state"], "completed", done)
+        proof, = f("list", kind="proof")
+        self.assertEqual(proof["tests"][0]["execution"]["provider"], "docker")
+        releases = f("release.list", project="site")
+        args = dict(candidate=proof["id"], argv=["python3", "-ISc",
+                    "from pathlib import Path; p=Path('src/text.md'); print(p.read_text()); p.write_text('local')"])
+        plan = f("execution.sandbox", **args)
+        self.assertFalse(plan["executed"])
+        self.assertEqual(f.fail("execution.sandbox", **dict(args, argv=["true"]),
+                                approve=plan["approve"]), "approval_changed")
+        self.assertEqual(f.fail("execution.sandbox", candidate=proof["id"], argv=["echo", "\0"]), "invalid_argv")
+        for index in range(2):
+            request = dict(op="execution.sandbox", args=dict(args, approve=plan["approve"]),
+                           request=f"experiment-{index}")
+            answer = f.rpc(request)
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual(f.rpc(request), answer)
+            run = answer["result"]
+            self.assertFalse(run["evidence_for_release"])
+            self.assertIn("expected", run["output"])
+            self.assertEqual(run["experiment"]["rc"], 0)
+            self.assertTrue(run["experiment"]["receipt"]["clean"])
+        self.assertEqual([proof], f("list", kind="proof"))
+        self.assertEqual(releases, f("release.list", project="site"))
+        environment = f("environment.prepare", candidate=proof["id"])
+        self.addCleanup(f, "environment.stop", environment=environment["id"])
+        changed = dict(settings={"providers": ["docker"]}, expected=registered["rev"])
+        f("execution.configure", **changed, approve=f("execution.configure", **changed)["approve"])
+        self.assertEqual(f.fail("execution.sandbox", **args, approve=plan["approve"]), "superseded")
+        self.assertEqual(f.fail("environment.native", environment=environment["id"], generation=environment["generation"],
+                                argv=["true"]), "proof_required")
+        self.assertEqual(len(f("list", kind="execution_experiment")), 2)
+
     def imported(self, *, previous=False, failing=False):
         f = self.f
         p = self.adopt(scoped=previous)

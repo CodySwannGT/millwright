@@ -263,6 +263,10 @@ def adopt(c, op, a):
         require(isinstance(m, dict) and set(m) == {"title", "id", "needs"}, "invalid_mission")
         readiness.validate(m)
     require(len({m["id"] for m in missions}) == len(missions), "duplicate_mission")
+    if "execution" in policy:
+        # Refuse before cloning so a refusal leaves no mirror behind.
+        import execution
+        execution.require_configured(c)
     managed = op == "project.create"
     if managed:
         require(branch == "main", "branch")
@@ -303,7 +307,10 @@ def adopt(c, op, a):
         except Error as e:
             gaps[name] = e.code
     require(mirrors and assets.keys() <= mirrors.keys(), "source_unavailable")
-    if assets:
+    if "execution" in policy:
+        import execution
+        execution.require_configured(c)
+    if assets and c.db.execute("pragma user_version").fetchone()[0] < 2:
         # Commit this fence with the project. Older readers would hydrate and deliver excluded assets.
         c.db.execute("pragma user_version=2")
     p = c.put(
@@ -677,6 +684,9 @@ def handle(c, op, a):
 
         quality.validate(a["policy"])
         intent.validate(c, project["id"], a["policy"])
+        if "execution" in a["policy"]:
+            import execution
+            execution.require_configured(c)
         require("quality_retired" not in a["policy"], "use_quality_retire")
         new = c.put(
             "project",

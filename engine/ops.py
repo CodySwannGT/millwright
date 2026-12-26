@@ -564,7 +564,8 @@ def backup(c, a, retire=False, staged=False):
             src.backup(dst)
             if material:
                 require((p / "state.db").stat().st_size == size, "MATERIAL_CHANGED")
-            fenced = dst.execute("pragma user_version").fetchone()[0] == 2
+            reader = dst.execute("pragma user_version").fetchone()[0]
+            fenced = reader >= 2
             workspaces = c.all("workspace")
             if not retire:
                 # The shared writer fence still excludes restore and retirement. Keep scheduler
@@ -589,7 +590,7 @@ def backup(c, a, retire=False, staged=False):
         hashes = capture_workspaces(c, p, workspaces, None if retire else copies, material)
         manifest = canonical(dict(
             # Older readers ignore the SQLite version during restore. Fail before importing their records.
-            schema=3 if fenced else 2 if copies else 1,
+            schema=reader + 1 if fenced else 2 if copies else 1,
             instance=c.instance,
             workspaces=hashes,
             **({"copies": copies} if copies or fenced else {}),
@@ -767,8 +768,11 @@ def restore(c, a):
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 version = src.execute("pragma user_version").fetchone()[0]
-                require(version in (1, 2) and (version == 2) == (meta["schema"] == 3), "INCOMPATIBLE")
-                if version == 2:
+                require(version in (1, 2, 3) and (meta["schema"] in (1, 2) if version == 1
+                        else meta["schema"] == version + 1), "INCOMPATIBLE")
+                if version == 3:
+                    c.db.execute("pragma user_version=3")
+                elif version == 2:
                     c.db.execute("pragma user_version=2")
                 for tbl, n in (("records", 3), ("events", 8), ("requests", 3)):
                     c.db.execute(f"delete from {tbl}")
@@ -781,7 +785,11 @@ def restore(c, a):
             # Capture the verified prefix before relocation and access reset append events.
             boundary = c.call("audit.verify", {})
             projects = c.all("project")
-            require(version == 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
+            require(version >= 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
+            if version < 3:
+                require(not c.get("execution", "local")
+                        and not any("execution" in p["policy"] for p in projects)
+                        and not any("execution" in t for t in c.all("ticket")), "INCOMPATIBLE")
             for row in c.db.execute("select * from records").fetchall():
                 if meta["home"] + "/" in row["data"]:
                     c.put(
