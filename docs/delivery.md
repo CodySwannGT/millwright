@@ -126,6 +126,8 @@ This inventory is advisory by default. If you already use `policy.strict_control
 
 By default a registered command receives the full candidate. When the complete input set is known, add e.g. `"components":["api","shared"]` to that check. Its isolated archive contains every tracked file in those components. The working directory must be the root or an included component. Exact successful records from this controller and project can be reused across candidates. Reuse includes the component bytes, modes, command, policy, toolchain and effective controls in its key. Keep a full integration check for behavior across components and compare results with `fresh:true`. Review `suspect` after a batch failure. Reduction uses the original bases, component trials and the same failing checks. Interacting components can fail together despite passing individually.
 
+A missing or corrupt component log makes the current verification unavailable. A storage failure while sealing logs or reusable results does the same. The controller releases the verification slot and withholds new cache entries. Restore the affected evidence store and run `check.run` with `fresh` set to true before integration.
+
 Use `prd.put` for a versioned product requirement. At adoption or via `project.policy`, register a suite under `prd_checks` keyed by PRD ID. Registration belongs to the controller. Keep expected behavior and exclusion tests outside the edited repositories. Bind each PRD requirement, acceptance claim and exclusion at least once by its exact text. Update the suite revision when governing intent changes. For example, the following policy fragment assumes an installed entry point that reads one JSON document from stdin and returns a single JSON object.
 
 ```json

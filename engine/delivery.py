@@ -1066,20 +1066,11 @@ def verify(c, a):
         unavailable = ("service_unavailable", "executor_unavailable", "pack_unavailable",
                        "superseded", "stale_intent", "stale_policy", "unconfirmed_guest",
                        "execution_requirements", "private_docker_required", "budget_exhausted",
-                       "artifact_changed", "artifact_corrupt", "missing_artifact", delivery_readiness.FAILURE)
+                       "artifact_changed", "artifact_corrupt", "missing_artifact", "untrusted_cache",
+                       "evidence_unavailable", delivery_readiness.FAILURE)
         state = "unavailable" if reason in unavailable else "failed"
         run.update(state=state, reason=reason, message=str(e)[:1200])
     require(c.need("proof", cid)["rev"] == started_proof["rev"], "superseded")
-    for test in run.get("tests", []):
-        if test.get("cached"):
-            c.read(test["log_ref"])
-            run["evidence"].append(test["log_ref"])
-            continue
-        log = test.pop("log")
-        test["log_ref"] = c.blob(log.encode())
-        run["evidence"].append(test["log_ref"])
-        if test["state"] != "passed":
-            test["detail"] = log[-800:]
     delivery_scope.retain(c, run)
     run["seconds"] = time.monotonic() - started
     c.put("verification", run["run"], run)

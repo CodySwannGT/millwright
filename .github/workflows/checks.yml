@@ -80,7 +80,7 @@ jobs:
             test_signals.Routes.test_thread_outage_and_fallback \
             test_signals.Routes.test_lost_snapshot_and_reopening \
             test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank \
-            test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
+            test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
             test_quality.Quality.test_adoption_and_candidate \
             test_quality.Quality.test_greenfield_and_protected \
