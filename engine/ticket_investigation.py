@@ -126,12 +126,21 @@ def episode_for(c, t):
 
 
 def witnessed(c, t, episode):
+    """Whether the ticket rests on a current observation: the episode's latest signal, or the
+    latest signal of an alert that is still open. Another source's recovery can be the latest
+    without carrying the ticket."""
     if not episode or not episode.get("latest"):
         return False
-    signal = c.get("signal", episode["latest"], {})
-    return (signal.get("ticket") == t["id"] and signal.get("project") == t["project"]
-            and signal.get("episode") == episode["id"] and signal.get("disposition") == "episode"
-            and signal.get("at") == episode["at"])
+    current = [(episode["latest"], episode["at"])] + [
+        (s["signal"], s["at"]) for s in episode.get("sources", {}).values()
+        if not s.get("recovered") and s.get("signal")]
+    for key, at in current:
+        signal = c.get("signal", key, {})
+        if (signal.get("ticket") == t["id"] and signal.get("project") == t["project"]
+                and signal.get("episode") == episode["id"] and signal.get("disposition") == "episode"
+                and signal.get("at") == at):
+            return True
+    return False
 
 
 def missing_inputs(c, t):

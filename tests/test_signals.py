@@ -815,6 +815,17 @@ class Routes(unittest.TestCase):
         self.assertFalse(self.episode(b)["recovered"])
         self.assertTrue(b["ticket"])
 
+    def test_a_late_opening_alert_is_cited_by_its_ticket(self):
+        # Gunner's replay: another source's recovery is the latest signal and carries no ticket.
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=20)
+        opened = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=10)
+        req = dict(ticket=opened["ticket"])
+        self.assertNotIn("reconciliation", self.f("explain", **req)["reasons"])
+        cited = self.f("ticket.refine", **req)["investigation"]["signals"]
+        self.assertEqual([s["id"] for s in cited], [opened["id"]])
+
     def test_two_alerts_of_one_route_in_a_group_recover_separately(self):
         self.route("datadog", ["intake"])
         a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
