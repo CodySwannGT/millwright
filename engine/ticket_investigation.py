@@ -186,10 +186,18 @@ def current(c, p, t):
         signals = [s for s in signals if s.get("episode") == episode["id"] and s["disposition"] == "episode"]
         if t.get("episode") and not witnessed(c, t, episode):
             signals = []
+        # The objective names the first signal, so an alert that is still open leads, newest first.
+        active = {x["signal"]: x["at"] for x in episode.get("sources", {}).values()
+                  if not x.get("recovered") and x.get("signal")}
+        signals.sort(key=lambda s: (s.get("id") not in active, -active.get(s.get("id"), 0)))
     elif t.get("external"):
         signals, more = tracker_signals(c, p, t)
     signals = [s for s in signals if s["project"] == p["id"] and s.get("ticket") == t["id"]]
     result = draft(p, t, signals, summary)
+    if episode:
+        # Say when the bounded review leaves observations out, instead of implying it is complete.
+        result["evidence"] = dict(cited=len(result["signals"]), observed=episode["count"],
+                                  truncated=episode["count"] > len(result["signals"]))
     if not episode and t.get("external") and signals:
         outcomes = mapped_outcomes(p["policy"].get("review", {}), signals)
         mapping = "conflict" if len(outcomes) > 1 else "unique" if outcomes else "unmapped"

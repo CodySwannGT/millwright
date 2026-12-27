@@ -826,6 +826,22 @@ class Routes(unittest.TestCase):
         cited = self.f("ticket.refine", **req)["investigation"]["signals"]
         self.assertEqual([s["id"] for s in cited], [opened["id"]])
 
+    def test_the_brief_leads_with_the_open_alert_and_says_when_evidence_is_cut(self):
+        self.route("datadog", ["intake"])
+        common = dict(group="pay", environment="prod")
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", metric="errors", **common), at=10)
+        self.accept("datadog", dict(alert_id=2, transition="Triggered", metric="latency", **common), at=11)
+        self.accept("datadog", dict(alert_id=2, transition="Recovered", metric="latency", **common), at=12)
+        inv = self.f("ticket.refine", ticket=a["ticket"])["investigation"]
+        self.assertEqual(inv["signals"][0]["id"], a["id"])
+        self.assertIn("errors", inv["objective"])
+        self.assertEqual(inv["evidence"], dict(cited=len(inv["signals"]), observed=3, truncated=False))
+        for n in range(3, 12):
+            self.accept("datadog", dict(alert_id=n, transition="Triggered", metric="cpu", **common), at=10 + n)
+        inv = self.f("ticket.refine", ticket=a["ticket"])["investigation"]
+        self.assertTrue(inv["evidence"]["truncated"])
+        self.assertEqual(inv["evidence"]["observed"], 12)
+
     def test_two_alerts_of_one_route_in_a_group_recover_separately(self):
         self.route("datadog", ["intake"])
         a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
@@ -885,6 +901,24 @@ class EpisodeUpgrade(unittest.TestCase):
         self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
                          {"datadog:d1": dict(at=5, recovered=False, signal="s1")})
         self.assertEqual(self.signals.source_states(self.store({}), dict(count=0, at=-1)), {})
+
+    def test_a_downgrade_write_reaches_only_its_own_alert(self):
+        # Gunner's switch replay: 1.40.23 advanced latest and deployment_order to status 4 (failure)
+        # while the per-alert state still held status 2 (success).
+        order = dict(source="dep", number=4, created=None, signal="s4")
+        episode = dict(latest="s4", at=40, recovered=False, deployment_order=order, sources={
+            "github:9": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
+            "sentry:x": dict(at=5, recovered=False, signal="e1")})
+        rows = {("signal", "s4"): dict(route="github", subject="a", deployment="9")}
+        sources = self.signals.source_states(self.store(rows), episode)
+        self.assertEqual(sources["github:9"], dict(at=40, recovered=False, signal="s4",
+                                                  order=dict(source="dep", number=4, created=None)))
+        self.assertEqual(sources["sentry:x"], episode["sources"]["sentry:x"])
+        # A delayed status 3 is older than 4 for this deployment and changes nothing.
+        self.assertFalse(self.signals.alert_newer(sources["github:9"], dict(source="dep", number=3, created=None), 50, False))
+        stale = dict(episode, latest="s1", deployment_order=dict(order, number=1, signal="s1"))
+        rows[("signal", "s1")] = rows[("signal", "s4")]
+        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:9"]["signal"], "s2")
 
     def test_a_qualified_deployment_identity_is_kept(self):
         scoped = ["github", "origin", "team/project", "deployment", "9"]

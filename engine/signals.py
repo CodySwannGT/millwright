@@ -755,20 +755,25 @@ def alert(route, signal):
 
 
 def source_states(c, episode):
-    """Each alert's latest state in an episode, by route and subject. A 1.40.23 deployment record
-    has only its latest."""
-    if "sources" in episode:
-        return dict(episode["sources"])
-    if episode.get("latest") is None:
-        return {}
-    signal = c.get("signal", episode["latest"], {})
+    """Each alert's latest state in an episode, by route and subject.
+
+    1.40.23 records only the episode's latest signal, also after a downgrade to it. That signal's
+    own alert takes it when it is newer than what that alert holds; no other alert is changed."""
+    sources = dict(episode.get("sources", {}))
+    latest = episode.get("latest")
+    signal = c.get("signal", latest, {}) if latest is not None else {}
     if not signal.get("route"):
-        return {}
-    state = dict(at=episode["at"], recovered=bool(episode.get("recovered")), signal=episode["latest"])
+        return sources
+    state = dict(at=episode["at"], recovered=bool(episode.get("recovered")), signal=latest)
     prior = episode.get("deployment_order")
-    if prior and prior.get("signal") == episode["latest"]:
+    if prior and prior.get("signal") == latest:
         state["order"] = {k: prior[k] for k in ("source", "number", "created")}
-    return {alert(signal["route"], signal): state}
+    name = alert(signal["route"], signal)
+    own = sources.get(name)
+    if own is None or (own.get("signal") != latest
+                       and alert_newer(own, state.get("order"), state["at"], not state["recovered"])):
+        sources[name] = state
+    return sources
 
 
 def alert_newer(own, order, at, actionable):
