@@ -781,10 +781,9 @@ def legacy_superseded(c, route, obj, x, fault, order):
         return None
     if any(seen.get(k) != obj.get(k) for k in ("project", "environment", "service", "release")):
         return None
-    # 1.40.23 also used a bare identifier here. Only a subject other than the group proves the old
-    # record was this explicit group, and not an unrelated alert that happens to share its name.
-    if seen.get("subject") == digest(x["group"]):
-        return None
+    # 1.40.23 kept a provider order only for stable GitHub deployments, and keyed those by a
+    # scoped list unless an explicit group was given, so this record is that explicit group even
+    # when the group's text equals a status or deployment ID.
     return key if provider_order(order, prior) is False else None
 
 

@@ -966,9 +966,8 @@ class EpisodeUpgrade(unittest.TestCase):
         status_only = dict(rows)
         status_only[("signal", "s5")] = dict(old_signal, deployment_kind="deployment_status")
         self.assertIsNone(legacy(dict(group="checkout"), older, rows=status_only))
-        # The old signal must match the exact scope, and must not be a bare identifier named like the group.
-        for change in (dict(environment="stage"), dict(service="api"), dict(release="v0"), dict(project="west"),
-                       dict(subject=self.digest("checkout"))):
+        # The old signal must match the exact scope.
+        for change in (dict(environment="stage"), dict(service="api"), dict(release="v0"), dict(project="west")):
             changed = dict(rows)
             changed[("signal", "s5")] = dict(old_signal, **change)
             self.assertIsNone(legacy(dict(group="checkout"), older, rows=changed), change)
@@ -978,6 +977,12 @@ class EpisodeUpgrade(unittest.TestCase):
         self.assertIsNone(legacy(dict(group="checkout"), None))
         self.assertIsNone(legacy(dict(group="checkout"), older, "alarm"))
         self.assertIsNone(legacy(dict(group="billing"), older))
+        # Review case: a group named like the old status ID is still that explicit group.
+        named = dict(rows)
+        named_key = self.digest(["east", "prod", "web", "v1", "9002", "deployment"])
+        named[("episode", named_key)] = record
+        named[("signal", "s5")] = dict(old_signal, subject=self.digest("9002"))
+        self.assertEqual(legacy(dict(group="9002"), older, rows=named), named_key)
         # Not when the stored order is not the latest signal, or there is no legacy record.
         moved = dict(rows)
         moved[("episode", old_key)] = dict(record, latest="s6")
