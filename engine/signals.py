@@ -750,8 +750,12 @@ def episode_key(r, x, obj, subject, fault, scoped=None):
 
 def alert(route, signal):
     """One alert of one route. Every GitHub deployment status has its own ID, so there the
-    deployment is the alert."""
-    return route + ":" + (signal.get("deployment") or signal["subject"])
+    deployment is the alert. The kind of identifier is part of it: a status ID used when the
+    deployment is missing never matches a deployment ID. 1.40.23 recorded no kind; its
+    deployment signals count as stable deployments."""
+    if signal.get("deployment"):
+        return ":".join([route, signal.get("deployment_kind", "deployment"), signal["deployment"]])
+    return ":".join([route, "subject", signal["subject"]])
 
 
 def source_states(c, episode):
@@ -863,6 +867,7 @@ def ingest(c, r, id, x, at):
         deployment_id = reference.get("id") if isinstance(reference, dict) else None
         stable = type(deployment_id) in (str, int) and bool(deployment_id)
         obj["deployment"] = safe(str(deployment_id if stable else deployment["id"]))
+        obj["deployment_kind"] = "deployment" if stable else "deployment_status"
     if fault == "deployment" and obj.get("release"):
         release = c.get("release", obj["release"])
         if release:

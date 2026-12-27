@@ -643,6 +643,17 @@ class Routes(unittest.TestCase):
         self.deployment(402, 1, "success", at=40, group="g3")  # A's older status, delivered late.
         self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
 
+    def test_a_status_id_never_stands_for_another_deployment(self):
+        # Gunner's boundary replay: deployment 5000 fails; a later report without its deployment
+        # falls back to status ID 5000, which is a different alert.
+        self.route("github", ["intake"])
+        failed = self.deployment(5000, 5001, "failure", at=10, group="g")
+        self.deployment(None, 5000, "success", at=20, group="g")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        failed = self.deployment(None, 6000, "failure", at=10, group="h")
+        self.deployment(6000, 6001, "success", at=20, group="h")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+
     def test_lost_snapshot_and_reopening(self):
         f = self.f
         self.route("github", ["sync"], hosted=True)
@@ -899,7 +910,7 @@ class EpisodeUpgrade(unittest.TestCase):
     def test_a_legacy_record_starts_with_its_latest_source(self):
         rows = {("signal", "s1"): dict(route="datadog", subject="d1")}
         self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
-                         {"datadog:d1": dict(at=5, recovered=False, signal="s1")})
+                         {"datadog:subject:d1": dict(at=5, recovered=False, signal="s1")})
         self.assertEqual(self.signals.source_states(self.store({}), dict(count=0, at=-1)), {})
 
     def test_a_downgrade_write_reaches_only_its_own_alert(self):
@@ -907,18 +918,18 @@ class EpisodeUpgrade(unittest.TestCase):
         # while the per-alert state still held status 2 (success).
         order = dict(source="dep", number=4, created=None, signal="s4")
         episode = dict(latest="s4", at=40, recovered=False, deployment_order=order, sources={
-            "github:9": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
-            "sentry:x": dict(at=5, recovered=False, signal="e1")})
+            "github:deployment:9": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
+            "sentry:subject:x": dict(at=5, recovered=False, signal="e1")})
         rows = {("signal", "s4"): dict(route="github", subject="a", deployment="9")}
         sources = self.signals.source_states(self.store(rows), episode)
-        self.assertEqual(sources["github:9"], dict(at=40, recovered=False, signal="s4",
+        self.assertEqual(sources["github:deployment:9"], dict(at=40, recovered=False, signal="s4",
                                                   order=dict(source="dep", number=4, created=None)))
-        self.assertEqual(sources["sentry:x"], episode["sources"]["sentry:x"])
+        self.assertEqual(sources["sentry:subject:x"], episode["sources"]["sentry:subject:x"])
         # A delayed status 3 is older than 4 for this deployment and changes nothing.
-        self.assertFalse(self.signals.alert_newer(sources["github:9"], dict(source="dep", number=3, created=None), 50, False))
+        self.assertFalse(self.signals.alert_newer(sources["github:deployment:9"], dict(source="dep", number=3, created=None), 50, False))
         stale = dict(episode, latest="s1", deployment_order=dict(order, number=1, signal="s1"))
         rows[("signal", "s1")] = rows[("signal", "s4")]
-        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:9"]["signal"], "s2")
+        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:deployment:9"]["signal"], "s2")
 
     def test_a_qualified_deployment_identity_is_kept(self):
         scoped = ["github", "origin", "team/project", "deployment", "9"]
