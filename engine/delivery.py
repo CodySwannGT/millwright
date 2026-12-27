@@ -1261,7 +1261,7 @@ def authenticate(c, r):
     return c.home / "artifacts" / m["artifact"]
 
 
-def remote(c, r, target, send=False, recovery=None, promotion=None):
+def remote(c, r, target, send=False, recovery=None, promotion=None, before_promotion=None):
     import hmac
     import urllib.error
     import urllib.request
@@ -1315,6 +1315,8 @@ def remote(c, r, target, send=False, recovery=None, promotion=None):
     if promotion:
         if send and receipt is None:
             require(now() < promotion["payload"]["expires"], "stale_release")
+            require(callable(before_promotion), "promotion_pending")
+            before_promotion()
             request("PUT", canonical(promotion["payload"]).encode())
             receipt = request("GET")
         expected = dict(promotion["payload"], effect=effect, applied=True)
@@ -1808,6 +1810,8 @@ def observe(c, a):
         return economy_learn.healthy(c, r, t, a)
     if "rollout" in r["manifest"] and "remote_target" in p["policy"]:
         result = rollout.activate_remote(c, r, observation=key)
+        if result["state"] != "active":
+            return result
     else:
         result = activate(c, dict(r, reason="healthy cohort"))
     if t.get("state") == "observing" and t.get("release") == r["id"]:

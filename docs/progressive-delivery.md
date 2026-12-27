@@ -5,7 +5,7 @@ Choose this when a project can withdraw a release quickly. The first release has
 ## Enroll a project
 
 1. Check the target, independent observer, recovery authority, scheduler and allowed limits with the client. A project policy is a record of the approved boundary. It cannot grant access to a receiver.
-2. Include `millwright.progressive` in the project's `required` array. Preserve all other requirements. The name is reserved. Older controllers will see a missing executor. For an existing project, use the current revision with `project.policy`. A pending rollout or restoration prevents a policy switch.
+2. Include `millwright.progressive` in the project's `required` array. Preserve all other requirements. You can add the first independent observer while enrolling an existing remote target. Changing an existing observer or destination requires a new baseline. The name is reserved. Older controllers will see a missing executor. For an existing project, use the current revision with `project.policy`. A pending rollout or restoration prevents a policy switch.
 3. Preview the [assurance policy](assurance.md). Supply the current assurance revision as `expected` or use zero for a new record. The example assumes an existing local check named `load`.
 
 ```json
@@ -37,5 +37,7 @@ Use the existing signed deployment request protocol for each path. Sign successf
 | `/promotions/<effect>` | Accept `previous`, `release`, `artifact`, `expires` and `observation`. Check the current unexpired canary and predecessor atomically. Return those fields plus `effect` and `applied: true`. |
 | `/releases/<release>` | Confirm the installed release, artifact and health. For a promoted release also attest `exposure: 100`. |
 | `/rollbacks/<effect>` | Restore the specified artifact only from the expected release, or confirm the same automatic expiry has already restored it. Return `expected`, `active`, `artifact` and `applied: true`. The controller verifies the restored release separately. |
+
+If the first attempt fails during a read before any promotion write, the controller records `not_sent`. Exposure stays limited. Resolve the cause and submit a fresh observation while the cohort is still eligible. Only the original process can establish that it never sent the write. The absence of a receipt on recovery cannot establish that.
 
 After a lost install or promotion reply, inspect the pending release and call `release.reconcile` with its ID. Reconciliation reads the existing result without issuing another install or promotion. A missing, inconsistent or unauthenticated readback cannot advance the release. A confirmed canary install resumes observation. An expired canary requires withdrawal. A real receiver needs a separate conformance and recovery exercise before use.
