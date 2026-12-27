@@ -18,6 +18,17 @@ def check(condition):
         raise RuntimeError("restore verification failed")
 
 
+def reconciliation(result):
+    """Only counts leave the guest. A missing publication list cannot prove zero pending writes."""
+    counts = {}
+    for name in ("uncertain", "detached", "publications", "reference_conflicts"):
+        # The restore record omits reference_conflicts when there are none.
+        rows = result.get(name, [] if name == "reference_conflicts" else None)
+        check(isinstance(rows, list))
+        counts[name] = len(rows)
+    return counts
+
+
 def available(storage, floor):
     stats = os.statvfs("/scratch")
     check(os.stat("/scratch").st_dev == storage["device"] and stats.f_fsid == storage["filesystem"])
@@ -96,13 +107,12 @@ def main():
                 pins.append([project["id"], name, ref, pin.decode().strip()])
                 subprocess.run([*git, "fsck", "--full", "--no-dangling"], check=True, stdout=subprocess.DEVNULL)
         heads = json.dumps(sorted(pins), separators=(",", ":")).encode()
-        extra = dict(projects=len(projects), mirrors=len(pins), heads_sha256=hashlib.sha256(heads).hexdigest(),
-                     reference_conflicts=len(result.get("reference_conflicts", [])))
+        extra = dict(projects=len(projects), mirrors=len(pins), heads_sha256=hashlib.sha256(heads).hexdigest())
         extra["snapshot_audit"] = result["snapshot_audit"]
         if "storage" in routine:
             extra["storage"] = dict(storage, start=start, finish=available(storage, "reserve"))
     print(json.dumps(dict(controller=s["uuid"], sha256=result["source"], events=audit["count"],
-                          uncertain=len(result["uncertain"]), detached=len(result["detached"]), paused=True, **extra)))
+                          paused=True, **reconciliation(result), **extra)))
 
 
 if __name__ == "__main__":

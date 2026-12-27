@@ -719,13 +719,118 @@ def latest_observation(episode, order, at, actionable):
     prior = episode.get("deployment_order")
     # A shared incident can span deployments or repositories. Their status IDs
     # do not order each other. An older writer may have changed the latest signal.
-    if (order and prior and prior["signal"] == episode.get("latest")
-            and prior["source"] == order["source"]):
-        for field in ("created", "number"):
-            current, previous = order[field], prior[field]
-            if current is not None and previous is not None and current != previous:
-                return current > previous
+    if order and prior and prior["signal"] == episode.get("latest"):
+        decided = provider_order(order, prior)
+        if decided is not None:
+            return decided
     return at > episode["at"] or (at == episode["at"] and actionable)
+
+
+def provider_order(order, prior):
+    """Whether a status is newer by the provider's own record, or None when it cannot say.
+    Creation times order statuses of any deployment of one route; status IDs only within the
+    same deployment. Without either, the relay clock decides."""
+    fields = ("created", "number") if prior["source"] == order["source"] else ("created",)
+    for field in fields:
+        current, previous = order[field], prior[field]
+        if current is not None and previous is not None and current != previous:
+            return current > previous
+    return None
+
+
+def episode_key(r, x, obj, subject, fault, scoped=None):
+    """The incident a signal belongs to.
+
+    A provider's own identifier means something only within its route: Datadog alert 777 and
+    Sentry issue 777 are unrelated. Only an explicit ``group`` joins signals across routes, and
+    it never matches a bare identifier. ``scoped`` is an identity the route already qualified."""
+    scope = [obj["project"], obj.get("environment"), obj.get("service"), obj.get("release")]
+    explicit = x.get("group") is not None
+    if explicit:
+        part = ["group", x["group"]]
+    elif scoped is not None:
+        return digest(scope + [scoped, fault])
+    else:
+        part = ["route", r["id"], subject]
+    # Records from before 1.40.24 cannot show whether their key was a group or a bare identifier,
+    # so they are never continued here: an old open incident stays open until it is closed,
+    # instead of being closed or merged by a signal it may not belong to.
+    return digest(scope + [part, fault])
+
+
+def legacy_superseded(c, route, obj, x, fault, order):
+    """The 1.40.23 incident an explicit group's signal supersedes nothing in, or None.
+
+    1.40.23 kept an explicit group's incident under ``digest(scope + [group, fault])``, which 1.40.24
+    never continues (see ``episode_key``). A signal already in flight at the upgrade would otherwise
+    start a fresh incident with no history: an old failure after a recorded success could open a
+    ticket and contain a healthy release. When the provider's own clock shows the signal is older
+    than what that record last saw from this same route, return its key: the signal is kept as a
+    receipt only. Another route's signal in the group says nothing about this route's own state, so
+    it never makes this one stale. Without provider time on both sides nothing is decided here."""
+    if x.get("group") is None or not order:
+        return None
+    scope = [obj["project"], obj.get("environment"), obj.get("service"), obj.get("release")]
+    key = digest(scope + [x["group"], fault])
+    old = c.get("episode", key, None) or {}
+    prior = old.get("deployment_order")
+    if not prior or prior.get("signal") != old.get("latest"):
+        return None
+    seen = c.get("signal", prior["signal"], None) or {}
+    if seen.get("route") != route or seen.get("deployment_kind", "deployment") != "deployment":
+        return None
+    if any(seen.get(k) != obj.get(k) for k in ("project", "environment", "service", "release")):
+        return None
+    # 1.40.23 kept a provider order only for stable GitHub deployments, and keyed those by a
+    # scoped list unless an explicit group was given, so this record is that explicit group even
+    # when the group's text equals a status or deployment ID.
+    return key if provider_order(order, prior) is False else None
+
+
+def alert(route, signal):
+    """One alert of one route. A route's GitHub deployments are one alert: a newer deployment
+    replaces an older one, so a failed deployment is over once a later one succeeds. Statuses
+    order each other only within their own deployment (see ``alert_newer``). A status ID used
+    when the deployment is missing is its own alert and never stands for a deployment. 1.40.23
+    recorded no kind; its deployment signals count as stable deployments."""
+    if signal.get("deployment"):
+        if signal.get("deployment_kind", "deployment") == "deployment":
+            return ":".join([route, "deployment"])
+        return ":".join([route, "deployment_status", signal["deployment"]])
+    return ":".join([route, "subject", signal["subject"]])
+
+
+def source_states(c, episode):
+    """Each alert's latest state in an episode, by route and subject.
+
+    1.40.23 records only the episode's latest signal, also after a downgrade to it. That signal's
+    own alert takes it when it is newer than what that alert holds; no other alert is changed."""
+    sources = dict(episode.get("sources", {}))
+    latest = episode.get("latest")
+    signal = c.get("signal", latest, {}) if latest is not None else {}
+    if not signal.get("route"):
+        return sources
+    state = dict(at=episode["at"], recovered=bool(episode.get("recovered")), signal=latest)
+    prior = episode.get("deployment_order")
+    if prior and prior.get("signal") == latest:
+        state["order"] = {k: prior[k] for k in ("source", "number", "created")}
+    name = alert(signal["route"], signal)
+    own = sources.get(name)
+    if own is None or (own.get("signal") != latest
+                       and alert_newer(own, state.get("order"), state["at"], not state["recovered"])):
+        sources[name] = state
+    return sources
+
+
+def alert_newer(own, order, at, actionable):
+    """Whether an observation is newer than its own alert's last one. Another route's later
+    signal in the same incident never makes this alert's observation stale."""
+    prior = own.get("order")
+    if order and prior:
+        decided = provider_order(order, prior)
+        if decided is not None:
+            return decided
+    return at > own["at"] or (at == own["at"] and actionable)
 
 
 def ingest(c, r, id, x, at):
@@ -803,6 +908,7 @@ def ingest(c, r, id, x, at):
         deployment_id = reference.get("id") if isinstance(reference, dict) else None
         stable = type(deployment_id) in (str, int) and bool(deployment_id)
         obj["deployment"] = safe(str(deployment_id if stable else deployment["id"]))
+        obj["deployment_kind"] = "deployment" if stable else "deployment_status"
     if fault == "deployment" and obj.get("release"):
         release = c.get("release", obj["release"])
         if release:
@@ -854,38 +960,48 @@ def ingest(c, r, id, x, at):
             c.put("gate", check_id, dict(at=at, failed=actionable, candidate=cand["id"]))
             reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
-    group = x.get("group", subject)
     order = (deployment_order(r, obj["deployment"], deployment)
              if provider == "github" and deployment and stable else None)
+    scoped = None
     if provider == "github" and deployment and not x.get("group"):
         # GitHub assigns each observation its own status ID. Only an actual
         # deployment ID joins statuses. Scope it to this repository.
         kind = "deployment" if stable else "deployment_status"
-        group = [provider, r["origin"], r["target"], kind, obj["deployment"]]
-    incident = digest(
-        [
-            project,
-            obj.get("environment"),
-            obj.get("service"),
-            obj.get("release"),
-            group,
-            fault,
-        ]
-    )
+        scoped = [provider, r["origin"], r["target"], kind, obj["deployment"]]
+    incident = episode_key(r, x, obj, subject, fault, scoped)
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
+    if alert(r["id"], obj) not in source_states(c, episode):
+        # This route's first signal in the incident, even when another route opened it already.
+        legacy = legacy_superseded(c, r["id"], obj, x, fault, order)
+        if legacy:
+            # Older than the 1.40.23 record it would have joined: a receipt, never a ticket or containment.
+            return c.put("signal", key, dict(obj, disposition="stale", legacy_episode=legacy))
     before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     newest = latest_observation(episode, order, at, actionable)
+    sources = source_states(c, episode)
+    source = alert(r["id"], obj)
+    changed = alert_newer(sources.get(source, dict(at=-1)), order, at, actionable)
+    if changed:
+        sources[source] = dict(at=at, recovered=recovery, signal=key)
+        if order:
+            sources[source]["order"] = {k: order[k] for k in ("source", "number", "created")}
     if newest:
-        episode.update(at=at, recovered=recovery, latest=key)
+        episode.update(at=at, latest=key)
         episode.pop("deployment_order", None)
         if order:
             episode["deployment_order"] = dict(order, signal=key)
-    # Pin the decisive observation even during a burst of late arrivals.
-    episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
-        :ticket_investigation.LIMIT]
-    if order and not newest:
-        # Preserve the receipt and count, without containment or ticket effects.
+    # A shared incident is over only when every alert that reported it has recovered.
+    episode.update(sources=sources, recovered=all(s["recovered"] for s in sources.values()))
+    # Pin the decisive observation, and the evidence of every alert still open, even during a
+    # burst of late arrivals.
+    active = [s["signal"] for s in sorted(sources.values(), key=lambda s: -s["at"])
+              if not s["recovered"] and s.get("signal")]
+    episode["recent"] = list(dict.fromkeys([episode.get("latest", key), *active, key,
+                                            *episode.get("recent", [])]))[:ticket_investigation.LIMIT]
+    if order and not changed:
+        # An older status of this route's deployments. Preserve the receipt and count, without
+        # containment or ticket effects.
         c.put("episode", incident, episode)
         return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))
     if episode.get("ticket") and before != episode["recovered"]:
