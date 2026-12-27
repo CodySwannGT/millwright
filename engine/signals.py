@@ -562,7 +562,7 @@ def outbound(r, action, b, key):
     raise Error("unsupported")
 
 
-def send(c, r, action, key, b):
+def send(c, r, action, key, b, *, question=None):
     require(action in r["actions"] and r["enabled"], "denied")
     eid = digest([c.instance, r["id"], action, key])
     fp = digest(b)
@@ -605,6 +605,10 @@ def send(c, r, action, key, b):
         ),
     )
     c.commit()
+    # The reservation yields the writer. Another operator can answer or revise
+    # an individual question before this controller hands it to the transport.
+    if question is not None and c.get("question", question["id"]) != question:
+        return c.put("effect", eid, dict(intent, state="superseded", reason="question_changed"), intent["rev"])
     try:
         require(c.need("route", r["id"])["rev"] == r["rev"], "route_changed")
         if r.get("github_app") and action == "pr" and ticket.get("review_target"):
@@ -1076,6 +1080,7 @@ def notify(c, r, a):
         "notify",
         q["id"] + str(q["rev"]),
         dict(text=q["question"] + " [" + q["id"] + " rev " + str(q["rev"]) + "]", thread=a.get("thread", r.get("thread"))),
+        question=q,
     )
 
 
