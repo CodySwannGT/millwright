@@ -454,7 +454,7 @@ class StagedRetention(unittest.TestCase):
     def held(self, result):
         return result.returncode != 0 and "inspect backup retention before retry" in result.stderr
 
-    def test_five_managed_names_stop_a_staged_request_and_probe_before_any_call(self):
+    def test_five_managed_names_stop_a_staged_request_and_probe_before_any_backup(self):
         self.names(3)
         (self.backups / ("mw-%032x.age" % 7)).symlink_to(self.root / "missing")  # Never followed.
         (self.backups / ("mw-%032x.age" % 8)).mkdir()
