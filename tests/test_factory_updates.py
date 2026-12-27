@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -77,7 +78,9 @@ class Host(unittest.TestCase):
         self.real_ask = host.ask
         self.rows, self.requests = dict(attempt=[], suite=[], backup=[], worker=[]), {}
         self.instance, self.trace, self.running = dict(rev=1, paused=False), [], None
-        for mock in (patch.object(host, "ask", side_effect=self.answer), patch.object(host.time, "sleep"),
+        # subprocess.wait can sleep while polling a child. Keep those waits off the updater's clock.
+        clock = SimpleNamespace(time=time.time, monotonic=time.monotonic, sleep=Mock())
+        for mock in (patch.object(host, "ask", side_effect=self.answer), patch.object(host, "time", clock),
                      patch.object(host, "serving", side_effect=lambda prefix, pid=None: self.running or self.active())):
             started = mock.start()
             self.addCleanup(mock.stop)
@@ -122,7 +125,7 @@ class Host(unittest.TestCase):
 
     def published(self, name="new", version="2.0.0", sequence=2, change=None, package=None, during=None, **values):
         digest = hashlib.sha256(name.encode()).hexdigest()
-        meta = json.dumps(dict(dict(sha256=digest, sequence=sequence, signer=self.signer, expires=time.time() + 999),
+        meta = json.dumps(dict(dict(sha256=digest, sequence=sequence, signer=self.signer, expires=host.time.time() + 999),
                                **values)).encode()
         (self.path / "meta").write_bytes(meta)
         signature = subprocess.check_output(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", self.key,
@@ -1506,7 +1509,7 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
                 patch.object(host, "confirmed", return_value=False):
             self.assertEqual(self.outcome(), "supervisor_failed")
             prior = host.history(self.prefix)["supervisor"]["refused"]
-            with patch.object(time, "time", return_value=time.time()+host.RETRY+1):
+            with patch.object(host.time, "time", return_value=time.time()+host.RETRY+1):
                 self.assertEqual(self.outcome(), "supervisor_failed")
                 self.assertEqual(self.outcome(), "supervisor_failed")
             self.assertEqual(self.restarts(), 3)
@@ -1586,7 +1589,7 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
             return host.supervisor(prefix, ("313", since))
 
         with self.published(sequence=0), patch.object(host, "confirmed", side_effect=confirm), \
-                patch.object(time, "sleep", side_effect=elapsed.append):
+                patch.object(host.time, "sleep", side_effect=elapsed.append):
             self.assertEqual(self.outcome(), "supervisor_refused")
         self.assertEqual((self.restarts(), self.trace), (2, ["pause", "resume"]))
 
@@ -1599,7 +1602,9 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
         # Exercise the start-time gap even when the host takes over a second to reach this check.
         now = time.time()
         with self.published(sequence=0), patch.object(host, "placed", return_value=now), \
-                patch.object(time, "time", return_value=now), patch.object(time, "sleep", side_effect=arrival) as gap:
+                patch.object(host.time, "time", return_value=now), \
+                patch.object(host.time, "sleep", side_effect=arrival) as gap:
+            self.assertIsNot(time.sleep, gap)
             self.assertEqual(self.outcome(), "waiting")
         gap.assert_called_once_with(1 + 1 / os.sysconf("SC_CLK_TCK"))
         self.assertEqual(self.restarts(), 0)
@@ -1636,8 +1641,8 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
             sleeps = []
             with self.subTest(readings=readings), patch.object(host, "main_process", side_effect=readings), \
                     patch.object(host, "supervisor", return_value=True), \
-                    patch.object(time, "sleep", side_effect=sleeps.append), \
-                    patch.object(time, "monotonic", side_effect=lambda: sum(sleeps)):
+                    patch.object(host.time, "sleep", side_effect=sleeps.append), \
+                    patch.object(host.time, "monotonic", side_effect=lambda: sum(sleeps)):
                 self.assertIs(host.confirmed(self.prefix, OLD, limit=5, steady=1), expected)
         for value in (None, "", "0", "unavailable"):
             with patch.object(host, "systemctl", return_value=value):
