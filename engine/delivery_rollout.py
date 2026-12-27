@@ -44,8 +44,14 @@ def compatible(policy, previous):
             return True
         if "remote_target" in legacy:
             target = {k: v for k, v in legacy["remote_target"].items() if k != "progressive"}
-            if serving_policy(dict(legacy, remote_target=target)) == previous:
-                return True
+            for old_target in (target, legacy["remote_target"], dict(target, progressive=False)):
+                base = dict(legacy, remote_target=old_target)
+                if serving_policy(base) == previous:
+                    return True
+                # Adding the first independent observer is part of enrollment. A
+                # replacement observer or a different receiver must still fail.
+                if serving_policy({k: v for k, v in base.items() if k != "telemetry"}) == previous:
+                    return True
     return False
 
 
@@ -315,17 +321,38 @@ def activate_remote(c, r, *, observation=None, reconcile=False):
         r = c.put("release", r["id"], dict(r, activating=effect), r["rev"])
         c.commit()
     require(c.need("release", r["id"])["rev"] == r["rev"], "stale_release")
-    p = current(c, r, reconcile=reconcile)
-    cand = c.need("candidate", m["candidate"])
-    t = c.need("ticket", m["ticket"])
-    _, reconciliation = delivery.reconcile(c, p, cand, m["previous"])
-    require(reconciliation == m["reconciliation"], "stale_companion")
-    delivery.review_remote(c, p, c.need("proof", cand["id"]))
     record = c.need("promotion", r["activating"])
-    event = c.need("observation", record["payload"]["observation"])
-    require(event["release"] == r["id"] and event["sample"]["healthy"] is True
-            and record["payload"]["release"] == r["id"] and t["release"] == r["id"], "stale_release")
-    receipt = delivery.remote(c, r, p["policy"]["remote_target"], send=not reconcile, promotion=record)
+    # The commit above releases the writer lock. Revalidate after acquiring it
+    # again. Only the caller that created this intent knows whether it sent a PUT.
+    uncertain = reconcile
+
+    def sending():
+        nonlocal uncertain
+        uncertain = True
+
+    try:
+        p = current(c, r, reconcile=reconcile)
+        cand = c.need("candidate", m["candidate"])
+        t = c.need("ticket", m["ticket"])
+        _, reconciliation = delivery.reconcile(c, p, cand, m["previous"])
+        require(reconciliation == m["reconciliation"], "stale_companion")
+        delivery.review_remote(c, p, c.need("proof", cand["id"]))
+        event = c.need("observation", record["payload"]["observation"])
+        require(event["release"] == r["id"] and event["sample"]["healthy"] is True
+                and record["payload"]["release"] == r["id"] and t["release"] == r["id"], "stale_release")
+        receipt = delivery.remote(c, r, p["policy"]["remote_target"], send=not reconcile, promotion=record,
+                                  before_promotion=sending)
+    except Error as exc:
+        if not uncertain and c.need("release", r["id"])["rev"] == r["rev"]:
+            c.put("promotion", record["id"], dict(record, state="not_sent", reason=exc.code), record["rev"])
+            retry = {k: v for k, v in r.items() if k != "activating"}
+            saved = c.put("release", r["id"], retry, r["rev"])
+            if exc.code == "target_unhealthy":
+                return delivery.rollback(c, saved, "unhealthy target")
+            if saved["flag"]["expires"] <= now():
+                return delivery.rollback(c, saved, "expired canary")
+            c.commit()
+        raise
     activated = dict(r, state="active", exposure=100, reason="healthy cohort")
     del activated["activating"]
     activated["receipt"] = delivery.production(c, activated)

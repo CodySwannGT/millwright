@@ -70,7 +70,7 @@ class Receiver:
         return reply
 
 
-class Remote(base.bed.Case):
+class RemoteCase(base.bed.Case):
     start = base.Rollout.start
     deploy = base.Rollout.deploy
     change = base.Rollout.change
@@ -89,14 +89,109 @@ class Remote(base.bed.Case):
             path.chmod(0o600)
             self.c.call("credential.grant", dict(ref=ref, action=action, file=str(path), project="p",
                         actors=["owner"], expires=core.now()+1200, **(dict(url=url) if ref=="receiver" else {})))
-        self.start(remote_target=dict(origin=url, credential="receiver", progressive=True),
-                   telemetry=dict(source="health", credential="observer"))
+        self.target = dict(origin=url, credential="receiver")
+        self.telemetry = dict(source="health", credential="observer")
 
     def observe(self, r, seq=1, **kw):
         sample = dict(dict(event="sample"+str(seq), release=r["id"], samples=100, p95=25, duplicates=0,
                       healthy=True, errors=0, source="health", cohort=r["exposure"], sequence=seq, at=core.now()), **kw)
         body = core.canonical(["millwright.telemetry.v1", self.c.instance, "p", sample])
         return self.c.call("release.observe", dict(sample, signature=mac(self.observer, body)))
+
+class Enrollment(RemoteCase):
+    def test_existing_target_can_add_its_first_observer_when_enrolling(self):
+        p = self.adopt(remote_target=self.target)
+        _, first = self.deliver(initial="v1")
+        self.base = self.c.need("release", first["release"])
+        self.assertNotIn("telemetry", p["policy"])
+        policy = dict(p["policy"], required=[base.RULE], remote_target=dict(self.target, progressive=True),
+                      telemetry=self.telemetry)
+        self.c.call("project.policy", dict(project="p", expected=p["rev"], policy=policy))
+        self.configure(base.SETTINGS)
+        self.assertEqual(delivery.production(self.c, self.base), self.base["receipt"])
+        r = self.deploy()
+        self.post(r)
+        self.assertEqual(self.observe(r)["state"], "active")
+        self.assertEqual(self.observe(self.c.need("release", r["id"]), seq=2, healthy=False)["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, self.base["id"])
+
+    def test_observer_replacement_target_change_and_other_policy_changes_stay_fenced(self):
+        import delivery_rollout
+        policy = dict(required=[base.RULE], remote_target=dict(self.target, progressive=True), telemetry=self.telemetry)
+        for earlier in (dict(remote_target=self.target, telemetry=dict(self.telemetry, source="former")),
+                        dict(remote_target=dict(self.target, origin="https://old.invalid")),
+                        dict(remote_target=self.target, required=["payment"])):
+            self.assertFalse(delivery_rollout.compatible(policy, delivery.serving_policy(earlier)))
+
+
+class Remote(RemoteCase):
+    def setUp(self):
+        super().setUp()
+        self.start(remote_target=dict(self.target, progressive=True), telemetry=self.telemetry)
+
+    def test_unavailable_reads_before_sending_do_not_strand_the_cohort(self):
+        r = self.deploy()
+        self.post(r)
+        original = self.receiver.open
+        for seq, endpoint, skip in [(1, "/canaries/", 1), (2, "/promotions/", 0)]:
+            reads = []
+            def stall(req, **kw):
+                if req.method == "GET" and req.selector.startswith(endpoint):
+                    reads.append(req.selector)
+                    if len(reads) > skip:
+                        raise TimeoutError()
+                return original(req, **kw)
+            with patch.object(self.receiver, "open", stall), self.code("deployment_uncertain"):
+                self.observe(r, seq=seq)
+            current = self.c.need("release", r["id"])
+            self.assertEqual(current["state"], "canary")
+            self.assertNotIn("activating", current)
+            self.assertEqual(len(self.receiver.writes), 2)
+            self.assertEqual(self.receiver.active, self.base["id"])
+            self.assertEqual(self.c.call("release.reconcile", dict(release=r["id"]))["state"], "canary")
+        self.assertEqual([p["state"] for p in self.c.all("promotion")], ["not_sent", "not_sent"])
+        self.assertEqual(self.observe(r, seq=3)["state"], "active")
+        self.assertEqual(len(self.receiver.writes), 3)
+        self.assertEqual(self.receiver.active, r["id"])
+
+    def test_negative_second_canary_read_restores_without_sending_a_promotion(self):
+        r = self.deploy()
+        self.post(r)
+        original = self.receiver.open
+        reads = []
+        def worsen(req, **kw):
+            if req.method == "GET" and req.selector.startswith("/canaries/"):
+                reads.append(req.selector)
+                if len(reads) == 2:
+                    self.receiver.receipts[req.selector]["healthy"] = False
+            return original(req, **kw)
+        with patch.object(self.receiver, "open", worsen):
+            result = self.observe(r)
+        self.assertEqual(result["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertFalse(any(path.startswith("/promotions/") for path in self.receiver.writes))
+        self.assertNotEqual(self.c.need("ticket", r["manifest"]["ticket"])["state"], "completed")
+
+    def test_lost_request_with_no_receipt_is_never_resent(self):
+        r = self.deploy()
+        self.post(r)
+        original = self.receiver.open
+        attempts = []
+        def drop(req, **kw):
+            if req.selector.startswith("/promotions/") and req.method == "PUT":
+                attempts.append(req.selector)
+                raise TimeoutError()
+            return original(req, **kw)
+        with patch.object(self.receiver, "open", drop):
+            with self.code("deployment_uncertain"):
+                self.observe(r)
+            with self.code("deployment_uncertain"):
+                self.c.call("release.reconcile", dict(release=r["id"]))
+            with self.code("promotion_pending"):
+                self.observe(r, seq=2)
+        self.assertEqual(len(attempts), 1)
+        self.assertTrue(self.c.need("release", r["id"])["activating"])
+        self.assertEqual(self.receiver.active, self.base["id"])
 
     def test_remote_healthy_canary_needs_post_deploy_and_signed_observation(self):
         r = self.deploy()
