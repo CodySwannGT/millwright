@@ -74,9 +74,10 @@ class Placeholder:
 class Shards(unittest.TestSuite):
     """The selected cases, run as one child process per module."""
 
-    def __init__(self, cases, groups, jobs, env):
+    def __init__(self, cases, groups, jobs, limit, env):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
+        self.limit, self.peak = limit, 0
 
     def run(self, result, debug=False):
         known = {}
@@ -84,13 +85,14 @@ class Shards(unittest.TestSuite):
             known[case.id()] = case
         # Timing-sensitive cases fail falsely when the host is oversubscribed (1.40.20: load 120 on 18 CPUs).
         # A module starts only while the load is under the ceiling, unless nothing else is running.
-        limit, gate, running = ceiling(), threading.Lock(), [0]
+        limit, gate, running = self.limit, threading.Lock(), [0]
 
         def admit():
             while True:
                 with gate:
                     if running[0] == 0 or os.getloadavg()[0] < limit:
                         running[0] += 1
+                        self.peak = max(self.peak, running[0])
                         return
                 time.sleep(2)
 
@@ -219,11 +221,13 @@ class Runner(unittest.TextTestRunner):
         expected = sorted(names.values())
         if not expected or len(selected) != len(set(expected)):
             raise ValueError("Empty or duplicate acceptance case inventory")
-        count = jobs()
+        count, limit = self.limits
         plan = groups(selected, list(self.selectors)) if count > 1 else None
-        if plan and len(plan) > 1:
-            test = Shards(selected, plan, count, dict(os.environ))
+        sharded = bool(plan and len(plan) > 1)
+        if sharded:
+            test = Shards(selected, plan, count, limit, dict(os.environ))
         result = super().run(test)
+        result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
         if result.wasSuccessful():
             passed = sorted(names[id(case)] for case in result.passed)
             skipped = sorted(names[id(case)] for case, _ in result.skipped)
@@ -281,9 +285,15 @@ def shard(report, selectors):
 def main(output, policy, selectors):
     if policy not in ("complete", "local"):
         raise ValueError("Unknown acceptance policy")
-    jobs()
+    execution = None
+    if selectors[:1] == ["--execution"]:
+        execution, selectors = Path(selectors[1]), selectors[2:]
+    Runner.limits = jobs(), ceiling()
     Runner.selectors = tuple(selectors)
     program = unittest.main(module=None, argv=["unittest", *selectors], testRunner=Runner, exit=False)
+    if execution:
+        with execution.open("x") as f:
+            json.dump(program.result.execution, f)
     if not program.result.wasSuccessful():
         return 1
     report = program.result.report

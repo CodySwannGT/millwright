@@ -1,5 +1,7 @@
 """Release preparation compares outputs without reusing a test verdict."""
+from contextlib import redirect_stdout
 import hashlib
+import io
 import importlib.util
 import json
 import os
@@ -76,6 +78,90 @@ class AcceptanceBuild(unittest.TestCase):
         self.manifest["revision"] = self.git("rev-parse", "HEAD")
         with self.assertRaisesRegex(ValueError, "tree or parent"):
             self.compare()
+
+
+class InstalledScheduling(unittest.TestCase):
+    """Run the actual launcher and suite with a two-module stand-in for an installed feed."""
+
+    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root = Path(folder.name)
+        (root / "stable.json").write_text("{}")
+        evidence, prefix = root / "out", root / "install"
+
+        def install(cmd, **kwargs):
+            self.assertFalse(invalid, "invalid settings reached installation")
+            self.assertEqual(cmd[2:4], [str(script.with_name("release.py")), "install"])
+            tests = prefix / "current" / "tests"
+            tests.mkdir(parents=True)
+            (prefix / "install.json").write_text(json.dumps(dict(active="v", versions=dict(v={}))))
+            for name in ("alpha", "beta"):
+                (tests / ("test_" + name + ".py")).write_text(
+                    "import os, unittest\n"
+                    "class Case(unittest.TestCase):\n"
+                    "    def test_seen(self):\n"
+                    "        with open(os.environ['MW_TRACE'], 'a') as out:\n"
+                    "            print(os.getpid(), file=out)\n"
+                    "        self.assertNotIn('MW_PARENT_ONLY', os.environ)\n"
+                    f"        self.assertFalse({fail and name == 'alpha'})\n")
+        env = {k: v for k, v in os.environ.items() if k not in ("MW_ACCEPT_JOBS", "MW_ACCEPT_MAX_LOAD")}
+        env.update(MW_ACCEPT_WAIT_SECONDS="0", MW_PARENT_ONLY="absent from installed tests")
+        if jobs is not None:
+            env["MW_ACCEPT_JOBS"] = jobs
+        if ceiling is not None:
+            env["MW_ACCEPT_MAX_LOAD"] = ceiling
+        argv = [str(script), "accept", "--feed", str(root), "--prefix", str(prefix), "--evidence", str(evidence)]
+        mask = os.umask(0o077)
+        self.addCleanup(os.umask, mask)
+        with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
+                mock.patch.object(accept, "power", return_value=None), \
+                mock.patch.object(accept.subprocess, "run", side_effect=install), redirect_stdout(io.StringIO()):
+            status = accept.main()
+        self.assertEqual(status, int(fail))
+        result = json.loads((evidence / "run.json").read_text())
+        self.assertEqual(result["exit_code"], status)
+        self.assertEqual((evidence / "cases.json").exists(), not fail)
+        pids = (evidence / "trace.jsonl").read_text().splitlines()
+        self.assertEqual(len(pids), 2)
+        return result, len(set(pids))
+
+    def test_serial_request_reaches_the_installed_suite(self):
+        result, processes = self.launch("1", "99")
+        self.assertEqual(processes, 1)
+        self.assertEqual(result["execution"], dict(jobs=1, ceiling=99, sharded=False, peak=1))
+        self.assertEqual(result["passed"], 2)
+
+    def test_zero_load_ceiling_limits_the_child_even_with_six_slots(self):
+        result, processes = self.launch("6", "0")
+        self.assertEqual(result["preflight"]["ceiling"], 0)
+        self.assertEqual(result["execution"], dict(jobs=6, ceiling=0, sharded=True, peak=1))
+        self.assertEqual(processes, 2)
+        self.assertEqual(result["passed"], 2)
+
+    def test_defaults_and_failure_keep_the_childs_evidence(self):
+        result, _ = self.launch(fail=True)
+        actual = result["execution"]
+        self.assertEqual(actual["jobs"], min(4, os.cpu_count() or 1))
+        self.assertEqual(actual["ceiling"], result["preflight"]["ceiling"])
+        self.assertTrue(1 <= actual["peak"] <= min(2, actual["jobs"]))
+        self.assertNotIn("complete", result)
+
+    def test_dropped_limit_cannot_claim_a_successful_run(self):
+        start = subprocess.Popen
+
+        def lose_setting(*args, **kwargs):
+            kwargs["env"]["MW_ACCEPT_JOBS"] = "1"
+            return start(*args, **kwargs)
+
+        with mock.patch.object(accept.subprocess, "Popen", side_effect=lose_setting), \
+                self.assertRaisesRegex(RuntimeError, "inconsistent scheduling"):
+            self.launch("6", "99")
+
+    def test_bad_limits_stop_before_install(self):
+        for jobs, load in (("0", None), ("1.5", None), (None, "-1"), (None, "nan"), (None, "inf")):
+            with self.subTest(jobs=jobs, load=load), self.assertRaisesRegex(ValueError, "MW_ACCEPT_"):
+                self.launch(jobs, load, invalid=True)
 
 
 class HostPower(unittest.TestCase):

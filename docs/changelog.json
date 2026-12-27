@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.25", "date":"2026-12-27",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-164", "title": "Keep browser warnings separate from follow-up evidence", "body": "A design follow-up's browser check now reads only the browser probe's own answer. A browser or Node warning is kept as diagnostic size and checksum instead of breaking the measurement, and a probe that exits with an error or returns malformed or ambiguous output is refused with a clear reason."},
+        {"id": "pr-163", "title": "Honor installed acceptance limits and report actual concurrency", "body": "Installed acceptance now passes its validated job count and load ceiling to the test suite it starts, and records the concurrency that actually ran. A run that reports different settings than it was given fails instead of passing quietly."},
+        {"id": "pr-166", "title": "Allow one fresh GitHub read when release qualification hits a TLS handshake timeout", "body": "Release qualification repeats a read of main or of a commit once, within the original time limit, only when GitHub's connection handshake timed out. Every other failure still stops qualification."}
+      ]
+    },
+    {
       "version":"1.40.24", "date":"2026-12-27",
       "audience":"operators",
       "changes":[

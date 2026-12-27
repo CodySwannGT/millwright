@@ -65,6 +65,8 @@ Each passed or failed response includes the request ID and a SHA-256 digest of r
 | rollback | Reconcile and reverse only this rollout. For Millwright prefixes use promotion_driver.recover with the old and failed digests. A public release remains visible. |
 | finish | Retain deployment receipts, actual outcomes, interventions and costs for the next improvement decision. |
 
+The GitHub reader can repeat one lookup of the main branch or an exact commit if the TLS handshake to that endpoint times out. Both attempts share the original 90-second budget. The reader still validates the commit and run and checks main again before qualification. This retry does not apply to release operations or other errors.
+
 Return wait only before starting an action. After an interruption inspect receives the same request ID. Return absent only after proving that the effect never occurred and no earlier invocation is still in flight. Otherwise return the existing result or unknown. Run stops on unknown and performs inspection on the next invocation. A known failure in canary, observe, deploy or health triggers rollback. A failed verification stops before draft. A failed or recovered run exits nonzero and remains terminal. Inspect promotion-state.json and the private evidence before preparing a replacement.
 
 Never run privileged code selected by a PR. The candidate may supply data and artifacts but cannot grant publication, suppress independent checks or select a rollback target. Keep a working [recovery installation](ops.md) and verify that the previous version can read the active data before enabling unattended upgrades.
