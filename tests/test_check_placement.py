@@ -252,6 +252,57 @@ class Prospective(bed.Case):
         self.assertIsNone(other["summary"]["brier"])
         self.assertEqual(self.scores()["summary"]["measured"], 2)
 
+    def check_brief(self, t, expected):
+        import check_placement
+        with patch.object(checks, "browser_identity", side_effect=AssertionError("worker pull probed a browser")):
+            advertised = check_placement.advertised(self.c, self.project(), t)
+        self.assertEqual(advertised, sorted(expected))
+        self.cid = self.c.call("run", dict(ticket=t["id"], until="commit"))["candidate"]
+        self.assertEqual(sorted(self.plan_before()["checks"]), advertised)
+        candidate = self.c.need("candidate", self.cid)
+        self.c.role = "worker"
+        self.c.actor = self.c.need("attempt", candidate["attempt"])["worker"]
+        proposal = {key: choices()["content"] for key in advertised}
+        self.assertEqual(check_placement.returned(self.c, candidate, proposal), "recorded")
+        self.c.role = self.c.actor = "owner"
+        self.assertEqual(self.c.need("check_prediction", self.cid)["choices"], proposal)
+
+    def scoped(self):
+        bound = dict(id="limit", argv=["python3", "verify.py", dict(decision="hold", field="days")],
+                     applies_to=["src/bookings/**"], cases=["hold"])
+        fields = dict(days=dict(type="integer", label="Days", sources=[dict(repo="src", path="policy.json",
+                                                                            pointer="/days")]))
+        rule = dict(scope="Library holds", audience=["owner"], fields=fields)
+        self.c.call("project.adopt", dict(id="p", repos={"src": str(self.src)},
+                                          policy=dict(checks=[bed.CONTENT, bound], intent=dict(hold=rule))))
+
+    def test_brief_omits_out_of_scope_commands(self):
+        self.scoped()
+        t = self.change(scope=["src/view.py"], **{"view.py": "price = 10\n"})
+        self.check_brief(t, ["content"])
+
+    def test_brief_includes_generated_document_control(self):
+        self.scoped()
+        t = self.change(scope=["src/guide.md"], **{"guide.md": "# New guidance\n"})
+        self.check_brief(t, ["content", "millwright.document"])
+
+    def test_brief_includes_the_required_environment_on_static_tickets(self):
+        import delivery_readiness
+        self.c.call("project.adopt", dict(id="p", repos={"src": str(self.src)},
+                    policy=dict(static_only=True, environment=dict(mode="required"))))
+        t = self.ticket(verification={"Correct content": dict(path="src/text", equals="right\n")},
+                        edits=[{"src": "diff --git a/text b/text\n--- a/text\n+++ b/text\n"
+                                      "@@ -1 +1 @@\n-right\n\\ No newline at end of file\n+right\n"}])
+        self.check_brief(t, [delivery_readiness.CONTROL])
+
+    def test_unresolved_commands_do_not_offer_or_execute_a_guess(self):
+        import check_placement
+        self.scoped()
+        ticket = self.ticket(scope=["src/bookings/**"])
+        self.assertEqual(check_placement.advertised(self.c, self.project(), ticket), [])
+        self.assertFalse(self.c.all("check_prediction"))
+        self.assertIn("unbound_intent:hold", self.c.call("explain", dict(ticket=ticket["id"]))["reasons"])
+
     def test_invalid_worker_packet_does_not_gain_control_permissions(self):
         import check_placement
         self.adopt()

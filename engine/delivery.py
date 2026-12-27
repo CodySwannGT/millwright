@@ -257,8 +257,8 @@ def commit(c, a):
     return candidate
 
 
-def plan(p, t=None):
-    policy = p.get("policy", {})
+def command_plan(policy):
+    """Resolve local and remote command sources without probing a worker or runtime."""
     tests = list(policy.get("checks", []))
     if policy.get("product"):
         tests.append(
@@ -270,6 +270,13 @@ def plan(p, t=None):
                 cases=["test_slot", "test_order"],
             )
         )
+    return dict(commands=tests, remote=policy.get("remote_checks", []),
+                environment=delivery_readiness.contract(policy))
+
+
+def plan(p, t=None):
+    policy = p.get("policy", {})
+    commands = command_plan(policy)
     controls, conflicts = [], []
     for repo, root in mirrors(p).items():
         for hook in sorted((Path(root) / "hooks").glob("*")):
@@ -281,8 +288,7 @@ def plan(p, t=None):
             controls.append([repo, hook, "source inventory", "not invoked"])
             if hook not in policy.get("known_hooks", []):
                 conflicts.append("unregistered source hook " + hook)
-    remote = policy.get("remote_checks", [])
-    ids = [s["id"] for s in [*tests, *remote]]
+    ids = [s["id"] for s in [*commands["commands"], *commands["remote"]]]
     review = code_review.policy(policy)
     if review:
         ids.append(code_review.OPERATION)
@@ -290,10 +296,9 @@ def plan(p, t=None):
         ids.append(rollout.CONTROL)
     if len(set(ids)) != len(ids):
         conflicts.append("duplicate check")
-    environment = delivery_readiness.contract(policy)
     if delivery_readiness.CONTROL in ids:
         conflicts.append("reserved environment control")
-    elif environment["active"]:
+    elif commands["environment"]["active"]:
         ids.append(delivery_readiness.CONTROL)
     for rule in policy.get("required", []):
         if rule not in ids:
@@ -301,11 +306,9 @@ def plan(p, t=None):
     assets = p.get("preserved_assets", {})
     return dict(
         **({"preserved_assets": quality_assets.summary(assets)} if assets else {}),
-        environment=environment,
+        **commands,
         quality=quality.plan(p),
-        commands=tests,
         **({"code_review": review} if review else {}),
-        remote=remote,
         controls=controls,
         conflicts=conflicts,
         browser=policy.get("product", False),
@@ -632,8 +635,16 @@ def reconcile(c, p, candidate, previous, *, review=False):
     return list(grouped.values()), result
 
 
-def resolved_plan(c, p, t, candidate=None):
+def bind_commands(c, p, t, candidate, spec):
     import knowledge
+
+    knowledge.bind_checks(c, t, spec, p["policy"])
+    delivery_readiness.attach_commands(spec, p["policy"])
+    if spec["outside_scope"]:
+        delivery_scope.check_documents(spec, t, candidate)
+
+
+def resolved_plan(c, p, t, candidate=None):
     import sys
 
     if candidate is None:
@@ -653,10 +664,7 @@ def resolved_plan(c, p, t, candidate=None):
     mixed = linked and any("path" in r for r in rows)
     if not t.get("release_request") and (mixed or any(r.get("must_change") for r in linked)):
         spec["change_baseline"] = delivery_cases.latest_base(c, p, candidate.get("bases", candidate["pins"]))
-    knowledge.bind_checks(c, t, spec, p["policy"])
-    delivery_readiness.attach_commands(spec, p["policy"])
-    if spec["outside_scope"]:
-        delivery_scope.check_documents(spec, t, candidate)
+    bind_commands(c, p, t, candidate, spec)
     if spec["browser"]:
         spec["runtime"] = checks.browser_identity()
     import execution

@@ -659,8 +659,8 @@ def remote(c, op, a):
         economy.check_storage(c, x["id"], ws["paths"])
         brief = json.loads(c.read(x["context"]))
         brief["budget"] = launch_budget(c, x, brief)
-        import assurance
-        brief["predictable_checks"] = sorted(assurance.local_checks(project["policy"]))
+        import check_placement
+        brief["predictable_checks"] = check_placement.advertised(c, project, t)
         c.put("attempt", x["id"], dict(x, transfer_budget=brief["budget"]))
         return dict(
             attempt=x["id"],

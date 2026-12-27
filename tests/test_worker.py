@@ -51,7 +51,14 @@ class Enrolled(unittest.TestCase):
             self.assertEqual(
                 send("join", "--invitation", p / "invite", ok=False)["error"], "EXPIRED_INVITATION"
             )
-            f("project.create", id="site", policy=dict(workers=["remote"]))
+            policy = dict(workers=["remote"])
+            if predict:
+                fields = dict(days=dict(type="integer", label="Days", sources=[
+                    dict(repo="app", path="holds.json", pointer="/days")]))
+                policy["intent"] = dict(hold=dict(scope="Reservations", audience=["owner"], fields=fields))
+                policy["checks"] = [dict(id="duration", applies_to=["app/holds/**"],
+                                         argv=["python3", "hold.py", dict(decision="hold", field="days")])]
+            f("project.create", id="site", policy=policy)
             ticket = f(
                 "ticket.submit",
                 project="site",
@@ -92,6 +99,9 @@ class Enrolled(unittest.TestCase):
                 self.assertEqual(prediction["effective"], {"product": "blocking"})
                 self.assertEqual(f("check.calibration", project="site")["summary"]["measured"], 0)
             brief = json.loads((p / "task/context.json").read_text())
+            self.assertEqual(brief["predictable_checks"], ["product"])
+            if predict:
+                self.assertEqual(set(brief["predictable_checks"]), json.loads(forecast.read_bytes()).keys())
             self.assertEqual(brief["agent_mandate"], (p / "task/source/app/AGENTS.md").read_text().strip())
             text = (p / "task/source/app/index.html").read_text()
             self.assertIn("Home comfort appointment", text)

@@ -4,6 +4,20 @@ import json
 from core import Error, canonical, digest, now, require
 
 
+def advertised(c, project, ticket):
+    """Use the actual ticket's command selection, without running checks or exposing arguments."""
+    import delivery
+
+    spec = delivery.command_plan(project["policy"])
+    try:
+        # File contents affect document check arguments, never the control's identity.
+        delivery.bind_commands(c, project, ticket, {}, spec)
+    except Error as exc:
+        c.event("prediction.unavailable", ticket["id"], dict(reason=exc.code))
+        return []
+    return sorted(cmd["id"] for cmd in spec["commands"])
+
+
 def duplicate(c, cand):
     """Reject an already tested tree even under a fresh commit or different ticket."""
     existing = c.db.execute(
