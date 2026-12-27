@@ -12,7 +12,7 @@ import sys
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from helper import ROOT
 
@@ -193,6 +193,49 @@ class Recovery(unittest.TestCase):
             self.assertEqual("--memory-swap=1g" in cmd, disk)
         with self.assertRaises(Invalid):
             rehearse.command(base, Path("/extra:flags"), True)
+
+    def test_new_upload_uses_a_fresh_guard_even_if_the_sdk_redirects(self):
+        session = Mock()
+        session.client.side_effect = [Mock(), Mock()]
+        config = Mock()
+        with patch.dict(sys.modules, {"botocore.config": config}):
+            for _ in range(2):
+                client = aws_archive.writer(session)
+                config.Config.assert_called_with(retries={"total_max_attempts": 1})
+                session.client.assert_called_with("s3", config=config.Config.return_value)
+                event, first = client.meta.events.register_first.call_args.args
+                self.assertEqual(event, "before-send.s3.PutObject")
+                first(request=object())
+                for _ in range(2):
+                    with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
+                        first(request=object())
+
+    def test_lost_upload_receipt_preserves_last_confirmed_version(self):
+        cfg = dict(self.cfg, region="us-east-1", bucket="fixture", account="0"*12, key=recovery.KEY)
+        export = dict(output=str(self.archive), recipient=cfg["recipient"], bytes=len(self.data),
+                      sha256=self.digest, updated=self.record["updated"])
+        (self.work / "config.json").write_text(json.dumps(cfg))
+        last = self.work / "last.json"
+        last.write_bytes(b'{"version":"prior"}')
+        sdk, config = Mock(), Mock()
+        session = sdk.Session.return_value
+        session.get_credentials.return_value.method = "iam-role"
+        client = session.client.return_value
+        stored = []
+
+        def accept(**request):
+            client.meta.events.register_first.call_args.args[1](request=request)
+            stored.append(request["Body"].read())
+            raise TimeoutError()
+
+        client.put_object.side_effect = accept
+        with patch.dict(sys.modules, {"boto3": sdk, "botocore.config": config}), \
+                patch.multiple(aws_archive, BASE=self.work, LOCAL=self.work, LAST=last), \
+                patch.object(aws_archive, "owner", return_value=export):
+            with self.assertRaises(TimeoutError):
+                aws_archive.upload(os.getuid())
+        self.assertEqual(stored, [self.data])
+        self.assertEqual(last.read_bytes(), b'{"version":"prior"}')
 
     def test_refuse_unsafe_upload_before_network_access(self):
         record = dict(output=str(self.archive), recipient=self.cfg["recipient"], bytes=len(self.data), sha256=self.digest)

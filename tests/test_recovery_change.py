@@ -55,7 +55,8 @@ class Change(unittest.TestCase):
         self.enterContext(patch.object(recovery.cloud, "aws", self.object))
         self.upload = dict(version="one", size=17, sha256="c"*64, updated=int(time.time()))
         self.producer = recovery.scripts()["produce.py"]
-        # Recreate the exact schedule shape from before upgrades existed.
+        self.uploader = recovery.scripts()["upload.py"]
+        # Recreate the schedule receipt shape from before upgrades existed.
         with patch.object(recovery, "scripts", return_value={**recovery.scripts(), "produce.py": self.old}):
             digest = self.schedule()["plan_sha256"]
         self.initial = dict(state="ready", approval=digest, recipient=self.recipient)
@@ -80,7 +81,7 @@ class Change(unittest.TestCase):
                 data = gzip.decompress(base64.b64decode(payload))
                 self.assertEqual(sha(data), digest)
                 (stage / file).write_bytes(data)
-            self.assertEqual((stage / "upload.py").read_bytes(), recovery.scripts()["upload.py"])
+            self.assertEqual((stage / "upload.py").read_bytes(), self.uploader)
             self.assertEqual(read(stage / "config.json")["recipient"], self.recipient)
             _, _, tool, mode, *args = script.splitlines()[-1].split()
             self.commands.append(mode)
@@ -122,11 +123,22 @@ class Change(unittest.TestCase):
                     raise Invalid("mismatch")
             return self.upload
 
+    def original_installation(self):
+        self.uploader = recovery.original_uploader(self.uploader)
+        self.assertEqual(sha(self.uploader), "9e74b7898e213fcaddf8e8887edb4ffdeaf7aebb57e0e69049b47ed6765d82d4")
+        files = {"produce.py": self.old, "upload.py": self.uploader}
+        with patch.object(recovery, "scripts", return_value=files):
+            self.file.unlink()
+            self.initial["approval"] = self.schedule()["plan_sha256"]
+        save(self.file, self.initial)
+
     def test_approved_legacy_installation_and_upgrade(self):
+        self.original_installation()
         self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
         self.assertEqual(read(self.file), self.initial)
         request = self.schedule()
         self.assertEqual(request["proposal"]["change"]["producer"], sha(self.old))
+        self.assertNotIn("put_attempts_per_export", request["proposal"])
         self.assertEqual(self.commands, ["status"])
         with self.assertRaises(Invalid):
             self.schedule(self.initial["approval"])
@@ -142,7 +154,20 @@ class Change(unittest.TestCase):
         self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
         self.assertEqual(self.commands[4:], ["status", "status", "status"])
 
+    def test_old_uploader_requires_identical_bytes_and_approval(self):
+        self.original_installation()
+        files = recovery.scripts()
+        files["upload.py"] += b" "
+        with patch.object(recovery, "scripts", return_value=files):
+            with self.assertRaisesRegex(Invalid, "uploader_template_changed"):
+                self.schedule()
+        save(self.file, dict(self.initial, approval="0"*64))
+        with self.assertRaisesRegex(Invalid, "recovery_schedule_changed"):
+            self.schedule()
+        self.assertEqual(self.commands, [])
+
     def test_lost_response_only_reconciles(self):
+        self.original_installation()
         digest = self.schedule()["plan_sha256"]
         self.fault = "after"
         with self.assertRaisesRegex(Invalid, "unknown"):
@@ -217,6 +242,9 @@ class Change(unittest.TestCase):
         self.target.unlink()
         request = self.schedule()
         self.assertNotIn("change", request["proposal"])
+        self.assertEqual(request["proposal"]["put_attempts_per_export"], 1)
+        self.assertNotEqual(sha(self.uploader), recovery.ORIGINAL_UPLOADER)
+        self.assertEqual(request["proposal"]["files"]["upload.py"], sha(self.uploader))
         self.schedule(request["plan_sha256"])
         self.assertEqual(self.target.read_bytes(), self.producer)
         self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))

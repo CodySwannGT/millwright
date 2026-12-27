@@ -34,11 +34,19 @@ millwright factory recovery forge --recipient "$recipient" --approve "$schedule_
 millwright factory status forge
 ```
 
-The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
+The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The uploader accepts an encrypted file of up to 5 GiB for a single S3 object. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
 
 A failed backup command can leave a complete encrypted file. An unconfirmed export remains in place and cannot displace older copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
+
+## Upload attempts and recovery
+
+New schedule plans include `put_attempts_per_export` set to 1. A lost response can follow a successful write to a versioned bucket. The uploader limits SDK retries and blocks a second PUT, including a region redirect. Even a temporary refusal can leave this export off the bucket. A failed upload keeps the last confirmed receipt. Each later scheduled run creates a new export.
+
+Existing schedules keep the uploader pinned by their original approval, including during producer upgrades. Plans without `put_attempts_per_export` can still retry at the SDK level. An application update alone does not change that behavior.
+
+After a lost response, check the service result and independently examine versions for `controller/state.age` before starting another upload. Match the controller, recipient, encrypted byte count and SHA-256 to the local export. A missing receipt leaves the outcome unknown. Preserve the files and version IDs for reconciliation.
 
 ## Update a scheduled producer
 

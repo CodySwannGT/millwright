@@ -190,6 +190,8 @@ def schedule_plan(c, receipt, entry, recipient, pins, change=None):
                 files=pins,
                 effect="Install a system timer and send an encrypted archive now and twice daily at 00 and 12 UTC.",
                 retention="Four local exports. Previous S3 versions expire after 14 days.")
+    if pins["upload.py"] != ORIGINAL_UPLOADER:
+        plan["put_attempts_per_export"] = 1
     if change is not None:
         plan.update(change=change, effect="Replace only the approved producer. No timer, upload or custody change.")
     return plan
@@ -200,12 +202,31 @@ def schedule_plan(c, receipt, entry, recipient, pins, change=None):
 ORIGINAL = "209363348e906d96d221ca0ae3e7d07888bc687bbd7ec418692a947d73914c11"
 
 
-def approved(settings, c, receipt, entry, recipient, pins):
-    prior = dict(pins, **{"produce.py": settings.get("producer", ORIGINAL)})
-    plan = schedule_plan(c, receipt, entry, recipient, prior, settings.get("change"))
-    require(settings["recipient"] == recipient and settings["approval"] == sha(encode(plan)),
-            "recovery_schedule_changed")
-    return prior["produce.py"]
+# Status and producer-only upgrades must still stage the exact approved uploader.
+ORIGINAL_UPLOADER = "9e74b7898e213fcaddf8e8887edb4ffdeaf7aebb57e0e69049b47ed6765d82d4"
+
+
+def original_uploader(source):
+    prefix, _, rest = source.partition(b"def writer(session):")
+    _, start, tail = rest.partition(b"def upload(uid):")
+    original = prefix + start + tail.replace(b'client = writer(session)', b'client = session.client("s3")')
+    require(sha(original) == ORIGINAL_UPLOADER, "uploader_template_changed")
+    return original
+
+
+def approved(settings, c, receipt, entry, recipient, files):
+    prior = settings.get("producer", ORIGINAL)
+
+    def matches(uploader):
+        pins = {"produce.py": prior, "upload.py": uploader}
+        plan = schedule_plan(c, receipt, entry, recipient, pins, settings.get("change"))
+        return settings["approval"] == sha(encode(plan))
+
+    require(settings["recipient"] == recipient, "recovery_schedule_changed")
+    if not matches(sha(files["upload.py"])):
+        require(matches(ORIGINAL_UPLOADER), "recovery_schedule_changed")
+        files = {**files, "upload.py": original_uploader(files["upload.py"])}
+    return prior, files
 
 
 def configuration(c, receipt, entry, recipient):
@@ -215,12 +236,11 @@ def configuration(c, receipt, entry, recipient):
 
 def check(path, c, receipt, entry, recipient, mode, *, files=None, settings=None, helper=None, withdraw=False):
     files = files or scripts()
-    current = {k: sha(v) for k, v in files.items()}
     if settings is None:
         settings = read(path / "recovery.json")
         require("pending_change" not in settings, "reconcile_producer_change")
-    prior = approved(settings, c, receipt, entry, recipient, current)
-    if mode != "confirm" and prior == current["produce.py"]:
+    prior, files = approved(settings, c, receipt, entry, recipient, files)
+    if mode != "confirm" and prior == sha(files["produce.py"]):
         prior = None
     elif mode == "status" and helper is None:
         helper = (SCRIPTS / "aws_producer.py").read_bytes()
@@ -342,11 +362,10 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
         staging = previous.get("pending_change", {}).get("staging", active)
     require(previous or (staging is None and not reset_staging), "confirmed_schedule_required")
     files = scripts(staging)
-    pins = {k: sha(v) for k, v in files.items()}
-    producer = pins["produce.py"]
+    producer = sha(files["produce.py"])
     change = None
     if previous:
-        prior = approved(previous, c, receipt, entry, recipient, pins)
+        prior, files = approved(previous, c, receipt, entry, recipient, files)
         if prior != producer:
             withdraw = previous["state"] == "installed" and active is not None and staging is None
             require(previous["state"] == "ready" or withdraw, "finish_previous_schedule")
@@ -360,6 +379,7 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
                 change["after_refusal"] = sha(encode(previous["refusal"]))
         else:
             change = previous.get("change")
+    pins = {k: sha(v) for k, v in files.items()}
     plan = schedule_plan(c, receipt, entry, recipient, pins, change)
     digest = sha(encode(plan))
     pending = previous.get("pending_change")

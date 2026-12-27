@@ -70,12 +70,29 @@ def send(client, config, export, directory, uid):
     return dict(version=version, sha256=export["sha256"], size=export["bytes"], updated=export["updated"])
 
 
+def writer(session):
+    from botocore.config import Config
+
+    # A timeout may follow a committed version. Redirects can bypass retry limits.
+    client = session.client("s3", config=Config(retries={"total_max_attempts": 1}))
+    sent = False
+
+    def first(**kwargs):
+        nonlocal sent
+        if sent:
+            raise RuntimeError("archive unconfirmed, refusing another send")
+        sent = True
+
+    client.meta.events.register_first("before-send.s3.PutObject", first)
+    return client
+
+
 def upload(uid):
     import boto3
     cfg = json.loads((BASE / "config.json").read_bytes())
     session = boto3.Session(region_name=cfg["region"])
     check(session.get_credentials().method == "iam-role")
-    client = session.client("s3")
+    client = writer(session)
     export = owner("/usr/bin/python3", "-IB", str(BASE / "produce.py"), cfg["recipient"], cfg["controller"])
     result = send(client, cfg, export, LOCAL, uid)
     with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as f:
