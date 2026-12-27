@@ -75,3 +75,43 @@ class Pages(unittest.TestCase):
         self.assertFalse(self.c.all("ticket"))
         self.assertTrue(self.sync([dict(issue, state="open")])["complete"])
         self.assertEqual(len(self.c.all("ticket")), 1)
+
+    def test_unknown_linear_category_holds_the_previous_queue(self):
+        self.register("linear")
+        self.assertTrue(self.sync(linear([self.issue]))["complete"])
+        old = self.c.all("ticket")
+        other = dict(self.issue, id="2", title="Second issue")
+        for kind in ("future_state", "Completed", "started "):
+            with self.subTest(kind=kind):
+                page = linear([dict(self.issue, state={"type": kind}, updatedAt="2026-01-02")])
+                result = self.sync(linear([other], True, "second"), page)
+                self.assertFalse(result["complete"])
+                self.assertEqual(result["reason"], "unsupported_tracker_state")
+                self.assertEqual(self.c.all("ticket"), old)
+                reasons = self.c.call("explain", {"ticket": old[0]["id"]})["reasons"]
+                self.assertIn("tracker_incomplete", reasons)
+        for n, kind in enumerate(("triage", "backlog", "unstarted", "started", "completed", "canceled")):
+            issue = dict(self.issue, state={"type": kind}, updatedAt=f"2026-02-{n + 1:02d}")
+            self.assertTrue(self.sync(linear([issue]))["complete"])
+            self.assertEqual(self.c.all("ticket")[0]["external_closed"], kind in ("completed", "canceled"))
+
+    def test_undefined_jira_category_cannot_reopen_work(self):
+        self.register("jira")
+
+        def page(key, revision):
+            fields = dict(summary="Update invoice", updated=str(revision),
+                          status=dict(name="Local alias", statusCategory=dict(key=key)))
+            return dict(issues=[dict(key="INV-1", fields=fields)], isLast=True)
+
+        for n, category in enumerate(("new", "indeterminate", "done")):
+            self.assertTrue(self.sync(page(category, n))["complete"])
+            self.assertEqual(self.c.all("ticket")[0]["external_closed"], category == "done")
+        closed = self.c.all("ticket")
+        for category in ("undefined", "other", "In progress", "done "):
+            with self.subTest(category=category):
+                result = self.sync(page(category, 7))
+                self.assertFalse(result["complete"])
+                self.assertEqual(result["reason"], "unsupported_tracker_state")
+                self.assertEqual(self.c.all("ticket"), closed)
+        self.assertTrue(self.sync(page("new", 8))["complete"])
+        self.assertFalse(self.c.all("ticket")[0]["external_closed"])

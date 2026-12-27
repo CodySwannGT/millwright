@@ -248,7 +248,8 @@ def tracked(c, r):
             require(isinstance(data["nodes"], list) and type(info["hasNextPage"]) is bool, "invalid_page")
             for x in data["nodes"]:
                 state = x["state"]["type"]
-                require(isinstance(state, str) and state.strip(), "invalid_page")
+                require(state in ("triage", "backlog", "unstarted", "started", "completed", "canceled"),
+                        "unsupported_tracker_state")
                 rows.append(
                     (
                         x["id"],
@@ -275,8 +276,8 @@ def tracked(c, r):
             for x in data["issues"]:
                 f = x["fields"]
                 state = f["status"]["statusCategory"]["key"]
-                require(isinstance(state, str) and state.strip() and isinstance(f.get("priority") or {}, dict),
-                        "invalid_page")
+                require(state in ("new", "indeterminate", "done"), "unsupported_tracker_state")
+                require(isinstance(f.get("priority") or {}, dict), "invalid_page")
                 rows.append(
                     (
                         x["key"],
