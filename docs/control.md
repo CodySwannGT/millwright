@@ -74,8 +74,10 @@ The relay is a trust boundary. Validate provider-specific signatures and workspa
 | [Dynatrace](https://docs.dynatrace.com/docs/analyze-explore-automate/workflows/default-workflow-actions/http-request-workflow-action) | Workflow HTTP request with problemId and status |
 | [Sentry](https://docs.sentry.io/organization/integrations/integration-platform/webhooks/issues/) | data.issue.id and action |
 | [PostHog](https://posthog.com/docs/data-pipelines/destinations/webhook) | Event name as event. Clicks are observations only. |
-| [GitHub](https://docs.github.com/en/webhooks/webhook-events-and-payloads) | repository.full_name, check_run or workflow_run with id, head_sha and conclusion, or deployment_status. Relay attaches release for containment. |
+| [GitHub](https://docs.github.com/en/webhooks/webhook-events-and-payloads) | repository.full_name, check_run or workflow_run with id, head_sha and conclusion, or deployment_status.id, deployment_status.state and deployment.id. Relay attaches release for containment. |
 | Local structured | subject, state and optional service, environment, group, metric, value, trace, candidate, commit, fault, release |
+
+For [deployment status deliveries](https://docs.github.com/en/webhooks/webhook-events-and-payloads#deployment_status), use the deployment's own state even when an associated check reports another result. Status IDs identify individual observations. The repository and deployment ID tie those observations to one incident within the same project, environment, service and release. Supply a shared group only for intentionally correlated events. With no deployment ID the controller can track the individual status but cannot infer a recovery across statuses. The controller preserves historical receipts.
 
 For chat bind user, channel and op to the signed envelope. Operations are status, research, submit, draft and answer. Only answer with a specific question ID, expected revision and structured answer. Status omits private evidence. The daemon posts pending decision questions only to a wholly authorized membership list. Thread IDs are optional. Caller-supplied names alone grant no authorization. Tests in tests/test_signals.py show signed inputs and controlled receiver requests. The tests do not establish provider-side permission or delivery.
 

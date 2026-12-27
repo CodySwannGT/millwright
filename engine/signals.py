@@ -654,7 +654,12 @@ def mapped(provider, x):
     if provider == "sentry":
         return x["data"]["issue"]["id"], x["action"]
     if provider == "github":
-        obj = x.get("check_run", x.get("workflow_run", x.get("deployment_status", {})))
+        # A deployment status may carry a null or unrelated associated check.
+        # Its status is the observation, even when that check succeeded.
+        if "deployment_status" in x:
+            status = x["deployment_status"]
+            return status["id"], status["state"]
+        obj = x.get("check_run") or x.get("workflow_run", {})
         return obj["id"], obj.get("conclusion") or obj.get("state") or obj["status"]
     return x["subject"], x["state"]
 
@@ -747,7 +752,10 @@ def ingest(c, r, id, x, at):
     deployment = x.get("deployment_status")
     fault = x.get("fault", "deployment" if deployment else "assertion")
     if deployment:
-        obj["deployment"] = safe(str((x.get("deployment") or {}).get("id", deployment["id"])))
+        reference = x.get("deployment")
+        deployment_id = reference.get("id") if isinstance(reference, dict) else None
+        stable = type(deployment_id) in (str, int) and bool(deployment_id)
+        obj["deployment"] = safe(str(deployment_id if stable else deployment["id"]))
     if fault == "deployment" and obj.get("release"):
         release = c.get("release", obj["release"])
         if release:
@@ -765,7 +773,7 @@ def ingest(c, r, id, x, at):
         ))
     if r.get("creator") == "evidence":
         return c.put("signal", key, obj)
-    check = x.get("check_run") or x.get("workflow_run")
+    check = None if provider == "github" and deployment else x.get("check_run") or x.get("workflow_run")
     sha = check["head_sha"] if check else x.get("commit")
     cand = c.get("candidate", x.get("candidate"))
     if sha:
@@ -799,13 +807,19 @@ def ingest(c, r, id, x, at):
             c.put("gate", check_id, dict(at=at, failed=actionable, candidate=cand["id"]))
             reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
+    group = x.get("group", subject)
+    if provider == "github" and deployment and not x.get("group"):
+        # GitHub assigns each observation its own status ID. Only an actual
+        # deployment ID joins statuses. Scope it to this repository.
+        kind = "deployment" if stable else "deployment_status"
+        group = [provider, r["origin"], r["target"], kind, obj["deployment"]]
     incident = digest(
         [
             project,
             obj.get("environment"),
             obj.get("service"),
             obj.get("release"),
-            x.get("group", subject),
+            group,
             fault,
         ]
     )
