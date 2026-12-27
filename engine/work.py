@@ -850,6 +850,17 @@ def recover(c):
     return recovered
 
 
+def wait_identity(value):
+    """Validate the same external check identity at registration and delivery."""
+    require(isinstance(value, dict), "invalid_wait")
+    wait = {k: value.get(k) for k in ("project", "repo", "run", "commit", "number", "check")}
+    run = wait["run"]
+    require(all(isinstance(wait[k], str) and wait[k].strip() for k in ("project", "repo", "commit", "check"))
+            and type(wait["number"]) is int and wait["number"] > 0
+            and ((isinstance(run, str) and run.strip()) or (type(run) is int and run > 0)), "invalid_wait")
+    return wait
+
+
 def handle(c, op, a):
     if op == "ticket.submit":
         return submit(c, a)
@@ -1007,19 +1018,17 @@ def handle(c, op, a):
         require(current(c, slot["ticket"])["fence"] == a["fence"], "stale_attempt")
         t = c.need("ticket", slot["ticket"])
         require(t["state"] in ("planning", "implementing", "verifying") and not slot.get("launching"), "busy")
-        wait = {k: a["wait"][k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        wait = wait_identity(a.get("wait"))
         workspace = c.need("workspace", slot["id"])
         pins = (c.need("candidate", workspace["candidate"])["pins"]
                 if workspace.get("candidate") else workspace["bases"])
         require(wait["project"] == t["project"] and wait["repo"] in pins and
                 pins[wait["repo"]] == wait["commit"], "wrong_revision")
-        require(type(wait["number"]) is int and wait["number"] > 0 and wait["run"] and wait["check"],
-                "invalid_wait")
         cp = agents.snapshot(c, t, slot)
         result = finish(c, slot, "waiting", "external check pending", checkpoint=cp, wait=wait)
         return next((x for x in recover(c) if x["id"] == t["id"]), result)
     if op == "callback":
-        wait = {k: a[k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        wait = wait_identity(a)
         require(a["result"] in ("success", "failure", "cancelled", "unavailable", "inconclusive"),
                 "invalid_outcome")
         key = digest(wait)
@@ -1027,7 +1036,9 @@ def handle(c, op, a):
         if old:
             require(old["result"] == a["result"], "conflicting_callback")
             return old
-        require(any(t.get("wait") == wait for t in c.all("ticket")), "unknown_wait")
+        # Match the storage key even for waits registered by older controllers.
+        # Python equality alone treats true, 1 and 1.0 as the same value.
+        require(any(t.get("wait") and digest(t["wait"]) == key for t in c.all("ticket")), "unknown_wait")
         r = c.put("callback", key, dict(wait, result=a["result"]))
         recover(c)
         return r
