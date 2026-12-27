@@ -134,7 +134,8 @@ def assess(c, data, recipe):
             group["sql_ms"].append(s["sql_ms"])
             group["latency"].append(s["elapsed_ms"])
             group["queries"].append(s["queries"])
-    errors += not last_item_settled(data["last_item"])
+    errors += not (last_item_settled(data["last_item"]) and data["overlap"] == ["101", "sold out"]
+                   and data["charged"] == 1)
     valid = not expected and not errors
     largest = max(recipe["sizes"])
     timings = groups[str((largest, max(recipe["latencies"]), False, 1))]["latency"]

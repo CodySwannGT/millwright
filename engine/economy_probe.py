@@ -147,11 +147,15 @@ with tempfile.TemporaryDirectory() as tmp:
     while not workers.empty():
         workers.get().close()
     last_item = dict(samples=outcomes, **settlement(db, 1, [1], 1))
+    with closing(sqlite3.connect(db + ".pay")) as sink:
+        charged = sink.execute("SELECT count(*) FROM charges").fetchone()[0]
     print(
         json.dumps(
             dict(
                 cases=cases,
                 last_item=last_item,
+                overlap=sorted(str(s["actual"]) for s in outcomes),
+                charged=charged,
                 python=platform.python_version(),
                 sqlite=sqlite3.sqlite_version,
                 arch=platform.machine(),

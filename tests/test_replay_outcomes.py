@@ -58,6 +58,8 @@ class Checkout(unittest.TestCase):
         self.assertFalse(result["valid"])
         raw = json.loads(ctx.blob.call_args.args[0])
         self.assertEqual(len(raw["cases"]), 72)
+        self.assertEqual(raw["overlap"], ["101", "sold out"])
+        self.assertEqual(raw["charged"], 1)
         last = raw["last_item"]
         self.assertCountEqual([s["actual"] for s in last["samples"]], [101, "sold out"])
         self.assertEqual(len(last["effects"]), 1)
