@@ -944,6 +944,22 @@ class EpisodeUpgrade(unittest.TestCase):
         rows[("signal", "s1")] = rows[("signal", "s4")]
         self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:deployment"]["signal"], "s2")
 
+    def test_a_downgrade_write_for_a_later_deployment_reaches_only_its_route(self):
+        # Review case: two repositories in one group; 1.40.23 records a later deployment of the
+        # first as latest. Only that route's alert takes it, and the other stays open.
+        episode = dict(latest="s5", at=50, recovered=True,
+                       deployment_order=dict(source="dep10", number=1, created=None, signal="s5"), sources={
+                           "github:deployment": dict(at=20, recovered=False, signal="s2",
+                                                     order=dict(source="dep9", number=2, created=None)),
+                           "other:deployment": dict(at=30, recovered=False, signal="o1",
+                                                    order=dict(source="dep7", number=1, created=None))})
+        rows = {("signal", "s5"): dict(route="github", subject="b", deployment="10")}
+        sources = self.signals.source_states(self.store(rows), episode)
+        self.assertEqual(sources["github:deployment"], dict(at=50, recovered=True, signal="s5",
+                                                            order=dict(source="dep10", number=1, created=None)))
+        self.assertEqual(sources["other:deployment"], episode["sources"]["other:deployment"])
+        self.assertFalse(all(s["recovered"] for s in sources.values()))
+
     def test_a_qualified_deployment_identity_is_kept(self):
         scoped = ["github", "origin", "team/project", "deployment", "9"]
         obj = dict(project="east", service="web", release="v1")
