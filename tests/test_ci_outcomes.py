@@ -1,5 +1,6 @@
 """Controlled GitHub metadata pages, real private controller and RPC ledger."""
 from datetime import datetime, timezone
+from io import StringIO
 import json
 import os
 import subprocess
@@ -37,7 +38,7 @@ def job(rid, jid, seconds, conclusion="success", *, age=90, **changes):
 
 def args(**changes):
     a = dict(repository="Sample/Garden", workflow="checks.yml", project="garden", objective="speed",
-             limit=2, allow_gap=False, record=False)
+             limit=2, lookback=None, allow_gap=False, record=False)
     return SimpleNamespace(**dict(a, **changes))
 
 
@@ -109,7 +110,7 @@ class Observations(unittest.TestCase):
         with self.assertRaisesRegex(ci.Invalid, "ci_repository_changed"):
             ci.sample(args(), o, dict(cached, repository_id=100), pages)
 
-    def test_private_controller_preview_retry_and_discontinuity(self):
+    def controller(self):
         f = Factory()
         self.addCleanup(f.close)
         repo(f.home / "seed", {"level": "1\n"})
@@ -119,6 +120,10 @@ class Observations(unittest.TestCase):
                     baseline=90, target=60, guardrails={"failed": 0}, privacy="scoped", stop="failure",
                     freshness=604800, standing=dict(seconds=604800, statistic="p95"))
         f("objective.set", **spec)
+        return f
+
+    def test_private_controller_preview_retry_and_discontinuity(self):
+        f = self.controller()
         env = dict(MW_HOME=str(f.home), MW_OPERATOR_HOME=str(f.home / "operator"))
         pages = Pages()
         with patch.dict(os.environ, env):
@@ -162,14 +167,7 @@ class Observations(unittest.TestCase):
             self.assertEqual(json.loads(bad.stdout)["reason"], "ci_objective_mismatch")
 
     def test_recover_a_recorded_head_beyond_thirty_without_waiving_history(self):
-        f = Factory()
-        self.addCleanup(f.close)
-        repo(f.home / "seed", {"level": "1\n"})
-        f("project.adopt", id="garden", repos={"seed": str(f.home / "seed")}, policy={"static_only": True})
-        f("objective.set", id="speed", project="garden", metric="duration_seconds", direction="minimize",
-          source=SOURCE, cohort="ci", denominator="jobs", window=0, min_sample=2,
-          baseline=90, target=60, guardrails={"failed": 0}, privacy="scoped", stop="failure",
-          freshness=604800, standing=dict(seconds=604800, statistic="p95"))
+        f = self.controller()
         pages = Pages()
 
         def latest(head, count):
@@ -201,3 +199,79 @@ class Observations(unittest.TestCase):
             with self.assertRaisesRegex(ci.Invalid, "ci_gap"):
                 ci.observe(args(limit=100, record=True), pages)
             self.assertEqual(len(f("list", kind="measurement")), 49)
+
+    def test_lookback_stops_at_overlap_and_records_the_intervening_failures_once(self):
+        f = self.controller()
+        pages = Pages()
+        pages.runs = [run(i, conclusion="failure" if i == 101 else "success") for i in range(187, 0, -1)]
+        pages.jobs = {r["id"]: [job(r["id"], r["id"] * 10, 50, r["conclusion"])] for r in pages.runs}
+        calls = []
+        start = 87
+
+        def fetch(path, kind, limit, *, fields):
+            if kind == "workflow_runs":
+                calls.append(limit)
+                return pages.runs[start:start+limit], len(pages.runs) - start - limit
+            return pages(path, kind, limit, fields=fields)
+
+        with patch.dict(os.environ, MW_HOME=str(f.home), MW_OPERATOR_HOME=str(f.home / "operator")):
+            def observe(**kw):
+                return ci.observe(args(limit=30, **kw), fetch)
+
+            first = observe(lookback=100, record=True)
+            self.assertIsNone(first["coverage"]["previous_head"])
+            self.assertEqual((calls, first["runs"], len(pages.calls)), ([30], 30, 30))
+            start = 0
+            pages.calls.clear()
+            # The previously recorded head is just outside this ceiling. Do not fetch jobs or write.
+            argv = ["ci", "Sample/Garden", "--project", "garden", "--objective", "speed",
+                    "--workflow", "checks.yml", "--lookback", "87", "--record"]
+            read = ci.observe
+            with patch.object(ci, "observe", lambda a: read(a, fetch)), patch.object(sys, "argv", argv), \
+                    patch.object(sys, "stdout", StringIO()) as stdout:
+                self.assertEqual(ci.main(), 2)
+            error = json.loads(stdout.getvalue())
+            self.assertEqual((error["reason"], error["gap"], error["recorded"]),
+                             ("ci_gap_previous_head_not_found", True, False))
+            self.assertEqual(error["coverage"]["previous_head"], 100)
+            self.assertEqual(pages.calls, [])
+            self.assertTrue(observe()["gap"])
+            pages.calls.clear()
+            short = observe(lookback=87)
+            self.assertTrue(short["gap"])
+            self.assertIsNone(short["coverage"]["position"])
+            self.assertEqual((short["runs"], short["runs_omitted"]), (30, 157))
+            self.assertEqual(len(f("list", kind="measurement")), 30)
+            self.assertEqual(pages.calls, [])
+            preview = observe(lookback=100)
+            self.assertFalse(preview["gap"])
+            self.assertEqual(preview["coverage"], dict(head=187, previous_head=100, position=88,
+                                                      page_runs=100, lookback=100))
+            self.assertEqual((preview["runs"], preview["limit"], preview["runs_omitted"]), (88, 30, 99))
+            self.assertEqual((len(pages.calls), preview["failed"], preview["cached_attempts"]), (58, 1, 30))
+            self.assertEqual(len(f("list", kind="measurement")), 30)
+            recorded = observe(lookback=88, record=True)
+            self.assertEqual((recorded["runs"], recorded["cached_attempts"]), (88, 88))
+            self.assertEqual(recorded["outcome"]["guards"], {"failed": 1})
+            repeat = observe(lookback=100, record=True)
+            self.assertEqual((repeat["runs"], repeat["coverage"]["position"]), (30, 1))
+            self.assertEqual(len(f("list", kind="measurement")), 118)
+            self.assertEqual(calls, [30, 87, 30, 87, 100, 88, 100])
+            self.assertEqual(len(pages.calls), 58)
+
+    def test_lookback_rejects_ambiguous_pages_and_cannot_waive_a_gap(self):
+        pages = Pages()
+        for change in (dict(lookback=1), dict(lookback=101), dict(lookback=3, allow_gap=True, record=True)):
+            with self.subTest(change=change), self.assertRaisesRegex(ci.Invalid, "lookback"):
+                ci.observe(args(**change), pages)
+        self.assertFalse(pages.calls)
+        objective = dict(rev=1, standing=dict(seconds=604800), source=SOURCE)
+        for extra, reason in [([], "missing_or_incomplete_runs"), ([run(5)], "invalid_or_unexpected_run"),
+                              ([run(3, repository_id=42)], "invalid_or_unexpected_run")]:
+            with self.subTest(extra=extra), self.assertRaisesRegex(ci.Invalid, reason):
+                pages.runs = [run(5, conclusion="failure"), run(4)] + extra
+                ci.sample(args(lookback=3), objective, dict(recorded_head=3), pages)
+        pages.runs = pages.runs[:2]
+        pages.omitted = 0
+        report, _, _, _ = ci.sample(args(lookback=100), objective, dict(recorded_head=4), pages)
+        self.assertEqual((report["runs"], report["coverage"]["page_runs"], report["gap"]), (2, 2, False))
