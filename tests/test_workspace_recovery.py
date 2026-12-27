@@ -49,6 +49,45 @@ class MissingWorkspace(unittest.TestCase):
         shutil.rmtree(self.checkout)
         self.f("pause", reason="maintenance")
 
+    def test_callback_identity_must_match_the_registered_types(self):
+        self.f("suspend", **self.suspend)
+        attempts = self.f("list", kind="attempt")
+        for alias in (True, 1.0):
+            with self.subTest(alias=alias):
+                status = self.f.fail("callback", **dict(self.wait, number=alias), result="success")
+                self.assertEqual(status, "invalid_wait")
+        self.assertEqual(self.f("list", kind="callback"), [])
+        self.assertEqual(self.row("ticket", self.ticket)["state"], "waiting")
+        actual = self.f("callback", **self.wait, result="success")
+        self.assertEqual(self.row("ticket", self.ticket)["state"], "ready")
+        self.assertEqual(self.f.fail("callback", **dict(self.wait, number=True), result="failure"),
+                         "invalid_wait")
+        self.assertEqual(self.f("callback", **self.wait, result="success"), actual)
+        self.assertEqual(self.f.fail("callback", **self.wait, result="failure"), "conflicting_callback")
+        self.assertEqual(self.f("list", kind="callback"), [actual])
+        self.assertEqual(self.f("list", kind="attempt"), attempts)
+
+    def test_wait_identity_rejected_before_saving_or_releasing_the_slot(self):
+        for change in (dict(run=True), dict(check=["text"]), dict(number=1.0), dict(check="  "),
+                       dict(run=1.0), dict(run=" "), dict(number=0), dict(repo=["app"])):
+            with self.subTest(change=change):
+                bad = dict(self.wait, **change)
+                self.assertEqual(self.f.fail("suspend", **dict(self.suspend, wait=bad)), "invalid_wait")
+                self.assertEqual(self.f.fail("callback", **bad, result="success"), "invalid_wait")
+        self.assertEqual(self.row("attempt", self.id)["state"], "active")
+        self.assertEqual(self.f("list", kind="checkpoint"), [])
+        self.assertEqual(self.f("list", kind="callback"), [])
+        self.assertEqual((self.checkout / "scripts/verify").read_bytes(), b"draft\n")
+
+    def test_integer_run_and_text_run_remain_distinct(self):
+        wait = dict(self.wait, run=9187)
+        self.f("suspend", **dict(self.suspend, wait=wait))
+        self.assertEqual(self.f.fail("callback", **dict(wait, run="9187"), result="failure"), "unknown_wait")
+        self.assertEqual(self.f.fail("callback", **dict(wait, run=9187.0), result="failure"), "invalid_wait")
+        result = self.f("callback", **wait, result="success")
+        self.assertEqual(self.f("list", kind="callback"), [result])
+        self.assertEqual(self.row("ticket", self.ticket)["state"], "ready")
+
     def test_missing_root_is_not_a_checkpoint_of_total_deletion(self):
         shutil.rmtree(self.checkout)
         self.assertEqual(self.f.fail("suspend", **self.suspend), "workspace_changed")

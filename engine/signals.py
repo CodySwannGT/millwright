@@ -215,8 +215,10 @@ def tracked(c, r):
             data = http(c, r, path)
             require(isinstance(data, list), "invalid_page")
             for x in data:
+                require(isinstance(x, dict), "invalid_page")
                 if "pull_request" in x:
                     continue
+                require(x["state"] in ("open", "closed"), "invalid_page")
                 if label and not any(isinstance(item, dict) and isinstance(item.get("name"), str)
                                      and item["name"].casefold() == label.casefold() for item in x["labels"]):
                     continue
@@ -242,20 +244,25 @@ def tracked(c, r):
                     variables=dict(id=target, after=cursor),
                 ),
             )["data"]["team"]["issues"]
+            info = data["pageInfo"]
+            require(isinstance(data["nodes"], list) and type(info["hasNextPage"]) is bool, "invalid_page")
             for x in data["nodes"]:
+                state = x["state"]["type"]
+                require(state in ("triage", "backlog", "unstarted", "started", "completed", "canceled"),
+                        "unsupported_tracker_state")
                 rows.append(
                     (
                         x["id"],
                         x["updatedAt"],
                         x["title"],
-                        x["state"]["type"] in ("completed", "canceled"),
+                        state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
                     )
                 )
-            if not data["pageInfo"]["hasNextPage"]:
+            if not info["hasNextPage"]:
                 return rows
-            cursor = data["pageInfo"]["endCursor"]
+            cursor = info["endCursor"]
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
@@ -265,14 +272,18 @@ def tracked(c, r):
             if cursor:
                 query.update(nextPageToken=cursor)
             data = http(c, r, "/rest/api/3/search/jql", query)
+            require(isinstance(data["issues"], list) and type(data.get("isLast", False)) is bool, "invalid_page")
             for x in data["issues"]:
                 f = x["fields"]
+                state = f["status"]["statusCategory"]["key"]
+                require(state in ("new", "indeterminate", "done"), "unsupported_tracker_state")
+                require(isinstance(f.get("priority") or {}, dict), "invalid_page")
                 rows.append(
                     (
                         x["key"],
                         f["updated"],
                         f["summary"],
-                        f["status"]["statusCategory"]["key"] == "done",
+                        state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
                     )
@@ -281,7 +292,7 @@ def tracked(c, r):
                 return rows
             cursor = data.get("nextPageToken")
         if provider != "github":
-            require(cursor and cursor not in seen, "pagination_gap")
+            require(isinstance(cursor, str) and cursor.strip() and cursor not in seen, "pagination_gap")
             seen.add(cursor)
     raise Error("page_budget")
 
@@ -562,7 +573,7 @@ def outbound(r, action, b, key):
     raise Error("unsupported")
 
 
-def send(c, r, action, key, b):
+def send(c, r, action, key, b, *, question=None):
     require(action in r["actions"] and r["enabled"], "denied")
     eid = digest([c.instance, r["id"], action, key])
     fp = digest(b)
@@ -605,6 +616,10 @@ def send(c, r, action, key, b):
         ),
     )
     c.commit()
+    # The reservation yields the writer. Another operator can answer or revise
+    # an individual question before this controller hands it to the transport.
+    if question is not None and c.get("question", question["id"]) != question:
+        return c.put("effect", eid, dict(intent, state="superseded", reason="question_changed"), intent["rev"])
     try:
         require(c.need("route", r["id"])["rev"] == r["rev"], "route_changed")
         if r.get("github_app") and action == "pr" and ticket.get("review_target"):
@@ -654,7 +669,12 @@ def mapped(provider, x):
     if provider == "sentry":
         return x["data"]["issue"]["id"], x["action"]
     if provider == "github":
-        obj = x.get("check_run", x.get("workflow_run", x.get("deployment_status", {})))
+        # A deployment status may carry a null or unrelated associated check.
+        # Its status is the observation, even when that check succeeded.
+        if "deployment_status" in x:
+            status = x["deployment_status"]
+            return status["id"], status["state"]
+        obj = x.get("check_run") or x.get("workflow_run", {})
         return obj["id"], obj.get("conclusion") or obj.get("state") or obj["status"]
     return x["subject"], x["state"]
 
@@ -674,6 +694,38 @@ def reconcile_holds(c, candidate):
     c.put("ticket", t["id"], dict(t, signal_hold=bool(gates or episodes),
                                  blocked_by=episodes[0] if episodes else None,
                                  blocking_signals=gates + episodes))
+
+
+def deployment_order(route, deployment, status):
+    """Keep the provider clock separate from the relay receipt time."""
+    from datetime import datetime, timezone
+
+    number = status.get("id")
+    if type(number) is not int or number <= 0:
+        number = None
+    created = status.get("created_at")
+    stamp = None
+    if isinstance(created, str):
+        try:
+            source = datetime.fromisoformat(created)
+            if source.tzinfo is not None:
+                stamp = source.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        except (ValueError, OverflowError):
+            stamp = None
+    return dict(source=digest([route["origin"], route["target"], deployment]), number=number, created=stamp)
+
+
+def latest_observation(episode, order, at, actionable):
+    prior = episode.get("deployment_order")
+    # A shared incident can span deployments or repositories. Their status IDs
+    # do not order each other. An older writer may have changed the latest signal.
+    if (order and prior and prior["signal"] == episode.get("latest")
+            and prior["source"] == order["source"]):
+        for field in ("created", "number"):
+            current, previous = order[field], prior[field]
+            if current is not None and previous is not None and current != previous:
+                return current > previous
+    return at > episode["at"] or (at == episode["at"] and actionable)
 
 
 def ingest(c, r, id, x, at):
@@ -747,7 +799,10 @@ def ingest(c, r, id, x, at):
     deployment = x.get("deployment_status")
     fault = x.get("fault", "deployment" if deployment else "assertion")
     if deployment:
-        obj["deployment"] = safe(str((x.get("deployment") or {}).get("id", deployment["id"])))
+        reference = x.get("deployment")
+        deployment_id = reference.get("id") if isinstance(reference, dict) else None
+        stable = type(deployment_id) in (str, int) and bool(deployment_id)
+        obj["deployment"] = safe(str(deployment_id if stable else deployment["id"]))
     if fault == "deployment" and obj.get("release"):
         release = c.get("release", obj["release"])
         if release:
@@ -765,7 +820,7 @@ def ingest(c, r, id, x, at):
         ))
     if r.get("creator") == "evidence":
         return c.put("signal", key, obj)
-    check = x.get("check_run") or x.get("workflow_run")
+    check = None if provider == "github" and deployment else x.get("check_run") or x.get("workflow_run")
     sha = check["head_sha"] if check else x.get("commit")
     cand = c.get("candidate", x.get("candidate"))
     if sha:
@@ -799,24 +854,40 @@ def ingest(c, r, id, x, at):
             c.put("gate", check_id, dict(at=at, failed=actionable, candidate=cand["id"]))
             reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
+    group = x.get("group", subject)
+    order = (deployment_order(r, obj["deployment"], deployment)
+             if provider == "github" and deployment and stable else None)
+    if provider == "github" and deployment and not x.get("group"):
+        # GitHub assigns each observation its own status ID. Only an actual
+        # deployment ID joins statuses. Scope it to this repository.
+        kind = "deployment" if stable else "deployment_status"
+        group = [provider, r["origin"], r["target"], kind, obj["deployment"]]
     incident = digest(
         [
             project,
             obj.get("environment"),
             obj.get("service"),
             obj.get("release"),
-            x.get("group", subject),
+            group,
             fault,
         ]
     )
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
     before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
-    if at > episode["at"] or (at == episode["at"] and actionable):
+    newest = latest_observation(episode, order, at, actionable)
+    if newest:
         episode.update(at=at, recovered=recovery, latest=key)
+        episode.pop("deployment_order", None)
+        if order:
+            episode["deployment_order"] = dict(order, signal=key)
     # Pin the decisive observation even during a burst of late arrivals.
     episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
         :ticket_investigation.LIMIT]
+    if order and not newest:
+        # Preserve the receipt and count, without containment or ticket effects.
+        c.put("episode", incident, episode)
+        return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))
     if episode.get("ticket") and before != episode["recovered"]:
         t = c.need("ticket", episode["ticket"])
         if t["state"] not in ("completed", "cancelled", "rejected"):
@@ -1076,6 +1147,7 @@ def notify(c, r, a):
         "notify",
         q["id"] + str(q["rev"]),
         dict(text=q["question"] + " [" + q["id"] + " rev " + str(q["rev"]) + "]", thread=a.get("thread", r.get("thread"))),
+        question=q,
     )
 
 

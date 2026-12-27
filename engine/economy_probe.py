@@ -102,6 +102,22 @@ def order(db, key, items, fault, warm, delay):
             workers.put(channel)
 
 
+def settlement(path, initial, items, sales):
+    """Observe committed rows after all retries, including the losing buyer."""
+    with closing(sqlite3.connect(path)) as db, closing(sqlite3.connect(path + ".pay")) as pay:
+        return dict(
+            effects=pay.execute("SELECT id,amount FROM charges ORDER BY id").fetchmany(3),
+            attempts=pay.execute("SELECT id,code FROM log ORDER BY id,code").fetchmany(6),
+            callbacks=pay.execute("SELECT id,sequence,state FROM callbacks ORDER BY id").fetchmany(3),
+            tries=pay.execute("SELECT count(*) FROM log").fetchone()[0],
+            paid=pay.execute("SELECT count(*) FROM callbacks WHERE state='paid'").fetchone()[0],
+            reservations=db.execute("SELECT sum(?-n) FROM stock", (initial,)).fetchone()[0],
+            inventory_ok=db.execute("SELECT sku,n,cents FROM stock ORDER BY sku").fetchmany(257)
+                         == [(i, initial - sales * (i in items), 100+i) for i in range(256)],
+            orders=db.execute("SELECT id,total,cart FROM orders ORDER BY id").fetchmany(3),
+        )
+
+
 def benchmark(path, size, delay, warm, threads, run):
     init(path, 100)
     fault = "timeout" if run % 2 == 0 else "ok"
@@ -111,26 +127,9 @@ def benchmark(path, size, delay, warm, threads, run):
         samples = [f.result() for f in futures]
     decline = order(path, "decline", items, "decline", warm, delay)
     repeat = order(path, "0", items, "timeout", warm, delay)
-    with closing(sqlite3.connect(path)) as db, closing(sqlite3.connect(path + ".pay")) as pay:
-        return dict(
-            size=size,
-            delay=delay,
-            warm=warm,
-            threads=threads,
-            run=run,
-            fault=fault,
-            samples=samples,
-            decline=decline,
-            repeat=repeat,
-            items=items,
-            effects=pay.execute("SELECT id,amount FROM charges ORDER BY id").fetchall(),
-            tries=pay.execute("SELECT count(*) FROM log").fetchone()[0],
-            reservations=db.execute("SELECT sum(100-n) FROM stock").fetchone()[0],
-            inventory_ok=db.execute("SELECT sku,n,cents FROM stock ORDER BY sku").fetchall()
-                         == [(i, 100 - threads * (i in items), 100+i) for i in range(256)],
-            orders=db.execute("SELECT id,total,cart FROM orders ORDER BY id").fetchall(),
-            paid=pay.execute("SELECT count(*) FROM callbacks WHERE state='paid'").fetchone()[0],
-        )
+    return dict(size=size, delay=delay, warm=warm, threads=threads, run=run, fault=fault,
+                samples=samples, decline=decline, repeat=repeat, items=items,
+                **settlement(path, 100, items, threads))
 
 
 with tempfile.TemporaryDirectory() as tmp:
@@ -144,16 +143,18 @@ with tempfile.TemporaryDirectory() as tmp:
     init(db, 1)
     with concurrent.futures.ThreadPoolExecutor(2) as pool:
         pending = [pool.submit(order, db, str(n), [1], "timeout", False, 0) for n in (1, 2)]
-        outcomes = [str(f.result()["actual"]) for f in pending]
+        outcomes = [f.result() for f in pending]
     while not workers.empty():
         workers.get().close()
+    last_item = dict(samples=outcomes, **settlement(db, 1, [1], 1))
     with closing(sqlite3.connect(db + ".pay")) as sink:
         charged = sink.execute("SELECT count(*) FROM charges").fetchone()[0]
     print(
         json.dumps(
             dict(
                 cases=cases,
-                overlap=sorted(outcomes),
+                last_item=last_item,
+                overlap=sorted(str(s["actual"]) for s in outcomes),
                 charged=charged,
                 python=platform.python_version(),
                 sqlite=sqlite3.sqlite_version,

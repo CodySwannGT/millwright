@@ -7,6 +7,12 @@ A comparison becomes portable at a specific revision. Its private file includes 
 3. On another clean installation with the same release and cached Docker image, run `millwright diagnostic replay --file /private/path/checkout.json --sha256 DIGEST`. No project, database snapshot, authority, original workspace or network download is required. The runtime validates the detached digest, all referenced objects and its own verifier and generator versions. It reruns all six arms on clean stores. Imported claims cannot authorize a release. Independent results live under `list --kind independent_replay`.
 4. On the original controller run `millwright diagnostic followup --bundle ID` for the exact comparison referenced by the release manifest. Changing the recipe requires a new comparison on all arms. Preserve earlier records. Unresolved evidence and missing objects cannot satisfy the delivery gate.
 
+## What constitutes a successful checkout
+
+The verifier reads the inventory and payment databases after the buyers finish. For each test cart, the order ID, cart, price, final paid callback and retry log must agree. It also checks the full stock table. In the last-unit race either buyer may win. Only the winner may reserve the unit, create the order or receive a charge and confirmation. The losing buyer must see that the item sold out. A correct return value and a single charge alone cannot establish this.
+
+Changing the probe or its scoring rules invalidates prior verification for promotion. Reproduce the comparison with the updated installation. Historical records retain the evidence their verifier collected.
+
 ## After promotion to a cohort
 
 For a release with checkout comparisons, include a `checkout` object with a normal `release.observe` sample. Register a trusted observer according to [delivery policy](delivery.md). Send the release ID, cohort exposure percentage and observation time in Unix seconds. The remaining fields describe eligible carts of at least the incident size, their total stock queries, completed and declined orders, failed reservations and the baseline p95 in the same units as the observation.

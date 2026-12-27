@@ -161,6 +161,35 @@ class ProjectInputs(Mapping):
         return data
 
 
+def lisa_call(ref):
+    return bool(re.search(r"/lisa(?:/|@)", ref, re.IGNORECASE))
+
+
+def guidance_lines(rel, snapshot):
+    """Auto-loaded agent instructions can reactivate Lisa without a shell or workflow call."""
+    # Tools also register agents, plugins and servers by path. Scan their project
+    # directories even when the top-level instructions have already been retired.
+    if Path(rel).name.lower() not in {
+        "agents.md", "agents.override.md", "claude.md", "claude.local.md",
+        "gemini.md", "copilot-instructions.md", ".cursorrules", "skill.md",
+        "opencode.json", "opencode.jsonc", ".mcp.json", ".claude.json",
+    } and not re.search(r"(?:^|/)(?:\.(?:agents|claude|codex|cursor|gemini|opencode)|"
+                        r"\.github/(?:agents|instructions|prompts|skills|hooks))/", rel, re.I):
+        return []
+    # Report only locations. Mixed guidance is project property, including the parts
+    # between generated delimiters. A marker is never permission to strip a block.
+    # A server entry can carry only the _lisaManaged flag, with no package name.
+    token = re.compile(rb"(?<![A-Za-z0-9])lisa(?:Managed)?(?![A-Za-z0-9])", re.I)
+    count, lines = 0, []
+    for i, line in enumerate(snapshot[rel].splitlines(), 1):
+        if token.search(line):
+            count += 1
+            if len(lines) < 32:
+                lines.append(i)
+    if count or token.search(rel.encode()):
+        return dict(count=count, lines=lines)
+
+
 def observe(p, control, sources=None, *, transferring=()):
     require((p / ".git").exists(), "NOT_GIT_ROOT")
     common = Path(git(p, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -188,6 +217,7 @@ def observe(p, control, sources=None, *, transferring=()):
         unknown.append("inherited configuration")
     calls = {}
     workflows = {}
+    guidance = {}
     records = []
     for root, dirs, names in os.walk(p):
         dirs[:] = [d for d in dirs if d not in (".git", "node_modules", "vendor", ".bundle")]
@@ -255,7 +285,7 @@ def observe(p, control, sources=None, *, transferring=()):
                         data.decode(errors="replace"),
                     )
                     for ref in workflows[rel]:
-                        if "/lisa/" in ref.lower() and not re.fullmatch(r"[a-fA-F0-9]{40}", ref.split("@")[-1]):
+                        if lisa_call(ref) and not re.fullmatch(r"[a-fA-F0-9]{40}", ref.split("@")[-1]):
                             unknown.append("mutable Lisa workflow:" + rel)
             files[rel] = dict(
                 sha256=d,
@@ -266,6 +296,9 @@ def observe(p, control, sources=None, *, transferring=()):
                 replacement=digest(TEMPLATES[rel][1]) if cls == "managed" else None,
                 inverse=d if cls == "managed" else None,
             )
+            if evidence := guidance_lines(rel, snapshot):
+                guidance[rel] = evidence
+                unknown.append("Lisa guidance:" + rel)
     for path, match in templates.items():
         if match == "missing" and (path not in transferring or TEMPLATES[path][1]):
             unknown.append("missing template:" + path)
@@ -361,6 +394,7 @@ def observe(p, control, sources=None, *, transferring=()):
         config=digest(config),
         calls=calls,
         workflows=workflows,
+        **({"lisa_guidance": guidance} if guidance else {}),
         records=records,
         worktrees=git(p, "worktree", "list", "--porcelain").splitlines(),
         stashes=git(p, "stash", "list", "--format=%H").splitlines(),
@@ -553,6 +587,12 @@ def preserve_quality(m, p, control, *, rollback=False):
         scan["files"].get(GATE_CONFIG) == original_scan["files"].get(GATE_CONFIG)
     ):
         tolerated.add(GATE_HOLD)
+    if rollback:
+        # A pre-upgrade plan may not have recognized these instructions. Permit the
+        # original bytes only when returning control to the previous writer.
+        for name in scan.get("lisa_guidance", {}):
+            if scan["files"][name] == original_scan["files"].get(name):
+                tolerated.add("Lisa guidance:" + name)
     require(set(scan["unknown"]) <= tolerated, "CONTROL_DRIFT")
 
     wrappers = {p / name for name in changed}
@@ -590,6 +630,73 @@ def readback(m, p, rollback):
             require(staged[:2] == [info[0], info[2]], "CONCURRENT_INDEX", k)
         else:
             require(not path.exists() and not staged, "CONCURRENT_EDIT", k)
+
+
+def mirror_state(c, m):
+    """The application checkout and the bare repository used by workers are separate copies."""
+    import knowledge
+
+    project = c.need("project", m["project"])
+    mirror = c.home / "repos" / project["id"] / "app.git"
+    require(project["repos"] == {"app": m["root"]} and project["mirrors"] == {"app": str(mirror)}
+            and mirror.resolve() == mirror and not project["managed"], "MIGRATION_PROJECT")
+    ref = "refs/heads/" + project["branch"]
+    require(git(Path(m["root"]), "symbolic-ref", "HEAD") == ref, "MIGRATION_BRANCH")
+    head = knowledge.git(mirror, "rev-parse", ref)
+    require(head in (m["observed"]["head"], m["commit"]), "MIRROR_DRIFT")
+    require(not any(x["state"] == "active" and c.need("ticket", x["ticket"])["project"] == project["id"]
+                    for x in c.all("attempt")), "DRAIN_WRITERS")
+    return project, mirror, ref, head
+
+
+def align(c, m, rollback):
+    """Resume after either ref moved. Never reset unrelated work or fetch a moving branch."""
+    import knowledge
+
+    project, mirror, ref, current = mirror_state(c, m)
+    goal = m["observed"]["head"] if rollback else m["commit"]
+    view = knowledge.inspect(m["root"], project["branch"])
+    require(view["head"] == goal, "HEAD_MOVED")
+    if current != goal:
+        if not rollback:
+            knowledge.git(mirror, "fetch", "--no-tags", "--no-write-fetch-head",
+                          "--no-recurse-submodules", "--", m["root"], goal)
+        knowledge.git(mirror, "update-ref", ref, goal, current)
+    inventory = dict(app=view)
+    if project["inventory"] != inventory or project.get("migration") != m["id"]:
+        project = c.put("project", project["id"], dict(project, inventory=inventory, migration=m["id"]),
+                        project["rev"])
+        knowledge.curate(c, "project", project)
+    if c.get("index", project["id"], {}).get("sources") != {"app": goal}:
+        knowledge.index(c, project)
+    require(c.need("index", project["id"])["sources"] == {"app": goal}
+            and knowledge.git(mirror, "rev-parse", ref) == goal, "MIRROR_DRIFT")
+    readback(m, Path(m["root"]), rollback)
+    return goal
+
+
+def source_ready(c, project):
+    """A rollback returns writer ownership to Lisa. Never offer that source to a new worker."""
+    import knowledge
+
+    plan = project.get("migration")
+    if not plan:
+        # Older handoffs predate the project backlink. Do not infer authority from the project ID.
+        plans = [row for row in c.all("migration") if row.get("project") == project["id"]]
+        if not plans:
+            return True
+        if len(plans) != 1:
+            return False
+        plan = plans[0]["id"]
+    m = c.get("migration", plan, {})
+    if (m.get("project") != project["id"] or m.get("phase") != "active"
+            or not m.get("worker_source") or m["worker_source"] != m.get("commit")):
+        return False
+    try:
+        return knowledge.git(project["mirrors"]["app"], "merge-base", m["commit"],
+                             "refs/heads/" + project["branch"]) == m["commit"]
+    except Error:
+        return False
 
 
 def transfer(c, m, rollback, control, ctrl, nextstate):
@@ -647,11 +754,13 @@ def transfer(c, m, rollback, control, ctrl, nextstate):
             "REACTIVATION_RISK",
         )
     preservation = preserve_quality(m, p, control, rollback=rollback)
+    source = align(c, m, rollback)
     control.change(ctrl, nextstate)
     return dict(
         m,
         phase="rolled_back" if rollback else "active",
         generation=nextstate["generation"],
+        worker_source=source,
         quality_preservation=preservation,
     )
 
@@ -664,9 +773,9 @@ def summary(plan):
     workflows = {}
     for path, calls in obs["workflows"].items():
         for ref in calls:
-            if "/lisa/" in ref.lower():
+            if lisa_call(ref):
                 workflows.setdefault(path, []).append(ref)
-    extra = {}
+    extra = dict(worker_source=plan.get("worker_source"), archived_records=len(obs["records"]))
     if "gates" in obs:
         gates = obs["gates"]
         counts = Counter(row["level"] for row in gates["declarations"])
@@ -676,7 +785,8 @@ def summary(plan):
                               unresolved=gates["unresolved"])
     return dict(id=plan["id"], root=plan["root"], phase=plan["phase"], head=obs["head"], **extra,
                 holds=dict(holds), replacements=sorted(k for k, v in obs["files"].items() if v["action"] == "replace"),
-                lisa_workflows=workflows, templates=obs.get("templates", {}),
+                lisa_workflows=workflows, lisa_guidance=obs.get("lisa_guidance", {}),
+                templates=obs.get("templates", {}),
                 **{k: obs.get(k) for k in ("declared", "pinned", "installed", "receipt", "apply_receipts",
                                            "packages", "version_gaps", "lisa_scripts")})
 
@@ -736,7 +846,8 @@ def handle(c, op, a):
     require(a.get("issue_ownership", ownership) == ownership, "ownership_mismatch")
     if a.get("summary"):
         return summary(m)
-    if action == "status" or m["phase"] == "rolled_back" or (action != "rollback" and m["phase"] == "active"):
+    if action == "status" or m["phase"] == "rolled_back" or (
+            m["phase"] == "active" and action != "rollback" and (action != "resume" or m.get("worker_source"))):
         return m
     require(not m["observed"]["unknown"], "UNRESOLVED_CONTROLS")
     if m["phase"] == "planned":
@@ -744,6 +855,10 @@ def handle(c, op, a):
         project = "lisa-" + mid[:10]
         if not c.get("project", project):
             c.call("project.adopt", dict(id=project, repos={"app": m["root"]}, policy={}, issue_ownership=ownership))
+        current = c.need("project", project)
+        require(current["repos"] == {"app": m["root"]} and current.get("migration", mid) == mid,
+                "MIGRATION_PROJECT")
+        c.put("project", project, dict(current, migration=mid), current["rev"])
         for record in m["observed"]["records"]:
             key = digest([mid, record])
             c.put(
@@ -808,16 +923,24 @@ def reconcile(c, m, control, action, stop):
         m = dict(m, reverse_early=True)
     before, blocked, goal = (active, reverting, reverted) if reverse else (original, fence, active)
     require(state in (before, blocked, goal), "WRITER_DRIFT")
+    mirror_state(c, m)
     if state == goal:
         # A prior write may have succeeded before the journal commit.
         p = Path(m["root"])
         readback(m, p, reverse)
+        preserved = preserve_quality(m, p, control, rollback=reverse)
         result = dict(m, phase="rolled_back" if reverse else "active", generation=goal["generation"],
-                      quality_preservation=preserve_quality(m, p, control, rollback=reverse))
+                      quality_preservation=preserved, worker_source=align(c, m, reverse))
     else:
         if state == before:
             # Refuse an obsolete transfer before suspending the current writer.
             preserve_quality(m, Path(m["root"]), control, rollback=reverse)
+            if reverse and m["phase"] == "active":
+                # An external fence can take effect even if its acknowledgement is lost.
+                # Stop admitting workers and make the direction durable first.
+                m = c.put("migration", mid, dict(m, phase="reversing"))
+                c.commit()
+                mirror_state(c, m)
             control.change(before, blocked)
         m = c.put("migration", mid, dict(m, phase="reversing" if reverse else "fenced"))
         c.commit()
@@ -835,7 +958,8 @@ def reconcile(c, m, control, action, stop):
             cause="migration " + result["phase"],
             instrument="migration_readback",
             evidence=[c.blob(canonical(m["shadow"]).encode()),
-                      c.blob(canonical({k: result[k] for k in ("phase", "generation", "quality_preservation")}).encode())],
+                      c.blob(canonical({k: result[k] for k in
+                                        ("phase", "generation", "quality_preservation", "worker_source")}).encode())],
         ),
     )
     return c.put("migration", mid, result)

@@ -2,6 +2,30 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.23", "date":"2026-12-27",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-126", "title": "Client quality policy, with periodic checks traced to releases", "body": "Each project can choose how much checking a release needs before it ships: a prototype, standard or regulated preset with a deferral budget. Changes that are hard to undo always wait for every check. Deferred checks run later against the exact deployed release, and a real failure is traced back to the release that introduced it. A skipped or inconclusive later run never counts as a failure."},
+        {"id": "pr-135", "title": "Limit release exposure until checks and health agree", "body": "A project can expose a new release to a limited share first and widen it only when the post-deployment checks pass and health is good. Missing or ambiguous evidence never widens exposure, and an unhealthy or expired canary rolls back to the last healthy release."},
+        {"id": "pr-137", "title": "Evaluate agent forecasts of where checks should run", "body": "Workers can forecast where each check should run. Forecasts are recorded and scored in shadow only, and never change a live gate."},
+        {"id": "pr-150", "title": "Keep only a few unused release copies on each factory", "body": "An unused release copy is removed after 14 days as before, or sooner once three newer unused copies exist, which limits how much disk frequent releases use. Copies in use are never removed, and nothing is removed while the running release cannot be confirmed or a switch is unfinished."},
+        {"id": "pr-141", "title": "Use the deployment status when a GitHub check disagrees or arrives late", "body": "A failed GitHub deployment stays failed even if an optional check passed, and statuses for one deployment are ordered by the provider's own time and status number, so a late or redelivered failure no longer reopens a recovered deployment."},
+        {"id": "pr-142", "title": "Keep incomplete tracker responses out of the hosted work queue", "body": "An ambiguous or incomplete tracker page leaves the previous snapshot in place instead of changing the work queue."},
+        {"id": "pr-143", "title": "Free the verification slot when a component loses its evidence", "body": "A check whose log is lost is reported as unavailable, never as passed, and its verification slot is freed once the run has finished."},
+        {"id": "pr-144", "title": "Recover an unused local install when a decision changes during staging", "body": "An owner can cancel a local install that was stopped by a changed decision, only when it was never installed or exposed."},
+        {"id": "pr-130", "title": "Verify the worker copy before handing off Lisa projects", "body": "Lisa migrations check the worker's copy, including agent definitions and configuration, before handing a project over."},
+        {"id": "pr-131", "title": "Require signed coverage from independent code reviewers", "body": "An independent code review counts only with a signed statement of what it covered."},
+        {"id": "pr-133", "title": "Verify browser contents on every read", "body": "The bundled browser's files are checked on every protected read, and console service tests run in isolation."},
+        {"id": "pr-138", "title": "Keep callback receipts bound to the registered check", "body": "A callback receipt is accepted only for the check it was registered for, and malformed attempt numbers are refused."},
+        {"id": "pr-139", "title": "Keep the reader on the selected version as release notes refresh", "body": "Release notes keep the selected version while they refresh, refuse incompatible feeds and confirm copying."},
+        {"id": "pr-140", "title": "Reject false passes in checkout replay", "body": "Synthetic checkout replay rejects a run in which the wrong buyer pays or stock goes negative."},
+        {"id": "pr-145", "title": "Skip an obsolete decision prompt if it changes before sending", "body": "The controller rechecks a reserved decision prompt before sending it and skips it if the question has changed. A message already handed to the transport cannot be recalled."},
+        {"id": "pr-146", "title": "Keep closed issues closed when the tracker reports an unknown category", "body": "An issue the tracker reports with an unknown state category stays closed instead of reopening work."},
+        {"id": "pr-147", "title": "Leave guided setup untouched if the connection drops before Enter", "body": "A guided setup step changes nothing if the connection drops before it is confirmed."},
+        {"id": "pr-148", "title": "Require a fresh target observation after restoring a controller", "body": "After a restore, delivery readiness requires a fresh observation of the active target. This changes reported readiness only and adds no new deployment block."}
+      ]
+    },
+    {
       "version":"1.40.22", "date":"2026-12-26",
       "audience":"operators",
       "changes":[

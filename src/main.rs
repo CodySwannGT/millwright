@@ -355,13 +355,33 @@ fn run() -> Result<bool> {
         }
         if q["args"]["guided"] == true {
             eprintln!("Private installation. No external charges, chat or publication enabled.");
-            eprint!("Instance label [private] > ");
             let mut label = String::new();
-            io::stdin().read_line(&mut label)?;
-            eprint!("Concurrent heavy jobs [1] > ");
             let mut slots = String::new();
-            io::stdin().read_line(&mut slots)?;
-            q["args"] = json!({"label":if label.trim().is_empty(){"private"}else{label.trim()},"slots":if slots.trim().is_empty(){1}else{slots.trim().parse::<u32>()?}});
+            for (prompt, answer) in [
+                ("Instance label [private]", &mut label),
+                ("Concurrent heavy jobs [1]", &mut slots),
+            ] {
+                eprint!("{prompt} > ");
+                io::stdin().read_line(answer)?;
+                // EOF may return a partly entered value. Only Enter accepts an answer.
+                if !answer.ends_with('\n') {
+                    println!(
+                        "{}",
+                        json!({
+                            "schema": 1, "ok": false, "reason": "incomplete_setup",
+                            "message": "Input ended before setup was submitted.",
+                            "next": "Retry setup --guided or supply a JSON file with --config."
+                        })
+                    );
+                    return Ok(false);
+                }
+            }
+            let label = label.trim();
+            let slots = slots.trim();
+            q["args"] = json!({
+                "label": if label.is_empty() { "private" } else { label },
+                "slots": if slots.is_empty() { 1 } else { slots.parse::<u32>()? }
+            });
             eprintln!("Check preflight, then commission. Enable autonomous dispatch separately.");
         }
     }

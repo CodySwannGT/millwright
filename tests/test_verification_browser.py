@@ -56,6 +56,18 @@ class Browser(unittest.TestCase):
             with self.assertRaisesRegex(Error, "changed_check_browser"):
                 checks.chrome_digest(*a)
 
+    def test_same_tick_in_place_write_requires_current_bytes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "chrome"
+            path.write_bytes(b"first")
+            observed = path.stat()
+            key = (path, observed.st_dev, observed.st_ino, observed.st_ctime_ns)
+            # Model a filesystem that reports one inode change time for both writes.
+            with mock.patch.object(checks.os, "fstat", return_value=observed):
+                self.assertEqual(checks.chrome_digest(*key), hashlib.sha256(b"first").hexdigest())
+                path.write_bytes(b"other")
+                self.assertEqual(checks.chrome_digest(*key), hashlib.sha256(b"other").hexdigest())
+
     def test_missing_or_unpinned_install_cannot_fall_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             program = Path(tmp).resolve(strict=True) / "chrome"

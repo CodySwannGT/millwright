@@ -292,6 +292,28 @@ def delivery(c, p, *, include_readback=True):
     mandatory = set(policy.get("required", []))
     if delivery_readiness.contract(policy)["active"]:
         mandatory.discard(delivery_readiness.CONTROL)
+    import delivery_rollout
+    if delivery_rollout.CONTROL in mandatory:
+        try:
+            delivery_rollout.enabled(policy)
+        except Error:
+            return result("blocked", "progressive_unavailable", "agent", "Check rollout and observer support.")
+        import assurance
+        if not assurance.approval_valid(p, assurance.stored(c, p)):
+            return result("blocked", "rollout_approval_required", "human",
+                          "Review the rollout limits and approve the current assurance policy.")
+        if "remote_target" in policy:
+            observer = policy["telemetry"]
+            problem = grant(c, p, observer["credential"], "telemetry:" + observer["source"], {})
+            if problem:
+                return problem
+        mandatory.discard(delivery_rollout.CONTROL)
+    if "code_review" in policy:
+        import code_review
+        if not code_review.binding(c, p):
+            return result("blocked", "review_unavailable", "agent",
+                          "Bind an independent reviewer before integration.")
+        mandatory.discard(code_review.OPERATION)
     if (not executors and not policy.get("static_only")) or mandatory - executors:
         return result("blocked", "delivery_checks_missing", "agent",
                       "Identify the missing check executors and propose a project policy update.")
@@ -339,12 +361,20 @@ def delivery(c, p, *, include_readback=True):
                    and m["intent"] == knowledge.pins(c, c.need("ticket", m["ticket"])))
     except (Error, OSError):
         current = False
-    if not current or m["policy"] != digest(policy) or order(c, "release", r["id"]) <= baseline:
+    activation = order(c, "release", r["id"])
+    if not current or m["policy"] != digest(policy) or activation <= baseline:
         return result("partial", "delivery_changed", "agent",
                       "Revalidate the deployment against the current project and grants.", **info)
-    # Activation remains the initial observation, including on older installations.
+    # Restore rewrites paths and timestamps before recording the new writer.
+    # Neither those edits nor a replayed response observe a target on this host.
+    readback = order(c, "release_readback", r["id"]) if include_readback else 0
+    restored = c.db.execute("select max(rowid) from records where kind='restore'").fetchone()[0]
+    if restored and max(activation, readback) < restored:
+        info["observed"] = None
+        return result("partial", "delivery_stale", "agent",
+                      "Verify the target after recovery with a new release.readback request.", **info)
     # Reactivating a previous release during rollback supersedes its old readbacks.
-    if include_readback and order(c, "release_readback", r["id"]) > order(c, "release", r["id"]):
+    if readback > activation:
         read = c.need("release_readback", r["id"])
         if read.get("scope") != readback_scope(c, p, d, r):
             return result("partial", "delivery_changed", "agent",

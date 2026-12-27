@@ -186,6 +186,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("protected_evaluation")
     if t.get("instrument") == "migration_readback":
         reasons.append("managed_migration")
+    if p.get("migration") or p["id"].startswith("lisa-"):
+        import ops_lisa
+        if not ops_lisa.source_ready(c, p):
+            reasons.append("migration_source")
     if request := t.get("release_request"):
         if request["revision"] != p["rev"]:
             reasons.append("stale_policy")
@@ -702,6 +706,16 @@ def run(c, a):
         if t["state"] == "integrating":
             if t.get("review_target"):
                 return t
+            import code_review
+            review = code_review.status(c, c.need("project", t["project"]), c.need("candidate", t["candidate"]))
+            if review and review["state"] == "changes_requested":
+                return finish(c, slot, "repair", "code_review", code_review=review)
+            if review and review["state"] != "approved":
+                # Waiting for an external decision is intentional. Recovery must not run a
+                # new driver on every poll. The lease and the original fence still apply.
+                active = c.need("attempt", slot["id"])
+                c.put("attempt", slot["id"], dict(active, automatic=False))
+                return dict(t, code_review=review)
             if c.need("proof", t["candidate"]).get("pending_prd"):
                 c.call("git.land", dict(args, defer_release=True))
                 return c.need("ticket", tid)
@@ -848,6 +862,17 @@ def recover(c):
                 )
             )
     return recovered
+
+
+def wait_identity(value):
+    """Validate the same external check identity at registration and delivery."""
+    require(isinstance(value, dict), "invalid_wait")
+    wait = {k: value.get(k) for k in ("project", "repo", "run", "commit", "number", "check")}
+    run = wait["run"]
+    require(all(isinstance(wait[k], str) and wait[k].strip() for k in ("project", "repo", "commit", "check"))
+            and type(wait["number"]) is int and wait["number"] > 0
+            and ((isinstance(run, str) and run.strip()) or (type(run) is int and run > 0)), "invalid_wait")
+    return wait
 
 
 def handle(c, op, a):
@@ -1007,19 +1032,17 @@ def handle(c, op, a):
         require(current(c, slot["ticket"])["fence"] == a["fence"], "stale_attempt")
         t = c.need("ticket", slot["ticket"])
         require(t["state"] in ("planning", "implementing", "verifying") and not slot.get("launching"), "busy")
-        wait = {k: a["wait"][k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        wait = wait_identity(a.get("wait"))
         workspace = c.need("workspace", slot["id"])
         pins = (c.need("candidate", workspace["candidate"])["pins"]
                 if workspace.get("candidate") else workspace["bases"])
         require(wait["project"] == t["project"] and wait["repo"] in pins and
                 pins[wait["repo"]] == wait["commit"], "wrong_revision")
-        require(type(wait["number"]) is int and wait["number"] > 0 and wait["run"] and wait["check"],
-                "invalid_wait")
         cp = agents.snapshot(c, t, slot)
         result = finish(c, slot, "waiting", "external check pending", checkpoint=cp, wait=wait)
         return next((x for x in recover(c) if x["id"] == t["id"]), result)
     if op == "callback":
-        wait = {k: a[k] for k in ("project", "repo", "run", "commit", "number", "check")}
+        wait = wait_identity(a)
         require(a["result"] in ("success", "failure", "cancelled", "unavailable", "inconclusive"),
                 "invalid_outcome")
         key = digest(wait)
@@ -1027,7 +1050,9 @@ def handle(c, op, a):
         if old:
             require(old["result"] == a["result"], "conflicting_callback")
             return old
-        require(any(t.get("wait") == wait for t in c.all("ticket")), "unknown_wait")
+        # Match the storage key even for waits registered by older controllers.
+        # Python equality alone treats true, 1 and 1.0 as the same value.
+        require(any(t.get("wait") and digest(t["wait"]) == key for t in c.all("ticket")), "unknown_wait")
         r = c.put("callback", key, dict(wait, result=a["result"]))
         recover(c)
         return r
@@ -1080,6 +1105,14 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import assurance
+            import delivery
+            import delivery_rollout
+            # Recovery of exposure must not wait for a qualified dispatch worker.
+            delivery.expire_flags(c, progressive_only=not c.need("system", "instance")["autonomous"])
+            delivery_rollout.schedule(c)
+            # Deferred checks run against deployed releases on their cadence, one per tick.
+            assurance.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             try:
@@ -1091,9 +1124,6 @@ def handle(c, op, a):
                 c.commit()
                 raise
             import friction
-            import delivery
-
-            delivery.expire_flags(c)
 
             eligible = []
             reads = _QueueReads(c)

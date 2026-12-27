@@ -24,13 +24,12 @@ def select(c, session):
         pending = c.need("release", deploy["pending"])
         if pending["state"] == "canary" and pending["flag"]["expires"] > now():
             pilots = policy.get("pilot_subjects")
-            selected = (
-                session["subject"] in pilots
-                if pilots is not None
-                else int(digest([c.instance, project, session["subject"]])[:8], 16) % 100
-                < pending["exposure"]
-            )
-            if selected:
+            bucket = int(digest([c.instance, project, session["subject"]])[:8], 16) % 100
+            selected = pilots is None or session["subject"] in pilots
+            if pilots is None or pending["manifest"].get("rollout"):
+                # With a rollout limit, named pilots can only narrow the eligible cohort.
+                selected = selected and bucket < pending["exposure"]
+            if selected and not pending.get("restoring"):
                 active = pending["id"]
     require(active, "no_release")
     r = c.need("release", active)

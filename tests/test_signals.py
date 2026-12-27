@@ -134,7 +134,7 @@ class Routes(unittest.TestCase):
             project="east",
             credential="auth" + name,
             signing="sig" + name,
-            target="team/project" if provider == "github" else "group",
+            target=kw.pop("target", "team/project" if provider == "github" else "group"),
             members={"alice": "director"},
             channel="public",
             **kw,
@@ -572,6 +572,55 @@ class Routes(unittest.TestCase):
         self.assertFalse(f("list", kind="rollback"))
         f("integrations.remove", id="github", expected=1)
         self.assertEqual(f.fail("signals.accept", **self.signed("github", payload)), "disabled")
+
+    def deployment(self, number, status, state, *, at, route="github", repo="team/project", **fields):
+        event = dict(repository=dict(full_name=repo), deployment=dict(id=number),
+                     deployment_status=dict(id=status, state=state), **fields)
+        delivery = self.signed(route, event, at=at)
+        first = self.f("signals.accept", **delivery)
+        self.assertEqual(first, self.f("signals.accept", **delivery))
+        return first
+
+    def test_deployment_status_uses_deployment_order_and_ignores_associated_check(self):
+        self.route("github", ["intake"])
+        check = dict(id=701, head_sha="b"*40, conclusion="success")
+        failed = self.deployment(271, 88, "failure", at=20, check_run=check)
+        self.assertEqual(failed["state"], "failure")
+        self.assertNotIn("commit", failed)
+        self.assertTrue(failed["ticket"])
+        later = self.deployment(271, 89, "success", at=30, check_run=None)
+        self.assertEqual(later["episode"], failed["episode"])
+        record = self.f("record", kind="episode", id=failed["episode"])
+        self.assertTrue(record["recovered"])
+        self.assertEqual(record["count"], 2)
+        self.assertFalse(self.f("status", ticket=failed["ticket"])["authorized"])
+        self.assertEqual(len(self.f("list", kind="ticket")), 1)
+
+    def test_recovery_precedes_the_delayed_opening_status(self):
+        self.route("github", ["intake"])
+        recovery = self.deployment(271, 89, "success", at=30)
+        delayed = self.deployment(271, 88, "failure", at=20)
+        self.assertEqual(recovery["episode"], delayed["episode"])
+        record = self.f("record", kind="episode", id=recovery["episode"])
+        self.assertTrue(record["recovered"])
+        self.assertEqual(record["latest"], recovery["id"])
+        self.assertFalse(self.f("list", kind="ticket"))
+
+    def test_deployment_identity_preserves_repository_and_explicit_group(self):
+        self.route("github", ["intake"])
+        self.route("other", ["intake"], provider="github", target="team/other")
+        second = dict(route="other", repo="team/other")
+        failed = self.deployment(271, 88, "failure", at=20)
+        other = self.deployment(271, 88, "success", at=30, **second)
+        self.assertNotEqual(failed["episode"], other["episode"])
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        unknown = self.deployment(None, 271, "success", at=35)
+        self.assertNotEqual(failed["episode"], unknown["episode"])
+        self.assertEqual(unknown["deployment"], "271")
+        a = self.deployment(272, 89, "failure", at=40, group="one")
+        b = self.deployment(273, 90, "success", at=50, group="one", **second)
+        self.assertEqual(a["episode"], b["episode"])
+        self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
 
     def test_lost_snapshot_and_reopening(self):
         f = self.f

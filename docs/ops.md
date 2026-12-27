@@ -143,6 +143,8 @@ The owner cookie in writer.json references a private authority under the parent'
 
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
 
+After restore, inspect delivery separately for each active release. The signed archive and past receipt are historical evidence. The backup excludes `targets/`, running containers and external deployments. Check the intended target with a new `millwright release readback --release RELEASE_ID` request after reestablishing any required access. A missing target requires separate authorized recovery. A replay of an old response cannot establish readiness. See [delivery evidence](readiness.md).
+
 ### Recover a missing controller checkout
 
 Losing a whole controller checkout can prevent new backups, even after a draft was saved. A worker can also lose its own source copy. For a worker loss alone use normal suspension and reassignment. Keep the last verified backup.
@@ -278,6 +280,31 @@ Use watch as a separate persistent job. A one-shot install on recovery.py also r
 
 ## Lisa migration
 
+Transfer a project outcome only when independent evidence shows why it matters.
+For example, exercise a clean install and a broken startup on the same revision.
+Keep the startup check if it distinguishes them. A green review context with no
+files examined proves nothing. A pinned reporter still belongs to the old workflow.
+Do not turn either into factory policy, an automatic retry or a new provider dependency.
+
+Discovery inventories callers and gate declarations for reconciliation. It never
+imports those commands as policy. A transfer creates a project with empty policy,
+archives imported history as private inactive records and keeps project-owned overlays.
+Treat mixed files and unproven replacements as holds. Leave their protections in place
+until the replacement passes both a good case and a deliberately broken one.
+
+Check `lisa_guidance` in the plan for agent instructions that could reactivate
+Lisa outside CI. Each entry identifies a file, a count and the first 32 matching
+line numbers. An empty list means the path itself references Lisa.
+Check the agent directories and registration files even after removing generated
+blocks from the main instructions. A tool can discover a role by filename alone.
+For example, inspect Codex and OpenCode configuration, agent definitions, plugin
+and server registrations and the files named by managed manifests. A path match
+or comment flags a file for review. It does not establish ownership or prove a
+tool is active. Check which rules the project actually needs. Preserve project
+instructions and retire obsolete automation in a reviewed change before planning
+again. The planner neither runs these instructions nor deletes text between
+generated markers.
+
 Start with a read-only inventory. Supply explicit project roots and keep the plans in a private factory home outside those roots. To see a compact report and then inspect one saved plan, run
 
 ```sh
@@ -337,5 +364,13 @@ For a remote project, configure a dedicated `credential.grant` for action `migra
 The provider must enforce a single writer generation at the effect boundary, including schedules and incoming callbacks. GET returns the same control document used by the fixtures, a strong ETag and the header `Millwright-Fence: generation`. PUT requires If-Match and carries an idempotency key and the next complete JSON state. Reject stale writes and read back the effective state immediately. Unsupported providers must remain on hold. An endpoint that merely stores a declaration cannot serve as this authority. No hosted compatibility is assumed.
 
 The migration owns only the exact Lisa entries in the checks and schedules lists. Fencing adds the replacement check alongside the original and suppresses only the owned schedule. Activation and rollback preserve unrelated entries and their order. Changing any control during a handoff stops reconciliation. A prior generation cannot submit callbacks to a new plan. For a retry after completed rollback, plan again from the new generation and apply its new ID. An old plan remains terminal on redelivery. Inspect reported call edges, merged receipt evidence, unmanaged hooks and unknowns before authorizing any transfer. Discovery reads named local files without executing their contents. Dynamic calls and machine-wide registrations still require separate confirmation.
+
+Read back `worker_source` in the completed plan. It records the commit verified in
+the checkout, worker mirror and source index at handoff. A missing readback on
+an older active plan blocks new work with `migration_source`. Resume that plan to
+verify and align the original transfer. If either copy has unrelated work, preserve
+it and reconcile the difference separately. Drain active attempts before rollback.
+Rollback restores the original source and disables new factory work on this project.
+After a lost acknowledgement, check the saved phase and resume the same plan.
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_ops test_ops_controls test_ops_boundary` to exercise offline synthetic recovery, conditional authority, release and storage cases.

@@ -294,14 +294,26 @@ class View(Base):
         payload = dict(op="status", agents=[], slots=1, projects=[], routes=[], console=dict(observe=True, converse=""))
         env = dict(os.environ, MW_HOME=str(f.home), HOME=str(self.path))
         with tempfile.TemporaryDirectory() as elsewhere:
+            # Only this fixture may answer questions about the operator's user services.
+            manager = Path(elsewhere) / "systemctl"
+            manager.write_text("#!/bin/sh\nprintf 'inactive\\n'\n")
+            manager.chmod(0o700)
+            env["PATH"] = elsewhere + os.pathsep + env["PATH"]
             p = subprocess.run([sys.executable, "-IB", ROOT / "scripts/factory_host.py",
                                 base64.b64encode(encode(payload)).decode()], cwd=elsewhere, env=env, capture_output=True)
             self.assertEqual(p.returncode, 0)
             self.assertEqual(json.loads(p.stdout)["console"], dict(observe=dict(ok=False, reason="not_installed")))
             # Without an approved configuration the keeper has nothing to run and exits cleanly.
+            env["PATH"] = elsewhere
             p = subprocess.run([sys.executable, "-IB", ROOT / "scripts/console_host.py"], cwd=elsewhere, env=env,
                                capture_output=True, text=True, timeout=20)
             self.assertEqual((p.returncode, p.stderr), (0, ""))
+            # A missing user bus still cannot confirm termination of a managed session.
+            manager.write_text("#!/bin/sh\nexit 1\n")
+            p = subprocess.run([sys.executable, "-IB", ROOT / "scripts/console_host.py"], cwd=elsewhere, env=env,
+                               capture_output=True, text=True, timeout=20)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("session_not_ended", p.stderr)
 
     def test_newest_events(self):
         f = self.controller()

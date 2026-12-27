@@ -220,8 +220,11 @@ AGENTS = {
     "logs": "Read scoped journal {attempt}",
     "shell.clone": "Copy a diagnostic tree {attempt}",
     "preview": "Temporary private preview of {environment,generation,ttl?}",
+}
+
+WORKER_TRANSFER = {
     "worker.pull": "Lease authorized remote work",
-    "worker.return": "Submit fenced remote patch",
+    "worker.return": "Submit fenced remote patch and optional shadow prediction",
     "worker.heartbeat": "Inspect generation and lease",
 }
 
@@ -258,6 +261,7 @@ DELIVERY = {
     "release.history": "project,baseline • inspect the measured upstream range for a local source archive",
     "release.request": "project,expected,pins,authorized,[history] • queue a release of the exact current heads without edits",
     "release.run": "candidate • promote verified artifact",
+    "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
     "release.list": "project • inspect manifests, receipts and exposure",
@@ -338,7 +342,24 @@ EXECUTION = {
     "execution.compare": "Preview or run a bounded offline comparison {verification,check,challenger,seconds,approve?}",
 }
 
+ASSURANCE = {
+    "check.predict": "Preview or seal a shadow forecast before verification {candidate,scope?,choices?}",
+    "check.calibration": "Compare forecasts to first-run results and confirmed escapes {project}",
+    "assurance.plan": "Read the client quality policy, placements, debt and ratchets {project|ticket}",
+    "assurance.configure": "Preview or approve the client quality policy {project,expected,settings,clear?,approve?}; expected is the assurance record revision",
+    "check.debt": "List deferred checks per deployed release {project}",
+    "check.periodic": "Run deferred checks on the active release and trace failures {project,check?}",
+}
+
+CODE_REVIEW = {
+    "review.request": "Prepare private pinned diffs and base rules for the selected reviewer {candidate}",
+    "review.status": "Inspect independent review coverage before integration {candidate}",
+    "review.record": "Verify and retain one signed review {candidate,data,signature}",
+}
+
 HANDLERS = {
+    "assurance": ASSURANCE,
+    "code_review": CODE_REVIEW,
     "execution": EXECUTION,
     "publication": PUBLICATION,
     "github_app": GITHUB_APP,
@@ -356,6 +377,7 @@ HANDLERS = {
     "capabilities": CAPABILITIES,
     "knowledge": KNOWLEDGE,
     "agents": AGENTS,
+    "worker_transfer": WORKER_TRANSFER,
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,

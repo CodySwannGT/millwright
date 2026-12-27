@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sqlite3
+import subprocess
 from contextlib import closing
 import tempfile
 import time
@@ -139,3 +140,68 @@ class DeliveryFreshness(unittest.TestCase):
         self.check("delivery_stale")
         self.readback("reactivated")
         self.check("delivery_observed")
+
+    def restore(self, label, *, same_path=False):
+        root = self.f.home.parent
+        key = root / (label + ".key")
+        snapshot = root / (label + ".age")
+        subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
+        recipient = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
+        backup = self.f("backup", output=str(snapshot), recipient=recipient)
+        old = self.f.home
+        old.rename(root / (label + "-offline"))
+        self.f = Factory(old if same_path else root / label)
+        self.addCleanup(self.f.close)
+        self.f("restore", file=str(snapshot), identity=str(key), sha256=backup["sha256"])
+        prior = self.release
+        self.release = self.f("record", kind="release", id=self.rid)
+        self.assertEqual(self.release["manifest"], prior["manifest"])
+        target = Path(self.release["receipt"]["path"]) / "application.tar"
+        self.assertTrue(target.is_relative_to(self.f.home))
+        self.assertFalse(target.exists())
+        return target
+
+    def replace_target(self, target):
+        # Simulate a separately authorized recovery of just the target bytes.
+        artifact = self.f.home / "artifacts" / self.release["manifest"]["artifact"]
+        target.parent.mkdir(parents=True)
+        target.write_bytes(artifact.read_bytes())
+
+    def test_restored_activation_is_not_a_live_observation(self):
+        self.check("delivery_observed")
+        target = self.restore("replacement")
+        self.assertIsNone(self.check("delivery_stale")["observed"])
+        self.assertFalse(target.exists())
+        self.assertEqual(self.f.fail("release.readback", release=self.rid), "target_mismatch")
+        self.check("delivery_readback_failed")
+        self.replace_target(target)
+        self.check("delivery_readback_failed")
+        self.readback("restored")
+        self.check("delivery_observed")
+        self.assertEqual(self.f("record", kind="release", id=self.rid), self.release)
+
+    def test_each_restore_requires_a_new_observation_even_at_the_same_path(self):
+        self.readback("original")
+        for name, previous in (("second", "original"), ("third", "second")):
+            target = self.restore(name, same_path=True)
+            self.check("delivery_stale")
+            self.readback(previous)  # A response retained in the snapshot.
+            self.assertFalse(target.exists())
+            self.check("delivery_stale")
+            self.replace_target(target)
+            self.check("delivery_stale")
+            self.readback(name)
+            self.check("delivery_observed")
+
+    def test_reactivating_a_verified_predecessor_after_restore_has_its_own_receipt(self):
+        previous = self.rid
+        self.release = self.ship("SECOND")
+        self.rid = self.release["id"]
+        self.check("delivery_observed")
+        self.restore("replacement")
+        self.check("delivery_stale")
+        self.f("release.rollback", release=self.rid)
+        self.assertEqual(self.f("record", kind="deployment", id="site")["active"], previous)
+        self.check("delivery_observed")
+        restored = self.f("record", kind="release", id=previous)
+        self.assertEqual(self.f("release.readback", release=previous), restored["receipt"])

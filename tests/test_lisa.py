@@ -105,10 +105,14 @@ class Discovery(unittest.TestCase):
         ref = "example/lisa/.github/workflows/checks.yml@" + "0" * 40
         self.write(".github/workflows/jobs.yml", f"jobs:\n  test:\n    uses: '{ref}' # pinned\n")
         self.write(".github/workflows/deploy.yml", "jobs:\n  report:\n    uses: owner/lisa/jobs.yml@main\n")
+        self.write(".github/workflows/report.yml", "steps:\n  - uses: owner/Lisa@main\n")
         self.write(".husky/pre-push", "echo $A\necho $B\n")
         compact = self.plan(summary=True)
         self.assertEqual(compact["lisa_workflows"][".github/workflows/jobs.yml"], [ref])
         self.assertIn("mutable Lisa workflow:.github/workflows/deploy.yml", compact["holds"])
+        self.assertIn("mutable Lisa workflow:.github/workflows/report.yml", compact["holds"])
+        self.assertEqual(compact["lisa_workflows"][".github/workflows/report.yml"], ["owner/Lisa@main"])
+        self.assertIn("caller:.github/workflows/jobs.yml", compact["holds"])
         self.assertNotIn("mutable Lisa workflow:.github/workflows/jobs.yml", compact["holds"])
         self.assertEqual(compact["holds"]["dynamic caller:.husky/pre-push"], 2)
         self.assertEqual(compact, self.f("project.migrate", status=compact["id"], summary=True))
@@ -151,6 +155,59 @@ class Discovery(unittest.TestCase):
         self.assertIn("unreadable receipt:.lisa/apply-receipt.json", obs["unknown"])
         self.assertIn("unresolved version source:bun.lock", obs["unknown"])
         self.assertNotIn("private.invalid", json.dumps(obs))
+
+    def test_agent_instructions_are_evidence_only_even_in_mixed_files(self):
+        files = {
+            "AGENTS.md": "# Project rules\nPreserve my wording\n<!-- LISA_HOST_RULES_START -->\n"
+                         "Private instruction\n<!-- LISA_HOST_RULES_END -->\n",
+            "CLAUDE.md": "@AGENTS.md\n<!-- Lisa: import the canonical rules -->\n",
+            "sub/AGENTS.override.md": "<!-- BEGIN lisa-cross-pollinate: rule:PROJECT_RULES -->",
+            ".claude/rules/service.md": "Read .lisa/PROJECT_LEARNINGS.md",
+            ".agents/skills/lisa-tools/SKILL.md": "Do something",
+        }
+        for name, content in files.items():
+            self.write(name, content)
+        self.write("docs/history.md", "Lisa was retired")
+        self.write("other/AGENTS.md", "Use the project's own examples.")
+        plan = self.plan()
+        compact = self.f("project.migrate", status=plan["id"], summary=True)
+        self.assertEqual(set(compact["lisa_guidance"]), files.keys())
+        self.assertEqual(compact["lisa_guidance"]["AGENTS.md"], dict(count=2, lines=[3, 5]))
+        self.assertEqual(compact["lisa_guidance"][".agents/skills/lisa-tools/SKILL.md"], dict(count=0, lines=[]))
+        self.assertNotIn("Private instruction", json.dumps(plan))
+        for path in files:
+            self.assertIn("Lisa guidance:" + path, compact["holds"])
+            self.assertNotIn(path, compact["replacements"])
+        self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
+
+    def test_agent_registration_can_reactivate_lisa_without_a_top_level_instruction(self):
+        files = {
+            ".codex/agents/lisa/builder.toml": 'name = "project"',
+            ".opencode/agents/lisa-builder.md": "Project-specific edits",
+            ".opencode/lisa-rules/build.md": "Keep the build reversible.",
+            ".opencode/.lisa-managed.json": "{}",
+            ".codex/config.toml": "# Project settings\n# LISA MANAGED SERVERS",
+            "sub/opencode.jsonc": '{"mcp": {"example": {"_lisaManaged": true}}}',
+            "opencode.json": '{"instructions": [".lisa/notes.md"]}',
+            ".agents/rules/build.md": "Call Lisa at startup",
+            ".github/agents/example.agent.md": "Use lisa-wiki",
+            ".mcp.json": '{"mcpServers":{"lisa":{}}}',
+        }
+        for path, text in files.items():
+            self.write(path, text)
+        self.write(".codex/agents/melisa.toml", 'name = "Melisa"')
+        self.write(".opencode/agents/project.md", "Local review")
+        self.write("docs/lisa-builder.md", "Historical notes.")
+        plan = self.plan()
+        compact = self.f("project.migrate", status=plan["id"], summary=True)
+        self.assertEqual(set(compact["lisa_guidance"]), set(files))
+        self.assertEqual(compact["lisa_guidance"][".codex/config.toml"], dict(count=1, lines=[2]))
+        self.assertEqual(compact["lisa_guidance"][".opencode/agents/lisa-builder.md"], dict(count=0, lines=[]))
+        self.assertNotIn("Project-specific edits", json.dumps(plan))
+        for path in files:
+            self.assertIn("Lisa guidance:" + path, compact["holds"])
+            self.assertNotIn(path, compact["replacements"])
+        self.assertEqual(self.f.fail("project.migrate", apply=plan["id"]), "UNRESOLVED_CONTROLS")
 
     def test_gate_declarations(self):
         def sha(s):
