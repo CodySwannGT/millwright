@@ -250,6 +250,11 @@ if directory.is_symlink() or directory.stat().st_mode & 0o077:
 lock = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
 pending = directory / ".pending-staged-export"
+# A staged request may follow a confirmed local export. Counting every managed name here, before
+# reconciling, keeps it from adding a sixth file; the pending record stays for --inspect-pending.
+if STAGING is not None and not inspect:
+    if sum(1 for name in os.listdir(lock) if MANAGED.fullmatch(name)) > 4:
+        raise SystemExit("inspect backup retention before retry")
 if os.path.lexists(pending):
     if probe or STAGING is None:
         raise SystemExit("reconcile the pending staged export before retry")

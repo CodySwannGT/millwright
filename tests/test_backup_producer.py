@@ -425,3 +425,60 @@ class Producer(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(list(folder.iterdir()), [])
         self.intact(3)
+
+
+class StagedRetention(unittest.TestCase):
+    """A staged request never adds a sixth local export (#154)."""
+    setUp = Producer.setUp
+
+    def staged(self, *flags):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import factory_recovery
+        base, fs = self.backups.stat(), os.statvfs(self.backups)
+        spec = dict(material=2 << 20, data_reserve=1 << 20, data_filesystem=fs.f_fsid,
+                    data_device=base.st_dev, output_inode=base.st_ino,
+                    scratch=dict(directory=str(self.root / "scratch"), device=base.st_dev + 1, inode=1,
+                                 limit=4 << 20, reserve=1 << 20), scratch_filesystem=fs.f_fsid + 1)
+        program = factory_recovery.scripts(spec)["produce.py"]
+        program = program.decode() if isinstance(program, bytes) else program
+        instance = self.controller("status")["instance"]["uuid"]
+        return subprocess.run([sys.executable, "-IB", "-", self.public, instance, *flags], input=program,
+                              env=dict(self.env, INTERRUPT="initial"), capture_output=True, text=True,
+                              cwd=self.root, timeout=60)
+
+    def names(self, count):
+        for n in range(count):
+            (self.backups / ("mw-%032x.age" % n)).write_bytes(b"x")
+
+    def held(self, result):
+        return result.returncode != 0 and "inspect backup retention before retry" in result.stderr
+
+    def test_five_managed_names_stop_a_staged_request_and_probe_before_any_call(self):
+        self.names(3)
+        (self.backups / ("mw-%032x.age" % 7)).symlink_to(self.root / "missing")  # Never followed.
+        (self.backups / ("mw-%032x.age" % 8)).mkdir()
+        before = sorted(os.listdir(self.backups))
+        for flags in ((), ("--probe",)):
+            self.assertTrue(self.held(self.staged(*flags)))
+        self.assertEqual(sorted(os.listdir(self.backups)), before)
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_a_pending_record_is_kept_for_inspection(self):
+        self.names(5)
+        pending = self.backups / ".pending-staged-export"
+        pending.write_bytes(b"evidence")
+        self.assertTrue(self.held(self.staged()))
+        self.assertEqual(pending.read_bytes(), b"evidence")
+        inspected = self.staged("--inspect-pending")
+        self.assertFalse(self.held(inspected))  # Inspection still reads the record as before.
+        self.assertEqual(pending.read_bytes(), b"evidence")
+        self.assertFalse((self.root / "count").exists())
+
+    def test_four_managed_names_and_unrelated_files_do_not_hold(self):
+        self.names(4)
+        for other in ("notes.txt", "mw-short.age", "mw-%032x.age.tmp" % 9):
+            (self.backups / other).write_bytes(b"x")
+        self.assertFalse(self.held(self.staged()))
+        self.assertFalse(self.held(self.staged("--probe")))

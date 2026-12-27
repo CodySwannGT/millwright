@@ -38,7 +38,7 @@ The first export runs immediately. The system timer runs at midnight and noon UT
 
 ### If a fifth file remains
 
-An ordinary scheduled export may temporarily create a fifth file alongside the four retained copies. If more than four managed names remain **before** the next run, the producer stops under the directory lock before making another backup. This also stops the ordinary readiness probe. It counts every `mw-<32 lowercase hex digits>.age` entry, even a damaged file, broken link, duplicate receipt or missing record. Unrelated filenames have no effect on this count. Plan free space separately. This check cannot reserve disk space or prevent another program from writing.
+An ordinary scheduled export may temporarily create a fifth file alongside the four retained copies. If more than four managed names remain **before** the next run, the producer stops under the directory lock before making another backup. This also stops the ordinary readiness probe, and a staged recovery request or its probe, before it reconciles a pending staged export; `--inspect-pending` still reads that pending record. It counts every `mw-<32 lowercase hex digits>.age` entry, even a damaged file, broken link, duplicate receipt or missing record. Unrelated filenames have no effect on this count. Plan free space separately. This check cannot reserve disk space or prevent another program from writing.
 
 New timers pass the controller identity. The count applies to this pinned ordinary mode. A standalone invocation without a controller and older installed programs do not have this protection. Staged exports use the separate volume and pending request checks below.
 
