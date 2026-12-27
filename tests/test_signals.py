@@ -625,6 +625,24 @@ class Routes(unittest.TestCase):
         self.deployment(272, 91, "success", at=60, group="one")
         self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
 
+    def test_each_repository_in_a_group_keeps_its_own_deployment_order(self):
+        # Gunner's replay: two repositories with their own deployment in one explicit group.
+        self.route("github", ["intake"])
+        self.route("other", ["intake"], provider="github", target="team/other")
+        b = dict(route="other", repo="team/other")
+        self.deployment(500, 1, "success", at=20, group="g1", **b)
+        a = self.deployment(400, 1, "failure", at=10, group="g1")  # Older stamp, still A's first.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        self.assertTrue(a["ticket"])
+        a = self.deployment(401, 1, "failure", at=10, group="g2")
+        self.deployment(501, 1, "success", at=30, group="g2", **b)
+        self.deployment(401, 2, "success", at=20, group="g2")  # A's own newer status.
+        self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        a = self.deployment(402, 2, "failure", at=10, group="g3")
+        self.deployment(502, 1, "success", at=30, group="g3", **b)
+        self.deployment(402, 1, "success", at=40, group="g3")  # A's older status, delivered late.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+
     def test_lost_snapshot_and_reopening(self):
         f = self.f
         self.route("github", ["sync"], hosted=True)

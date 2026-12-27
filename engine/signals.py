@@ -764,8 +764,23 @@ def source_states(c, episode):
     signal = c.get("signal", episode["latest"], {})
     if not signal.get("route"):
         return {}
-    return {alert(signal["route"], signal): dict(at=episode["at"], recovered=bool(episode.get("recovered")),
-                                                         signal=episode["latest"])}
+    state = dict(at=episode["at"], recovered=bool(episode.get("recovered")), signal=episode["latest"])
+    prior = episode.get("deployment_order")
+    if prior and prior.get("signal") == episode["latest"]:
+        state["order"] = {k: prior[k] for k in ("source", "number", "created")}
+    return {alert(signal["route"], signal): state}
+
+
+def alert_newer(own, order, at, actionable):
+    """Whether an observation is newer than its own alert's last one. Another route's later
+    signal in the same incident never makes this alert's observation stale."""
+    prior = own.get("order")
+    if order and prior and prior["source"] == order["source"]:
+        for field in ("created", "number"):
+            current, previous = order[field], prior[field]
+            if current is not None and previous is not None and current != previous:
+                return current > previous
+    return at > own["at"] or (at == own["at"] and actionable)
 
 
 def ingest(c, r, id, x, at):
@@ -909,9 +924,11 @@ def ingest(c, r, id, x, at):
     newest = latest_observation(episode, order, at, actionable)
     sources = source_states(c, episode)
     source = alert(r["id"], obj)
-    own = sources.get(source, dict(at=-1))
-    if newest if order else (at > own["at"] or (at == own["at"] and actionable)):
+    changed = alert_newer(sources.get(source, dict(at=-1)), order, at, actionable)
+    if changed:
         sources[source] = dict(at=at, recovered=recovery, signal=key)
+        if order:
+            sources[source]["order"] = {k: order[k] for k in ("source", "number", "created")}
     if newest:
         episode.update(at=at, latest=key)
         episode.pop("deployment_order", None)
@@ -925,8 +942,9 @@ def ingest(c, r, id, x, at):
               if not s["recovered"] and s.get("signal")]
     episode["recent"] = list(dict.fromkeys([episode.get("latest", key), *active, key,
                                             *episode.get("recent", [])]))[:ticket_investigation.LIMIT]
-    if order and not newest:
-        # Preserve the receipt and count, without containment or ticket effects.
+    if order and not changed:
+        # An older status of the same deployment. Preserve the receipt and count, without
+        # containment or ticket effects.
         c.put("episode", incident, episode)
         return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))
     if episode.get("ticket") and before != episode["recovered"]:
