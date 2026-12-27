@@ -939,32 +939,41 @@ class EpisodeUpgrade(unittest.TestCase):
 
     def test_an_in_flight_group_signal_older_than_its_legacy_record_is_only_a_receipt(self):
         # Review case: a delayed failure crosses the upgrade. 1.40.23 already recorded a later
-        # success for the same explicit group; without this the failure opens a fresh incident,
-        # a ticket and, with containment, a rollback of a healthy release.
+        # success from the same route for the same explicit group; without this the failure opens a
+        # fresh incident, a ticket and, with containment, a rollback of a healthy release.
         obj = dict(project="east", environment="prod", service="web", release="v1")
         old_key = self.digest(["east", "prod", "web", "v1", "checkout", "deployment"])
         seen = dict(source="dep9", number=5, created="2026-12-27T15:00:00.000000+00:00", signal="s5")
-        rows = {("episode", old_key): dict(latest="s5", at=50, recovered=True, deployment_order=seen)}
+        record = dict(latest="s5", at=50, recovered=True, deployment_order=seen)
+        rows = {("episode", old_key): record, ("signal", "s5"): dict(route="github", deployment="9")}
         older = dict(source="dep9", number=4, created="2026-12-27T14:59:00.000000+00:00")
         newer = dict(source="dep9", number=6, created="2026-12-27T15:01:00.000000+00:00")
-        other = dict(source="dep10", number=1, created="2026-12-27T14:58:00.000000+00:00")
-        legacy = lambda x, order, fault="deployment", rows=rows: self.signals.legacy_superseded(
-            self.store(rows), obj, x, fault, order)
+        earlier_deployment = dict(source="dep8", number=1, created="2026-12-27T14:58:00.000000+00:00")
+
+        def legacy(x, order, fault="deployment", rows=rows, route="github"):
+            return self.signals.legacy_superseded(self.store(rows), route, obj, x, fault, order)
+
         self.assertEqual(legacy(dict(group="checkout"), older), old_key)
-        # Provider time orders across deployments too.
-        self.assertEqual(legacy(dict(group="checkout"), other), old_key)
+        # One route's deployments are one alert: an earlier deployment's failure is older too.
+        self.assertEqual(legacy(dict(group="checkout"), earlier_deployment), old_key)
+        # Within one deployment the status number still orders; across deployments only time does.
+        self.assertEqual(legacy(dict(group="checkout"), dict(older, created=None)), old_key)
+        self.assertIsNone(legacy(dict(group="checkout"), dict(earlier_deployment, created=None)))
+        # Another route in the same group never makes this route's failure stale.
+        self.assertIsNone(legacy(dict(group="checkout"), older, route="github-other"))
+        status_only = dict(rows)
+        status_only[("signal", "s5")] = dict(route="github", deployment="9", deployment_kind="deployment_status")
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows=status_only))
         # A newer signal, no group, no provider order, or another fault or group: nothing is decided.
         self.assertIsNone(legacy(dict(group="checkout"), newer))
         self.assertIsNone(legacy({}, older))
         self.assertIsNone(legacy(dict(group="checkout"), None))
         self.assertIsNone(legacy(dict(group="checkout"), older, "alarm"))
         self.assertIsNone(legacy(dict(group="billing"), older))
-        # Within one deployment the status number still orders; across deployments only time does.
-        self.assertEqual(legacy(dict(group="checkout"), dict(older, created=None)), old_key)
-        self.assertIsNone(legacy(dict(group="checkout"), dict(other, created=None)))
         # Not when the stored order is not the latest signal, or there is no legacy record.
-        self.assertIsNone(legacy(dict(group="checkout"), older,
-                                 rows={("episode", old_key): dict(rows[("episode", old_key)], latest="s6")}))
+        moved = dict(rows)
+        moved[("episode", old_key)] = dict(record, latest="s6")
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows=moved))
         self.assertIsNone(legacy(dict(group="checkout"), older, rows={}))
 
     def test_a_legacy_record_starts_with_its_latest_source(self):
