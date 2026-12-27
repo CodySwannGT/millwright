@@ -323,6 +323,7 @@ OPS = {
     "backup": "Consistent encrypted snapshot {recipient,output,[rehearsal:{recipient,output}]}",
     "archive": "Copy evidence or reclaim unreferenced bytes {hash,apply?,restore?}",
     "restore": "Fresh host only {file,identity,sha256}",
+    "restore.checked": "Require the frozen event history before writer transfer {file,identity,sha256,snapshot_audit:{count,head}}",
     "offboard": "Revoke, export and retire writer {recipient,output,instance,retain_until?}",
     "update": "Pull platform feed {prefix,feed,channel?,stage_only?}",
     "platform.rollback": "Switch to previous healthy platform {prefix}",
