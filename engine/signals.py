@@ -719,13 +719,23 @@ def latest_observation(episode, order, at, actionable):
     prior = episode.get("deployment_order")
     # A shared incident can span deployments or repositories. Their status IDs
     # do not order each other. An older writer may have changed the latest signal.
-    if (order and prior and prior["signal"] == episode.get("latest")
-            and prior["source"] == order["source"]):
-        for field in ("created", "number"):
-            current, previous = order[field], prior[field]
-            if current is not None and previous is not None and current != previous:
-                return current > previous
+    if order and prior and prior["signal"] == episode.get("latest"):
+        decided = provider_order(order, prior)
+        if decided is not None:
+            return decided
     return at > episode["at"] or (at == episode["at"] and actionable)
+
+
+def provider_order(order, prior):
+    """Whether a status is newer by the provider's own record, or None when it cannot say.
+    Creation times order statuses of any deployment of one route; status IDs only within the
+    same deployment. Without either, the relay clock decides."""
+    fields = ("created", "number") if prior["source"] == order["source"] else ("created",)
+    for field in fields:
+        current, previous = order[field], prior[field]
+        if current is not None and previous is not None and current != previous:
+            return current > previous
+    return None
 
 
 def episode_key(r, x, obj, subject, fault, scoped=None):
@@ -787,11 +797,10 @@ def alert_newer(own, order, at, actionable):
     """Whether an observation is newer than its own alert's last one. Another route's later
     signal in the same incident never makes this alert's observation stale."""
     prior = own.get("order")
-    if order and prior and prior["source"] == order["source"]:
-        for field in ("created", "number"):
-            current, previous = order[field], prior[field]
-            if current is not None and previous is not None and current != previous:
-                return current > previous
+    if order and prior:
+        decided = provider_order(order, prior)
+        if decided is not None:
+            return decided
     return at > own["at"] or (at == own["at"] and actionable)
 
 

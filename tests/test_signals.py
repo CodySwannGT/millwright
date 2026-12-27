@@ -573,9 +573,10 @@ class Routes(unittest.TestCase):
         f("integrations.remove", id="github", expected=1)
         self.assertEqual(f.fail("signals.accept", **self.signed("github", payload)), "disabled")
 
-    def deployment(self, number, status, state, *, at, route="github", repo="team/project", **fields):
+    def deployment(self, number, status, state, *, at, route="github", repo="team/project", created=None, **fields):
+        observed = dict(id=status, state=state, **({"created_at": created} if created else {}))
         event = dict(repository=dict(full_name=repo), deployment=dict(id=number),
-                     deployment_status=dict(id=status, state=state), **fields)
+                     deployment_status=observed, **fields)
         delivery = self.signed(route, event, at=at)
         first = self.f("signals.accept", **delivery)
         self.assertEqual(first, self.f("signals.accept", **delivery))
@@ -666,6 +667,22 @@ class Routes(unittest.TestCase):
         # A newer failure does.
         self.deployment(702, 1, "failure", at=30, group="g")
         self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+
+    def test_provider_time_orders_deployments_before_the_relay_clock(self):
+        # Review case: a delayed success of a replaced deployment arrives last but happened first.
+        self.route("github", ["intake"])
+        stamp = "2026-12-27T15:0{}:00Z".format
+        failed = self.deployment(700, 1, "failure", at=10, group="g", created=stamp(1))
+        self.deployment(701, 1, "success", at=20, group="g", created=stamp(2))
+        self.deployment(702, 1, "failure", at=30, group="g", created=stamp(3))
+        self.deployment(700, 2, "success", at=40, group="g", created="2026-12-27T15:01:30Z")
+        record = self.f("record", kind="episode", id=failed["episode"])
+        self.assertFalse(record["recovered"])
+        # Without provider times the relay clock still decides.
+        failed = self.deployment(800, 1, "failure", at=10, group="h")
+        self.deployment(801, 1, "failure", at=30, group="h")
+        self.deployment(800, 2, "success", at=40, group="h")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
 
     def test_lost_snapshot_and_reopening(self):
         f = self.f
