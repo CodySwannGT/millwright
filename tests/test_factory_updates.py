@@ -210,6 +210,52 @@ class Host(unittest.TestCase):
             self.assertEqual((self.outcome(), self.calls()), ("updated", ["new"]))
         self.assertEqual((self.trace, self.instance["paused"]), (["pause", "resume"], False))
 
+    def busy_check(self, when, name="new", sequence=2):
+        self.rows["attempt"] = [dict(state="active")]
+        with patch.object(host.time, "time", return_value=when), patch.object(host, "DRAIN", 0), \
+                self.published(name, sequence=sequence):
+            return self.outcome()
+
+    def test_a_single_old_reply_does_not_cost_a_busy_factory_another_twelve_hours(self):
+        start = int(time.time())
+        end = start + host.PATIENCE
+        self.assertEqual(self.busy_check(start), "waiting")
+        self.assertEqual(self.busy_check(end - 60, "prior", 0), "current")
+        self.assertNotIn("behind", host.history(self.prefix))
+        # The 15 minutes when the feed did not offer the update do not count as time behind.
+        self.assertEqual(self.busy_check(end + 840), "waiting")
+        self.assertEqual(host.history(self.prefix)["behind"], start + 900)
+        self.assertEqual((self.trace, self.calls()), ([], []))
+        self.assertEqual(self.busy_check(end + 900), "draining")
+        self.assertEqual((self.trace, self.calls()), (["pause"], []))
+        # A withdrawal releases the pause immediately. The next check must qualify the release again.
+        self.assertEqual(self.busy_check(end + 901, "prior", 0), "current")
+        self.assertEqual((self.trace, self.calls()), (["pause", "resume"], []))
+        self.assertEqual(self.busy_check(end + 2701), "draining")
+        self.rows["attempt"] = []
+        with patch.object(host.time, "time", return_value=end + 2702), self.published():
+            self.assertEqual((self.outcome(), self.calls()), ("updated", ["new"]))
+        self.assertFalse(self.instance["paused"])
+
+    def test_a_withdrawal_or_changed_decision_ends_the_saved_wait(self):
+        start = int(time.time())
+        end = start + host.PATIENCE
+        for case in ("twice", "late", "different", "operator", "installation", "clock"):
+            with self.subTest(case=case):
+                host.record(self.prefix, {})
+                self.assertEqual(self.busy_check(start), "waiting")
+                self.assertEqual(self.busy_check(end, "prior", 0), "current")
+                if case == "twice":
+                    self.assertEqual(self.busy_check(end + 1, "prior", 0), "current")
+                elif case == "operator":
+                    host.store(self.prefix / "updates.json", dict(enabled=True, at=end + 1))
+                elif case == "installation":
+                    self.install(previous=NEXT)
+                check = end + dict(late=1801, clock=-1).get(case, 600)
+                self.assertEqual(self.busy_check(check, "next" if case == "different" else "new"), "waiting")
+                self.assertEqual(host.history(self.prefix)["behind"], check)
+                self.assertEqual((self.trace, self.calls()), ([], []))
+
     def test_only_running_suites_count_as_work(self):
         now = time.time()
         self.rows["suite"] = [dict(state="running", expires=now + 99)]

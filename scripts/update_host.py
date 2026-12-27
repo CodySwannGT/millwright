@@ -36,6 +36,7 @@ UNITS = {
 }
 MACHINES = ("x86_64",)
 PATIENCE = 12 * 3600
+RETURN_WINDOW = 30 * 60  # Allow one ordinary 15–20 minute poll plus a short connection delay.
 OVERDUE = 2 * 86400
 STARVED_RECENT = 3600  # A starved host stays visible in status for an hour after the supervisor last saw it.
 SILENCE = 1800
@@ -881,6 +882,24 @@ def before_repair(prefix, seen, install):
     record(prefix, seen)
 
 
+def update_wait(prefix, seen, install, target):
+    """Preserve elapsed waiting through one inconsistent reply. Memory never authorizes a download."""
+    now = int(time.time())
+    decision = dict(installation=place(install), choice=settings(prefix).get("at"))
+    previous = seen.pop("waiting_for", None)
+    gap = seen.pop("interruption", None)
+    if target is None:
+        since = seen.pop("behind", None)
+        if previous and previous["decision"] == decision and since is not None and since <= now:
+            seen["interruption"] = dict(wait=previous, at=now, elapsed=now - since)
+        return
+    # While behind, another eligible release or a failed check does not restart the clock.
+    wait = seen["waiting_for"] = dict(decision=decision, release=target)
+    if gap and gap["wait"] == wait and 0 <= now - gap["at"] <= RETURN_WINDOW:
+        seen["behind"] = now - gap["elapsed"]
+    return seen.setdefault("behind", now)
+
+
 def advance(prefix, seen):
     """Bring this factory to the newest release. Return what happened, or raise Held."""
     install = load(prefix / "install.json", {})
@@ -905,11 +924,10 @@ def advance(prefix, seen):
             raise local
         if local:
             return local
-        seen.pop("behind", None)
+        update_wait(prefix, seen, install, None)
         return renew(prefix, seen, install)
     digest = m["sha256"]
-    # One clock for being behind. Neither a newer release nor a failed check starts it again.
-    since = seen.setdefault("behind", int(time.time()))
+    since = update_wait(prefix, seen, install, digest)
     patient = since > time.time() - PATIENCE
     if patient and busy(prefix, seen):
         return "waiting"
@@ -952,6 +970,7 @@ def advance(prefix, seen):
     if not settle(prefix, digest):
         return "switching"
     seen.pop("behind", None)
+    seen.pop("waiting_for", None)
     return "updated"
 
 
