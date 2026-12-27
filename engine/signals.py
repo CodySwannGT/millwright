@@ -681,6 +681,38 @@ def reconcile_holds(c, candidate):
                                  blocking_signals=gates + episodes))
 
 
+def deployment_order(route, deployment, status):
+    """Keep the provider clock separate from the relay receipt time."""
+    from datetime import datetime, timezone
+
+    number = status.get("id")
+    if type(number) is not int or number <= 0:
+        number = None
+    created = status.get("created_at")
+    stamp = None
+    if isinstance(created, str):
+        try:
+            source = datetime.fromisoformat(created)
+            if source.tzinfo is not None:
+                stamp = source.astimezone(timezone.utc).isoformat(timespec="microseconds")
+        except (ValueError, OverflowError):
+            stamp = None
+    return dict(source=digest([route["origin"], route["target"], deployment]), number=number, created=stamp)
+
+
+def latest_observation(episode, order, at, actionable):
+    prior = episode.get("deployment_order")
+    # A shared incident can span deployments or repositories. Their status IDs
+    # do not order each other. An older writer may have changed the latest signal.
+    if (order and prior and prior["signal"] == episode.get("latest")
+            and prior["source"] == order["source"]):
+        for field in ("created", "number"):
+            current, previous = order[field], prior[field]
+            if current is not None and previous is not None and current != previous:
+                return current > previous
+    return at > episode["at"] or (at == episode["at"] and actionable)
+
+
 def ingest(c, r, id, x, at):
     import work
 
@@ -808,6 +840,8 @@ def ingest(c, r, id, x, at):
             reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
     group = x.get("group", subject)
+    order = (deployment_order(r, obj["deployment"], deployment)
+             if provider == "github" and deployment and stable else None)
     if provider == "github" and deployment and not x.get("group"):
         # GitHub assigns each observation its own status ID. Only an actual
         # deployment ID joins statuses. Scope it to this repository.
@@ -826,11 +860,19 @@ def ingest(c, r, id, x, at):
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
     before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
-    if at > episode["at"] or (at == episode["at"] and actionable):
+    newest = latest_observation(episode, order, at, actionable)
+    if newest:
         episode.update(at=at, recovered=recovery, latest=key)
+        episode.pop("deployment_order", None)
+        if order:
+            episode["deployment_order"] = dict(order, signal=key)
     # Pin the decisive observation even during a burst of late arrivals.
     episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
         :ticket_investigation.LIMIT]
+    if order and not newest:
+        # Preserve the receipt and count, without containment or ticket effects.
+        c.put("episode", incident, episode)
+        return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))
     if episode.get("ticket") and before != episode["recovered"]:
         t = c.need("ticket", episode["ticket"])
         if t["state"] not in ("completed", "cancelled", "rejected"):
