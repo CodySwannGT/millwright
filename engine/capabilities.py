@@ -58,6 +58,21 @@ def describe(c, binding):
     return item
 
 
+def verify_signature(binding, data, signature):
+    signature = decode(signature, 64)
+    with tempfile.TemporaryDirectory() as tmp:
+        pub, msg, sig = [Path(tmp) / name for name in ("public.der", "message", "signature")]
+        pub.write_bytes(decode(binding["source"]["public"], 44))
+        msg.write_text(canonical(data))
+        sig.write_bytes(signature)
+        try:
+            proc = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-rawin",
+                                   "-inkey", pub, "-in", msg, "-sigfile", sig], capture_output=True, timeout=5)
+        except (OSError, subprocess.TimeoutExpired):
+            raise Error("verifier_unavailable") from None
+        require(proc.returncode == 0, "bad_signature")
+
+
 def observe(c, a):
     data = a.get("data")
     require(set(a) == {"data", "signature"} and isinstance(data, dict), "invalid_receipt")
@@ -78,18 +93,7 @@ def observe(c, a):
             and all(type(data[k]) is int for k in ("observed", "expires", "sequence"))
             and 0 < data["sequence"] < 2**63, "invalid_receipt")
     require(data["observed"] <= now() < data["expires"] <= data["observed"] + 300, "stale_receipt")
-    signature = decode(a["signature"], 64)
-    with tempfile.TemporaryDirectory() as tmp:
-        pub, msg, sig = [Path(tmp) / name for name in ("public.der", "message", "signature")]
-        pub.write_bytes(decode(binding["source"]["public"], 44))
-        msg.write_text(canonical(data))
-        sig.write_bytes(signature)
-        try:
-            proc = subprocess.run(["openssl", "pkeyutl", "-verify", "-pubin", "-keyform", "DER", "-rawin",
-                                   "-inkey", pub, "-in", msg, "-sigfile", sig], capture_output=True, timeout=5)
-        except (OSError, subprocess.TimeoutExpired):
-            raise Error("verifier_unavailable") from None
-        require(proc.returncode == 0, "bad_signature")
+    verify_signature(binding, data, a["signature"])
     old = c.get("capability_receipt", ref)
     if old and old["data"]["binding"] == data["binding"]:
         if old["data"] == data:

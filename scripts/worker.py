@@ -208,6 +208,11 @@ def work(a):
     }
     tree = hashlib.sha256(json.dumps(contents, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     args = dict(attempt=lease["attempt"], fence=lease["fence"], patches=patches, tree=tree)
+    if a.prediction:
+        file = a.prediction
+        require(file.resolve() != a.credential.resolve() and not file.resolve().is_relative_to(p / "source")
+                and file.lstat().st_size <= 65536, "invalid prediction path")
+        args["prediction"] = json.loads(private(file))
     rid = hashlib.sha256(json.dumps(args, sort_keys=True).encode()).hexdigest()
     result = rpc(a, "worker.return", args, request=rid)
     atomic(p / "receipt", result)
@@ -228,6 +233,7 @@ def main():
     cli.add_argument("--expected", type=int)
     cli.add_argument("--workspace", type=Path)
     cli.add_argument("--patch", type=Path)
+    cli.add_argument("--prediction", type=Path, help="Private JSON check forecasts for this return, outside source")
     cli.add_argument("--repo", default="app")
     try:
         print(json.dumps(work(cli.parse_args())))

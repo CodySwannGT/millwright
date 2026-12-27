@@ -824,6 +824,76 @@ class Host(unittest.TestCase):
         self.assertEqual({p.name for p in (self.prefix / "versions").iterdir()},
                          {OLD, *names.values()} - {names["unused"]})
 
+    def test_frequent_releases_keep_only_a_few_unused_copies(self):
+        # Ten releases a day would otherwise keep 140 copies for the 14-day age limit.
+        unused = [hashlib.sha256(f"unused-{n}".encode()).hexdigest() for n in range(10)]
+        for age, name in enumerate(unused):
+            (self.prefix / "versions" / name).mkdir()
+            stamp = time.time() - 3600 * (age + 1)
+            os.utime(self.prefix / "versions" / name, (stamp, stamp))
+        previous, running = "1" * 64, "2" * 64
+        for name in (previous, running):
+            (self.prefix / "versions" / name).mkdir()
+            os.utime(self.prefix / "versions" / name, (1, 1))
+        self.install(previous=previous)
+        self.running = running
+        host.prune(self.prefix)
+        kept = {p.name for p in (self.prefix / "versions").iterdir()}
+        # Everything in use stays whatever its age; of the unused copies only the newest SPARE stay.
+        self.assertEqual(kept, {OLD, previous, running, *unused[:host.SPARE]})
+
+    def test_stray_entries_never_displace_a_spare_copy(self):
+        real = [hashlib.sha256(f"real-{n}".encode()).hexdigest() for n in range(host.SPARE)]
+        for age, name in enumerate(real):
+            (self.prefix / "versions" / name).mkdir()
+            stamp = time.time() - 3600 * (age + 2)
+            os.utime(self.prefix / "versions" / name, (stamp, stamp))
+        stray = hashlib.sha256(b"stray").hexdigest()
+        (self.prefix / "versions" / stray).symlink_to(self.prefix / "versions" / real[0])
+        self.install()
+        host.prune(self.prefix)
+        self.assertTrue(all((self.prefix / "versions" / name).is_dir() for name in real))
+
+    def test_nothing_is_removed_without_an_active_release(self):
+        old = hashlib.sha256(b"old").hexdigest()
+        (self.prefix / "versions" / old).mkdir()
+        os.utime(self.prefix / "versions" / old, (1, 1))
+        (self.prefix / "install.json").write_text("{}")
+        host.prune(self.prefix)
+        self.assertTrue((self.prefix / "versions" / old).is_dir())
+
+    def test_current_check_keeps_every_copy_when_the_running_release_is_unknown(self):
+        # The feed is current even if the supervisor cannot report which release it serves.
+        versions = self.prefix / "versions"
+        for n in range(host.SPARE + 1):
+            (versions / hashlib.sha256(f"other-{n}".encode()).hexdigest()).mkdir()
+        before = set(versions.iterdir())
+        with self.published(sha256=OLD), patch.object(host, "serving", return_value=None):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(set(versions.iterdir()), before)
+
+    def test_cleanup_stops_on_a_changed_or_lost_running_release(self):
+        versions = self.prefix / "versions"
+        for n in range(host.SPARE + 1):
+            (versions / hashlib.sha256(f"copy-{n}".encode()).hexdigest()).mkdir()
+        before = set(versions.iterdir())
+        for observed in (None, NEW):
+            with self.subTest(observed=observed), patch.object(host, "serving", side_effect=[OLD, observed]):
+                host.prune(self.prefix)
+                self.assertEqual(set(versions.iterdir()), before)
+
+    def test_cleanup_rechecks_the_running_release_for_each_removal(self):
+        versions = self.prefix / "versions"
+        names = [hashlib.sha256(f"version-{n}".encode()).hexdigest() for n in range(host.SPARE + 2)]
+        for n, name in enumerate(names):
+            path = versions / name
+            path.mkdir()
+            when = time.time() - 60 * (n + 1)
+            os.utime(path, (when, when))
+        with patch.object(host, "serving", side_effect=[OLD, OLD, names[-1]]):
+            host.prune(self.prefix)
+        self.assertEqual({p.name for p in versions.iterdir()}, {OLD, *names[:host.SPARE], names[-1]})
+
     def test_on_by_default_and_off_stays_off(self):
         self.assertEqual(host.find(), self.prefix)
         self.assertTrue(host.ensure(self.prefix))

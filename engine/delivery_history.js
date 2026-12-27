@@ -26,6 +26,32 @@
     nav{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap}`);
   const v=history[0].version;
   const client=history[0].client_version || v;
+  const details=['action','restriction','migration','deadline'];
+  const filled=value=>typeof value==='string' && value.trim().length>0;
+  function validNote(note){
+    const fields=['title','body',...details.filter(k=>Object.hasOwn(note,k))];
+    return fields.every(k=>filled(note[k])) &&
+      (!Object.hasOwn(note,'es') || fields.every(k=>filled(note.es?.[k])));
+  }
+  // A service-only update may precede the loaded build. Every version
+  // shared with the bundle must still describe the same client.
+  function position(data,selection){
+    const entries=data?.history;
+    if(data?.schema!==1 || !Array.isArray(entries))throw Error();
+    const known=new Map(bundled.map(e=>[e.version,e.client_version]));
+    const seen=new Set();
+    for(const e of entries){
+      if(!filled(e.version) || seen.has(e.version) || !filled(e.date) ||
+        (e.client_version!==undefined && !filled(e.client_version)) ||
+        (known.has(e.version) && known.get(e.version)!==e.client_version) ||
+        (!seen.has(v) && e.version!==v && e.client_version!==client) ||
+        !Array.isArray(e.notes) || !e.notes.every(validNote))throw Error();
+      seen.add(e.version);
+    }
+    const index=selection===undefined ? 0 : entries.findIndex(e=>e.version===selection);
+    if(!seen.has(v) || index<0)throw Error();
+    return index;
+  }
   const button=el('button',root,'v'+v);
   button.className='version';
   button.setAttribute('aria-label',select('Version '+v+', view release notes','Versión '+v+', ver novedades'));
@@ -38,7 +64,15 @@
   const copy=el('button',nav,select('Copy version','Copiar versión'));
   const body=el('section',dialog);
   body.setAttribute('aria-live','polite');
-  let i=0;
+  const notice=el('small',dialog);
+  notice.setAttribute('role','status');
+  const status=el('small',dialog);
+  status.setAttribute('role','status');
+  let i=0,selection,copyId=0;
+  function clearCopy(){
+    ++copyId;
+    status.textContent='';
+  }
   function show(n){
     i=n;
     const release=history[i];
@@ -52,21 +86,24 @@
       const data=es && note.es || note;
       el('h3',body,data.title);
       el('p',body,data.body);
-      for(const field of ['action','restriction','migration','deadline']){
+      for(const field of details){
         if(data[field])el('p',body,data[field]);
       }
     }
     older.disabled=i===history.length-1;
     next.disabled=i===0;
   }
-  const status=el('small',dialog);
-  status.setAttribute("role","status");
   copy.onclick=async()=>{
+    clearCopy();
+    const id=copyId;
     const value=history[i].version;
+    const current=()=>id===copyId && dialog.open;
+    selection=value;
     try{
       await navigator.clipboard.writeText(value);
-      status.textContent=select('Copied version ','Versión copiada ')+value;
+      if(current())status.textContent=select('Copied version ','Versión copiada ')+value;
     }catch{
+      if(!current())return;
       const input=el('input',status);
       input.readOnly=true;
       input.setAttribute('aria-label',select('Copy version','Copiar versión'));
@@ -78,8 +115,10 @@
   function forget(){
     pending?.abort();
     history=bundled;
+    selection=undefined;
     body.replaceChildren();
-    status.textContent="";
+    notice.textContent='';
+    clearCopy();
   }
   // A queued close may belong to the previous opening. The click handler
   // already discarded that history before rendering this session.
@@ -97,22 +136,23 @@
         mode:'same-origin',redirect:'error',signal:controller.signal});
       if(!r.ok)throw Error();
       const data=await r.json();
-      const sameClient=data.history?.[0]?.client_version===client &&
-        data.history.some(entry=>entry.version===v);
-      if(data.schema!==1 || (data.history?.[0]?.version!==v && !sameClient) ||
-        !data.history.every(entry=>typeof entry.version==='string' && Array.isArray(entry.notes) &&
-          entry.notes.every(n=>typeof n?.title==='string' && typeof n.body==='string')))throw Error();
       if(dialog.open && controller===pending && !controller.signal.aborted){
+        const index=position(data,selection);
         history=data.history;
-        show(Math.min(i,history.length-1));
+        show(index);
       }
     } catch {
-      if(dialog.open && controller===pending)status.textContent=select(
+      if(dialog.open && controller===pending)notice.textContent=select(
         'Live updates unavailable. Showing bundled notes.','Sin conexión. Se muestran las notas incluidas.');
     } finally {clearTimeout(timeout)}
   };
-  next.onclick=()=>show(i-1);
-  older.onclick=()=>show(i+1);
+  function navigate(n){
+    clearCopy();
+    selection=history[n].version;
+    show(n);
+  }
+  next.onclick=()=>navigate(i-1);
+  older.onclick=()=>navigate(i+1);
   close.onclick=()=>dialog.close();
   document.body.append(host);
 })();

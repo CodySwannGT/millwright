@@ -204,6 +204,12 @@ class Recovery(unittest.TestCase):
             result = f("project.migrate", resume=m)
             self.assertEqual(f("project.migrate", resume=m), result)
             self.assertEqual(result["phase"], "active")
+            # A clean clone of the client alone missed stale install hooks in the worker mirror.
+            project = f("record", kind="project", id=result["project"])
+            self.assertEqual(result["worker_source"], result["commit"])
+            self.assertEqual(run("git", "rev-parse", "main", cwd=project["mirrors"]["app"]).strip(),
+                             result["commit"])
+            self.assertEqual(f("record", kind="index", id=project["id"])["sources"], {"app": result["commit"]})
             self.assertTrue(len(result["shadow"]["replacement"]["cases"]) >= 3)
             clean = p / ("clean-" + root.name)
             run("git", "-c", "core.hooksPath=/dev/null", "clone", "--no-local", path, clean)

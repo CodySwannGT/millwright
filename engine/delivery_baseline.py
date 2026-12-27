@@ -114,6 +114,51 @@ def approved_archive(c, project, history):
     return review
 
 
+def execute(c, plan, policy, files, commands, pins):
+    """Run registered commands on one source tree. The caller has released the writer."""
+    tests = []
+    # The temporary input is kept out of backups and candidate proof caches.
+    with tempfile.TemporaryDirectory(prefix=".baseline-") as directory:
+        artifact = Path(directory) / "input.tar"
+        previous = None
+        for spec in commands:
+            selection = selected_files(spec, plan, files)
+            key = tuple(spec.get("components") or pins)
+            if previous != key:
+                body = checks.tar(selection)
+                artifact.write_bytes(body)
+                identity = digest(body)
+                del body
+                previous = key
+            test = execution.run(c, plan, artifact, policy, spec)
+            delivery_cases.pin(test, spec, plan, policy, selection)
+            test.pop("argv")
+            tests.append(dict(test, artifact=identity))
+    return tests
+
+
+def run_at(c, project, pins, ids):
+    """Run selected registered checks on explicit pins, such as a deployed release.
+
+    Issues no candidate, proof, release or baseline. The current policy defines each check."""
+    require(not project.get("gaps"), "missing_sources")
+    plan = execution.attach(c, resolve(project, pins), project)
+    require(not plan["conflicts"], "control_conflict", str(plan["conflicts"][:3]))
+    commands = [spec for spec in plan["commands"] if spec["id"] in ids]
+    require(commands and len(commands) == len(set(ids)), "unknown_check")
+    policy = project["policy"]
+    c.unlock()
+    try:
+        tests = execute(c, plan, policy, delivery.source(project, pins), commands, pins)
+    finally:
+        c.lock()
+    current = c.need("project", project["id"])
+    require(current["rev"] == project["rev"] and execution.resolve(c, current) == plan.get("execution"), "superseded")
+    for test in tests:
+        test["log_ref"] = c.blob(test.pop("log").encode())
+    return tests
+
+
 def measure(c, args):
     require(c.role == "owner", "denied")
     project = c.need("project", args["project"])
@@ -139,23 +184,7 @@ def measure(c, args):
         findings = checks.scan(files, policy)["findings"]
         report.update(findings=findings[:40], finding_count=len(findings))
         if not findings:
-            # The temporary input is kept out of backups and candidate proof caches.
-            with tempfile.TemporaryDirectory(prefix=".baseline-") as directory:
-                artifact = Path(directory) / "input.tar"
-                previous = None
-                for spec in plan["commands"]:
-                    selection = selected_files(spec, plan, files)
-                    key = tuple(spec.get("components") or pins)
-                    if previous != key:
-                        body = checks.tar(selection)
-                        artifact.write_bytes(body)
-                        identity = digest(body)
-                        del body
-                        previous = key
-                    test = execution.run(c, plan, artifact, policy, spec)
-                    delivery_cases.pin(test, spec, plan, policy, selection)
-                    test.pop("argv")
-                    report["tests"].append(dict(test, artifact=identity))
+            report["tests"] = execute(c, plan, policy, files, plan["commands"], pins)
     finally:
         c.lock()
     current = c.need("project", project["id"])

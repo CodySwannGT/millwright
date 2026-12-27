@@ -66,6 +66,34 @@ def stats(values):
     )
 
 
+def settled(row, buyers, items, fault, *, declined):
+    """Count a payment only if the order, retry log and final callback all agree."""
+    total = sum(100 + i for i in items)
+    cart = repr(sorted(items))
+    attempts = [[key, fault] for key in buyers for _ in range(2 if fault == "timeout" else 1)]
+    if declined:
+        attempts.append(["decline", "decline"])
+    return (
+        row["inventory_ok"] is True
+        and row["reservations"] == len(items) * len(buyers)
+        and row["orders"] == [[key, total, cart] for key in buyers]
+        and row["effects"] == [[key, total] for key in buyers]
+        and row["callbacks"] == [[key, 2, "paid"] for key in buyers]
+        and row["paid"] == len(buyers)
+        and row["tries"] == len(attempts)
+        and row["attempts"] == attempts
+    )
+
+
+def last_item_settled(row):
+    outcomes = row["samples"]
+    if [s["key"] for s in outcomes] != ["1", "2"]:
+        return False
+    winner = [s["key"] for s in outcomes if s["actual"] == 101]
+    return (len(winner) == 1 and sum(s["actual"] == "sold out" for s in outcomes) == 1
+            and settled(row, winner, [1], "timeout", declined=False))
+
+
 def assess(c, data, recipe):
     errors, batches, original = 0, True, True
     groups = {}
@@ -92,14 +120,9 @@ def assess(c, data, recipe):
             len(set(row["items"])) == size
             and row["decline"]["actual"] == "declined"
             and row["repeat"]["actual"] == total
-            and row["paid"] == n
             and row["fault"] == ("timeout" if row["run"] % 2 == 0 else "ok")
-            and row["tries"] == (2 if row["fault"] == "timeout" else 1) * n + 1
-            and row["effects"] == [[str(j), total] for j in range(n)]
-            and row["inventory_ok"] is True
-            and row["orders"] == [[str(j), total, repr(sorted(row["items"]))] for j in range(n)]
-            and row["reservations"] == size * n
-            and len(row["samples"]) == n
+            and [s["key"] for s in row["samples"]] == [str(j) for j in range(n)]
+            and settled(row, [str(j) for j in range(n)], row["items"], row["fault"], declined=True)
         ):
             errors += 1
         for s in row["samples"]:
@@ -111,7 +134,9 @@ def assess(c, data, recipe):
             group["sql_ms"].append(s["sql_ms"])
             group["latency"].append(s["elapsed_ms"])
             group["queries"].append(s["queries"])
-    valid = not expected and not errors and data["overlap"] == ["101", "sold out"] and data["charged"] == 1
+    errors += not (last_item_settled(data["last_item"]) and data["overlap"] == ["101", "sold out"]
+                   and data["charged"] == 1)
+    valid = not expected and not errors
     largest = max(recipe["sizes"])
     timings = groups[str((largest, max(recipe["latencies"]), False, 1))]["latency"]
     return dict(

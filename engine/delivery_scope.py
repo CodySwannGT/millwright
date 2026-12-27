@@ -6,7 +6,7 @@ from pathlib import Path
 
 import delivery_cases
 import delivery_checks as checks
-from core import canonical, digest, require
+from core import Error, canonical, digest, require
 
 
 def selected_files(check, plan, files):
@@ -50,9 +50,13 @@ def authorize(c, run, files, policy, fresh, sources):
             import json
             result = json.loads(c.read(hit["proof"]))
             require(result["input"] == signature and result["state"] == "passed"
-                    and result["artifact"] == artifact and result["rule"] == check["id"],
-                    "untrusted_cache")
+                    and result["artifact"] == artifact and result["rule"] == check["id"]
+                    and result.get("log_ref") in proof["evidence"], "untrusted_cache")
             c.read(artifact)
+            try:
+                c.read(result["log_ref"])
+            except OSError:
+                raise Error("evidence_unavailable") from None
             hit = dict(result, cached=True, reused_from=proof["id"], elapsed=0.0)
         planned.append((check, artifact, signature, hit))
     return planned
@@ -81,15 +85,42 @@ def execute(c, run, policy, planned, sources):
 
 
 def retain(c, run):
-    if not run["passed"]:
+    """Recheck evidence under the writer lock before publishing any cache pointers."""
+    pending = []
+    try:
+        for test in run.get("tests", []):
+            if test.get("cached"):
+                c.read(test["log_ref"])
+            else:
+                log = test.pop("log")
+                test["log_ref"] = c.blob(log.encode())
+                if test["state"] != "passed":
+                    test["detail"] = log[-800:]
+            run["evidence"].append(test["log_ref"])
+        if not run["passed"]:
+            return
+        for record in run.get("tests", []):
+            if record.get("input") and not record.get("cached"):
+                proof = c.blob(canonical(record).encode())
+                run["evidence"].append(proof)
+                run.setdefault("private_evidence", []).append(proof)
+                pending.append((record["input"], proof))
+    except (Error, OSError) as exc:
+        if isinstance(exc, Error) and exc.code not in ("artifact_corrupt", "missing_artifact"):
+            raise
+        # The running proof was committed before execution. Leave an unusable
+        # receipt, release the slot and keep unsealed output out of the journal.
+        for test in run.get("tests", []):
+            test.pop("log", None)
+            if test.get("log_ref") not in run["evidence"]:
+                test.pop("log_ref", None)
+                test["state"] = "unavailable"
+        run.update(state="unavailable", passed=False, reason=getattr(exc, "code", "evidence_unavailable"),
+                   message="Verification evidence unavailable. Restore storage and run a fresh check.")
         return
-    for record in run.get("tests", []):
-        if record.get("input") and not record.get("cached"):
-            proof = c.blob(canonical(record).encode())
-            run["evidence"].append(proof)
-            run.setdefault("private_evidence", []).append(proof)
-            c.put("check_result", record["input"], dict(run=run["run"], project=run["project"],
-                                                        proof=proof, at=int(time.time())))
+    for signature, proof in pending:
+        c.put("check_result", signature, dict(run=run["run"], project=run["project"],
+                                             proof=proof, at=int(time.time())))
 
 
 # Run in the same networkless, read-only executor as other protected checks.
