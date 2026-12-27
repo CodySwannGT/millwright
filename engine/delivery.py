@@ -1444,7 +1444,7 @@ def promote(c, a):
                 c.lock()
         else:
             stage = {"artifact": digest(artifact.read_bytes())}
-        r = c.put("release", rid, dict(r, stages=["development", "staging"], staging=stage))
+        r = c.put("release", rid, dict(r, stages=["development", "staging"], staging=stage), r["rev"])
         c.commit()
     require(
         preflight(c, cand)[-1] == key
@@ -1510,7 +1510,54 @@ def reconcile_delivery(c, a):
     return active
 
 
+def cancel_stale_install(c, r, reason):
+    """Release a local reservation. No remote calls, target edits or change of landing authority."""
+    import knowledge
+
+    require(c.actor == c.role == "owner", "denied")
+    if r["state"] == "withdrawn" and r.get("cancelled_before_install") is True:
+        return r
+    m = r["manifest"]
+    p = c.need("project", r["project"])
+    d = c.need("deployment", p["id"])
+    require(r["state"] == "installing" and "receipt" not in r and not r.get("container")
+            and r["stages"] in (["development"], ["development", "staging"])
+            and d.get("pending") == r["id"] and d.get("active") == m["previous"]
+            and d["sequence"] == m["deployment"] and digest(p["policy"]) == m["policy"]
+            and "remote_target" not in p["policy"] and not p["policy"].get("product"),
+            "installation_uncertain")
+    t = c.need("ticket", m["ticket"])
+    cand = c.need("candidate", m["candidate"])
+    slot = c.need("attempt", cand["attempt"])
+    require(cand["ticket"] == t["id"] and t["project"] == p["id"]
+            and t.get("candidate") == cand["id"] and slot["ticket"] == t["id"]
+            and not t.get("attempt") and t.get("last_attempt") == slot["id"]
+            and t["state"] == slot["state"] == "suspended"
+            and t.get("cause") == slot.get("reason") == "stale_intent"
+            and slot["intent"] == m["intent"] and knowledge.pins(c, t) != m["intent"],
+            "installation_uncertain")
+    authenticate(c, r)
+    # Even a partial directory is evidence of possible installation. Only absence is conclusive.
+    try:
+        (c.home / "targets" / safe(p["id"]) / r["id"]).lstat()
+    except FileNotFoundError:
+        pass
+    except OSError:
+        raise Error("installation_uncertain") from None
+    else:
+        raise Error("installation_uncertain")
+    if m["previous"]:
+        prior = c.need("release", m["previous"])
+        require(prior["state"] == "active" and prior["project"] == p["id"]
+                and production(c, prior) == prior["receipt"], "target_mismatch")
+    c.put("deployment", p["id"], dict(d, pending=None), d["rev"])
+    return c.put("release", r["id"], dict(r, state="withdrawn", exposure=0,
+                 cancelled_before_install=True, reason=reason), r["rev"])
+
+
 def rollback(c, r, reason):
+    if r["state"] == "installing" or r.get("cancelled_before_install"):
+        return cancel_stale_install(c, r, reason)
     d = c.need("deployment", r["project"])
     require(
         r["state"] in ("active", "paused", "canary") and r["id"] == (d.get("pending") or d.get("active")),
