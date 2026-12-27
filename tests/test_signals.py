@@ -620,6 +620,9 @@ class Routes(unittest.TestCase):
         a = self.deployment(272, 89, "failure", at=40, group="one")
         b = self.deployment(273, 90, "success", at=50, group="one", **second)
         self.assertEqual(a["episode"], b["episode"])
+        # The other repository's success does not recover this repository's failure.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        self.deployment(272, 91, "success", at=60, group="one")
         self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
 
     def test_lost_snapshot_and_reopening(self):
@@ -732,7 +735,111 @@ class Routes(unittest.TestCase):
         recovered = self.signed("dynatrace", dict(common, problemId="demo", status="RESOLVED"),
                                 at=m["at"] + 1)
         f("signals.accept", **recovered)
+        # Sentry and Datadog still report the incident.
+        self.assertFalse(f("ticket.refine", **req)["investigation"]["episode"]["recovered"])
+        for name, data in [("sentry", dict(data=dict(issue=dict(id="777")), action="resolved")),
+                           ("datadog", dict(alert_id=456, transition="Recovered"))]:
+            f("signals.accept", **self.signed(name, dict(data, **common), at=m["at"] + 1))
         self.assertIn("source_changed", f("explain", **req)["reasons"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
         self.assertTrue(f("ticket.refine", **req)["investigation"]["episode"]["recovered"])
         self.assertEqual(f("list", kind="reservation"), [])
+
+
+    # Incidents from different sources stay apart unless the source names a shared group.
+    def accept(self, route, payload, **kw):
+        return self.f("signals.accept", **self.signed(route, dict(payload, service="web", release="v1"), **kw))
+
+    def episode(self, signal):
+        return self.f("record", kind="episode", id=signal["episode"])
+
+    def test_the_same_identifier_from_two_sources_is_two_incidents(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        alert = self.accept("datadog", dict(alert_id=777, transition="Triggered"), at=10)
+        issue = self.accept("sentry", dict(data=dict(issue=dict(id=777)), action="created"), at=11)
+        self.assertNotEqual(alert["episode"], issue["episode"])
+        self.assertNotEqual(alert["ticket"], issue["ticket"])
+        self.accept("datadog", dict(alert_id=777, transition="Recovered"), at=12)
+        self.assertTrue(self.episode(alert)["recovered"])
+        self.assertFalse(self.episode(issue)["recovered"])  # Another source's recovery closes nothing here.
+
+    def test_an_early_recovery_from_another_source_cannot_hide_an_incident(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=5, transition="Recovered"), at=20)
+        issue = self.accept("sentry", dict(data=dict(issue=dict(id=5)), action="created"), at=10)
+        self.assertFalse(self.episode(issue)["recovered"])
+        self.assertTrue(issue["ticket"])
+
+    def test_an_explicit_group_never_matches_a_bare_identifier(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        grouped = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="9"), at=10)
+        bare = self.accept("sentry", dict(data=dict(issue=dict(id="9")), action="created"), at=11)
+        self.assertNotEqual(grouped["episode"], bare["episode"])
+
+    def test_a_shared_incident_recovers_only_when_every_source_has(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
+        self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=11)
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=12)
+        self.assertFalse(self.episode(a)["recovered"])  # Sentry still reports it.
+        self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="resolved", group="pay"), at=13)
+        self.assertTrue(self.episode(a)["recovered"])
+
+    def test_an_early_recovery_in_a_shared_group_cannot_hide_an_incident(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=20)
+        b = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=10)
+        self.assertFalse(self.episode(b)["recovered"])
+        self.assertTrue(b["ticket"])
+
+    def test_an_explicit_group_still_joins_sources(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="checkout"), at=10)
+        b = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="checkout"), at=11)
+        self.assertEqual((a["episode"], a["ticket"]), (b["episode"], b["ticket"]))
+        self.assertEqual(self.episode(a)["count"], 2)
+
+
+class EpisodeUpgrade(unittest.TestCase):
+    """An incident opened before route-scoped keys continues under its record from the same source."""
+
+    def setUp(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+        self.addCleanup(sys.path.pop, 0)
+        import signals
+        from core import digest
+        self.signals, self.digest = signals, digest
+
+    def store(self, rows):
+        class Store:
+            def get(self, kind, id, default=None):
+                return rows.get((kind, id), default)
+        return Store()
+
+    def test_a_record_from_before_route_scoping_is_never_continued(self):
+        obj = dict(project="east", service="web", release="v1")
+        for x in ({}, dict(group="777")):
+            key = self.signals.episode_key(dict(id="datadog"), x, obj, "777", "alarm")
+            self.assertNotEqual(key, self.digest(["east", None, "web", "v1", "777", "alarm"]))
+        bare = self.signals.episode_key(dict(id="datadog"), {}, obj, "777", "alarm")
+        self.assertNotEqual(bare, self.signals.episode_key(dict(id="datadog"), dict(group="777"), obj, "777", "alarm"))
+
+    def test_a_legacy_record_starts_with_its_latest_source(self):
+        rows = {("signal", "s1"): dict(route="datadog")}
+        self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
+                         {"datadog": dict(at=5, recovered=False)})
+        self.assertEqual(self.signals.source_states(self.store({}), dict(count=0, at=-1)), {})
+
+    def test_a_qualified_deployment_identity_is_kept(self):
+        scoped = ["github", "origin", "team/project", "deployment", "9"]
+        obj = dict(project="east", service="web", release="v1")
+        key = self.signals.episode_key(dict(id="github"), {}, obj, 1, "deployment", scoped)
+        self.assertEqual(key, self.digest(["east", None, "web", "v1", scoped, "deployment"]))  # 1.40.23's key.

@@ -728,6 +728,36 @@ def latest_observation(episode, order, at, actionable):
     return at > episode["at"] or (at == episode["at"] and actionable)
 
 
+def episode_key(r, x, obj, subject, fault, scoped=None):
+    """The incident a signal belongs to.
+
+    A provider's own identifier means something only within its route: Datadog alert 777 and
+    Sentry issue 777 are unrelated. Only an explicit ``group`` joins signals across routes, and
+    it never matches a bare identifier. ``scoped`` is an identity the route already qualified."""
+    scope = [obj["project"], obj.get("environment"), obj.get("service"), obj.get("release")]
+    explicit = x.get("group") is not None
+    if explicit:
+        part = ["group", x["group"]]
+    elif scoped is not None:
+        return digest(scope + [scoped, fault])
+    else:
+        part = ["route", r["id"], subject]
+    # Records from before 1.40.24 cannot show whether their key was a group or a bare identifier,
+    # so they are never continued here: an old open incident stays open until it is closed,
+    # instead of being closed or merged by a signal it may not belong to.
+    return digest(scope + [part, fault])
+
+
+def source_states(c, episode):
+    """Each route's latest state in an episode. A 1.40.23 deployment record has only its latest."""
+    if "sources" in episode:
+        return dict(episode["sources"])
+    if episode.get("latest") is None:
+        return {}
+    route = c.get("signal", episode["latest"], {}).get("route")
+    return {route: dict(at=episode["at"], recovered=bool(episode.get("recovered")))} if route else {}
+
+
 def ingest(c, r, id, x, at):
     import work
 
@@ -854,33 +884,30 @@ def ingest(c, r, id, x, at):
             c.put("gate", check_id, dict(at=at, failed=actionable, candidate=cand["id"]))
             reconcile_holds(c, cand["id"])
             return c.put("signal", key, dict(obj, disposition="gate", ticket=t["id"]))
-    group = x.get("group", subject)
     order = (deployment_order(r, obj["deployment"], deployment)
              if provider == "github" and deployment and stable else None)
+    scoped = None
     if provider == "github" and deployment and not x.get("group"):
         # GitHub assigns each observation its own status ID. Only an actual
         # deployment ID joins statuses. Scope it to this repository.
         kind = "deployment" if stable else "deployment_status"
-        group = [provider, r["origin"], r["target"], kind, obj["deployment"]]
-    incident = digest(
-        [
-            project,
-            obj.get("environment"),
-            obj.get("service"),
-            obj.get("release"),
-            group,
-            fault,
-        ]
-    )
+        scoped = [provider, r["origin"], r["target"], kind, obj["deployment"]]
+    incident = episode_key(r, x, obj, subject, fault, scoped)
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
     before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     newest = latest_observation(episode, order, at, actionable)
+    sources = source_states(c, episode)
+    own = sources.get(r["id"], dict(at=-1))
+    if newest if order else (at > own["at"] or (at == own["at"] and actionable)):
+        sources[r["id"]] = dict(at=at, recovered=recovery)
     if newest:
-        episode.update(at=at, recovered=recovery, latest=key)
+        episode.update(at=at, latest=key)
         episode.pop("deployment_order", None)
         if order:
             episode["deployment_order"] = dict(order, signal=key)
+    # A shared incident is over only when every source that reported it has recovered.
+    episode.update(sources=sources, recovered=all(s["recovered"] for s in sources.values()))
     # Pin the decisive observation even during a burst of late arrivals.
     episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
         :ticket_investigation.LIMIT]
