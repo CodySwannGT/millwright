@@ -17,8 +17,9 @@ def call(*args):
     return json.loads(output)["result"]
 
 
-# The operator substitutes only the hex encoding of the approved JSON object.
+# Only hex-encoded storage plans are substituted.
 STAGING = None
+MANAGED = re.compile(r"mw-[0-9a-f]{32}\.age")
 
 
 def bound(limit):
@@ -102,7 +103,7 @@ def request_body(key):
 
 
 def readback(body):
-    # This lookup cannot dispatch the original operation. It still works after other events arrive.
+    # Resolve the original request without replaying it.
     query = dict(schema=1, op="backup.receipt", target=body["target"],
                  args={k: body[k] for k in ("op", "request", "args")})
     reply = json.loads(subprocess.check_output(["millwright", "rpc"], input=encode(query)))
@@ -134,8 +135,7 @@ def capture():
         reply = json.loads(process.stdout)
     except ValueError:
         reply = None
-    # These explicit controller refusals precede publication. A transport error,
-    # an unexpected reply or an output at the destination is still ambiguous.
+    # Only pre-publication refusals without an output can clear the marker.
     refused = {"MATERIAL_LIMIT", "MATERIAL_CAPACITY", "MATERIAL_CHANGED", "SCRATCH_CAPACITY",
                "SCRATCH_LIMIT", "SCRATCH_CHANGED", "SCRATCH_UNAVAILABLE", "SNAPSHOT_CHANGED"}
     if (isinstance(reply, dict) and reply.get("ok") is False and reply.get("instance") == body["target"]
@@ -185,7 +185,7 @@ def release(saved):
 
 
 def reconcile():
-    # Do not parse the marker as an RPC. Rebuild only the expected local request.
+    # Reconstruct the request locally. Never dispatch marker data.
     check_volume(directory, STAGING["data_device"], STAGING["output_inode"], STAGING["data_filesystem"], 0)
     with os.fdopen(os.open(pending, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as stream:
         saved = os.fstat(stream.fileno())
@@ -204,16 +204,41 @@ def reconcile():
     if inspect:
         print(json.dumps(dict(request=request, receipt=record, state="confirmed_local")))
         raise SystemExit()
-    # A previous producer cannot have returned this file to the uploader. It must remove
-    # its marker before printing anything. Keep the file as a verified local generation.
+    # The marker precedes handoff to the uploader. Keep the verified local copy.
     release(saved)
     print("confirmed prior local export " + request, file=sys.stderr)
+
+
+def records():
+    rows = call("list", "--kind", "backup")
+    if not isinstance(rows, list):
+        raise ValueError("unreadable history")
+    copies = {}
+    for item in rows:
+        if not isinstance(item, dict) or not isinstance(item.get("output"), str) or type(item.get("updated")) is not int:
+            raise ValueError("incomplete history")
+        path = Path(item["output"])
+        if path.parent == directory and MANAGED.fullmatch(path.name) and os.path.lexists(path):
+            copies[path] = item if path not in copies else None
+    return copies
+
+
+def classify(path, copies):
+    if path not in copies:
+        return "unmatched"
+    item = copies[path]
+    if item is None:
+        return "ambiguous"
+    if item["recipient"] != sys.argv[1]:
+        return "other_recipient"
+    return "matched" if verified(path, item) else "unverified"
 
 
 os.umask(0o077)
 probe = (len(sys.argv) == 4 or (len(sys.argv) == 5 and STAGING is None)) and sys.argv[3] == "--probe"
 inspect = len(sys.argv) == 4 and sys.argv[3] == "--inspect-pending"
-if len(sys.argv) not in (2, 3) and not (probe or inspect):
+retention = STAGING is None and len(sys.argv) == 4 and sys.argv[3] == "--inspect-retention"
+if len(sys.argv) not in (2, 3) and not (probe or inspect or retention):
     raise SystemExit("invalid producer arguments")
 if len(sys.argv) >= 3 and call("status")["instance"]["uuid"] != sys.argv[2]:
     raise SystemExit("controller changed")
@@ -231,6 +256,16 @@ if os.path.lexists(pending):
     reconcile()
 if inspect:
     raise SystemExit("no pending staged export")
+# Count orphans too. The fifth slot is for the next export.
+if STAGING is None and len(sys.argv) >= 3:
+    names = [n for n in os.listdir(lock) if MANAGED.fullmatch(n)]
+    if retention:
+        copies = records()
+        files = {n: classify(directory / n, copies) for n in names}
+        print(json.dumps(dict(blocked=len(names) > 4, files=files, upload="unknown")))
+        raise SystemExit()
+    if len(names) > 4:
+        raise SystemExit("inspect backup retention before retry")
 check_storage(probe)
 if probe:
     print("ready")
@@ -248,27 +283,15 @@ if receipt.get("recipient") != sys.argv[1] or type(receipt.get("updated")) is no
     raise SystemExit("backup integrity failure")
 
 
-# Keep the current export and three independent verified copies. A repeated receipt,
-# missing file or damaged generation cannot displace a usable backup.
+# Keep the current export and three distinct verified predecessors.
 def rotate():
-    history = call("list", "--kind", "backup")
-    if not isinstance(history, list) or any(not isinstance(row, dict) for row in history):
-        raise ValueError("unreadable history")
-    if [row for row in history if row.get("output") == str(target)] != [receipt]:
+    copies = records()
+    if encode(copies.pop(target, None)) != encode(receipt):
         raise ValueError("unconfirmed current generation")
-    copies = {}
-    for item in history:
-        if not isinstance(item.get("output"), str) or type(item.get("updated")) is not int:
-            raise ValueError("incomplete history")
-        path = Path(item["output"])
-        if (path != target and path.parent == directory and re.fullmatch(r"mw-[0-9a-f]{32}\.age", path.name)
-                and os.path.lexists(path)):
-            copies[path] = item if path not in copies else None
     if len(copies) >= 4:
         retained = {target: latest}
         for path, item in reversed(sorted(copies.items(), key=lambda pair: (pair[1] or {}).get("updated", 0))):
-            # A good ciphertext for a different custodian is neither a spare copy
-            # for this recipient nor ours to remove.
+            # Preserve copies for other recipients.
             version = verified(path, item) if item and item.get("recipient") == receipt["recipient"] else None
             if not version:
                 print("unverified local backup preserved for inspection", file=sys.stderr)
@@ -282,8 +305,7 @@ def rotate():
 try:
     rotate()
 except (OSError, ValueError, KeyError, subprocess.CalledProcessError):
-    # An unreadable historical export is a local retention problem. Never suppress a
-    # healthy new export on its way off this host because of it.
+    # A history failure must not suppress this verified upload.
     print("rotation stopped, older exports preserved for inspection", file=sys.stderr)
 if current(target) != latest:
     raise SystemExit("backup changed during rotation")

@@ -36,6 +36,30 @@ millwright factory status forge
 
 The first export runs immediately. The system timer runs at midnight and noon UTC with missed-run catch-up. Local rotation keeps four verified copies for the current recipient. Unverified files and exports for another recipient stay on disk for inspection and can increase storage use. If the history read fails or omits the current receipt, the producer stops rotation, reports the warning and passes the verified new export to the uploader. Compare the local copies against their receipts before taking any cleanup action. A matching first-boot user timer is disabled after the replacement uploads. The controller account creates the encrypted export. Only the host uploader needs the instance role. The upload uses a single PUT with a 5 GiB application limit. Ensure adequate memory and free space for the database copy, temporary archive and retained copies.
 
+### If a fifth file remains
+
+An ordinary scheduled export may temporarily create a fifth file alongside the four retained copies. If more than four managed names remain **before** the next run, the producer stops under the directory lock before making another backup. This also stops the ordinary readiness probe. It counts every `mw-<32 lowercase hex digits>.age` entry, even a damaged file, broken link, duplicate receipt or missing record. Unrelated filenames have no effect on this count. Plan free space separately. This check cannot reserve disk space or prevent another program from writing.
+
+New timers pass the controller identity. The count applies to this pinned ordinary mode. A standalone invocation without a controller and older installed programs do not have this protection. Staged exports use the separate volume and pending request checks below.
+
+An authorized operator can run a local inspection under the controller account with the approved recipient, pinned controller and **verified new ordinary producer**. Check the exact file digest against the reviewed program before running anything. Never try a flag to discover support. Some earlier programs ignore extra arguments and create a real export.
+
+```sh
+/usr/bin/python3 -IB "$verified_ordinary_producer" "$recipient" "$controller" --inspect-retention
+```
+
+The inspection takes the same lock and may read each matching ciphertext in full. It leaves the files in place, starts no export and has no upload or cleanup operation. Require exit zero and a complete JSON response. `blocked` describes only the starting count. `upload` is always `unknown`. The `files` object labels local names by their observed evidence.
+
+| Label | Meaning |
+| --- | --- |
+| `matched` | One record matches the path, intended recipient, file identity checks, size and SHA-256. |
+| `unverified` | A local file check failed. |
+| `unmatched` | No corresponding record was visible. |
+| `ambiguous` | Multiple records referred to this file. |
+| `other_recipient` | The record names a different recipient. |
+
+Preserve unresolved outputs. Reconcile the controller records, the actual off-host version and the key holder's restore evidence before any separately authorized maintenance. Count the space for every copy that coexists during that work. A matching digest alone does not prove decryption or grant removal authority. A blocked timer can miss the next upload. Check the resulting recovery interval immediately.
+
 A failed backup command can leave a complete encrypted file. An unconfirmed export remains in place and cannot displace older copies. Compare `millwright list --kind backup` with the output path, recipient, byte count and SHA-256 of the retained file. Preserve anything unmatched for investigation. A local receipt alone cannot establish that the upload completed.
 
 Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwright-archive.service` through an authorized administrator on failure. Reconcile the latest S3 version before a manual retry. A missing, changed or stale version, mismatched metadata, failed service or suspended versioning fails the off-host readiness check. Preserve `recovery-latest.json` independently. Status refreshes this file. To suspend uploads, disable the system timer with `systemctl disable --now millwright-archive.timer` as administrator and check for any running service. Keep the bucket and restore evidence. Remove the separate stack only under explicit authority. Key rotation requires custody of both keys until old versions are retired.
@@ -44,7 +68,7 @@ Inspect `systemctl status millwright-archive.timer` and `journalctl -u millwrigh
 
 An application upgrade leaves the installed backup programs in place. With the original operator registry, run `millwright factory status forge` to verify the approved schedule and its latest upload. Reuse the original recipient to preview `millwright factory recovery forge --recipient "$recipient"`. A producer change identifies the previous approval, previous producer, replacement and maintenance helper by digest. Schedule the change away from backups and rehearsals. Review the additional disk reads required to verify the older copies.
 
-Apply only that exact proposal through the same `--approve` interface. The operator checks the previous files and object, replaces one file while the archive service is idle, then independently checks the new installation. The timer, uploader, recipient and bucket stay in place. Verify the next scheduled export and rehearse a new restore before relying on the change. This operation covers the off-host archive service. A standalone first-boot user timer has its own installed copy.
+Apply only that exact proposal through the same `--approve` interface. The operator checks the previous files and object, probes the proposed producer under the controller account, replaces one file while the archive service is idle, then independently checks the new installation. For ordinary exports, the change preview includes `max_existing_exports`. If the ordinary probe fails, `producer_unavailable` after independent readback leaves the original producer in place. Inspect that program's actual behavior, local retention and current controller before requesting a new preview. The timer, uploader, recipient and bucket stay in place. Verify the next scheduled export and rehearse a new restore before relying on the change. This operation covers the off-host archive service. A standalone first-boot user timer has its own installed copy.
 
 A result of `installed` records the last known versions through an idle observation after replacement. A timer activation that raced the replacement might still have used the older program. The next successful readiness check must match a different version with an export time after that observation. An earlier version cannot earn restore credit under the new approval.
 

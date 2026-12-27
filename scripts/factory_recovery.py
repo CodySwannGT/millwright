@@ -318,6 +318,9 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
             restored.pop("pending_change", None)
             persist(file, restored)
             if result["state"] == "unavailable":
+                if "staging" not in change:
+                    return dict(state="unchanged", reason="producer_unavailable",
+                                next="Check the controller and local backup retention before a new preview.")
                 return dict(state="unchanged", reason="staging_unavailable",
                             next="Check the storage configuration and preview a new change.")
             return dict(state="unchanged", reason="archive_busy", next="Preview a new change after the service exits.")
@@ -352,6 +355,8 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
             require(previous["state"] == "ready" or withdraw, "finish_previous_schedule")
             helper = (SCRIPTS / "aws_producer.py").read_bytes()
             change = dict(previous=previous["approval"], producer=prior, helper=sha(helper))
+            if staging is None:
+                change["max_existing_exports"] = 4
             if active is not None or staging is not None:
                 change["staging"] = staging
             if withdraw:

@@ -48,6 +48,8 @@ class Change(unittest.TestCase):
         self.enterContext(patch.object(host, "BASE", self.install))
         self.enterContext(patch.object(host, "OWNER", os.geteuid()))
         self.idle = self.enterContext(patch.object(host, "idle", return_value=True))
+        self.local_probe = host.usable
+        self.probe = self.enterContext(patch.object(host, "usable", return_value=True))
         self.enterContext(patch.object(recovery, "ORIGINAL", sha(self.old)))
         self.enterContext(patch.object(recovery, "run"))
         self.enterContext(patch.object(recovery, "storage_check", return_value=self.entry))
@@ -178,6 +180,29 @@ class Change(unittest.TestCase):
             with self.assertRaises(Invalid):
                 self.schedule()
         self.assertEqual(self.commands, [])
+
+    def test_ordinary_probe_refusal_survives_lost_reply_and_requires_new_review(self):
+        request = self.schedule()
+        digest = request["plan_sha256"]
+        self.probe.return_value = False
+        self.fault = "after"
+        with self.assertRaisesRegex(Invalid, "unknown"):
+            self.schedule(digest)
+        self.assertEqual(self.target.read_bytes(), self.old)
+        self.assertTrue(self.schedule()["pending_readback"])
+        result = self.schedule(digest)
+        self.assertEqual(result["state"], "unchanged")
+        self.assertEqual(result["reason"], "producer_unavailable")
+        self.assertEqual(self.commands.count("upgrade"), 1)
+        self.probe.assert_called_once()
+        self.assertEqual(self.probe.call_args.args[0], self.producer)
+        self.assertIsNone(self.probe.call_args.kwargs["return_plan"])
+        self.assertEqual(request["proposal"]["change"]["max_existing_exports"], 4)
+        self.assertEqual(read(self.file)["refusal"]["result"]["state"], "unavailable")
+        self.assertTrue(recovery.readiness(self.path, self.cfg, self.receipt))
+        self.assertNotEqual(self.schedule()["plan_sha256"], digest)
+        with self.assertRaisesRegex(Invalid, "approval_mismatch"):
+            self.schedule(digest)
 
     def test_service_busy_preserves_target(self):
         self.idle.return_value = False
@@ -471,7 +496,7 @@ class Change(unittest.TestCase):
         cfg = dict(recipient=self.recipient, controller=self.receipt["controller"])
         for code, message, ok in ((0, b"ready\n", True), (1, b"ready\n", False), (0, b"", False)):
             with patch.object(host.subprocess, "run", return_value=subprocess.CompletedProcess([], code, message)) as probe:
-                self.assertEqual(host.usable(content, cfg), ok)
+                self.assertEqual(self.local_probe(content, cfg), ok)
             command, = probe.call_args.args
             self.assertEqual(command[:4], ["runuser", "-u", "millwright", "--"])
             self.assertEqual(command[-3:], [self.recipient, self.receipt["controller"], "--probe"])
