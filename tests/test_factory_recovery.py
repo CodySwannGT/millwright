@@ -212,6 +212,92 @@ class Recovery(unittest.TestCase):
         self.archive.symlink_to(self.key)
         denied()
 
+    def test_publication_counts_survive_the_guest_and_both_transports(self):
+        # No ordinary effects are uncertain. A push and a tracker write still need reconciliation.
+        result = dict(detached=[], uncertain=[], reference_conflicts=["private"],
+                      publications=[dict(kind="git_effect", id="push"), dict(kind="github_effect", id="comment")])
+        counts = dict(detached=0, uncertain=0, publications=2, reference_conflicts=1)
+        prefix = dict(count=7, head="c"*64)
+        message = dict(controller=self.cfg["controller"], paused=True, sha256=self.digest, events=10,
+                       projects=3, mirrors=3, heads_sha256="b"*64, snapshot_audit=prefix)
+        expected = dict(message, **counts)
+        def run(payload, routine):
+            # The guest consumes the actual framed header and encrypted fixture in a subprocess.
+            program = "import sys; sys.stdin.buffer.read(); print(sys.argv[1])"
+            cmd = [sys.executable, "-IB", "-c", program, json.dumps(payload)]
+            return recovery_drill.rehearse(cmd, message, "fixture", "", self.archive, routine=routine)
+
+        for mode in (None, {"disk": False}):
+            got = run(dict(expected, private="do not copy"), mode)
+            self.assertEqual({k: got.get(k) for k in counts}, counts)
+            self.assertNotIn("private", got)
+            for field in counts:
+                for bad in (None, False, -1, 0.5, "0"):
+                    with self.subTest(field=field, value=bad, routine=bool(mode)), self.assertRaises(Invalid):
+                        recovery_drill.verify_proof(dict(expected, **{field: bad}), message, mode)
+                with self.assertRaises(Invalid):
+                    recovery_drill.verify_proof({k: v for k, v in expected.items() if k != field}, message, mode)
+        self.assertEqual(recovery_guest.reconciliation(result), counts)
+        del result["reference_conflicts"]
+        self.assertEqual(recovery_guest.reconciliation(result), dict(counts, reference_conflicts=0))
+        del result["publications"]
+        with self.assertRaises(RuntimeError):
+            recovery_guest.reconciliation(result)
+
+    def test_drill_status_separates_restore_from_unfinished_work(self):
+        proof = dict(controller=self.cfg["controller"], paused=True, approval="d"*64, observed=int(time.time()))
+        save(self.work / "recovery.json", dict(approval=proof["approval"]))
+        def status(**extra):
+            save(self.work / "recovery-drill.json", dict(proof, **extra))
+            actual = recovery.drill_status(self.work, self.cfg)
+            self.assertEqual(actual["last_test"], proof["observed"])
+            return actual
+        clean = dict(detached=0, uncertain=0, publications=0, reference_conflicts=0)
+        self.assertEqual(status()["reason"], "reconciliation_unknown")
+        self.assertTrue(status(**clean)["ok"])
+        old = status(uncertain=2, detached=0)
+        self.assertEqual(old["reason"], "reconciliation_required")
+        self.assertIsNone(old["reconciliation"]["publications"])
+        self.assertEqual(old["reconciliation"]["uncertain"], 2)
+        for kind in clean:
+            counts = dict(clean, **{kind: 1})
+            row = status(**counts)
+            self.assertFalse(row["ok"])
+            self.assertEqual(row["reason"], "reconciliation_required")
+            self.assertEqual(row["reconciliation"], counts)
+            self.assertEqual(status(**dict(clean, **{kind: False}))["reason"], "reconciliation_unknown")
+        status(**dict(clean, publications=2))
+        other = recovery.drill_status(self.work, dict(controller="b"*32))
+        self.assertIsNone(other["last_test"])
+        self.assertNotIn("reconciliation", other)
+
+    def test_factory_reports_partial_until_the_drill_accounts_for_publications(self):
+        import factory_control
+        save(self.work / "deployment.json", dict(controller=self.cfg["controller"], boot="original"))
+        save(self.work / "recovery-storage.json", {})
+        save(self.work / "recovery.json", dict(approval="d"*64))
+        observed = int(time.time())
+        proof = dict(controller=self.cfg["controller"], paused=True, approval="d"*64, observed=observed,
+                     uncertain=0, detached=0, reference_conflicts=0)
+        ok = (True, "", "", "agent", "ready", {})
+        data = dict(host=True, storage=True, service=True, worker=True, health=True, boot="new", backup=True,
+                    agents={}, routes={}, projects=[], autonomous=False, updates={})
+        self.enterContext(patch.object(factory_control, "probe", return_value=data))
+        self.enterContext(patch.object(factory_control.cloud, "snapshots", return_value=True))
+        self.enterContext(patch.object(recovery, "readiness", return_value=True))
+        self.enterContext(patch("factory_access.readiness", return_value={}))
+        self.enterContext(patch("factory_console.readiness", return_value=[]))
+        self.enterContext(patch("factory_updates.readiness", return_value=ok))
+        self.enterContext(patch("factory_updates.starvation", return_value=ok))
+        for count, state, reason in [(2, "partial", "reconciliation_required"),
+                                     (0, "ready", "observed"), (None, "partial", "reconciliation_unknown")]:
+            record = proof if count is None else dict(proof, publications=count)
+            save(self.work / "recovery-drill.json", record)
+            status = factory_control.observe(self.work, dict(provider="aws"))
+            entry, = [check for check in status["checks"] if check["id"] == "restore"]
+            self.assertEqual((entry["state"], entry["reason"], entry["last_test"]), (state, reason, observed))
+            self.assertEqual(entry["reconciliation"]["publications"], count)
+
     def test_drill_history_bound_to_installation(self):
         self.assertIsNone(recovery.last_drill(self.work, self.cfg))
         proof = dict(controller=self.cfg["controller"], paused=True, approval="d"*64, observed=int(time.time()))

@@ -573,9 +573,10 @@ class Routes(unittest.TestCase):
         f("integrations.remove", id="github", expected=1)
         self.assertEqual(f.fail("signals.accept", **self.signed("github", payload)), "disabled")
 
-    def deployment(self, number, status, state, *, at, route="github", repo="team/project", **fields):
+    def deployment(self, number, status, state, *, at, route="github", repo="team/project", created=None, **fields):
+        observed = dict(id=status, state=state, **({"created_at": created} if created else {}))
         event = dict(repository=dict(full_name=repo), deployment=dict(id=number),
-                     deployment_status=dict(id=status, state=state), **fields)
+                     deployment_status=observed, **fields)
         delivery = self.signed(route, event, at=at)
         first = self.f("signals.accept", **delivery)
         self.assertEqual(first, self.f("signals.accept", **delivery))
@@ -620,7 +621,68 @@ class Routes(unittest.TestCase):
         a = self.deployment(272, 89, "failure", at=40, group="one")
         b = self.deployment(273, 90, "success", at=50, group="one", **second)
         self.assertEqual(a["episode"], b["episode"])
+        # The other repository's success does not recover this repository's failure.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        self.deployment(272, 91, "success", at=60, group="one")
         self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
+
+    def test_each_repository_in_a_group_keeps_its_own_deployment_order(self):
+        # Gunner's replay: two repositories with their own deployment in one explicit group.
+        self.route("github", ["intake"])
+        self.route("other", ["intake"], provider="github", target="team/other")
+        b = dict(route="other", repo="team/other")
+        self.deployment(500, 1, "success", at=20, group="g1", **b)
+        a = self.deployment(400, 1, "failure", at=10, group="g1")  # Older stamp, still A's first.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        self.assertTrue(a["ticket"])
+        a = self.deployment(401, 1, "failure", at=10, group="g2")
+        self.deployment(501, 1, "success", at=30, group="g2", **b)
+        self.deployment(401, 2, "success", at=20, group="g2")  # A's own newer status.
+        self.assertTrue(self.f("record", kind="episode", id=a["episode"])["recovered"])
+        a = self.deployment(402, 2, "failure", at=10, group="g3")
+        self.deployment(502, 1, "success", at=30, group="g3", **b)
+        self.deployment(402, 1, "success", at=40, group="g3")  # A's older status, delivered late.
+        self.assertFalse(self.f("record", kind="episode", id=a["episode"])["recovered"])
+
+    def test_a_status_id_never_stands_for_another_deployment(self):
+        # Gunner's boundary replay: deployment 5000 fails; a later report without its deployment
+        # falls back to status ID 5000, which is a different alert.
+        self.route("github", ["intake"])
+        failed = self.deployment(5000, 5001, "failure", at=10, group="g")
+        self.deployment(None, 5000, "success", at=20, group="g")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        failed = self.deployment(None, 6000, "failure", at=10, group="h")
+        self.deployment(6000, 6001, "success", at=20, group="h")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+
+    def test_a_later_deployment_ends_an_earlier_failed_one_in_a_group(self):
+        # A failed deployment never reports again; the redeploy that succeeds ends the incident.
+        self.route("github", ["intake"])
+        failed = self.deployment(700, 1, "failure", at=10, group="g")
+        self.deployment(701, 1, "success", at=20, group="g")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        # A late status of the replaced deployment does not reopen it.
+        self.deployment(700, 2, "failure", at=15, group="g")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        # A newer failure does.
+        self.deployment(702, 1, "failure", at=30, group="g")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+
+    def test_provider_time_orders_deployments_before_the_relay_clock(self):
+        # Review case: a delayed success of a replaced deployment arrives last but happened first.
+        self.route("github", ["intake"])
+        stamp = "2026-12-27T15:0{}:00Z".format
+        failed = self.deployment(700, 1, "failure", at=10, group="g", created=stamp(1))
+        self.deployment(701, 1, "success", at=20, group="g", created=stamp(2))
+        self.deployment(702, 1, "failure", at=30, group="g", created=stamp(3))
+        self.deployment(700, 2, "success", at=40, group="g", created="2026-12-27T15:01:30Z")
+        record = self.f("record", kind="episode", id=failed["episode"])
+        self.assertFalse(record["recovered"])
+        # Without provider times the relay clock still decides.
+        failed = self.deployment(800, 1, "failure", at=10, group="h")
+        self.deployment(801, 1, "failure", at=30, group="h")
+        self.deployment(800, 2, "success", at=40, group="h")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
 
     def test_lost_snapshot_and_reopening(self):
         f = self.f
@@ -732,7 +794,243 @@ class Routes(unittest.TestCase):
         recovered = self.signed("dynatrace", dict(common, problemId="demo", status="RESOLVED"),
                                 at=m["at"] + 1)
         f("signals.accept", **recovered)
+        # Sentry and Datadog still report the incident.
+        self.assertFalse(f("ticket.refine", **req)["investigation"]["episode"]["recovered"])
+        for name, data in [("sentry", dict(data=dict(issue=dict(id="777")), action="resolved")),
+                           ("datadog", dict(alert_id=456, transition="Recovered"))]:
+            f("signals.accept", **self.signed(name, dict(data, **common), at=m["at"] + 1))
         self.assertIn("source_changed", f("explain", **req)["reasons"])
         self.assertEqual(f.fail("claim", **req), "ineligible")
         self.assertTrue(f("ticket.refine", **req)["investigation"]["episode"]["recovered"])
         self.assertEqual(f("list", kind="reservation"), [])
+
+
+    # Incidents from different sources stay apart unless the source names a shared group.
+    def accept(self, route, payload, **kw):
+        return self.f("signals.accept", **self.signed(route, dict(payload, service="web", release="v1"), **kw))
+
+    def episode(self, signal):
+        return self.f("record", kind="episode", id=signal["episode"])
+
+    def test_the_same_identifier_from_two_sources_is_two_incidents(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        alert = self.accept("datadog", dict(alert_id=777, transition="Triggered"), at=10)
+        issue = self.accept("sentry", dict(data=dict(issue=dict(id=777)), action="created"), at=11)
+        self.assertNotEqual(alert["episode"], issue["episode"])
+        self.assertNotEqual(alert["ticket"], issue["ticket"])
+        self.accept("datadog", dict(alert_id=777, transition="Recovered"), at=12)
+        self.assertTrue(self.episode(alert)["recovered"])
+        self.assertFalse(self.episode(issue)["recovered"])  # Another source's recovery closes nothing here.
+
+    def test_an_early_recovery_from_another_source_cannot_hide_an_incident(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=5, transition="Recovered"), at=20)
+        issue = self.accept("sentry", dict(data=dict(issue=dict(id=5)), action="created"), at=10)
+        self.assertFalse(self.episode(issue)["recovered"])
+        self.assertTrue(issue["ticket"])
+
+    def test_an_explicit_group_never_matches_a_bare_identifier(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        grouped = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="9"), at=10)
+        bare = self.accept("sentry", dict(data=dict(issue=dict(id="9")), action="created"), at=11)
+        self.assertNotEqual(grouped["episode"], bare["episode"])
+
+    def test_a_shared_incident_recovers_only_when_every_source_has(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
+        self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=11)
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=12)
+        self.assertFalse(self.episode(a)["recovered"])  # Sentry still reports it.
+        self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="resolved", group="pay"), at=13)
+        self.assertTrue(self.episode(a)["recovered"])
+
+    def test_an_early_recovery_in_a_shared_group_cannot_hide_an_incident(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=20)
+        b = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=10)
+        self.assertFalse(self.episode(b)["recovered"])
+        self.assertTrue(b["ticket"])
+
+    def test_a_late_opening_alert_is_cited_by_its_ticket(self):
+        # Gunner's replay: another source's recovery is the latest signal and carries no ticket.
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=20)
+        opened = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="pay"), at=10)
+        req = dict(ticket=opened["ticket"])
+        self.assertNotIn("reconciliation", self.f("explain", **req)["reasons"])
+        cited = self.f("ticket.refine", **req)["investigation"]["signals"]
+        self.assertEqual([s["id"] for s in cited], [opened["id"]])
+
+    def test_the_brief_leads_with_the_open_alert_and_says_when_evidence_is_cut(self):
+        self.route("datadog", ["intake"])
+        common = dict(group="pay", environment="prod")
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", metric="errors", **common), at=10)
+        self.accept("datadog", dict(alert_id=2, transition="Triggered", metric="latency", **common), at=11)
+        self.accept("datadog", dict(alert_id=2, transition="Recovered", metric="latency", **common), at=12)
+        inv = self.f("ticket.refine", ticket=a["ticket"])["investigation"]
+        self.assertEqual(inv["signals"][0]["id"], a["id"])
+        self.assertIn("errors", inv["objective"])
+        self.assertEqual(inv["evidence"], dict(cited=len(inv["signals"]), observed=3, truncated=False))
+        for n in range(3, 12):
+            self.accept("datadog", dict(alert_id=n, transition="Triggered", metric="cpu", **common), at=10 + n)
+        inv = self.f("ticket.refine", ticket=a["ticket"])["investigation"]
+        self.assertTrue(inv["evidence"]["truncated"])
+        self.assertEqual(inv["evidence"]["observed"], 12)
+
+    def test_two_alerts_of_one_route_in_a_group_recover_separately(self):
+        self.route("datadog", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
+        self.accept("datadog", dict(alert_id=2, transition="Triggered", group="pay"), at=11)
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=12)
+        self.assertFalse(self.episode(a)["recovered"])
+        self.accept("datadog", dict(alert_id=2, transition="Recovered", group="pay"), at=13)
+        self.assertTrue(self.episode(a)["recovered"])
+
+    def test_open_evidence_survives_a_burst_of_recoveries(self):
+        self.route("datadog", ["intake"])
+        opened = self.accept("datadog", dict(alert_id=0, transition="Triggered", group="pay"), at=10)
+        for n in range(1, 12):
+            self.accept("datadog", dict(alert_id=n, transition="Triggered", group="pay"), at=10 + n)
+            self.accept("datadog", dict(alert_id=n, transition="Recovered", group="pay"), at=30 + n)
+        record = self.episode(opened)
+        self.assertFalse(record["recovered"])
+        self.assertIn(opened["id"], record["recent"])
+
+    def test_an_explicit_group_still_joins_sources(self):
+        self.route("datadog", ["intake"])
+        self.route("sentry", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="checkout"), at=10)
+        b = self.accept("sentry", dict(data=dict(issue=dict(id="2")), action="created", group="checkout"), at=11)
+        self.assertEqual((a["episode"], a["ticket"]), (b["episode"], b["ticket"]))
+        self.assertEqual(self.episode(a)["count"], 2)
+
+
+class EpisodeUpgrade(unittest.TestCase):
+    """An incident opened before route-scoped keys continues under its record from the same source."""
+
+    def setUp(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+        self.addCleanup(sys.path.pop, 0)
+        import signals
+        from core import digest
+        self.signals, self.digest = signals, digest
+
+    def store(self, rows):
+        class Store:
+            def get(self, kind, id, default=None):
+                return rows.get((kind, id), default)
+        return Store()
+
+    def test_a_record_from_before_route_scoping_is_never_continued(self):
+        obj = dict(project="east", service="web", release="v1")
+        for x in ({}, dict(group="777")):
+            key = self.signals.episode_key(dict(id="datadog"), x, obj, "777", "alarm")
+            self.assertNotEqual(key, self.digest(["east", None, "web", "v1", "777", "alarm"]))
+        bare = self.signals.episode_key(dict(id="datadog"), {}, obj, "777", "alarm")
+        self.assertNotEqual(bare, self.signals.episode_key(dict(id="datadog"), dict(group="777"), obj, "777", "alarm"))
+
+    def test_an_in_flight_group_signal_older_than_its_legacy_record_is_only_a_receipt(self):
+        # Review case: a delayed failure crosses the upgrade. 1.40.23 already recorded a later
+        # success from the same route for the same explicit group; without this the failure opens a
+        # fresh incident, a ticket and, with containment, a rollback of a healthy release.
+        obj = dict(project="east", environment="prod", service="web", release="v1")
+        old_key = self.digest(["east", "prod", "web", "v1", "checkout", "deployment"])
+        seen = dict(source="dep9", number=5, created="2026-12-27T15:00:00.000000+00:00", signal="s5")
+        record = dict(latest="s5", at=50, recovered=True, deployment_order=seen)
+        old_signal = dict(route="github", deployment="9", project="east", environment="prod", service="web",
+                          release="v1", subject=self.digest("deploy-9"))
+        rows = {("episode", old_key): record, ("signal", "s5"): old_signal}
+        older = dict(source="dep9", number=4, created="2026-12-27T14:59:00.000000+00:00")
+        newer = dict(source="dep9", number=6, created="2026-12-27T15:01:00.000000+00:00")
+        earlier_deployment = dict(source="dep8", number=1, created="2026-12-27T14:58:00.000000+00:00")
+
+        def legacy(x, order, fault="deployment", rows=rows, route="github"):
+            return self.signals.legacy_superseded(self.store(rows), route, obj, x, fault, order)
+
+        self.assertEqual(legacy(dict(group="checkout"), older), old_key)
+        # One route's deployments are one alert: an earlier deployment's failure is older too.
+        self.assertEqual(legacy(dict(group="checkout"), earlier_deployment), old_key)
+        # Within one deployment the status number still orders; across deployments only time does.
+        self.assertEqual(legacy(dict(group="checkout"), dict(older, created=None)), old_key)
+        self.assertIsNone(legacy(dict(group="checkout"), dict(earlier_deployment, created=None)))
+        # Another route in the same group never makes this route's failure stale.
+        self.assertIsNone(legacy(dict(group="checkout"), older, route="github-other"))
+        status_only = dict(rows)
+        status_only[("signal", "s5")] = dict(old_signal, deployment_kind="deployment_status")
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows=status_only))
+        # The old signal must match the exact scope.
+        for change in (dict(environment="stage"), dict(service="api"), dict(release="v0"), dict(project="west")):
+            changed = dict(rows)
+            changed[("signal", "s5")] = dict(old_signal, **change)
+            self.assertIsNone(legacy(dict(group="checkout"), older, rows=changed), change)
+        # A newer signal, no group, no provider order, or another fault or group: nothing is decided.
+        self.assertIsNone(legacy(dict(group="checkout"), newer))
+        self.assertIsNone(legacy({}, older))
+        self.assertIsNone(legacy(dict(group="checkout"), None))
+        self.assertIsNone(legacy(dict(group="checkout"), older, "alarm"))
+        self.assertIsNone(legacy(dict(group="billing"), older))
+        # Review case: a group named like the old status ID is still that explicit group.
+        named = dict(rows)
+        named_key = self.digest(["east", "prod", "web", "v1", "9002", "deployment"])
+        named[("episode", named_key)] = record
+        named[("signal", "s5")] = dict(old_signal, subject=self.digest("9002"))
+        self.assertEqual(legacy(dict(group="9002"), older, rows=named), named_key)
+        # Not when the stored order is not the latest signal, or there is no legacy record.
+        moved = dict(rows)
+        moved[("episode", old_key)] = dict(record, latest="s6")
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows=moved))
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows={}))
+
+    def test_a_legacy_record_starts_with_its_latest_source(self):
+        rows = {("signal", "s1"): dict(route="datadog", subject="d1")}
+        self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
+                         {"datadog:subject:d1": dict(at=5, recovered=False, signal="s1")})
+        self.assertEqual(self.signals.source_states(self.store({}), dict(count=0, at=-1)), {})
+
+    def test_a_downgrade_write_reaches_only_its_own_alert(self):
+        # Gunner's switch replay: 1.40.23 advanced latest and deployment_order to status 4 (failure)
+        # while the per-alert state still held status 2 (success).
+        order = dict(source="dep", number=4, created=None, signal="s4")
+        episode = dict(latest="s4", at=40, recovered=False, deployment_order=order, sources={
+            "github:deployment": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
+            "sentry:subject:x": dict(at=5, recovered=False, signal="e1")})
+        rows = {("signal", "s4"): dict(route="github", subject="a", deployment="9")}
+        sources = self.signals.source_states(self.store(rows), episode)
+        self.assertEqual(sources["github:deployment"], dict(at=40, recovered=False, signal="s4",
+                                                  order=dict(source="dep", number=4, created=None)))
+        self.assertEqual(sources["sentry:subject:x"], episode["sources"]["sentry:subject:x"])
+        # A delayed status 3 is older than 4 for this deployment and changes nothing.
+        self.assertFalse(self.signals.alert_newer(sources["github:deployment"], dict(source="dep", number=3, created=None), 50, False))
+        stale = dict(episode, latest="s1", deployment_order=dict(order, number=1, signal="s1"))
+        rows[("signal", "s1")] = rows[("signal", "s4")]
+        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:deployment"]["signal"], "s2")
+
+    def test_a_downgrade_write_for_a_later_deployment_reaches_only_its_route(self):
+        # Review case: two repositories in one group; 1.40.23 records a later deployment of the
+        # first as latest. Only that route's alert takes it, and the other stays open.
+        episode = dict(latest="s5", at=50, recovered=True,
+                       deployment_order=dict(source="dep10", number=1, created=None, signal="s5"), sources={
+                           "github:deployment": dict(at=20, recovered=False, signal="s2",
+                                                     order=dict(source="dep9", number=2, created=None)),
+                           "other:deployment": dict(at=30, recovered=False, signal="o1",
+                                                    order=dict(source="dep7", number=1, created=None))})
+        rows = {("signal", "s5"): dict(route="github", subject="b", deployment="10")}
+        sources = self.signals.source_states(self.store(rows), episode)
+        self.assertEqual(sources["github:deployment"], dict(at=50, recovered=True, signal="s5",
+                                                            order=dict(source="dep10", number=1, created=None)))
+        self.assertEqual(sources["other:deployment"], episode["sources"]["other:deployment"])
+        self.assertFalse(all(s["recovered"] for s in sources.values()))
+
+    def test_a_qualified_deployment_identity_is_kept(self):
+        scoped = ["github", "origin", "team/project", "deployment", "9"]
+        obj = dict(project="east", service="web", release="v1")
+        key = self.signals.episode_key(dict(id="github"), {}, obj, 1, "deployment", scoped)
+        self.assertEqual(key, self.digest(["east", None, "web", "v1", scoped, "deployment"]))  # 1.40.23's key.
