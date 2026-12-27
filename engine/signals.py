@@ -748,14 +748,24 @@ def episode_key(r, x, obj, subject, fault, scoped=None):
     return digest(scope + [part, fault])
 
 
+def alert(route, signal):
+    """One alert of one route. Every GitHub deployment status has its own ID, so there the
+    deployment is the alert."""
+    return route + ":" + (signal.get("deployment") or signal["subject"])
+
+
 def source_states(c, episode):
-    """Each route's latest state in an episode. A 1.40.23 deployment record has only its latest."""
+    """Each alert's latest state in an episode, by route and subject. A 1.40.23 deployment record
+    has only its latest."""
     if "sources" in episode:
         return dict(episode["sources"])
     if episode.get("latest") is None:
         return {}
-    route = c.get("signal", episode["latest"], {}).get("route")
-    return {route: dict(at=episode["at"], recovered=bool(episode.get("recovered")))} if route else {}
+    signal = c.get("signal", episode["latest"], {})
+    if not signal.get("route"):
+        return {}
+    return {alert(signal["route"], signal): dict(at=episode["at"], recovered=bool(episode.get("recovered")),
+                                                         signal=episode["latest"])}
 
 
 def ingest(c, r, id, x, at):
@@ -898,19 +908,23 @@ def ingest(c, r, id, x, at):
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     newest = latest_observation(episode, order, at, actionable)
     sources = source_states(c, episode)
-    own = sources.get(r["id"], dict(at=-1))
+    source = alert(r["id"], obj)
+    own = sources.get(source, dict(at=-1))
     if newest if order else (at > own["at"] or (at == own["at"] and actionable)):
-        sources[r["id"]] = dict(at=at, recovered=recovery)
+        sources[source] = dict(at=at, recovered=recovery, signal=key)
     if newest:
         episode.update(at=at, latest=key)
         episode.pop("deployment_order", None)
         if order:
             episode["deployment_order"] = dict(order, signal=key)
-    # A shared incident is over only when every source that reported it has recovered.
+    # A shared incident is over only when every alert that reported it has recovered.
     episode.update(sources=sources, recovered=all(s["recovered"] for s in sources.values()))
-    # Pin the decisive observation even during a burst of late arrivals.
-    episode["recent"] = list(dict.fromkeys([episode.get("latest", key), key, *episode.get("recent", [])]))[
-        :ticket_investigation.LIMIT]
+    # Pin the decisive observation, and the evidence of every alert still open, even during a
+    # burst of late arrivals.
+    active = [s["signal"] for s in sorted(sources.values(), key=lambda s: -s["at"])
+              if not s["recovered"] and s.get("signal")]
+    episode["recent"] = list(dict.fromkeys([episode.get("latest", key), *active, key,
+                                            *episode.get("recent", [])]))[:ticket_investigation.LIMIT]
     if order and not newest:
         # Preserve the receipt and count, without containment or ticket effects.
         c.put("episode", incident, episode)

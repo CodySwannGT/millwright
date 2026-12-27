@@ -797,6 +797,25 @@ class Routes(unittest.TestCase):
         self.assertFalse(self.episode(b)["recovered"])
         self.assertTrue(b["ticket"])
 
+    def test_two_alerts_of_one_route_in_a_group_recover_separately(self):
+        self.route("datadog", ["intake"])
+        a = self.accept("datadog", dict(alert_id=1, transition="Triggered", group="pay"), at=10)
+        self.accept("datadog", dict(alert_id=2, transition="Triggered", group="pay"), at=11)
+        self.accept("datadog", dict(alert_id=1, transition="Recovered", group="pay"), at=12)
+        self.assertFalse(self.episode(a)["recovered"])
+        self.accept("datadog", dict(alert_id=2, transition="Recovered", group="pay"), at=13)
+        self.assertTrue(self.episode(a)["recovered"])
+
+    def test_open_evidence_survives_a_burst_of_recoveries(self):
+        self.route("datadog", ["intake"])
+        opened = self.accept("datadog", dict(alert_id=0, transition="Triggered", group="pay"), at=10)
+        for n in range(1, 12):
+            self.accept("datadog", dict(alert_id=n, transition="Triggered", group="pay"), at=10 + n)
+            self.accept("datadog", dict(alert_id=n, transition="Recovered", group="pay"), at=30 + n)
+        record = self.episode(opened)
+        self.assertFalse(record["recovered"])
+        self.assertIn(opened["id"], record["recent"])
+
     def test_an_explicit_group_still_joins_sources(self):
         self.route("datadog", ["intake"])
         self.route("sentry", ["intake"])
@@ -833,9 +852,9 @@ class EpisodeUpgrade(unittest.TestCase):
         self.assertNotEqual(bare, self.signals.episode_key(dict(id="datadog"), dict(group="777"), obj, "777", "alarm"))
 
     def test_a_legacy_record_starts_with_its_latest_source(self):
-        rows = {("signal", "s1"): dict(route="datadog")}
+        rows = {("signal", "s1"): dict(route="datadog", subject="d1")}
         self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
-                         {"datadog": dict(at=5, recovered=False)})
+                         {"datadog:d1": dict(at=5, recovered=False, signal="s1")})
         self.assertEqual(self.signals.source_states(self.store({}), dict(count=0, at=-1)), {})
 
     def test_a_qualified_deployment_identity_is_kept(self):
