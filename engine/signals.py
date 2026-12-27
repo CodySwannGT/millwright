@@ -215,8 +215,10 @@ def tracked(c, r):
             data = http(c, r, path)
             require(isinstance(data, list), "invalid_page")
             for x in data:
+                require(isinstance(x, dict), "invalid_page")
                 if "pull_request" in x:
                     continue
+                require(x["state"] in ("open", "closed"), "invalid_page")
                 if label and not any(isinstance(item, dict) and isinstance(item.get("name"), str)
                                      and item["name"].casefold() == label.casefold() for item in x["labels"]):
                     continue
@@ -242,20 +244,24 @@ def tracked(c, r):
                     variables=dict(id=target, after=cursor),
                 ),
             )["data"]["team"]["issues"]
+            info = data["pageInfo"]
+            require(isinstance(data["nodes"], list) and type(info["hasNextPage"]) is bool, "invalid_page")
             for x in data["nodes"]:
+                state = x["state"]["type"]
+                require(isinstance(state, str) and state.strip(), "invalid_page")
                 rows.append(
                     (
                         x["id"],
                         x["updatedAt"],
                         x["title"],
-                        x["state"]["type"] in ("completed", "canceled"),
+                        state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
                     )
                 )
-            if not data["pageInfo"]["hasNextPage"]:
+            if not info["hasNextPage"]:
                 return rows
-            cursor = data["pageInfo"]["endCursor"]
+            cursor = info["endCursor"]
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
@@ -265,14 +271,18 @@ def tracked(c, r):
             if cursor:
                 query.update(nextPageToken=cursor)
             data = http(c, r, "/rest/api/3/search/jql", query)
+            require(isinstance(data["issues"], list) and type(data.get("isLast", False)) is bool, "invalid_page")
             for x in data["issues"]:
                 f = x["fields"]
+                state = f["status"]["statusCategory"]["key"]
+                require(isinstance(state, str) and state.strip() and isinstance(f.get("priority") or {}, dict),
+                        "invalid_page")
                 rows.append(
                     (
                         x["key"],
                         f["updated"],
                         f["summary"],
-                        f["status"]["statusCategory"]["key"] == "done",
+                        state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
                     )
@@ -281,7 +291,7 @@ def tracked(c, r):
                 return rows
             cursor = data.get("nextPageToken")
         if provider != "github":
-            require(cursor and cursor not in seen, "pagination_gap")
+            require(isinstance(cursor, str) and cursor.strip() and cursor not in seen, "pagination_gap")
             seen.add(cursor)
     raise Error("page_budget")
 
