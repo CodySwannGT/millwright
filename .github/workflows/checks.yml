@@ -119,3 +119,167 @@ jobs:
           python3 -IB scripts/promotion.py candidate --repository "$GITHUB_REPOSITORY" \
             --commit "$GITHUB_SHA" --version "$(./target/release/millwright --version | cut -d' ' -f2)" \
             | tee -a "$GITHUB_STEP_SUMMARY"
+  release-1424:
+    name: Full installation 0dc9db3891d7
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/verify/release-1424'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - name: Select a supported installed Python and Node
+        run: |
+          set -euo pipefail
+          py="$(find "$RUNNER_TOOL_CACHE/Python" -mindepth 3 -maxdepth 3 -type d -path '*/3.12.*/x64/bin' | sort -V | tail -1)"
+          test -x "$py/python3"
+          echo "$py" >> "$GITHUB_PATH"
+          node="$(find "$RUNNER_TOOL_CACHE/node" -mindepth 3 -maxdepth 3 -type d -path '*/22.*/x64/bin' | sort -V | tail -1)"
+          if test -x "$node/node"; then echo "$node" >> "$GITHUB_PATH"; fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: dc8cc9fbaa4f7648ebae7846b88756d37ac7729f
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the reviewed source and prepare isolated test dependencies
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = dc8cc9fbaa4f7648ebae7846b88756d37ac7729f
+          test "$(git rev-parse HEAD^)" = 166fcd0dd91dbe9e6d5126fc762767101acaf53b
+          test "$(git rev-parse 'HEAD^{tree}')" = 0dc9db3891d784f7434da45f05e66770032cd582
+          test -z "$(git status --porcelain)"
+          umask 077
+          tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
+          curl --fail --silent --show-error --retry 2 --max-time 30 \
+            https://deb.debian.org/debian/pool/main/a/age/age_1.1.1-1+b3_amd64.deb -o "$tools/age.deb"
+          echo "574664c44f1c69ec9cb8f6f25ae3eaba647c923f62b65cca5086c899c1c26e09  $tools/age.deb" | sha256sum -c -
+          dpkg-deb --extract "$tools/age.deb" "$tools"
+          echo "$tools/usr/bin" >> "$GITHUB_PATH"
+          make deps > "$RUNNER_TEMP/preparation.log"
+          test -z "$(git status --porcelain)"
+          python3 --version
+          node --version
+          node -e 'const {chromium} = require("playwright")
+            chromium.launch({chromiumSandbox:true}).then(async browser => {
+              console.log("Bundled sandbox works",browser.version())
+              await browser.close()
+            })'
+      - name: Prepare public pinned adapters in the disposable runner
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$RUNNER_TEMP/adapter-tools"
+          mkdir "$tools"
+          cd "$tools"
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 90 \
+            https://github.com/bitwarden/sdk-sm/releases/download/bws-v2.1.0/bws-x86_64-unknown-linux-gnu-2.1.0.zip -o bws.zip
+          curl --proto '=https' --proto-redir '=https' -fsSL --retry 2 --max-time 90 \
+            https://github.com/paddo-tech/ushr/releases/download/v0.2.18/ushr_0.2.18_linux_amd64.tar.gz -o ushr.tgz
+          echo 'ba8233c3a4aee5d43e3c73bbd04d99e9bc5aba13bbbfd06d89b073abe732b860  bws.zip' | sha256sum --check --strict -
+          echo '6e48454db3bc0be7f948c0c455cc262a4ece1d34eec63bfaec53d86453a1d9ab  ushr.tgz' | sha256sum --check --strict -
+          unzip -q bws.zip bws
+          chmod 0700 bws
+          test "$(env -i PATH="$PATH" HOME="$tools" ./bws --version)" = "bws 2.1.0"
+          image=ubuntu@sha256:2cdbdced2e493da98397988c0b9d4da21e8d4e4294a9bda51ee17d2df95e246a
+          docker pull --platform linux/amd64 "$image"
+          docker tag "$image" ubuntu:24.04
+          test "$(docker image inspect --format '{{.Id}}' ubuntu:24.04)" = "$(docker image inspect --format '{{.Id}}' "$image")"
+          echo "Adapter inputs $image"
+          echo "$tools" >> "$GITHUB_PATH"
+      - name: Run make dogfood with local test credentials and verify the installed suite
+        run: |
+          set -euo pipefail
+          umask 077
+          log="$RUNNER_TEMP/private-build.log"
+          src="$(mktemp -d /tmp/mw.XXXXXXXX)"
+          git -c core.hooksPath=/dev/null clone --quiet --no-local "$PWD" "$src"
+          cd "$src"
+          git -c core.hooksPath=/dev/null checkout --quiet --detach dc8cc9fbaa4f7648ebae7846b88756d37ac7729f
+          test "$(git rev-parse 'HEAD^{tree}')" = 0dc9db3891d784f7434da45f05e66770032cd582
+          result=0
+          env -i PATH="$PATH" USHR_TEST_RELEASE="$RUNNER_TEMP/adapter-tools/ushr.tgz" HOME="$HOME" USER="$USER" LANG=C.UTF-8 \
+            CARGO_NET_OFFLINE=true NPM_CONFIG_OFFLINE=true GIT_CONFIG_NOSYSTEM=1 \
+            GIT_ALLOW_PROTOCOL=file GIT_TERMINAL_PROMPT=0 PYTHONDONTWRITEBYTECODE=1 \
+            GIT_AUTHOR_NAME=Test GIT_COMMITTER_NAME=Test GIT_AUTHOR_EMAIL=test@localhost \
+            GIT_COMMITTER_EMAIL=test@localhost make dogfood > "$log" 2>&1 || result=$?
+          python3 -IB - "$log" <<'PY'
+          from pathlib import Path
+          import hashlib,json,re,sys
+          root,=Path('target').glob('dogfood-*')
+          private=Path(sys.argv[1]).read_text(errors="replace")
+          stages=["Self-development evidence","Building","Finished","Running","Ran ","OK","FAILED"]
+          print('Build stages', {k:private.count(k) for k in stages})
+          if (root/'trace.jsonl').is_file():
+              def code(v):
+                  return v if type(v)==str and re.fullmatch('[a-zA-Z._-]{1,60}',v) else None
+              for entry in (root/'trace.jsonl').read_text().splitlines():
+                  if not entry: continue
+                  record=json.loads(entry)
+                  result=record.get('result') or {}
+                  print('Step',code(record.get('target')),code(record.get('reason')),
+                        code(result.get('state')),code(result.get('cause')))
+                  for proof in result.get('proofs',[]):
+                      if isinstance(proof,dict):
+                          print('Probe',code(proof.get('state')),code(proof.get('reason')))
+          for label in ('qualified','commissioning','ticket','merge','audit','unverified delivery',
+                        'git failed','controller','stale','incorrect','unknown','missing','AssertionError'):
+              if label in private:print('Detected',label)
+          print('Failed operation',re.findall(r'^RuntimeError: ([a-zA-Z_.]+) failed\.',private,re.M))
+          print('Line numbers',re.findall(r'File ".*dogfood.py", line ([0-9]+)',private)[-5:])
+          if not (root/'result.json').is_file():
+              print('Failure classes',re.findall(r'^([a-zA-Z.]+Error):',private,re.M)[-8:])
+              sys.exit(1)
+          source=json.loads((root/'result.json').read_bytes())
+          print('Source',source['state'],source['tree'],source['base'])
+          assert source['tree']=='0dc9db3891d784f7434da45f05e66770032cd582'
+          assert source['base']=='166fcd0dd91dbe9e6d5126fc762767101acaf53b'
+          stage=root/'accept'
+          if (stage/'tests.log').is_file():
+              cases_log=(stage/'tests.log').read_text(errors="replace")
+              print('Failed tests',re.findall(r'^(?:FAIL|ERROR): (test_[a-zA-Z0-9_]+)',cases_log,re.M))
+              print('Failing test line numbers',re.findall(r'File ".*/(test_[a-z_0-9]+.py)", line ([0-9]+)',cases_log)[-60:])
+              print('Exception classes',re.findall(r'^([a-zA-Z.]+Error):',cases_log,re.M)[-24:])
+          r=json.loads((stage/'run.json').read_bytes())
+          print('Acceptance status',r['exit_code'])
+          cases=json.loads((stage/'cases.json').read_bytes())
+          for filename,key in [('tests.log','tests_sha256'),('trace.jsonl','trace_sha256'),('cases.json','cases_sha256')]:
+              assert hashlib.sha256((stage/filename).read_bytes()).hexdigest()==r[key]
+          passed,skipped=cases['passed'],cases['skipped']
+          print('Passed',len(passed),'Skipped',len(skipped),'Total',len(set(passed+skipped)))
+          print('Package',r['package']['sha256'],'Trace',r['trace_sha256'])
+          print('Inventory',hashlib.sha256(json.dumps(sorted(passed+skipped)).encode()).hexdigest())
+          print('Skips',skipped)
+          assert not any(t.startswith('test_assurance.') for t in skipped)
+          assert skipped==[]
+          added=['test_ci_outcomes.Observations.test_lookback_rejects_ambiguous_pages_and_cannot_waive_a_gap', 'test_ci_outcomes.Observations.test_lookback_stops_at_overlap_and_records_the_intervening_failures_once', 'test_factory_recovery.Recovery.test_drill_status_separates_restore_from_unfinished_work', 'test_factory_recovery.Recovery.test_factory_reports_partial_until_the_drill_accounts_for_publications', 'test_factory_recovery.Recovery.test_publication_counts_survive_the_guest_and_both_transports', 'test_signals.EpisodeUpgrade.test_a_downgrade_write_for_a_later_deployment_reaches_only_its_route', 'test_signals.EpisodeUpgrade.test_a_downgrade_write_reaches_only_its_own_alert', 'test_signals.EpisodeUpgrade.test_a_legacy_record_starts_with_its_latest_source', 'test_signals.EpisodeUpgrade.test_a_qualified_deployment_identity_is_kept', 'test_signals.EpisodeUpgrade.test_a_record_from_before_route_scoping_is_never_continued', 'test_signals.Routes.test_a_late_opening_alert_is_cited_by_its_ticket', 'test_signals.Routes.test_a_later_deployment_ends_an_earlier_failed_one_in_a_group', 'test_signals.Routes.test_a_shared_incident_recovers_only_when_every_source_has', 'test_signals.Routes.test_a_status_id_never_stands_for_another_deployment', 'test_signals.Routes.test_an_early_recovery_from_another_source_cannot_hide_an_incident', 'test_signals.Routes.test_an_early_recovery_in_a_shared_group_cannot_hide_an_incident', 'test_signals.Routes.test_an_explicit_group_never_matches_a_bare_identifier', 'test_signals.Routes.test_an_explicit_group_still_joins_sources', 'test_signals.Routes.test_each_repository_in_a_group_keeps_its_own_deployment_order', 'test_signals.Routes.test_open_evidence_survives_a_burst_of_recoveries', 'test_signals.Routes.test_provider_time_orders_deployments_before_the_relay_clock', 'test_signals.Routes.test_the_brief_leads_with_the_open_alert_and_says_when_evidence_is_cut', 'test_signals.Routes.test_the_same_identifier_from_two_sources_is_two_incidents', 'test_signals.Routes.test_two_alerts_of_one_route_in_a_group_recover_separately']
+          assert set(added)<=set(passed)
+          focus=[t for t in passed if t.startswith(('test_backup_', 'test_factory_recovery.', 'test_ops_retirement.', 'test_publisher_restore.', 'test_recovery_change.'))]
+          print("Backup checks",len(focus))
+          assert len(focus)==117
+          observed=sorted(t for t in passed if t.startswith("test_ci_outcomes."))
+          assert observed==['test_ci_outcomes.Observations.test_lookback_rejects_ambiguous_pages_and_cannot_waive_a_gap', 'test_ci_outcomes.Observations.test_lookback_stops_at_overlap_and_records_the_intervening_failures_once', 'test_ci_outcomes.Observations.test_private_controller_preview_retry_and_discontinuity', 'test_ci_outcomes.Observations.test_recover_a_recorded_head_beyond_thirty_without_waiving_history', 'test_ci_outcomes.Observations.test_reject_empty_partial_or_ambiguous_attempts', 'test_ci_outcomes.Observations.test_timeout_and_retry_identity']
+          print("Observation checks",len(observed))
+          print("Additional signals",len([t for t in added if t.startswith("test_signals.")]))
+          print('Recovery tests passed',sum(t.startswith('test_factory_recovery.') for t in passed))
+          assert sum(t.startswith('test_factory_recovery.') for t in passed)==29
+          reviewed=['test_factory_updates.Host.test_cleanup_rechecks_the_running_release_for_each_removal', 'test_factory_updates.Host.test_cleanup_stops_on_a_changed_or_lost_running_release', 'test_factory_updates.Host.test_current_check_keeps_every_copy_when_the_running_release_is_unknown', 'test_factory_updates.Host.test_frequent_releases_keep_only_a_few_unused_copies', 'test_factory_updates.Host.test_nothing_is_removed_without_an_active_release', 'test_factory_updates.Host.test_stray_entries_never_displace_a_spare_copy']
+          assert set(reviewed)<=set(passed)
+          print('Updated host checks passed',reviewed)
+          optional=['test_capability_read.BrokerRead.test_vault_unavailable', 'test_ebs.EBS.test_ubuntu_filesystem_probes', 'test_ops.Recovery.test_bitwarden_tls', 'test_ushr_host.UshrHost.test_upstream_release']
+          assert set(optional)<=set(passed)
+          print('Adapter inventory',optional)
+          print('New cases passed',len(added),'Quality policy cases passed',sum(t.startswith('test_assurance.') for t in passed))
+          assert 'test_signals.EpisodeUpgrade.test_an_in_flight_group_signal_older_than_its_legacy_record_is_only_a_receipt' in passed
+          assert 'test_verification_browser.Browser.test_same_tick_in_place_write_requires_current_bytes' in passed
+          assert 'test_factory_console.View.test_isolated_host_entry_points' in passed
+          assert len(set(passed+skipped))==len(passed)+len(skipped)==1437
+          assert sum(t.startswith('test_code_review.') for t in passed)==11
+          assert sum(t.startswith('test_lisa_source.') for t in passed)==7
+          assert {'test_ops.Recovery.test_j5','test_dispatch.Dispatch.test_all_owners_and_entry_points',
+                  'test_lisa.Discovery.test_agent_instructions_are_evidence_only_even_in_mixed_files',
+                  'test_github_actions.GitHubActions.test_green_github_checks_and_approval_do_not_prove_review_coverage'} <= set(passed)
+          assert source['state']=='verified' and r['exit_code']==0 and source['trace']==r['trace_sha256']
+          assert r['package']['revision']==source['commit'] and source['platform']==r['package']['sha256']
+          assert private.count('test result: ok. 3 passed; 0 failed;')==1
+          PY
+          test -z "$(git status --porcelain)"
+          exit "$result"
