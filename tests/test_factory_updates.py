@@ -1596,8 +1596,12 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
         def arrival(delay):
             self.rows["suite"] = [dict(state="running", expires=time.time() + 600)]
 
-        with self.published(sequence=0), patch.object(time, "sleep", side_effect=arrival):
+        # Exercise the start-time gap even when the host takes over a second to reach this check.
+        now = time.time()
+        with self.published(sequence=0), patch.object(host, "placed", return_value=now), \
+                patch.object(time, "time", return_value=now), patch.object(time, "sleep", side_effect=arrival) as gap:
             self.assertEqual(self.outcome(), "waiting")
+        gap.assert_called_once_with(1 + 1 / os.sysconf("SC_CLK_TCK"))
         self.assertEqual(self.restarts(), 0)
         self.assertEqual(host.history(self.prefix)["supervisor"]["phase"], "place")
 
