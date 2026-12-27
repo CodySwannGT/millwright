@@ -824,6 +824,24 @@ class Host(unittest.TestCase):
         self.assertEqual({p.name for p in (self.prefix / "versions").iterdir()},
                          {OLD, *names.values()} - {names["unused"]})
 
+    def test_frequent_releases_keep_only_a_few_unused_copies(self):
+        # Ten releases a day would otherwise keep 140 copies for the 14-day age limit.
+        unused = [hashlib.sha256(f"unused-{n}".encode()).hexdigest() for n in range(10)]
+        for age, name in enumerate(unused):
+            (self.prefix / "versions" / name).mkdir()
+            stamp = time.time() - 3600 * (age + 1)
+            os.utime(self.prefix / "versions" / name, (stamp, stamp))
+        previous, running = "1" * 64, "2" * 64
+        for name in (previous, running):
+            (self.prefix / "versions" / name).mkdir()
+            os.utime(self.prefix / "versions" / name, (1, 1))
+        self.install(previous=previous)
+        self.running = running
+        host.prune(self.prefix)
+        kept = {p.name for p in (self.prefix / "versions").iterdir()}
+        # Everything in use stays whatever its age; of the unused copies only the newest SPARE stay.
+        self.assertEqual(kept, {OLD, previous, running, *unused[:host.SPARE]})
+
     def test_on_by_default_and_off_stays_off(self):
         self.assertEqual(host.find(), self.prefix)
         self.assertTrue(host.ensure(self.prefix))

@@ -42,6 +42,7 @@ DRAIN = 600
 RETRY = 86400
 STEADY = 20
 KEEP = 14 * 86400
+SPARE = 3  # Unused release copies kept regardless of age, newest first.
 LONGEST = 2 * 3600
 BACKUP_AGE = 26 * 3600
 FREE = 2 * 1024**3
@@ -954,7 +955,10 @@ def advance(prefix, seen):
 
 
 def prune(prefix):
-    """Remove old copies of releases that nothing refers to. The installer can download any of them again."""
+    """Remove copies of releases that nothing refers to. The installer can download any of them again.
+
+    An unused copy goes after KEEP, or sooner once SPARE newer unused copies exist, so frequent
+    releases cannot fill the disk before the age limit. Copies in use are never removed."""
     with (prefix / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -962,9 +966,13 @@ def prune(prefix):
             return
         install = load(prefix / "install.json", {})
         used = {install.get(key) for key in ("active", "healthy", "previous", "desired", "installed", "validated")}
+        unused = []
         for old in (prefix / "versions").iterdir():
-            if (re.fullmatch("[a-f0-9]{64}", old.name) and old.name not in used | {serving(prefix)}
-                    and old.lstat().st_mtime < time.time() - KEEP):
+            if re.fullmatch("[a-f0-9]{64}", old.name) and old.name not in used | {serving(prefix)}:
+                unused.append((old.lstat().st_mtime, old.name, old))
+        unused.sort(reverse=True)
+        for rank, (mtime, _, old) in enumerate(unused):
+            if rank >= SPARE or mtime < time.time() - KEEP:
                 shutil.rmtree(old, ignore_errors=True)
 
 
