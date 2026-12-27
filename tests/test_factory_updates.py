@@ -842,6 +842,26 @@ class Host(unittest.TestCase):
         # Everything in use stays whatever its age; of the unused copies only the newest SPARE stay.
         self.assertEqual(kept, {OLD, previous, running, *unused[:host.SPARE]})
 
+    def test_stray_entries_never_displace_a_spare_copy(self):
+        real = [hashlib.sha256(f"real-{n}".encode()).hexdigest() for n in range(host.SPARE)]
+        for age, name in enumerate(real):
+            (self.prefix / "versions" / name).mkdir()
+            stamp = time.time() - 3600 * (age + 2)
+            os.utime(self.prefix / "versions" / name, (stamp, stamp))
+        stray = hashlib.sha256(b"stray").hexdigest()
+        (self.prefix / "versions" / stray).symlink_to(self.prefix / "versions" / real[0])
+        self.install()
+        host.prune(self.prefix)
+        self.assertTrue(all((self.prefix / "versions" / name).is_dir() for name in real))
+
+    def test_nothing_is_removed_without_an_active_release(self):
+        old = hashlib.sha256(b"old").hexdigest()
+        (self.prefix / "versions" / old).mkdir()
+        os.utime(self.prefix / "versions" / old, (1, 1))
+        (self.prefix / "install.json").write_text("{}")
+        host.prune(self.prefix)
+        self.assertTrue((self.prefix / "versions" / old).is_dir())
+
     def test_on_by_default_and_off_stays_off(self):
         self.assertEqual(host.find(), self.prefix)
         self.assertTrue(host.ensure(self.prefix))

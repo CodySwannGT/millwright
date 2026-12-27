@@ -18,6 +18,7 @@ from pathlib import Path
 import platform
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -42,7 +43,7 @@ DRAIN = 600
 RETRY = 86400
 STEADY = 20
 KEEP = 14 * 86400
-SPARE = 3  # Unused release copies kept regardless of age, newest first.
+SPARE = 3  # At most this many unused release copies younger than KEEP are kept, newest first.
 LONGEST = 2 * 3600
 BACKUP_AGE = 26 * 3600
 FREE = 2 * 1024**3
@@ -955,21 +956,26 @@ def advance(prefix, seen):
 
 
 def prune(prefix):
-    """Remove copies of releases that nothing refers to. The installer can download any of them again.
+    """Remove copies of releases that nothing refers to.
 
     An unused copy goes after KEEP, or sooner once SPARE newer unused copies exist, so frequent
-    releases cannot fill the disk before the age limit. Copies in use are never removed."""
+    releases cannot fill the disk before the age limit. Copies in use are never removed, and
+    nothing is removed while the install record has no active release."""
     with (prefix / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
         install = load(prefix / "install.json", {})
+        if not install.get("active"):
+            return
         used = {install.get(key) for key in ("active", "healthy", "previous", "desired", "installed", "validated")}
         unused = []
         for old in (prefix / "versions").iterdir():
             if re.fullmatch("[a-f0-9]{64}", old.name) and old.name not in used | {serving(prefix)}:
-                unused.append((old.lstat().st_mtime, old.name, old))
+                info = old.lstat()
+                if stat.S_ISDIR(info.st_mode):  # A stray file or link never displaces a real copy.
+                    unused.append((info.st_mtime, old.name, old))
         unused.sort(reverse=True)
         for rank, (mtime, _, old) in enumerate(unused):
             if rank >= SPARE or mtime < time.time() - KEEP:
