@@ -960,25 +960,31 @@ def prune(prefix):
 
     An unused copy goes after KEEP, or sooner once SPARE newer unused copies exist, so frequent
     releases do not keep adding copies until the age limit. Copies in use are never removed, and
-    nothing is removed while the install record has no active release."""
+    cleanup stops if the supervisor can no longer confirm the same running release."""
     with (prefix / ".lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return
         install = load(prefix / "install.json", {})
-        if not install.get("active"):
+        if not install.get("active") or install.get("switch"):
+            return
+        running = serving(prefix)
+        if running is None:
             return
         used = {install.get(key) for key in ("active", "healthy", "previous", "desired", "installed", "validated")}
+        used.add(running)
         unused = []
         for old in (prefix / "versions").iterdir():
-            if re.fullmatch("[a-f0-9]{64}", old.name) and old.name not in used | {serving(prefix)}:
+            if re.fullmatch("[a-f0-9]{64}", old.name) and old.name not in used:
                 info = old.lstat()
                 if stat.S_ISDIR(info.st_mode):  # A stray file or link never displaces a real copy.
                     unused.append((info.st_mtime, old.name, old))
         unused.sort(reverse=True)
         for rank, (mtime, _, old) in enumerate(unused):
             if rank >= SPARE or mtime < time.time() - KEEP:
+                if serving(prefix) != running:
+                    return
                 shutil.rmtree(old, ignore_errors=True)
 
 

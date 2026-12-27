@@ -862,6 +862,38 @@ class Host(unittest.TestCase):
         host.prune(self.prefix)
         self.assertTrue((self.prefix / "versions" / old).is_dir())
 
+    def test_current_check_keeps_every_copy_when_the_running_release_is_unknown(self):
+        # The feed is current even if the supervisor cannot report which release it serves.
+        versions = self.prefix / "versions"
+        for n in range(host.SPARE + 1):
+            (versions / hashlib.sha256(f"other-{n}".encode()).hexdigest()).mkdir()
+        before = set(versions.iterdir())
+        with self.published(sha256=OLD), patch.object(host, "serving", return_value=None):
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(set(versions.iterdir()), before)
+
+    def test_cleanup_stops_on_a_changed_or_lost_running_release(self):
+        versions = self.prefix / "versions"
+        for n in range(host.SPARE + 1):
+            (versions / hashlib.sha256(f"copy-{n}".encode()).hexdigest()).mkdir()
+        before = set(versions.iterdir())
+        for observed in (None, NEW):
+            with self.subTest(observed=observed), patch.object(host, "serving", side_effect=[OLD, observed]):
+                host.prune(self.prefix)
+                self.assertEqual(set(versions.iterdir()), before)
+
+    def test_cleanup_rechecks_the_running_release_for_each_removal(self):
+        versions = self.prefix / "versions"
+        names = [hashlib.sha256(f"version-{n}".encode()).hexdigest() for n in range(host.SPARE + 2)]
+        for n, name in enumerate(names):
+            path = versions / name
+            path.mkdir()
+            when = time.time() - 60 * (n + 1)
+            os.utime(path, (when, when))
+        with patch.object(host, "serving", side_effect=[OLD, OLD, names[-1]]):
+            host.prune(self.prefix)
+        self.assertEqual({p.name for p in versions.iterdir()}, {OLD, *names[:host.SPARE], names[-1]})
+
     def test_on_by_default_and_off_stays_off(self):
         self.assertEqual(host.find(), self.prefix)
         self.assertTrue(host.ensure(self.prefix))
