@@ -220,6 +220,9 @@ AGENTS = {
     "logs": "Read scoped journal {attempt}",
     "shell.clone": "Copy a diagnostic tree {attempt}",
     "preview": "Temporary private preview of {environment,generation,ttl?}",
+}
+
+WORKER_TRANSFER = {
     "worker.pull": "Lease authorized remote work",
     "worker.return": "Submit fenced remote patch and optional shadow prediction",
     "worker.heartbeat": "Inspect generation and lease",
@@ -374,6 +377,7 @@ HANDLERS = {
     "capabilities": CAPABILITIES,
     "knowledge": KNOWLEDGE,
     "agents": AGENTS,
+    "worker_transfer": WORKER_TRANSFER,
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,

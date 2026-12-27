@@ -325,3 +325,43 @@ class Prospective(bed.Case):
         self.cid = self.c.call("run", dict(ticket=self.t["id"], until="commit"))["candidate"]
         with self.code("results_known"):
             self.plan_before()
+
+    def test_rejected_transfer_never_offers_or_records_a_prediction(self):
+        import check_placement
+
+        with patch.object(check_placement, "advertised") as offered, \
+                patch.object(check_placement, "returned") as returned:
+            for op in ("worker.pull", "worker.return"):
+                with self.code("worker_token_required"):
+                    self.c.call(op, dict(prediction=choices()))
+            offered.assert_not_called()
+            returned.assert_not_called()
+
+    def test_worker_prediction_uses_only_the_accepted_transfer(self):
+        import agents
+        import check_placement
+
+        self.adopt()
+        self.stage()
+        cand = self.c.need("candidate", self.cid)
+        lease = self.c.need("attempt", cand["attempt"])
+        self.c.role, self.c.actor = "worker", lease["worker"]
+        try:
+            budget = dict(expires=12345, seconds=30)
+            base = dict(attempt=lease["id"], fence=lease["fence"], context=dict(budget=budget))
+            with patch.object(agents, "handle", return_value=base) as acquire:
+                request = dict(ticket=self.t["id"], expected=self.t["rev"])
+                result = self.c.call("worker.pull", request)
+                acquire.assert_called_once_with(self.c, "worker.pull", request)
+                self.assertEqual(result["context"], dict(budget=budget, predictable_checks=["content", "load"]))
+                self.assertEqual(result["fence"], lease["fence"])
+            submitted = dict(candidate=self.cid, state="submitted")
+            args = dict(attempt=lease["id"], fence=lease["fence"], tree="a"*64, patches={})
+            with patch.object(agents, "handle", return_value=submitted) as submit, \
+                    patch.object(check_placement, "returned", return_value="recorded") as returned:
+                result = self.c.call("worker.return", dict(args, prediction=choices()))
+                submit.assert_called_once_with(self.c, "worker.return", args)
+                returned.assert_called_once_with(self.c, cand, choices())
+                self.assertEqual(result, dict(submitted, prediction="recorded"))
+        finally:
+            self.c.role = self.c.actor = "owner"

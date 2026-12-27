@@ -29,6 +29,8 @@ Resume the existing attempt with its original fence. An identical submission ret
 
 An enrolled worker can use `predictable_checks` in its received context and supply just the `choices` object in a private JSON file with `scripts/worker.py return --prediction FILE` and its normal transport and lease arguments. The list uses this ticket's scope and includes generated document and environment checks when applicable. Skip the optional prediction for an empty list. The controller resolves the actual plan again at return and requires complete coverage. Keep this file outside the source copy. Reuse the same file for a retry. The optional `worker.return` field is `prediction`. It is bound to the submitted tree by the existing patch, worker and lease checks. Invalid suggestions cannot authorize execution or discard accepted edits. The normal worker fingerprint covers the client script, so changing the installed client requires qualification.
 
+The worker transfer handler adds forecast metadata only after the usual lease or patch operation succeeds. Both share the same actor, budget and transaction. A prediction never enters the patch payload. A rejected transfer cannot publish a forecast.
+
 ## Read the evidence
 
 Use `check.calibration` with the project ID. The report separates tiers, risk bands and outcomes on individual checks. Review the counts of attempted and predicted candidates, measured checks, missed failures, timing coverage and actual project escapes together. Some projects may choose to predict only straightforward changes.
