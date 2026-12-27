@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.24", "date":"2026-12-27",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-153", "title": "Keep incidents from different signal sources apart unless they share a group", "body": "The same identifier from two monitoring sources no longer becomes one incident, and a recovery from one source no longer closes another source's incident. A route's GitHub deployments count as one alert, so a later successful deployment ends an earlier failed one, and provider time orders deployments before the relay clock. A grouped GitHub signal already in flight during the upgrade that its provider shows is older than what 1.40.23 recorded for the same route and scope is kept as a receipt only, so it cannot open work or contain a release."},
+        {"id": "pr-156", "title": "Show unresolved publications and repository conflicts after a recovery drill", "body": "A recovery drill now reports separate counts for ordinary uncertain effects, unfinished publications, detached environments and repository conflicts, so a successful paused restore that still has work to reconcile says so."},
+        {"id": "pr-152", "title": "Reconcile work sent after a recovery snapshot", "body": "The recovery guide starts reconciliation from the snapshot's own audit position, covers actions that may have been sent while the backup was being encrypted, and keeps unresolved work on hold."},
+        {"id": "pr-160", "title": "Let CI observation reach the previous run within an explicit lookback limit", "body": "Recording CI timing can look back further, within an explicit limit, to reach the run recorded last time, and refuses before recording anything if that run cannot be reached. The default sample is unchanged and accepting a gap stays a separate, explicit choice."}
+      ]
+    },
+    {
       "version":"1.40.23", "date":"2026-12-27",
       "audience":"operators",
       "changes":[

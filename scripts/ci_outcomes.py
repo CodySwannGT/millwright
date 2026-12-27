@@ -19,6 +19,12 @@ TIMED = {"success", "neutral", "failure", "timed_out"}
 EXCLUDED = {"skipped", "cancelled"}
 
 
+class CoverageGap(Invalid):
+    def __init__(self, coverage):
+        super().__init__("ci_gap_previous_head_not_found")
+        self.coverage = coverage
+
+
 def rpc(op, *, target=None, **args):
     exe = SCRIPTS.parent / "bin/millwright"
     if not exe.is_file():
@@ -54,6 +60,9 @@ def binding(args):
     require(valid(ID, args.project) and valid(ID, args.objective) and 1 <= args.limit <= MAX_RUNS
             and valid(r"[A-Za-z0-9][A-Za-z0-9_-]{0,38}/[A-Za-z0-9_.-]{1,100}", args.repository)
             and not args.repository.lower().endswith((".", ".git")), "invalid_ci_scope_or_limit")
+    if args.lookback is not None:
+        require(args.limit <= args.lookback <= MAX_RUNS, "invalid_ci_lookback")
+        require(not args.allow_gap, "lookback_cannot_allow_gap")
     source = "github-actions:" + args.repository.lower()
     if args.workflow is not None:
         require(valid(r"[A-Za-z0-9_.-]{1,100}\.ya?ml", args.workflow), "invalid_workflow_filename")
@@ -89,25 +98,44 @@ def jobs(base, run, fetch):
     return minimized
 
 
-def sample(a, o, cache, fetch):
-    base = "/repos/" + a.repository + "/actions"
-    endpoint = base + ("/workflows/" + a.workflow if a.workflow else "") + "/runs"
+def run_window(a, endpoint, cache, fetch):
+    # One page keeps the head and the overlap in the same GitHub response.
+    anchor = cache.get("recorded_head")
+    require(anchor is None or positive(anchor), "invalid_ci_cache")
+    bound = a.lookback if anchor is not None and a.lookback is not None else a.limit
     runs, omitted = fetch(endpoint + "?status=completed&exclude_pull_requests=true",
-                          "workflow_runs", a.limit, fields=RUN)
-    require(runs and (len(runs) == a.limit or not omitted), "missing_or_incomplete_runs")
-    cutoff = int(time.time()) - o["standing"]["seconds"]
+                          "workflow_runs", bound, fields=RUN)
+    require(0 < len(runs) <= bound and (len(runs) == bound or not omitted), "missing_or_incomplete_runs")
     repo_id = runs[0].get("repository_id")
     require(positive(repo_id) and cache.get("repository_id", repo_id) == repo_id, "ci_repository_changed")
-    counts, seen, run_ids = Counter(), set(), set()
-    durations, events, attempts = [], [], {}
-    for run in runs:
-        rid, attempt = run.get("id"), run.get("run_attempt")
-        require(positive(rid) and rid not in run_ids and positive(attempt)
+    ids = [r.get("id") for r in runs]
+    require(all(map(positive, ids)) and len(set(ids)) == len(ids), "invalid_or_unexpected_run")
+    position = ids.index(anchor) + 1 if anchor in ids else None
+    count = min(len(runs), max(a.limit, position or 0))
+    for run in runs[:count]:
+        require(positive(run.get("run_attempt"))
                 and run.get("repo", "").lower() == a.repository.lower() and run.get("repository_id") == repo_id
                 and (not a.workflow or run.get("path") == ".github/workflows/" + a.workflow)
                 and run.get("status") == "completed" and run.get("conclusion") in TIMED | EXCLUDED,
                 "invalid_or_unexpected_run")
-        run_ids.add(rid)
+    coverage = dict(head=ids[0], previous_head=anchor, position=position, page_runs=len(runs), lookback=a.lookback)
+    return runs[:count], omitted + len(runs) - count, coverage
+
+
+def sample(a, o, cache, fetch):
+    base = "/repos/" + a.repository + "/actions"
+    endpoint = base + ("/workflows/" + a.workflow if a.workflow else "") + "/runs"
+    runs, omitted, coverage = run_window(a, endpoint, cache, fetch)
+    anchor = coverage["previous_head"]
+    gap = anchor is not None and coverage["position"] is None
+    if gap and a.lookback is not None and a.record:
+        raise CoverageGap(coverage)
+    cutoff = int(time.time()) - o["standing"]["seconds"]
+    repo_id = runs[0]["repository_id"]
+    counts, seen = Counter(), set()
+    durations, events, attempts = [], [], {}
+    for run in runs:
+        rid, attempt = run["id"], run["run_attempt"]
         counts["prior_attempts_outside_sample"] += attempt - 1
         release = sha(encode([repo_id, rid, attempt]))
         key = sha(encode([release, timestamp(run.get("updated_at")), run["conclusion"]]))
@@ -138,13 +166,13 @@ def sample(a, o, cache, fetch):
             if conclusion in ("failure", "timed_out"):
                 counts["failed"] += 1
                 events.append(dict(event, id=subject + "-failed", kind="failed", amount=1))
-    anchor = cache.get("recorded_head")
-    gap = anchor is not None and anchor not in run_ids
     report = dict(project=a.project, objective=a.objective, revision=o["rev"], source=o["source"],
                   sample="latest_completed_runs_latest_attempt", limit=a.limit, runs=len(runs), runs_omitted=omitted,
                   prior_attempts_outside_sample=counts["prior_attempts_outside_sample"], cached_attempts=counts["cached_attempts"],
                   jobs=len(seen), excluded={k: counts[k] for k in ("skipped", "cancelled", "outside_window")},
                   failed=counts["failed"], duration_seconds=timing(durations), cutoff=cutoff, gap=gap, recorded=False)
+    if a.lookback is not None:
+        report["coverage"] = coverage
     updated = dict(repository_id=repo_id, attempts=attempts, recorded_head=anchor)
     return report, events, updated, runs[0]["id"]
 
@@ -182,6 +210,8 @@ def main():
     p.add_argument("--objective", required=True)
     p.add_argument("--limit", type=int, default=30,
                    help=f"latest completed runs, 1–{MAX_RUNS} (default 30)")
+    p.add_argument("--lookback", type=int,
+                   help=f"extend through the previous recorded head, up to this many runs total (--limit to {MAX_RUNS})")
     p.add_argument("--workflow", help="workflow filename, for example checks.yml")
     p.add_argument("--record", action="store_true", help="append this bounded sample to the local objective")
     p.add_argument("--allow-gap", action="store_true", help="accept missing history since the last recorded head")
@@ -190,6 +220,9 @@ def main():
         require(not a.allow_gap or a.record, "allow_gap_requires_record")
         print(json.dumps(dict(schema=1, ok=True, result=observe(a)), indent=2))
         return 0
+    except CoverageGap as exc:
+        print(json.dumps(dict(schema=1, ok=False, reason=str(exc), gap=True, recorded=False, coverage=exc.coverage)))
+        return 2
     except Invalid as exc:
         reason = str(exc)
     except Unavailable:

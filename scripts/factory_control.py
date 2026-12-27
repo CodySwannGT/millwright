@@ -156,9 +156,7 @@ def observe(path, c):
             add("backups", factory_recovery.readiness(path, c, receipt), "offsite_archive_unverified",
                 "Check the recovery timer, role and latest S3 version. Rehearse restoration separately.",
                 state="partial", kind="s3")
-            proof = factory_recovery.last_drill(path, receipt)
-            add("restore", bool(proof), "no_matching_drill", "Run an isolated recovery drill for this deployment.",
-                state="unknown", last_test=proof)
+            add("restore", **factory_recovery.drill_status(path, receipt))
         from factory_access import readiness
         data.update(readiness(path, c, receipt))
     for key in ("ssh", "rex", "tailscale"):

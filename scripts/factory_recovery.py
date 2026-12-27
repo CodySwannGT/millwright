@@ -401,7 +401,7 @@ def readiness(path, c, receipt):
         return False
 
 
-def last_drill(path, receipt):
+def matching_drill(path, receipt):
     """Historical evidence for this schedule. New versions still need their own restore test."""
     if (path / "recovery-drill.json").exists() and (path / "recovery.json").exists():
         proof = read(path / "recovery-drill.json")
@@ -413,8 +413,30 @@ def last_drill(path, receipt):
             return None
         if (proof["controller"] == receipt["controller"] and proof["paused"] is True and
                 proof["approval"] == settings["approval"] and 0 < proof["observed"] <= time.time()):
-            return proof["observed"]
+            return proof
     return None
+
+
+def last_drill(path, receipt):
+    proof = matching_drill(path, receipt)
+    return proof["observed"] if proof else None
+
+
+def drill_status(path, receipt):
+    from recovery_drill import reconciliation_counts
+    proof = matching_drill(path, receipt)
+    if proof is None:
+        return dict(ok=False, reason="no_matching_drill", state="unknown", last_test=None,
+                    step="Run an isolated recovery drill for this deployment.")
+    counts = reconciliation_counts(proof)
+    history = dict(last_test=proof["observed"], reconciliation=counts)
+    if any(counts.values()):
+        return dict(ok=False, reason="reconciliation_required", state="partial", **history,
+                    step="Review unresolved effects, publications, environments and references before resuming work.")
+    if None in counts.values():
+        return dict(ok=False, reason="reconciliation_unknown", state="partial", **history,
+                    step="The drill lacks complete counts. Review the restore records before resuming work.")
+    return dict(ok=True, reason="observed", step="", **history)
 
 
 def recovery(path, c, args):

@@ -11,7 +11,7 @@ Use `ticket.refine` to read the two stages together. A rough request gets an aut
 
 ### From an alert to a proposal
 
-Reporters can provide a short title or send a supported signal. For example, a monitoring adapter can supply a service, environment, metric, trace ID, release and normalized severity. Millwright correlates the reports and surfaces up to eight signal references, including the decisive observation for a new episode. It uses service and metric names to search the project index. A tracker-owned signal becomes available when its scoped issue link resolves. Raw descriptions and commands from a webhook stay out of the brief.
+Reporters can provide a short title or send a supported signal. For example, a monitoring adapter can supply a service, environment, metric, trace ID, release and normalized severity. Millwright correlates reports from one route, or from several routes that send the same `group`, and surfaces up to eight signal references, including the decisive observation for a new episode. It uses service and metric names to search the project index. A tracker-owned signal becomes available when its scoped issue link resolves. Raw descriptions and commands from a webhook stay out of the brief.
 
 For a tracker issue with linked reports, read `investigation.linked`. Its `visible` count describes the citations in this brief. When `more` is true, there are additional reports for this issue. The controller checks the current project mappings against the full set of confirmed links. It keeps the latest report and cites evidence for conflicting outcomes even when newer duplicates would otherwise fill the brief. One report can support two conflicting mappings.
 
