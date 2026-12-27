@@ -2,6 +2,8 @@
 import json
 import re
 import subprocess
+import sys
+from time import monotonic
 
 
 def require(ok, reason):
@@ -32,13 +34,30 @@ class GitHub:
         require(re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_.-]+", repository), "repository")
         self.repo = repository
 
-    def gh(self, *args):
+    def gh(self, *args, timeout=90, stderr=None):
         return json.loads(subprocess.check_output(
-            ["gh", *args], timeout=90, stdin=subprocess.DEVNULL
+            ["gh", *args], timeout=timeout, stdin=subprocess.DEVNULL, stderr=stderr
         ))
 
     def api(self, path):
-        return self.gh("api", "repos/" + self.repo + path)
+        endpoint = "repos/" + self.repo + path
+        if path != "/git/ref/heads/main" and not re.fullmatch(r"/git/commits/[0-9a-f]{40}", path):
+            return self.gh("api", endpoint)
+
+        # A failed handshake has no Git answer. Repeat just that GET, within its original budget.
+        deadline = monotonic() + 90
+        try:
+            return self.gh("api", endpoint, stderr=subprocess.PIPE)
+        except subprocess.CalledProcessError as error:
+            message = (error.stderr or b"").strip()
+            expected = f'Get "https://api.github.com/{endpoint}": net/http: TLS handshake timeout'
+            remaining = deadline - monotonic()
+            if error.returncode != 1 or message != expected.encode() or remaining <= 0:
+                if message:
+                    print(message.decode(errors="replace"), file=sys.stderr)
+                raise
+        print("Retrying one GitHub Git read after a TLS handshake timeout", file=sys.stderr)
+        return self.gh("api", endpoint, timeout=remaining)
 
     def head(self):
         return self.api("/git/ref/heads/main")["object"]["sha"]
