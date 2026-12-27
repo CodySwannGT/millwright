@@ -106,14 +106,28 @@ def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
             finally:
                 if proc.poll() is None:
                     proc.kill()
-    proof = json.loads(output)
-    require(proof["paused"] is True and proof["controller"] == latest["controller"]
-            and proof["sha256"] == latest["sha256"] and all(type(proof[k]) is int and proof[k] >= 0
-            for k in ("events", "detached", "uncertain")) and proof["events"] > 0, "invalid_restore_proof")
-    keys = ["paused", "sha256", "controller", "events", "detached", "uncertain"]
+    return verify_proof(json.loads(output), latest, routine)
+
+
+def reconciliation_counts(proof):
+    """Preserve known unresolved work even in an older, incomplete receipt."""
+    counts = {}
+    for name in ("uncertain", "detached", "publications", "reference_conflicts"):
+        value = proof.get(name)
+        counts[name] = value if type(value) is int and value >= 0 else None
+    return counts
+
+
+def verify_proof(proof, latest, routine):
+    require(isinstance(proof, dict) and proof.get("paused") is True and proof.get("controller") == latest["controller"]
+            and proof.get("sha256") == latest["sha256"] and type(proof.get("events")) is int and proof["events"] > 0,
+            "invalid_restore_proof")
+    counts = reconciliation_counts(proof)
+    require(None not in counts.values(), "invalid_restore_proof")
+    keys = ["paused", "sha256", "controller", "events", *counts]
     if routine:
-        keys += ["projects", "mirrors", "reference_conflicts"]
-        require(all(type(proof[k]) is int and proof[k] >= 0 for k in keys[-3:]), "invalid_restore_proof")
+        keys += ["projects", "mirrors"]
+        require(all(type(proof.get(k)) is int and proof[k] >= 0 for k in keys[-2:]), "invalid_restore_proof")
         require(valid("[a-f0-9]{64}", proof["heads_sha256"]), "invalid_restore_proof")
         keys.append("heads_sha256")
         validate_audit(latest.get("snapshot_audit"), proof)
