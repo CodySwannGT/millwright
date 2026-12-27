@@ -303,7 +303,7 @@ ECONOMY = {
     "cost.results": "ticket,[family] — actual coverage, forecast and variance",
     "capacity.measure": "id,rows,demand,expected — measure floor, throughput and startup on local inventory jobs",
     "capacity.import": "id,job,rows — run local bounded deduplicating product import",
-    "capacity.set": "id,project,floor,max,rate,startup,cooldown — local import controller",
+    "capacity.set": "id,project,floor,max,rate,startup,cooldown,[splittable,freshness] — local import controller",
     "capacity.sample": "id,[arrival,remaining,deadline,saturation,healthy] — adjust capacity",
     **ECONOMY_REPLAY,
     **ECONOMY_LEARN,
