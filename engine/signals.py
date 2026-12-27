@@ -758,6 +758,26 @@ def episode_key(r, x, obj, subject, fault, scoped=None):
     return digest(scope + [part, fault])
 
 
+def legacy_superseded(c, obj, x, fault, order):
+    """The 1.40.23 incident an explicit group's signal supersedes nothing in, or None.
+
+    1.40.23 kept an explicit group's incident under ``digest(scope + [group, fault])``, which 1.40.24
+    never continues (see ``episode_key``). A signal already in flight at the upgrade would otherwise
+    start a fresh incident with no history: an old failure after a recorded success could open a
+    ticket and contain a healthy release. When the provider's own clock shows the signal is older
+    than what that record last saw, return its key: the signal is kept as a receipt only. Without
+    provider time on both sides nothing is decided here, as within one version."""
+    if x.get("group") is None or not order:
+        return None
+    scope = [obj["project"], obj.get("environment"), obj.get("service"), obj.get("release")]
+    key = digest(scope + [x["group"], fault])
+    old = c.get("episode", key, None) or {}
+    prior = old.get("deployment_order")
+    if not prior or prior.get("signal") != old.get("latest"):
+        return None
+    return key if provider_order(order, prior) is False else None
+
+
 def alert(route, signal):
     """One alert of one route. A route's GitHub deployments are one alert: a newer deployment
     replaces an older one, so a failed deployment is over once a later one succeeds. Statuses
@@ -941,6 +961,11 @@ def ingest(c, r, id, x, at):
         scoped = [provider, r["origin"], r["target"], kind, obj["deployment"]]
     incident = episode_key(r, x, obj, subject, fault, scoped)
     episode = c.get("episode", incident, dict(count=0, at=-1, project=project))
+    if episode["count"] == 0:
+        legacy = legacy_superseded(c, obj, x, fault, order)
+        if legacy:
+            # Older than the 1.40.23 record it would have joined: a receipt, never a ticket or containment.
+            return c.put("signal", key, dict(obj, disposition="stale", legacy_episode=legacy))
     before = episode.get("recovered")
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     newest = latest_observation(episode, order, at, actionable)

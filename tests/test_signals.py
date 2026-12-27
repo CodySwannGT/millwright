@@ -937,6 +937,36 @@ class EpisodeUpgrade(unittest.TestCase):
         bare = self.signals.episode_key(dict(id="datadog"), {}, obj, "777", "alarm")
         self.assertNotEqual(bare, self.signals.episode_key(dict(id="datadog"), dict(group="777"), obj, "777", "alarm"))
 
+    def test_an_in_flight_group_signal_older_than_its_legacy_record_is_only_a_receipt(self):
+        # Review case: a delayed failure crosses the upgrade. 1.40.23 already recorded a later
+        # success for the same explicit group; without this the failure opens a fresh incident,
+        # a ticket and, with containment, a rollback of a healthy release.
+        obj = dict(project="east", environment="prod", service="web", release="v1")
+        old_key = self.digest(["east", "prod", "web", "v1", "checkout", "deployment"])
+        seen = dict(source="dep9", number=5, created="2026-12-27T15:00:00.000000+00:00", signal="s5")
+        rows = {("episode", old_key): dict(latest="s5", at=50, recovered=True, deployment_order=seen)}
+        older = dict(source="dep9", number=4, created="2026-12-27T14:59:00.000000+00:00")
+        newer = dict(source="dep9", number=6, created="2026-12-27T15:01:00.000000+00:00")
+        other = dict(source="dep10", number=1, created="2026-12-27T14:58:00.000000+00:00")
+        legacy = lambda x, order, fault="deployment", rows=rows: self.signals.legacy_superseded(
+            self.store(rows), obj, x, fault, order)
+        self.assertEqual(legacy(dict(group="checkout"), older), old_key)
+        # Provider time orders across deployments too.
+        self.assertEqual(legacy(dict(group="checkout"), other), old_key)
+        # A newer signal, no group, no provider order, or another fault or group: nothing is decided.
+        self.assertIsNone(legacy(dict(group="checkout"), newer))
+        self.assertIsNone(legacy({}, older))
+        self.assertIsNone(legacy(dict(group="checkout"), None))
+        self.assertIsNone(legacy(dict(group="checkout"), older, "alarm"))
+        self.assertIsNone(legacy(dict(group="billing"), older))
+        # Within one deployment the status number still orders; across deployments only time does.
+        self.assertEqual(legacy(dict(group="checkout"), dict(older, created=None)), old_key)
+        self.assertIsNone(legacy(dict(group="checkout"), dict(other, created=None)))
+        # Not when the stored order is not the latest signal, or there is no legacy record.
+        self.assertIsNone(legacy(dict(group="checkout"), older,
+                                 rows={("episode", old_key): dict(rows[("episode", old_key)], latest="s6")}))
+        self.assertIsNone(legacy(dict(group="checkout"), older, rows={}))
+
     def test_a_legacy_record_starts_with_its_latest_source(self):
         rows = {("signal", "s1"): dict(route="datadog", subject="d1")}
         self.assertEqual(self.signals.source_states(self.store(rows), dict(latest="s1", at=5, recovered=False)),
