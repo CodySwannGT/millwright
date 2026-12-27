@@ -362,7 +362,14 @@ order=list(range(len(points)))
         result = f("run", ticket=modified["id"])
         self.assertEqual(result["state"], "completed", result)
         expected = dict(project="local", surface="login", expected=red, theme="dark")
-        self.assertEqual(f("learning.report", **expected)["state"], "superseded_intent")
+        followup = f("learning.report", **expected)
+        self.assertEqual(followup["state"], "superseded_intent", dict(
+            reason=followup.get("reason"),
+            original_release=followup.get("original", {}).get("release") == prior["release"],
+            current_release=followup.get("current", {}).get("release") == result["release"],
+            original_red=followup.get("original", {}).get("render", {}).get("dark", {}).get("value") == red,
+            current_orange=followup.get("current", {}).get("render", {}).get("dark", {}).get("value") == orange,
+        ))
         self.assertEqual(f("learning.report", **expected, first="missing")["state"], "history_unavailable")
         self.assertEqual(f("learning.report", **expected, first=result["release"],
                            current=prior["release"])["state"], "unlinked")

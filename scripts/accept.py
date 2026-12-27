@@ -4,6 +4,7 @@
 import argparse
 import hashlib
 import json
+import math
 import os
 import re
 import resource
@@ -84,6 +85,22 @@ def power():
         return None
     return dict(ac="AC Power" in text, percent=int(found[1]) if found else 100)
 
+
+def limits():
+    """Normalize only the two settings shared by preflight and the installed runner."""
+    cpus = os.cpu_count() or 1
+    count = os.environ.get("MW_ACCEPT_JOBS", str(min(4, cpus)))
+    if not count.isdecimal() or int(count) < 1:
+        raise ValueError("MW_ACCEPT_JOBS must be a positive integer")
+    try:
+        ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * cpus))
+    except ValueError:
+        ceiling = math.nan
+    if not math.isfinite(ceiling) or ceiling < 0:
+        raise ValueError("MW_ACCEPT_MAX_LOAD must be a finite nonnegative number")
+    return int(count), ceiling
+
+
 def main():
     arg = argparse.ArgumentParser()
     arg.add_argument("mode", choices=MODES)
@@ -94,6 +111,7 @@ def main():
     a = arg.parse_args()
     if a.prepared and a.mode != "accept":
         arg.error("--prepared requires full acceptance")
+    count, ceiling = limits()
     os.umask(0o077)
     start, wall = time.monotonic(), time.time()
     feed = a.feed.resolve()
@@ -149,14 +167,16 @@ def main():
                         check=True,
                         env=env,
                     )
+        # Keep launcher-only settings and credentials out of the suite's environment.
+        env.update(MW_ACCEPT_JOBS=str(count), MW_ACCEPT_MAX_LOAD=str(ceiling))
+        execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
         cmd = [sys.executable, "-B", str(ROOT / "scripts/accept_suite.py"), str(cases),
-               "complete" if prepared else "local", *MODES[a.mode]]
+               "complete" if prepared else "local", "--execution", str(execution), *MODES[a.mode]]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
         # Executor health first: timing-sensitive cases fail falsely on an overloaded host (1.40.17's J6
         # trial timed out at load 12-15 on 18 CPUs). Wait, bounded, for the host to settle, and record it.
-        ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
         patience = float(os.environ.get("MW_ACCEPT_WAIT_SECONDS", 600))
         # A laptop on battery or nearly empty may sleep or shut down mid-run (1.40.21 slept for four hours).
         charge = float(os.environ.get("MW_ACCEPT_MIN_CHARGE", 20))
@@ -185,17 +205,18 @@ def main():
 
         sampler = threading.Thread(target=sample, daemon=True)
         sampler.start()
-        with (evidence / "tests.log").open("w") as log:
-            proc = subprocess.Popen(
+        try:
+            with (evidence / "tests.log").open("w") as log, subprocess.Popen(
                 cmd, cwd=package, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
-            )
-            for line in proc.stdout:
-                print(line, end="", flush=True)
-                log.write(line)
-                log.flush()
-            rc = proc.wait()
-        done.set()
-        sampler.join()
+            ) as proc:
+                for line in proc.stdout:
+                    print(line, end="", flush=True)
+                    log.write(line)
+                    log.flush()
+                rc = proc.wait()
+        finally:
+            done.set()
+            sampler.join()
         # The monotonic clock stops while the host sleeps; the wall clock does not.
         paused = max(0, round((time.time() - wall) - (time.monotonic() - start)))
         if paused > 60:
@@ -222,6 +243,14 @@ def main():
             load=dict(samples=load, max_1m=max(x[1] for x in load), mean_1m=round(sum(x[1] for x in load) / len(load), 2)),
             trace_sha256=hashlib.sha256((evidence / "trace.jsonl").read_bytes()).hexdigest(),
         )
+        if execution.exists() or rc == 0:
+            actual = json.loads(execution.read_bytes())
+            if (type(actual["jobs"]) is not int or actual["jobs"] != count
+                    or type(actual["ceiling"]) is not float or actual["ceiling"] != ceiling
+                    or type(actual["sharded"]) is not bool or type(actual["peak"]) is not int
+                    or not 1 <= actual["peak"] <= (count if actual["sharded"] else 1)):
+                raise RuntimeError("Installed acceptance reported inconsistent scheduling")
+            data["execution"] = actual
         if rc == 0:
             content = cases.read_bytes()
             report = json.loads(content)

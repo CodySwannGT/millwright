@@ -6,6 +6,7 @@ import subprocess
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 from helper import BIN, ROOT
 
@@ -179,6 +180,89 @@ class GitHubEvidence(unittest.TestCase):
         asset["digest"] = "sha256:changed"
         with self.assertRaises(ValueError):
             github_client.release(*args)
+
+
+class QualificationReads(unittest.TestCase):
+    def setUp(self):
+        self.client = github.GitHub("example/demo")
+        self.branch = "/git/ref/heads/main"
+        self.commit = "/git/commits/" + "a" * 40
+
+    def interrupted(self, path):
+        url = "https://api.github.com/repos/example/demo" + path
+        reason = f'Get "{url}": net/http: TLS handshake timeout\n'.encode()
+        return subprocess.CalledProcessError(1, "gh", stderr=reason)
+
+    def test_one_fresh_git_read_within_the_original_deadline(self):
+        for path in [self.branch, self.commit]:
+            with self.subTest(path=path), patch.object(subprocess, "check_output", side_effect=[
+                    self.interrupted(path), b'{"current":true}']) as read, patch("sys.stderr") as errors:
+                self.assertEqual(self.client.api(path), {"current": True})
+                self.assertEqual(read.call_count, 2)
+                for args, opts in read.call_args_list:
+                    self.assertEqual(args, (["gh", "api", "repos/example/demo" + path],))
+                    self.assertEqual(opts["stdin"], subprocess.DEVNULL)
+                    self.assertTrue(0 < opts["timeout"] <= 90)
+                self.assertTrue(errors.write.called)
+
+    def test_repeated_timeout_and_other_failures_stop(self):
+        reason = self.interrupted(self.branch)
+        for failure, count in [
+            (reason, 2), (self.interrupted(self.commit), 1),
+            (subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 403"), 1),
+            (subprocess.CalledProcessError(1, "gh", stderr=b"HTTP 429"), 1),
+            (subprocess.CalledProcessError(1, "gh", stderr=b"certificate verification failed"), 1),
+            (subprocess.TimeoutExpired("gh", 90), 1),
+        ]:
+            with (self.subTest(error=failure), patch("sys.stderr"),
+                  patch.object(subprocess, "check_output", side_effect=failure) as read):
+                with self.assertRaises(type(failure)) as err:
+                    self.client.head()
+                self.assertIs(err.exception, failure)
+                self.assertEqual(read.call_count, count)
+        with patch.object(subprocess, "check_output", return_value=b"{") as read, self.assertRaises(ValueError):
+            self.client.head()
+        read.assert_called_once()
+
+    def test_does_not_restart_the_timeout_budget(self):
+        failure = self.interrupted(self.branch)
+        with (patch.object(github, "monotonic", side_effect=[1, 12, 1, 91]),
+              patch.object(subprocess, "check_output", side_effect=[
+                  failure, b'{"object":{"sha":"tip"}}', failure]) as read, patch("sys.stderr")):
+            self.assertEqual(self.client.head(), "tip")
+            self.assertEqual(read.call_args.kwargs["timeout"], 79)
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.client.head()
+            self.assertEqual(read.call_count, 3)
+
+    def test_only_main_and_exact_commit_lookups_are_eligible(self):
+        for path in ["/releases/42", "/git/ref/tags/v1", "/git/commits/abc", self.branch + "?ref=other"]:
+            with self.subTest(path=path), patch.object(subprocess, "check_output", side_effect=self.interrupted(path)) as read:
+                with self.assertRaises(subprocess.CalledProcessError):
+                    self.client.api(path)
+                read.assert_called_once()
+        with patch.object(subprocess, "check_output", side_effect=self.interrupted(self.branch)) as read:
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.client.gh("api", "repos/example/demo" + self.branch, "-X", "PATCH")
+            read.assert_called_once()
+
+    def test_fresh_read_does_not_qualify_a_replaced_merge(self):
+        sha = "a" * 40
+        config = dict(repository=self.client.repo, tree="tree", parent="base")
+        step = dict(name="candidate", conclusion="success")
+        job = dict(name="verify", conclusion="success", steps=[step])
+        run = dict(headSha=sha, event="push", headBranch="main", workflowDatabaseId=3,
+                   status="completed", conclusion="success", jobs=[job], databaseId=9)
+        responses = [
+            json.dumps(dict(object=dict(sha=sha))), self.interrupted(self.commit),
+            json.dumps(dict(sha=sha, tree=dict(sha="tree"), parents=[dict(sha="base")])),
+            json.dumps([dict(status="completed", databaseId=9)]), json.dumps(run),
+            json.dumps(dict(object=dict(sha="b" * 40))),
+        ]
+        with patch.object(subprocess, "check_output", side_effect=responses) as read, patch("sys.stderr"):
+            with self.assertRaisesRegex(ValueError, "superseded"):
+                self.client.ready(config, 3, "verify", "candidate")
+            self.assertEqual(read.call_count, len(responses))
 
 
 class Candidate(unittest.TestCase):

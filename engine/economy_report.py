@@ -40,10 +40,30 @@ def measure(c, r, binding):
     env = {
         k: os.environ[k] for k in ("HOME", "PATH", "TMPDIR", "PLAYWRIGHT_BROWSERS_PATH") if k in os.environ
     }
+    # A browser or Node warning is diagnostic output. Only a successful probe's stdout
+    # can attest to a rendering. Never include page contents or raw stderr in an error.
+    diagnostics = {}
     code, res = cmd(
-        "node", "-e", CHECK, str(c.root / "node_modules/playwright"), stdin=probe, env=env, timeout=20
+        "node", "-e", CHECK, str(c.root / "node_modules/playwright"), stdin=probe, env=env,
+        timeout=20, check=False, diagnostics=diagnostics,
     )
-    render = json.loads(res)
+    require(code == 0, "executor_failed", f"Browser replay exited with status {code}")
+
+    def distinct(items):
+        row = dict(items)
+        require(len(row) == len(items), "invalid_sample")
+        return row
+
+    try:
+        render = json.loads(res, object_pairs_hook=distinct)
+    except (ValueError, RecursionError):
+        raise Error("invalid_sample", "Browser replay returned invalid JSON") from None
+    require(isinstance(render, dict) and set(render) == {"light", "dark"}, "invalid_sample")
+    for row in render.values():
+        require(isinstance(row, dict) and set(row) == {"count", "value"}
+                and type(row["count"]) is int and row["count"] >= 0
+                and (isinstance(row["value"], str) if row["count"] == 1 else row["value"] is None),
+                "invalid_sample")
     require(all(v["count"] == 1 and v["value"] for v in render.values()), "unavailable_surface")
     return dict(
         binding=binding,
@@ -52,6 +72,7 @@ def measure(c, r, binding):
         artifact=r["manifest"]["artifact"],
         evidence=r["manifest"]["evidence"],
         render=render,
+        **({"stderr": diagnostics} if diagnostics else {}),
     )
 
 
