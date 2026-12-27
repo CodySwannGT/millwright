@@ -339,12 +339,20 @@ def delivery(c, p, *, include_readback=True):
                    and m["intent"] == knowledge.pins(c, c.need("ticket", m["ticket"])))
     except (Error, OSError):
         current = False
-    if not current or m["policy"] != digest(policy) or order(c, "release", r["id"]) <= baseline:
+    activation = order(c, "release", r["id"])
+    if not current or m["policy"] != digest(policy) or activation <= baseline:
         return result("partial", "delivery_changed", "agent",
                       "Revalidate the deployment against the current project and grants.", **info)
-    # Activation remains the initial observation, including on older installations.
+    # Restore rewrites paths and timestamps before recording the new writer.
+    # Neither those edits nor a replayed response observe a target on this host.
+    readback = order(c, "release_readback", r["id"]) if include_readback else 0
+    restored = c.db.execute("select max(rowid) from records where kind='restore'").fetchone()[0]
+    if restored and max(activation, readback) < restored:
+        info["observed"] = None
+        return result("partial", "delivery_stale", "agent",
+                      "Verify the target after recovery with a new release.readback request.", **info)
     # Reactivating a previous release during rollback supersedes its old readbacks.
-    if include_readback and order(c, "release_readback", r["id"]) > order(c, "release", r["id"]):
+    if readback > activation:
         read = c.need("release_readback", r["id"])
         if read.get("scope") != readback_scope(c, p, d, r):
             return result("partial", "delivery_changed", "agent",

@@ -143,6 +143,8 @@ The owner cookie in writer.json references a private authority under the parent'
 
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
 
+After restore, inspect delivery separately for each active release. The signed archive and past receipt are historical evidence. The backup excludes `targets/`, running containers and external deployments. Check the intended target with a new `millwright release readback --release RELEASE_ID` request after reestablishing any required access. A missing target requires separate authorized recovery. A replay of an old response cannot establish readiness. See [delivery evidence](readiness.md).
+
 ### Recover a missing controller checkout
 
 Losing a whole controller checkout can prevent new backups, even after a draft was saved. A worker can also lose its own source copy. For a worker loss alone use normal suspension and reassignment. Keep the last verified backup.
