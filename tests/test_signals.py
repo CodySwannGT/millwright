@@ -945,7 +945,9 @@ class EpisodeUpgrade(unittest.TestCase):
         old_key = self.digest(["east", "prod", "web", "v1", "checkout", "deployment"])
         seen = dict(source="dep9", number=5, created="2026-12-27T15:00:00.000000+00:00", signal="s5")
         record = dict(latest="s5", at=50, recovered=True, deployment_order=seen)
-        rows = {("episode", old_key): record, ("signal", "s5"): dict(route="github", deployment="9")}
+        old_signal = dict(route="github", deployment="9", project="east", environment="prod", service="web",
+                          release="v1", subject=self.digest("deploy-9"))
+        rows = {("episode", old_key): record, ("signal", "s5"): old_signal}
         older = dict(source="dep9", number=4, created="2026-12-27T14:59:00.000000+00:00")
         newer = dict(source="dep9", number=6, created="2026-12-27T15:01:00.000000+00:00")
         earlier_deployment = dict(source="dep8", number=1, created="2026-12-27T14:58:00.000000+00:00")
@@ -962,8 +964,14 @@ class EpisodeUpgrade(unittest.TestCase):
         # Another route in the same group never makes this route's failure stale.
         self.assertIsNone(legacy(dict(group="checkout"), older, route="github-other"))
         status_only = dict(rows)
-        status_only[("signal", "s5")] = dict(route="github", deployment="9", deployment_kind="deployment_status")
+        status_only[("signal", "s5")] = dict(old_signal, deployment_kind="deployment_status")
         self.assertIsNone(legacy(dict(group="checkout"), older, rows=status_only))
+        # The old signal must match the exact scope, and must not be a bare identifier named like the group.
+        for change in (dict(environment="stage"), dict(service="api"), dict(release="v0"), dict(project="west"),
+                       dict(subject=self.digest("checkout"))):
+            changed = dict(rows)
+            changed[("signal", "s5")] = dict(old_signal, **change)
+            self.assertIsNone(legacy(dict(group="checkout"), older, rows=changed), change)
         # A newer signal, no group, no provider order, or another fault or group: nothing is decided.
         self.assertIsNone(legacy(dict(group="checkout"), newer))
         self.assertIsNone(legacy({}, older))

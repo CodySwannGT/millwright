@@ -779,6 +779,12 @@ def legacy_superseded(c, route, obj, x, fault, order):
     seen = c.get("signal", prior["signal"], None) or {}
     if seen.get("route") != route or seen.get("deployment_kind", "deployment") != "deployment":
         return None
+    if any(seen.get(k) != obj.get(k) for k in ("project", "environment", "service", "release")):
+        return None
+    # 1.40.23 also used a bare identifier here. Only a subject other than the group proves the old
+    # record was this explicit group, and not an unrelated alert that happens to share its name.
+    if seen.get("subject") == digest(x["group"]):
+        return None
     return key if provider_order(order, prior) is False else None
 
 
