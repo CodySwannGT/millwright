@@ -959,7 +959,7 @@ def prune(prefix):
     """Remove copies of releases that nothing refers to.
 
     An unused copy goes after KEEP, or sooner once SPARE newer unused copies exist, so frequent
-    releases cannot fill the disk before the age limit. Copies in use are never removed, and
+    releases do not keep adding copies until the age limit. Copies in use are never removed, and
     nothing is removed while the install record has no active release."""
     with (prefix / ".lock").open("a") as lock:
         try:
