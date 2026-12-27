@@ -1,0 +1,81 @@
+"""Exercise the browser replay protocol at its subprocess boundary without starting a browser."""
+
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import Mock, patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+try:
+    import core
+    import delivery_checks
+    import economy_report
+finally:
+    sys.path.pop(0)
+
+
+class BrowserEvidence(unittest.TestCase):
+    binding = dict(path="app/index.html", selector="button", property="color")
+    release = dict(id="r", manifest=dict(artifact="a", evidence="e", ticket="t"))
+    sample = dict(light=dict(count=1, value="red"), dark=dict(count=1, value="orange"))
+
+    def measure(self, stdout, warning="", status=0):
+        package = delivery_checks.tar({"app/index.html": (0o644, b"<button>Enter</button>")})
+        context = Mock(root=Path("local"))
+        context.read.return_value = package
+
+        def probe(*args, **kwargs):
+            self.assertEqual(args[0], "node")
+            self.assertEqual(json.loads(kwargs["stdin"])["selector"], "button")
+            program = ("import sys; sys.stdout.write(sys.argv[1]); sys.stderr.write(sys.argv[2]); "
+                       "sys.exit(int(sys.argv[3]))")
+            return delivery_checks.cmd(sys.executable, "-ISc", program, stdout, warning, str(status), **kwargs)
+
+        with patch.object(economy_report, "cmd", probe):
+            return economy_report.measure(context, self.release, self.binding)
+
+    def test_warning_does_not_change_either_observed_theme(self):
+        clean = self.measure(json.dumps(self.sample))
+        self.assertEqual(clean["render"], self.sample)
+        message = "diagnostic outside the response\n"
+        noisy = self.measure(json.dumps(self.sample), message)
+        self.assertEqual(noisy.pop("stderr"), dict(bytes=len(message), sha256=core.digest(message.encode())))
+        self.assertEqual(noisy, clean)
+        self.assertNotIn(message.strip(), json.dumps(noisy))
+
+    def test_stderr_cannot_supply_a_missing_response_or_override_failure(self):
+        for out, warning, status, reason in (
+            ("", json.dumps(self.sample), 0, "invalid_sample"),
+            (json.dumps(self.sample), "private browser error", 1, "executor_failed"),
+            ("not a result", "private browser error", 0, "invalid_sample"),
+        ):
+            with self.subTest(status=status, reason=reason):
+                with self.assertRaises(core.Error) as exc:
+                    self.measure(out, warning, status)
+                self.assertEqual(exc.exception.code, reason)
+                self.assertNotIn(warning, str(exc.exception))
+                self.assertNotIn("not a result", str(exc.exception))
+
+    def test_repeated_fields_and_trailing_output_do_not_count(self):
+        value = json.dumps(self.sample)
+        for bad in (value.replace('"count": 1', '"count": 0, "count": 1'),
+                    value.replace('"dark":', '"dark": {}, "dark":'), value + "\nwarning"):
+            with self.subTest(bad=bad):
+                with self.assertRaises(core.Error) as exc:
+                    self.measure(bad)
+                self.assertEqual(exc.exception.code, "invalid_sample")
+
+    def test_incomplete_or_ambiguous_evidence_cannot_supply_a_design_value(self):
+        for bad in ({}, {"light": self.sample["light"]}, dict(self.sample, dark=None),
+                    dict(self.sample, dark=dict(count=True, value="orange")),
+                    dict(self.sample, dark=dict(count=1, value=["orange"]))):
+            with self.subTest(bad=bad):
+                with self.assertRaises(core.Error) as exc:
+                    self.measure(json.dumps(bad))
+                self.assertEqual(exc.exception.code, "invalid_sample")
+        for count, value in [(0, None), (2, None), (1, "")]:
+            with self.subTest(count=count):
+                with self.assertRaises(core.Error) as exc:
+                    self.measure(json.dumps(dict(self.sample, dark=dict(count=count, value=value))))
+                self.assertEqual(exc.exception.code, "unavailable_surface")
