@@ -749,12 +749,15 @@ def episode_key(r, x, obj, subject, fault, scoped=None):
 
 
 def alert(route, signal):
-    """One alert of one route. Every GitHub deployment status has its own ID, so there the
-    deployment is the alert. The kind of identifier is part of it: a status ID used when the
-    deployment is missing never matches a deployment ID. 1.40.23 recorded no kind; its
-    deployment signals count as stable deployments."""
+    """One alert of one route. A route's GitHub deployments are one alert: a newer deployment
+    replaces an older one, so a failed deployment is over once a later one succeeds. Statuses
+    order each other only within their own deployment (see ``alert_newer``). A status ID used
+    when the deployment is missing is its own alert and never stands for a deployment. 1.40.23
+    recorded no kind; its deployment signals count as stable deployments."""
     if signal.get("deployment"):
-        return ":".join([route, signal.get("deployment_kind", "deployment"), signal["deployment"]])
+        if signal.get("deployment_kind", "deployment") == "deployment":
+            return ":".join([route, "deployment"])
+        return ":".join([route, "deployment_status", signal["deployment"]])
     return ":".join([route, "subject", signal["subject"]])
 
 
@@ -953,7 +956,7 @@ def ingest(c, r, id, x, at):
     episode["recent"] = list(dict.fromkeys([episode.get("latest", key), *active, key,
                                             *episode.get("recent", [])]))[:ticket_investigation.LIMIT]
     if order and not changed:
-        # An older status of the same deployment. Preserve the receipt and count, without
+        # An older status of this route's deployments. Preserve the receipt and count, without
         # containment or ticket effects.
         c.put("episode", incident, episode)
         return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))

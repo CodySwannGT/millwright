@@ -654,6 +654,19 @@ class Routes(unittest.TestCase):
         self.deployment(6000, 6001, "success", at=20, group="h")
         self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
 
+    def test_a_later_deployment_ends_an_earlier_failed_one_in_a_group(self):
+        # A failed deployment never reports again; the redeploy that succeeds ends the incident.
+        self.route("github", ["intake"])
+        failed = self.deployment(700, 1, "failure", at=10, group="g")
+        self.deployment(701, 1, "success", at=20, group="g")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        # A late status of the replaced deployment does not reopen it.
+        self.deployment(700, 2, "failure", at=15, group="g")
+        self.assertTrue(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+        # A newer failure does.
+        self.deployment(702, 1, "failure", at=30, group="g")
+        self.assertFalse(self.f("record", kind="episode", id=failed["episode"])["recovered"])
+
     def test_lost_snapshot_and_reopening(self):
         f = self.f
         self.route("github", ["sync"], hosted=True)
@@ -918,18 +931,18 @@ class EpisodeUpgrade(unittest.TestCase):
         # while the per-alert state still held status 2 (success).
         order = dict(source="dep", number=4, created=None, signal="s4")
         episode = dict(latest="s4", at=40, recovered=False, deployment_order=order, sources={
-            "github:deployment:9": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
+            "github:deployment": dict(at=20, recovered=True, signal="s2", order=dict(source="dep", number=2, created=None)),
             "sentry:subject:x": dict(at=5, recovered=False, signal="e1")})
         rows = {("signal", "s4"): dict(route="github", subject="a", deployment="9")}
         sources = self.signals.source_states(self.store(rows), episode)
-        self.assertEqual(sources["github:deployment:9"], dict(at=40, recovered=False, signal="s4",
+        self.assertEqual(sources["github:deployment"], dict(at=40, recovered=False, signal="s4",
                                                   order=dict(source="dep", number=4, created=None)))
         self.assertEqual(sources["sentry:subject:x"], episode["sources"]["sentry:subject:x"])
         # A delayed status 3 is older than 4 for this deployment and changes nothing.
-        self.assertFalse(self.signals.alert_newer(sources["github:deployment:9"], dict(source="dep", number=3, created=None), 50, False))
+        self.assertFalse(self.signals.alert_newer(sources["github:deployment"], dict(source="dep", number=3, created=None), 50, False))
         stale = dict(episode, latest="s1", deployment_order=dict(order, number=1, signal="s1"))
         rows[("signal", "s1")] = rows[("signal", "s4")]
-        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:deployment:9"]["signal"], "s2")
+        self.assertEqual(self.signals.source_states(self.store(rows), stale)["github:deployment"]["signal"], "s2")
 
     def test_a_qualified_deployment_identity_is_kept(self):
         scoped = ["github", "origin", "team/project", "deployment", "9"]
