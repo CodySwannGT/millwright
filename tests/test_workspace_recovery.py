@@ -2,12 +2,15 @@
 
 from pathlib import Path
 import hashlib
+import json
+import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
-from helper import Factory
+from helper import Factory, ROOT
 from test_control import git, repo
 
 
@@ -48,6 +51,110 @@ class MissingWorkspace(unittest.TestCase):
         self.cp = self.row("checkpoint", saved["checkpoint"])
         shutil.rmtree(self.checkout)
         self.f("pause", reason="maintenance")
+
+    def test_prune_preserves_a_waiting_or_cancelled_draft_without_a_candidate(self):
+        saved = self.f("suspend", **self.suspend)
+        workspace = self.row("workspace", self.id)
+        self.assertNotIn("candidate", workspace)
+        for state in ("waiting", "cancelled"):
+            ticket = self.row("ticket", self.ticket)
+            if state == "cancelled":
+                ticket = self.f("ticket.cancel", ticket=self.ticket, expected=ticket["rev"], reason="Stop trial")
+            with self.subTest(state=state):
+                self.assertEqual(ticket["state"], state)
+                self.assertEqual(self.f.fail("git.prune", attempt=self.id), "unmerged")
+                self.assertEqual(self.row("workspace", self.id), workspace)
+                self.assertEqual(self.row("ticket", self.ticket), ticket)
+                self.assertEqual(ticket["checkpoint"], saved["checkpoint"])
+                self.assertEqual(git(self.checkout, "branch", "--show-current"), workspace["branch"])
+                self.assertEqual((self.checkout / "index").read_bytes(), b"second\n")
+                self.assertEqual((self.checkout / "scripts/verify").read_bytes(), b"draft\n")
+                self.assertFalse((self.checkout / "obsolete").exists())
+
+    def test_prune_requires_a_landed_candidate_and_clean_worktree(self):
+        resume = {"ticket": self.ticket, "continue": self.slot["fence"]}
+        committed = self.f("run", until="commit", **resume)
+        candidate = self.row("candidate", committed["candidate"])
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "unmerged")
+        self.assertEqual(self.f("run", until="land", **resume)["state"], "staging")
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "workspace_busy")
+        self.assertTrue(self.checkout.is_dir())
+        done = self.f("run", **resume)
+        self.assertEqual(done["state"], "completed")
+        held = self.f("ticket.hold", ticket=self.ticket, expected=done["rev"], hold=True)
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "workspace_busy")
+        self.f("ticket.hold", ticket=self.ticket, expected=held["rev"], hold=False)
+        note = self.checkout / "note"
+        note.write_bytes(b"unpublished")
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "at_risk")
+        self.assertEqual(note.read_bytes(), b"unpublished")
+        note.unlink()
+        retired = self.f("git.prune", attempt=self.id)
+        self.assertTrue(retired["removed"])
+        self.assertEqual(self.f("git.prune", attempt=self.id), retired)
+        self.assertFalse(self.checkout.exists())
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), candidate["pins"]["app"])
+        self.assertEqual(git(self.mirror, "branch", "--list", retired["branch"]), "")
+
+    def test_prune_preflights_every_checkout_and_resumes_after_exit(self):
+        f = Factory(self.base / "multi")
+        extra = self.base / "second"
+        repo(extra, {"text": "appendix\n"})
+        project = f("project.adopt", id="both", repos=dict(book=str(self.source), notes=str(extra)),
+                    policy=dict(static_only=True))
+        tid = f("ticket.submit", project="both", title="Edit book", scope=["book/index"], authorized=True,
+                acceptance=["new"], verification={"new": {"path": "book/index", "equals": "second\n"}})["id"]
+        key = f("run", ticket=tid, until="planning")["attempt"]
+        work = f("record", kind="workspace", id=key)
+        book, notes = (Path(work["paths"][n]) for n in ("book", "notes"))
+        (book / "index").write_bytes(b"second\n")
+        done = f("run", ticket=tid, **{"continue": f("record", kind="attempt", id=key)["fence"]})
+        self.assertEqual(done["state"], "completed")
+        left, right = (project["mirrors"][n] for n in ("book", "notes"))
+        git(right, "worktree", "lock", str(notes))
+        self.assertEqual(f.fail("git.prune", attempt=key), "workspace_busy")
+        self.assertTrue(book.is_dir())
+        self.assertTrue(notes.is_dir())
+        self.assertNotIn("pruning", f("record", kind="workspace", id=key))
+        git(right, "worktree", "unlock", str(notes))
+
+        # Stop after removing the first checkout but before retiring its branch.
+        command = """
+import json,os,sys
+sys.path.insert(0,sys.argv[1])
+import controller,delivery
+git = delivery.git
+def interrupt(repo, *args, **kwargs):
+    result = git(repo, *args, **kwargs)
+    if args[:2] == ("worktree", "remove"):
+        os._exit(71)
+    return result
+delivery.git = interrupt
+controller.invoke(json.load(sys.stdin))
+"""
+        body = dict(schema=1, op="git.prune", request="interrupt-prune", args=dict(attempt=key))
+        result = subprocess.run([sys.executable, "-IB", "-c", command, str(ROOT / "engine")],
+                                env=dict(os.environ, MW_HOME=str(f.home)), input=json.dumps(body),
+                                text=True, capture_output=True, timeout=60)
+        self.assertEqual(result.returncode, 71, (result.stdout, result.stderr))
+        self.assertEqual(f.rpc(body)["reason"], "reconcile")
+        self.assertFalse(book.exists())
+        self.assertTrue(git(left, "branch", "--list", work["branch"]))
+        draft = notes / "text"
+        draft.write_bytes(b"later edit\n")
+        self.assertEqual(f.fail("git.prune", attempt=key), "at_risk")
+        self.assertEqual(draft.read_bytes(), b"later edit\n")
+        self.assertTrue(git(left, "branch", "--list", work["branch"]))
+        draft.write_bytes(b"appendix\n")
+        retired = f("git.prune", attempt=key)
+        self.assertTrue(retired["removed"])
+        self.assertNotIn("pruning", retired)
+        self.assertEqual(f("git.prune", attempt=key), retired)
+        self.assertFalse(notes.exists())
+        for mirror in (left, right):
+            self.assertEqual(git(mirror, "branch", "--list", work["branch"]), "")
+        self.assertEqual(git(left, "show", "main:index"), "second")
+        self.assertEqual(git(right, "show", "main:text"), "appendix")
 
     def test_callback_identity_must_match_the_registered_types(self):
         self.f("suspend", **self.suspend)

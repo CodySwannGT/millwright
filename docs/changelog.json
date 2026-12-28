@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.30", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-195", "title": "Keep local imports paused when delayed capacity reports disagree", "body": "Two delayed capacity reports from the same second no longer let a healthy reading reopen local inventory imports after a failure or database overload, or count as sustained low demand. A fresh failure still restores the prior allocation. Other conflicts defer new imports until a newer healthy reading arrives, and older controllers honor the same pause."},
+        {"id": "pr-190", "title": "Keep live release notes responsive and verify their dismissal", "body": "Release-history readback inspects the running container on every request and reads its health, installed files and script in one step, so concurrent readers see live corrections promptly. The check for Escape now requires the dialog to close, its text to go and focus to return."},
+        {"id": "pr-189", "title": "Keep staged releases intact and resume interrupted worktree cleanup", "body": "Cleanup no longer removes a checkout that a release still needs, and returns unmerged for drafts awaiting a landing. Every checkout, branch, lock, stash and local edit is checked before removal and again after the intent is recorded. A new request for the same attempt finishes an interrupted removal."}
+      ]
+    },
+    {
       "version":"1.40.29", "date":"2026-12-28",
       "audience":"operators",
       "changes":[
