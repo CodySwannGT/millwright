@@ -97,7 +97,9 @@ The preview declines if the study is a day old, first results slow down,
 total cost per accepted result rises, guards fail, a regression occurs or
 the mean relative reduction in completion time minus two standard errors
 falls below 5%. It averages both orders within each batch before estimating
-variation. This is a screening rule for operator-supplied evidence. It cannot
+variation. It also requires at least a 5% reduction in total elapsed time
+per accepted result across the full comparison. Fast small jobs can otherwise
+hide a slowdown in a large job. This is a screening rule for operator-supplied evidence. It cannot
 attest to the supplied measurements or establish production performance.
 
 The strongest response is `review_one_worker_trial`. Every response has

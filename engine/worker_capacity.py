@@ -28,6 +28,7 @@ def compare(rows):
     cases = defaultdict(dict)
     limits = {}
     spend = [0, 0]
+    elapsed = [0, 0]
     accepted = 0
     for row in rows:
         case = safe(row["case"])
@@ -45,6 +46,7 @@ def compare(rows):
             if number(run["cost_micros"]) > cap:
                 return dict(reason="over_budget")
             spend[i] += run["cost_micros"]
+            elapsed[i] += run["elapsed_ms"]
         if (number(old["accepted"], 1) != number(new["accepted"], 1)
                 or old["accepted"] != number(row["jobs"], 2)):
             return dict(reason="incomplete_results")
@@ -52,14 +54,24 @@ def compare(rows):
             return dict(reason="first_result_slower")
         cases[case][first] = 1 - new["elapsed_ms"] / old["elapsed_ms"]
         accepted += old["accepted"]
-    report = dict(cases=len(cases), accepted_per_arm=accepted, costs_micros=spend)
+    report = dict(cases=len(cases), accepted_per_arm=accepted, costs_micros=spend, elapsed_ms=elapsed)
     if len(cases) < 4 or any(len(pair) != 2 for pair in cases.values()):
         return dict(report, reason="insufficient_pairs")
     # Treat each distinct input as one draw, even when order is reversed.
     gains = [mean(pair.values()) for pair in cases.values()]
     lower = mean(gains) - 2 * stdev(gains) / len(gains)**0.5
-    reason = "higher_cost" if spend[1] > spend[0] else "weak_gain" if lower < 0.05 else "measured_gain"
-    return dict(report, reason=reason, relative_gain=mean(gains), lower=lower)
+    # The same number of verified jobs ran in each arm. Compare total time
+    # per accepted job too, so many short cases cannot hide one slow batch.
+    if spend[1] > spend[0]:
+        reason = "higher_cost"
+    elif lower < 0.05:
+        reason = "weak_gain"
+    elif 100 * elapsed[1] > 95 * elapsed[0]:
+        reason = "weak_total_gain"
+    else:
+        reason = "measured_gain"
+    return dict(report, reason=reason, relative_gain=mean(gains), lower=lower,
+                total_gain=(elapsed[0] - elapsed[1]) / elapsed[0])
 
 
 def worker(c, project, ticket, name):

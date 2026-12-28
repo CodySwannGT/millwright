@@ -50,6 +50,26 @@ class Capacity(unittest.TestCase):
             with self.assertRaisesRegex(Error, "invalid_measurement"):
                 capacity.compare(rows)
 
+    def test_short_cases_cannot_hide_lower_throughput(self):
+        for slow, candidate, reason in [
+            (100000, 106000, "weak_total_gain"),  # 212 s becomes 218 s across both orders.
+            (50000, 53000, "weak_total_gain"),
+            (34000, 35001, "weak_total_gain"),
+            (34000, 35000, "measured_gain"),
+            (10000, 10600, "measured_gain"),
+        ]:
+            with self.subTest(slow=slow, candidate=candidate):
+                rows = observations()
+                for row in rows:
+                    long = row["case"] == "input-3"
+                    row["one"]["elapsed_ms"] = slow if long else 2000
+                    row["two"]["elapsed_ms"] = candidate if long else 1000
+                verdict = capacity.compare(rows)
+                self.assertGreaterEqual(verdict["lower"], 0.05)
+                self.assertEqual(verdict["reason"], reason)
+                self.assertEqual(verdict["elapsed_ms"], [2*(6000+slow), 2*(3000+candidate)])
+                self.assertEqual(verdict["accepted_per_arm"], 16)
+
     def test_transfer_preflight_includes_metadata(self):
         rows = [(None, 'app/é"scape', 0o755, None, 1)]
         chunks = capacity.worker_chunks
