@@ -26,9 +26,8 @@ class Factory:
         self.home = Path(home or self.tmp.name).resolve()
         self("setup")
 
-    def rpc(self, q):
-        start = time.monotonic()
-        p = subprocess.run(
+    def _invoke(self, q):
+        return subprocess.run(
             [BIN, "rpc"],
             input=json.dumps(dict({"schema": 1}, **q)),
             env=dict(os.environ, MW_HOME=str(self.home)),
@@ -36,6 +35,63 @@ class Factory:
             text=True,
             timeout=420,
         )
+
+    def _report(self, q, expected):
+        # A failed replay can carry private browser output even in an exception or a valid reply.
+        start = time.monotonic()
+        status = None
+
+        def finish(failure, reply=None):
+            reason = reply["reason"] if reply else failure
+            if reply and reason not in (
+                "ok", "wrong_audience", "invalid_design", "invalid_sample", "unavailable_surface",
+                "executor_failed", "executor_unavailable", "missing_artifact", "excess_output", "internal",
+                "transport", "timeout", "storage_pressure", "not_found", "wrong_instance", "request_conflict",
+            ):
+                reason = "other"
+            state = reply["result"]["state"] if reply and reply["ok"] else None
+            if state not in (
+                None, "unlinked", "ambiguous", "history_unavailable", "new_intent", "unconfirmed_commitment",
+                "superseded_intent", "incomplete", "corrected", "regression", "not_reproduced",
+            ):
+                state = "other"
+            if path := os.getenv("MW_TRACE"):
+                row = dict(test=self.test, elapsed=time.monotonic() - start, op="learning.report",
+                           ok=bool(reply and reply["ok"]), reason=reason, request=None, instance=None,
+                           result={"state": state} if state else None, failure=failure, exit=status)
+                with open(path, "a") as log:
+                    log.write(json.dumps(row) + "\n")
+            if failure:
+                raise AssertionError(f"learning.report failure={failure} exit={status} reason={reason}") from None
+            return reply
+
+        try:
+            p = self._invoke(q)
+            status = p.returncode if -255 <= p.returncode <= 255 else "other"
+            r = json.loads(p.stdout)
+        except subprocess.TimeoutExpired:
+            return finish("timeout")
+        except OSError:
+            return finish("process")
+        except (ValueError, RecursionError):
+            return finish("decode")
+        if not isinstance(r, dict) or type(r.get("ok")) is not bool or not isinstance(r.get("reason"), str):
+            return finish("envelope")
+        if r["ok"] and not (
+            isinstance(r.get("result"), dict) and isinstance(r["result"].get("state"), str) and r["result"]["state"]
+        ):
+            return finish("missing_state")
+        if r["ok"] != (status == 0):
+            return finish("exit_mismatch", r)
+        if expected is not None and r["ok"] != expected:
+            return finish("declined" if expected else "unexpected_success", r)
+        return finish(None, r)
+
+    def rpc(self, q, *, expected=None):
+        if q.get("op") == "learning.report":
+            return self._report(q, expected)
+        start = time.monotonic()
+        p = self._invoke(q)
         try:
             r = json.loads(p.stdout)
         except Exception:
@@ -78,13 +134,13 @@ class Factory:
         return r
 
     def __call__(self, op, **args):
-        r = self.rpc(dict(op=op, args=args))
+        r = self.rpc(dict(op=op, args=args), expected=True)
         if not r["ok"]:
             raise AssertionError((op, r))
         return r["result"]
 
     def fail(self, op, **args):
-        r = self.rpc(dict(op=op, args=args))
+        r = self.rpc(dict(op=op, args=args), expected=False)
         if r["ok"]:
             raise AssertionError((op, r))
         return r["reason"]
