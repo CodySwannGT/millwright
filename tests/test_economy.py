@@ -177,6 +177,55 @@ class Economy(unittest.TestCase):
         self.assertGreater(report["admission_shortfall"], 0)
         self.assertEqual(f("capacity.import", id="jobs", job="order", rows=rows), first)
 
+    def test_replayed_health_cannot_reopen_imports_after_a_stop(self):
+        f = self.f
+        rows = [dict(sku=1, quantity=3), dict(sku=1, quantity=2)]
+        for name, stop, slots in [
+            ("failure", dict(healthy=False), 1),
+            ("busy", dict(healthy=True, saturation=1, arrival=2), 2),
+        ]:
+            with self.subTest(name=name):
+                f("capacity.set", project="lab", id=name, floor=1, max=2, rate=8,
+                  startup=1, cooldown=60, freshness=300)
+                at = self.recorded_at
+                report = dict(id=name, at=at, healthy=True, arrival=4, saturation=0.2)
+                f("capacity.sample", **dict(report, at=at-1, arrival=10))
+                first = f("capacity.import", id=name, job="first", rows=rows)
+                self.assertEqual(first["workers"], 2)
+                f("capacity.sample", **report)
+                f("capacity.sample", id=name, at=at, **stop)
+                blocked = f("capacity.sample", **report)
+                self.assertEqual((blocked["action"], blocked["conflict_at"], blocked["current"]),
+                                 ("freeze_missing_measurement", at, slots))
+                self.assertEqual(f("capacity.sample", **report), blocked)
+                self.assertEqual(f.fail("capacity.import", id=name, job="later", rows=rows), "import_deferred")
+                self.assertEqual(f.fail("capacity.measure", id=name, rows=rows, demand=1,
+                                        expected=blocked["rev"]), "import_deferred")
+                self.assertEqual(f("capacity.import", id=name, job="first", rows=rows), first)
+                fresh = f("capacity.sample", **dict(report, at=at+1))
+                self.assertNotIn("conflict_at", fresh)
+                later = f("capacity.import", id=name, job="later", rows=rows)
+                self.assertEqual((later["workers"], later["snapshot"]), (slots, first["snapshot"]))
+
+    def test_demand_needs_distinct_delayed_measurements(self):
+        f = self.f
+        f("capacity.set", id="pool", project="lab", floor=1, max=2, rate=8,
+          startup=1, cooldown=1, freshness=300)
+        report = dict(id="pool", at=self.recorded_at, healthy=True, saturation=0.1, arrival=0)
+        first = f("capacity.sample", **report)
+        self.assertEqual(first["low"], 1)
+        self.assertEqual(f("capacity.sample", **report), first)
+        for arrival in (1, 2):
+            conflict = f("capacity.sample", **dict(report, arrival=arrival))
+            self.assertEqual((conflict["action"], conflict["low"]), ("freeze_missing_measurement", 0))
+            self.assertNotIn("comparison", conflict)
+        later = f("capacity.sample", **dict(report, at=self.recorded_at+1))
+        self.assertEqual((later["action"], later["low"]), ("hold", 1))
+        self.assertNotIn("conflict_at", later)
+        for i in range(2):
+            direct = f("capacity.sample", id="pool", healthy=True, saturation=0.1, arrival=0)
+            self.assertEqual(direct["low"], i+2)
+
     def test_capacity(self):
         f = self.f
         f("capacity.set", id="jobs", project="lab", floor=1, max=2, rate=8, startup=3, cooldown=60)
