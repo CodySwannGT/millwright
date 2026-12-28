@@ -25,12 +25,11 @@ jobs:
         # (/Users/cody), so the RUSTFLAGS string build.sh derives from $HOME and CARGO_HOME match.
         # path: where the release tree is checked out. xcode: DEVELOPER_DIR to select, or default.
         include:
-          - {variant: runner-home, runner: macos-latest, home: runner, path: temp, xcode: default}
-          - {variant: release-home, runner: macos-latest, home: release, path: src, xcode: default}
-          - {variant: x27-runner-home, runner: xcode-27, home: runner, path: temp, xcode: Xcode_27.3.app}
-          - {variant: x27-release-home, runner: xcode-27, home: release, path: src, xcode: Xcode_27.3.app}
-          - {variant: x27-release-home-other-path, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app}
-          - {variant: x27-release-home-release-path, runner: xcode-27, home: release, path: release, xcode: Xcode_27.3.app}
+          # Run 3 isolates which $HOME-derived input moves the Mac LC_UUID.
+          # rustup: RUSTUP_HOME outside the release $HOME; flags: same remapping, different RUSTFLAGS text.
+          - {variant: x27-release-home-repeat, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: none}
+          - {variant: x27-release-home-rustup-elsewhere, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: rustup}
+          - {variant: x27-release-home-flags-text, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: flags}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -64,16 +63,19 @@ jobs:
       - name: Install the release's Rust toolchain (1.99.1)
         run: |
           export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          if [ "${{ matrix.tweak }}" = rustup ]; then export RUSTUP_HOME=/Users/runner/rustup-elsewhere; fi
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1 --no-modify-path
           "$CARGO_HOME/bin/rustc" -vV
       - name: Build unsigned
         run: |
           umask 077
           export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          if [ "${{ matrix.tweak }}" = rustup ]; then export RUSTUP_HOME=/Users/runner/rustup-elsewhere; fi
           export PATH="$CARGO_HOME/bin:$PATH"
           cd "$SRC"
           cargo fetch --locked
           export RUSTFLAGS="--remap-path-prefix=$HOME=/builder"
+          if [ "${{ matrix.tweak }}" = flags ]; then export RUSTFLAGS="--remap-path-prefix=$HOME/=/builder/"; fi
           echo "RUSTFLAGS=$RUSTFLAGS"
           cargo build --release --frozen
           npm ci --ignore-scripts --no-audit --no-fund
@@ -83,12 +85,13 @@ jobs:
       - name: Digest and compare with the official package
         run: |
           export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          if [ "${{ matrix.tweak }}" = rustup ]; then export RUSTUP_HOME=/Users/runner/rustup-elsewhere; fi
           export PATH="$CARGO_HOME/bin:$PATH"
           p="$RUNNER_TEMP/probe/.github/probe"
           cd "$RUNNER_TEMP"
           curl -fsSL "$RELEASE_URL/$MAC_PACKAGE.tar.gz" -o official.tar.gz
           echo "$MAC_PACKAGE  official.tar.gz" | shasum -a 256 -c -
-          (cd "$SRC" && sh "$p/toolchain.sh" "rustflags=--remap-path-prefix=$HOME=/builder" "variant=${{ matrix.variant }}" "runner=${{ matrix.runner }}" "checkout=${{ matrix.path }}" "image_version=$ImageVersion" "developer_dir=${DEVELOPER_DIR:-default}") > toolchain.json
+          (cd "$SRC" && sh "$p/toolchain.sh" "rustflags=--remap-path-prefix=$HOME=/builder" "variant=${{ matrix.variant }}" "runner=${{ matrix.runner }}" "checkout=${{ matrix.path }}" "tweak=${{ matrix.tweak }}" "image_version=$ImageVersion" "developer_dir=${DEVELOPER_DIR:-default}") > toolchain.json
           python3 -IB "$p/diagnose.py" built.tar.gz official.tar.gz > diagnosis.json
           mkdir -p out
           python3 -IB "$p/digests.py" built.tar.gz "mac-${{ matrix.variant }}" toolchain=toolchain.json comparison=diagnosis.json > "out/mac-${{ matrix.variant }}.json"
@@ -100,6 +103,7 @@ jobs:
           if-no-files-found: error
 
   linux:
+    if: false  # reproduced in runs 52220114255 and 52220457718
     name: Linux (${{ matrix.variant }})
     strategy:
       fail-fast: false
