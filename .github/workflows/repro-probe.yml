@@ -21,11 +21,16 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest]
-        # runner-home: RUSTFLAGS remap the runner's own $HOME, as build.sh does on its host.
-        # release-paths: the release host's $HOME (/Users/cody), so the RUSTFLAGS string and CARGO_HOME match it;
-        # the checkout itself sits elsewhere, to show its path does not matter.
-        variant: [runner-home, release-paths]
+        # home: "runner" = the runner's own $HOME; "release" = the release host's $HOME
+        # (/Users/cody), so the RUSTFLAGS string build.sh derives from $HOME and CARGO_HOME match.
+        # path: where the release tree is checked out. xcode: DEVELOPER_DIR to select, or default.
+        include:
+          - {variant: runner-home, runner: macos-latest, home: runner, path: temp, xcode: default}
+          - {variant: release-home, runner: macos-latest, home: release, path: src, xcode: default}
+          - {variant: x27-runner-home, runner: xcode-27, home: runner, path: temp, xcode: Xcode_27.3.app}
+          - {variant: x27-release-home, runner: xcode-27, home: release, path: src, xcode: Xcode_27.3.app}
+          - {variant: x27-release-home-other-path, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app}
+          - {variant: x27-release-home-release-path, runner: xcode-27, home: release, path: release, xcode: Xcode_27.3.app}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
@@ -33,25 +38,29 @@ jobs:
         run: |
           git clone -q "$REPO_URL" "$RUNNER_TEMP/probe"
           git -C "$RUNNER_TEMP/probe" checkout -q --detach "$PROBE"
-          if [ "${{ matrix.variant }}" = release-paths ]; then
+          if [ "${{ matrix.home }}" = release ]; then
             sudo mkdir -p /Users/cody && sudo chown "$(id -un)" /Users/cody
             echo "BUILD_HOME=/Users/cody" >> "$GITHUB_ENV"
-            src=/Users/cody/src/ship
           else
             echo "BUILD_HOME=$HOME" >> "$GITHUB_ENV"
-            src="$RUNNER_TEMP/ship"
           fi
+          case "${{ matrix.path }}" in
+            temp) src="$RUNNER_TEMP/ship" ;;
+            src) src=/Users/cody/src/ship ;;
+            other) src=/Users/cody/elsewhere/deeper/ship ;;
+            release) src=/Users/cody/workspace/millwright-publish/v1.40.26/ship ;;
+          esac
           mkdir -p "$(dirname "$src")"
           git clone -q "$REPO_URL" "$src"
           git -C "$src" checkout -q --detach "$RELEASE_COMMIT"
-          test "$(git -C "$src" rev-parse 'HEAD^{tree}')" = "$(git -C "$src" rev-parse "$RELEASE_COMMIT^{tree}")"
           echo "SRC=$src" >> "$GITHUB_ENV"
-      - name: Select the newest Xcode 27 if the image has one
+      - name: Select Xcode
         run: |
           ls -d /Applications/Xcode*.app || true
-          x=$(ls -d /Applications/Xcode_27.3*.app 2>/dev/null | head -1 || true)
-          [ -n "$x" ] || x=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
-          if [ -n "$x" ]; then echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; fi
+          if [ "${{ matrix.xcode }}" != default ]; then
+            test -d "/Applications/${{ matrix.xcode }}"
+            echo "DEVELOPER_DIR=/Applications/${{ matrix.xcode }}/Contents/Developer" >> "$GITHUB_ENV"
+          fi
       - name: Install the release's Rust toolchain (1.99.1)
         run: |
           export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
@@ -79,7 +88,7 @@ jobs:
           cd "$RUNNER_TEMP"
           curl -fsSL "$RELEASE_URL/$MAC_PACKAGE.tar.gz" -o official.tar.gz
           echo "$MAC_PACKAGE  official.tar.gz" | shasum -a 256 -c -
-          (cd "$SRC" && sh "$p/toolchain.sh" "rustflags=--remap-path-prefix=$HOME=/builder" "variant=${{ matrix.variant }}" "runner=${{ matrix.runner }}" "image_version=$ImageVersion" "developer_dir=${DEVELOPER_DIR:-default}") > toolchain.json
+          (cd "$SRC" && sh "$p/toolchain.sh" "rustflags=--remap-path-prefix=$HOME=/builder" "variant=${{ matrix.variant }}" "runner=${{ matrix.runner }}" "checkout=${{ matrix.path }}" "image_version=$ImageVersion" "developer_dir=${DEVELOPER_DIR:-default}") > toolchain.json
           python3 -IB "$p/diagnose.py" built.tar.gz official.tar.gz > diagnosis.json
           mkdir -p out
           python3 -IB "$p/digests.py" built.tar.gz "mac-${{ matrix.variant }}" toolchain=toolchain.json comparison=diagnosis.json > "out/mac-${{ matrix.variant }}.json"
