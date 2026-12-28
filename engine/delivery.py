@@ -132,6 +132,66 @@ def prepare(c, a):
     )
 
 
+def prune_plan(c, w):
+    """Preflight all repositories, including a branch left after checkout removal."""
+    import workspace_storage
+
+    present = {n: path for n, path in w["paths"].items() if os.path.lexists(path)}
+    require(present == w["paths"] or w.get("pruning"), "workspace_changed")
+    validate(dict(w, paths=present))
+    candidate = w.get("candidate")
+    require(candidate and c.get("pr", candidate, {}).get("state") == "landed", "unmerged")
+    workspace_storage.settled(c, w)
+    project = c.need("project", w["project"])
+    pins = c.need("candidate", candidate)["pins"]
+    require(set(pins) == set(w["paths"]) == set(mirrors(project)), "workspace_changed")
+    # A restored controller relocates the checkout links. Validate those afresh above.
+    intent = digest([w["id"], w["project"], candidate, pins, w["branch"]])
+    require(w.get("pruning", intent) == intent, "workspace_changed")
+    trunks = heads(project)
+    plan = []
+    for n, path in w["paths"].items():
+        mirror = mirrors(project)[n]
+        listing = git(mirror, "worktree", "list", "--porcelain", "-z", binary=True)
+        records = [r.split(b"\0") for r in listing.split(b"\0\0") if r]
+        target = b"worktree " + os.fsencode(path)
+        ref = b"branch refs/heads/" + w["branch"].encode()
+        linked = [r for r in records if target in r or ref in r]
+        tip = git(mirror, "branch", "--list", "--format=%(objectname)", w["branch"])
+        if n in present:
+            require(len(linked) == 1 and target in linked[0] and ref in linked[0], "workspace_changed")
+            require(not any(field.startswith(b"locked") for field in linked[0]), "workspace_busy")
+            require(not git(path, "status", "--porcelain", "--ignored"), "at_risk")
+        else:
+            # Only a recorded prune may have already retired this exact worktree.
+            require(not linked, "workspace_changed")
+            if not tip:
+                continue
+        require(not git(mirror, "for-each-ref", "--format=%(refname)", "refs/stash"), "at_risk")
+        require(tip == pins[n] and git(mirror, "merge-base", trunks[n], tip) == tip, "at_risk")
+        plan.append((mirror, present.get(n)))
+    return intent, plan
+
+
+def prune(c, attempt):
+    while True:
+        w = c.need("workspace", attempt)
+        if w.get("removed"):
+            return w
+        intent, plan = prune_plan(c, w)
+        if w.get("pruning"):
+            break
+        # Record intent before the first removal and recheck after releasing the writer lock.
+        c.put("workspace", attempt, dict(w, pruning=intent), w["rev"])
+        c.commit()
+    for mirror, path in plan:
+        if path:
+            git(mirror, "worktree", "remove", path)
+        git(mirror, "branch", "-d", w["branch"])
+    w.pop("pruning")
+    return c.put("workspace", attempt, dict(w, removed=True), w["rev"])
+
+
 def changed_paths(base, root):
     return (
         git(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base, "--", binary=True)
@@ -1981,23 +2041,7 @@ def handle(c, op, a):
     if op == "git.pr":
         return c.need("pr", a["candidate"])
     if op == "git.prune":
-        w = c.need("workspace", a["attempt"])
-        if w.get("removed"):
-            return w
-        validate(w)
-        p = c.need("project", w["project"])
-        candidate = w.get("candidate")
-        require(candidate and c.get("pr", candidate, {}).get("state") == "landed", "unmerged")
-        for n, path in w["paths"].items():
-            require(
-                not git(path, "status", "--porcelain", "--ignored") and not git(path, "stash", "list"),
-                "at_risk",
-            )
-            require(git(path, "merge-base", heads(p)[n], "HEAD") == git(path, "rev-parse", "HEAD"), "at_risk")
-        for n, path in w["paths"].items():
-            git(mirrors(p)[n], "worktree", "remove", path)
-            git(mirrors(p)[n], "branch", "-d", w["branch"])
-        return c.put("workspace", w["id"], dict(w, removed=True))
+        return prune(c, a["attempt"])
     if op == "check.baseline":
         import delivery_baseline
         return delivery_baseline.measure(c, a)
