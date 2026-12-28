@@ -35,12 +35,13 @@ def validate(settings, *, ticket=False):
 
 def protect(c):
     # Old readers would silently ignore mandatory isolation on new work.
-    c.db.execute("pragma user_version=3")
+    if c.db.execute("pragma user_version").fetchone()[0] < 3:
+        c.db.execute("pragma user_version=3")
 
 
 def require_configured(c):
     """Only factory approval can raise the reader version needed for rollback and recovery."""
-    require(config(c).get("approval") and c.db.execute("pragma user_version").fetchone()[0] == 3,
+    require(config(c).get("approval") and c.db.execute("pragma user_version").fetchone()[0] >= 3,
             "execution_not_configured", "approve execution.configure on this factory first")
 
 
@@ -70,7 +71,8 @@ def requested(c, a):
 def preview(c, a):
     settings = requested(c, a)
     scope = dict(instance=c.instance, settings=settings, expected=a["expected"], worker=local(c),
-                 implementation=implementation(), minimum_reader=3)
+                 implementation=implementation(),
+                 minimum_reader=max(3, c.db.execute("pragma user_version").fetchone()[0]))
     if "firecracker" in settings.get("providers", []):
         import execution_firecracker as fc
 

@@ -3,6 +3,7 @@
 import json
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
@@ -34,6 +35,45 @@ class BrowserEvidence(unittest.TestCase):
 
         with patch.object(economy_report, "cmd", probe):
             return economy_report.measure(context, self.release, self.binding)
+
+    def test_each_theme_uses_one_selection_for_count_and_style(self):
+        # A second lookup would silently bind the observation to a replacement element.
+        driver = """
+        global.getComputedStyle = node => ({getPropertyValue: key => node[key]});
+        exports.chromium = {launch: async () => ({
+          async close() {},
+          async newContext({colorScheme}) {
+            return {
+              async route() {}, async close() {},
+              async newPage() {
+                let value = colorScheme === "light" ? "red" : "orange";
+                const sample = () => {
+                  const node = {color:value};
+                  value = "replacement";
+                  return node;
+                };
+                return {
+                  async setContent() {},
+                  locator: () => ({
+                    count: async () => [sample()].length,
+                    evaluate: async (fn, key) => fn(sample(), key),
+                    evaluateAll: async (fn, key) => fn([sample()], key)
+                  })
+                };
+              }
+            };
+          }
+        })};
+        """
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "node_modules/playwright"
+            module.mkdir(parents=True)
+            (module / "index.js").write_text(driver)
+            context = Mock(root=root)
+            context.read.return_value = delivery_checks.tar({"app/index.html": (0o644, b"<button>Enter</button>")})
+            result = economy_report.measure(context, self.release, self.binding)
+            self.assertEqual(result["render"], self.sample)
 
     def test_warning_does_not_change_either_observed_theme(self):
         clean = self.measure(json.dumps(self.sample))

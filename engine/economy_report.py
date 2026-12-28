@@ -20,9 +20,11 @@ const {chromium}=require(process.argv[1]);
    await c.route('**/*',r=>r.abort());
    const p=await c.newPage();
    await p.setContent(html);
-   const node=p.locator(selector);
-   const count=await node.count();
-   outputs[colorScheme]={count,value:count===1 ? await node.evaluate((e,k)=>getComputedStyle(e).getPropertyValue(k),property,{timeout:2000}) : null};
+   // Sample once. The count and style must describe the same selection, even on a busy renderer.
+   outputs[colorScheme]=await p.locator(selector).evaluateAll((nodes,key)=>({
+     count:nodes.length,
+     value:nodes.length===1 ? getComputedStyle(nodes[0]).getPropertyValue(key) : null
+   }),property);
    await c.close();
   }
   console.log(JSON.stringify(outputs));
