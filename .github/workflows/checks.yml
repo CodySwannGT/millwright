@@ -113,6 +113,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
+      - name: Check archive upload requests against the pinned AWS SDK model
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+            -r scripts/aws/sdk-requirements.txt
+          cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
       - name: Record release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
