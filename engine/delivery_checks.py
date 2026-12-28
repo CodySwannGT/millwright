@@ -534,7 +534,7 @@ def system_chrome(pin):
 def browser_identity():
     pin = check_browser_pin()
     override = system_chrome(pin) if pin else {}
-    return dict(playwright_identity(), **override)
+    return dict(playwright_identity(), ui=digest((ROOT / "delivery_ui.js").read_bytes()), **override)
 
 
 @functools.lru_cache(maxsize=1)

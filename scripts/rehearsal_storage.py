@@ -18,50 +18,72 @@ def volume(path):
 def inspect(home, directory, destination):
     bindings, available = {}, {}
     for name, path in (("home", home), ("scratch", directory), ("destination", destination)):
+        if name == "scratch" and directory is None:
+            continue
         require(path.is_absolute() and path == path.resolve(), "canonical_directory_required")
         private(path)
         v = volume(path)
         available[name] = v.pop("free")
         bindings[name] = dict(v, path=str(path), inode=path.stat().st_ino)
-    require(stat.S_IMODE(directory.stat().st_mode) == 0o700, "private_scratch_required")
+    if directory is not None:
+        require(stat.S_IMODE(directory.stat().st_mode) == 0o700, "private_scratch_required")
     for key in ("device", "filesystem"):
-        require(bindings["home"][key] != bindings["scratch"][key] == bindings["destination"][key],
+        target = bindings["destination"][key]
+        require(bindings["home"][key] != target and (directory is None or bindings["scratch"][key] == target),
                 "separate_staging_volume_required")
     return bindings, available
 
 
-def propose(path, home, controller, image, output, recipient, disk):
+def propose(path, home, controller, image, output, recipient, disk, *, handoff=False):
     require(disk and valid("sha256:[0-9a-f]{64}", image), "pinned_disk_guest_required")
     private(path.parent)
     spec = read(path)
     sizes = {"material", "limit", "expanded", "spare", "data_spare"}
-    require(isinstance(spec, dict) and set(spec) == sizes | {"request", "directory"}
-            and valid("rehearse-[a-f0-9]{32}", spec["request"]) and isinstance(spec["directory"], str)
+    require(isinstance(spec, dict), "invalid_staging_plan")
+    staged = not handoff or "directory" in spec
+    fields = sizes | {"request"} | ({"directory"} if staged else set())
+    require(set(spec) == fields and valid("rehearse-[a-f0-9]{32}", spec["request"])
             and all(type(spec[k]) is int and 0 < spec[k] < 2**60 for k in sizes), "invalid_staging_plan")
-    folder = Path(spec["directory"])
-    require(str(folder) == spec["directory"] and not folder.is_relative_to(home)
-            and not home.is_relative_to(folder), "invalid_staging_path")
+    folder = None
+    if staged:
+        require(isinstance(spec["directory"], str), "invalid_staging_plan")
+        folder = Path(spec["directory"])
+        require(str(folder) == spec["directory"] and not folder.is_relative_to(home)
+                and not home.is_relative_to(folder), "invalid_staging_path")
     bindings, _ = inspect(home, folder, output.parent)
-    device = bindings["scratch"]
+    device = bindings["destination"]
     limit, spare = spec["limit"], spec["spare"]
-    # Allow for gzip expansion, encryption and filesystem overhead. Keep both
-    # host ciphertexts throughout. The guest writes its own two streams.
     cipher = limit + (limit + 49) // 50 + (16 << 20)
-    scratch = dict(directory=str(folder), device=device["device"], inode=device["inode"],
-                   limit=limit, reserve=spare + 2*cipher)
-    material = dict(limit=spec["material"], reserve=spec["data_spare"])
+    allocated = cipher
+    if handoff:
+        fs = os.statvfs(output.parent)
+        block = max(fs.f_bsize, fs.f_frsize)
+        require(block > 0, "unknown_filesystem")
+        allocated = ((cipher + block - 1) // block) * block
+    # With an explicit handoff, two host streams plus one incoming guest stream
+    # become one host stream plus two guest streams. Recheck during the transition.
     guest = dict(device=device["device"], filesystem=device["filesystem"], reserve=spare,
-                 required=spare + 2*cipher + 2*max(spec["expanded"], limit))
-    return dict(schema=1, op="backup.staged", version=VERSION, image=image, controller=controller, disk=disk,
-                output=str(output), recipient=recipient, bindings=bindings, spec=spec, scratch=scratch,
-                material=material, expansion=dict(limit=spec["expanded"]), guest=guest, ciphertext_limit=cipher,
-                data_required=material["limit"] + material["reserve"],
-                peak=max(limit + scratch["reserve"], 2*cipher + guest["required"]))
+                 required=spare + (allocated if handoff else 2*cipher) + 2*max(spec["expanded"], limit))
+    plan = dict(schema=1, op="backup.staged" if staged else "backup", version=VERSION, image=image,
+                controller=controller, disk=disk, output=str(output), recipient=recipient, bindings=bindings,
+                spec=spec, guest=guest, ciphertext_limit=cipher, peak=2*allocated + guest["required"],
+                data_required=spec["material"] + spec["data_spare"])
+    if staged:
+        scratch = dict(directory=str(folder), device=device["device"], inode=bindings["scratch"]["inode"],
+                       limit=limit, reserve=spare + 2*allocated)
+        plan.update(scratch=scratch, material=dict(limit=spec["material"], reserve=spec["data_spare"]),
+                    expansion=dict(limit=spec["expanded"]), peak=max(limit + scratch["reserve"], plan["peak"]))
+    else:
+        # Ordinary capture keeps the frozen tar on the controller volume.
+        plan["data_required"] += limit
+    if handoff:
+        plan["handoff"] = dict(phase="close_trial_before_restore", per_stream=allocated)
+    return plan
 
 
 def check(plan, phase):
     home = Path(plan["bindings"]["home"]["path"])
-    folder = Path(plan["scratch"]["directory"])
+    folder = Path(plan["scratch"]["directory"]) if "scratch" in plan else None
     bindings, free = inspect(home, folder, Path(plan["output"]).parent)
     require(bindings == plan["bindings"], "staging_volume_changed")
     spec = plan["spec"]
@@ -71,14 +93,15 @@ def check(plan, phase):
         require(0 < db.st_size <= min(spec["material"], spec["limit"], spec["expanded"]),
                 "recalculate_storage_bounds")
     data = plan["data_required"] if phase == "capture" else spec["data_spare"]
-    minimum = dict(capture=plan["peak"], restore=plan["guest"]["required"], done=spec["spare"])[phase]
-    require(free["home"] >= data and min(free["scratch"], free["destination"]) >= minimum,
+    minimum = dict(capture=plan["peak"], restore=plan["guest"]["required"],
+                   handoff=plan["guest"]["required"], done=spec["spare"])[phase]
+    require(free["home"] >= data and min(n for key, n in free.items() if key != "home") >= minimum,
             "insufficient_" + phase + "_capacity")
     return free
 
 
 def captured(plan, archive):
-    for key in ("scratch", "material", "expansion"):
+    for key in (("scratch", "material", "expansion") if plan["op"] == "backup.staged" else ()):
         receipt = archive.get(key)
         require(isinstance(receipt, dict) and receipt.get("plan") == sha(encode(plan[key]))
                 and type(receipt.get("bytes")) is int and 0 < receipt["bytes"] <= plan[key]["limit"],

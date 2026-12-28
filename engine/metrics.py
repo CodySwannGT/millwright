@@ -216,6 +216,10 @@ def record(c, a, origin="", stamp=None):
             old = db.execute(
                 "SELECT revision,hash FROM facts WHERE origin=? AND ref=?", (origin, ref)
             ).fetchone()
+            if old and source == "github-actions" and f["tags"].get("reason") == "runner_unassigned":
+                import metric_ci
+
+                f = metric_ci.reconcile_timing(f, old, h)
             rev = f.get("revision", 1)
             if old and old["hash"] == h and (rev == old["revision"] or source == "factory"):
                 prior += 1

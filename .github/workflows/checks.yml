@@ -60,7 +60,7 @@ jobs:
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_rollout test_rollout_receiver test_check_placement \
             test_environment_readiness test_effectiveness.Effectiveness.test_controlled_price \
-            test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_stale_install \
+            test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_archive_multipart test_stale_install \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
             test_backup_concurrency.SnapshotBoundary.test_frozen_tar_releases_consumed_space_and_preserves_bytes \
             test_delivery_freshness \
@@ -113,6 +113,12 @@ jobs:
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
+      - name: Check archive upload requests against the pinned AWS SDK model
+        run: |
+          python3 -m venv "$RUNNER_TEMP/sdk"
+          "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
+            -r .github/sdk-requirements.txt
+          cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
       - name: Record release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |

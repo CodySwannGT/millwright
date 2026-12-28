@@ -35,26 +35,59 @@
          current['attempts'] = db.execute('SELECT COALESCE(sum(tries),0) FROM outbox WHERE booking=?', (key,)).fetchone()[0]
 --- a/index.html
 +++ b/index.html
-@@ -41,6 +41,22 @@
-   const booking = await response.json()
-   document.querySelector('#slot').textContent = booking.slot + ':00'
-   actions.replaceChildren()
-+  function button(label, command){
-+    const node = document.createElement('button')
-+    node.textContent = label
-+    node.onclick = () => visit(command)
-+    actions.append(node)
+@@ -34,13 +34,49 @@
+   control.textContent = control.textContent === 'Sign in' ? 'Sign out' : 'Sign in'
+ }
+ const actions = document.querySelector('#actions')
+-async function visit(action){
+-  const response = await fetch('/api/booking', {method:'POST',headers:{'Content-Type':'application/json'},
+-    body: JSON.stringify({id:'guest',action,slot:10})})
+-  if(!response.ok) throw new Error('Please refresh and try again.')
+-  const booking = await response.json()
++const statusLine = document.querySelector('#status')
++function button(label, command, booking){
++  const node = document.createElement('button')
++  node.textContent = label
++  node.onclick = () => visit(command, booking)
++  actions.append(node)
++}
++function request(action, booking){
++  const data = {id:'guest',action}
++  if(booking) data.generation = booking.generation
++  if(action === 'offer') data.slot = 10
++  if(action === 'accept' || action === 'decline') data.slot = booking.offer
++  return fetch('/api/booking', {method:'POST',headers:{'Content-Type':'application/json'},
++    body:JSON.stringify(data)})
++}
++async function visit(action, previous){
++  for(const button of actions.children) button.disabled = true
++  let booking, changed
++  try {
++    let response = await request(action, previous)
++    changed = response.status === 400 && action !== 'status'
++    // Read the latest offer. Never apply the previous choice to it.
++    if(changed) response = await request('status')
++    if(!response.ok) throw new Error('Unavailable appointment')
++    booking = await response.json()
++  } catch {
++    actions.replaceChildren()
++    statusLine.textContent = 'We could not confirm your appointment. Refresh to check its status.'
++    button('Refresh appointment','status')
++    return
 +  }
++  actions.replaceChildren()
+   document.querySelector('#slot').textContent = booking.slot + ':00'
+-  actions.replaceChildren()
 +  let message = 'Your appointment is confirmed.'
 +  if(booking.offer) {
 +    message = 'A visit at ' + booking.offer + ':00 is available. Your original visit stays booked until you accept.'
-+    button('Accept','accept')
-+    button('Decline','decline')
++    button('Accept','accept',booking)
++    button('Decline','decline',booking)
 +  } else if(booking.waiting) {
 +    message = 'You are on the waitlist. Your original visit stays booked.'
-+    button('Simulate earlier opening','offer')
-+  } else if(booking.slot > 10) button('Join waitlist','join')
-+  document.querySelector('#status').textContent = message
++    button('Simulate earlier opening','offer',booking)
++  } else if(booking.slot > 10) button('Join waitlist','join',booking)
++  statusLine.textContent = (changed ? 'Your appointment changed. Review the latest details. ' : '') + message
  }
  visit('status')
  </script>

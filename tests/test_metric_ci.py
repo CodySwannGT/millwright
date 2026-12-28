@@ -52,6 +52,11 @@ def job(idx, at, attempt=1, result="success", **kw):
     )
 
 
+def unassigned(at):
+    return job(42, at, result="cancelled", started_at=timestamp(at), completed_at=timestamp(at + 902),
+               runner_id=0, runner_group_id=0, runner_name="", runner_group_name="", steps=[])
+
+
 class Metadata:
     def __init__(self):
         start = int(time.time()) - 120
@@ -140,6 +145,55 @@ class Collector(unittest.TestCase):
         self.args.outbox.mkdir(mode=0o700)
         self.args.producer = "garden-ci"
         return subprocess.check_output(["openssl", "pkey", "-in", self.args.sign_key, "-pubout"], text=True)
+
+    def test_wait_is_not_runner_time_without_assignment(self):
+        raw = unassigned(int(time.time()) - 1000)
+
+        def measure(item):
+            rows = metric_ci.actions("garden", 37, 98, 1, HEAD, [item])
+            self.assertNotIn(PRIVATE, json.dumps(rows))
+            return {r["metric"]: r["amount"] for r in rows}
+
+        self.assertEqual(measure(raw), {"ci.job": 1, "ci.retry": 0, "ci.queue_seconds": 902,
+                                       "ci.job_seconds": 0, "ci.span_seconds": 902})
+        for key, value in (("runner_id", 83), ("runner_id", False), ("runner_group_id", None),
+                           ("runner_name", PRIVATE), ("runner_group_name", PRIVATE), ("steps", [PRIVATE]),
+                           ("steps", None), ("conclusion", "failure")):
+            with self.subTest(key=key, value=value):
+                result = measure({**raw, key: value})
+                self.assertEqual([result["ci.queue_seconds"], result["ci.job_seconds"]], [0, 902])
+        self.assertIsNone(measure(dict(raw, completed_at=None))["ci.job_seconds"])
+        later = metric_ci.stamp(raw["created_at"]) + 400
+        self.assertEqual(measure(dict(raw, started_at=timestamp(later)))["ci.job_seconds"], 502)
+
+    def test_signed_rescan_corrects_only_matching_unassigned_timing(self):
+        f = self.setup_factory()
+        raw = unassigned(int(time.time()) - 1000)
+        self.api.items[0]["run_attempt"] = 1
+        self.api.pages[1] = [raw]
+        legacy = {k: v for k, v in raw.items() if k != "runner_id"}
+        original = metric_ci.actions("garden", 37, 98, 1, HEAD, [legacy], 4)
+        fresh = metric_ci.actions("garden", 37, 98, 1, HEAD, [raw], 4)
+        which = {"project": "garden", "source": "github-actions"}
+        self.assertEqual(f("metrics.record", **which, events=original)["accepted"], 5)
+        changed = next(x for x in fresh if x["metric"] == "ci.queue_seconds")
+        for stale in [dict(changed, amount=7), dict(changed, tags=dict(changed["tags"], proof="a" * 64))]:
+            self.assertEqual(f.fail("metrics.record", **which, events=[stale]), "metric_conflict")
+        public = self.signing()
+        f("metrics.trust", **which, producer="garden-ci", public=public, repository_id=37, expected=0)
+        self.assertTrue(ci_collect.collect(self.args, self.api)["complete"])
+        page, = self.args.outbox.glob("*.json")
+        self.assertNotIn(PRIVATE, page.read_text())
+        envelope = json.loads(page.read_text())
+        self.assertEqual(f("metrics.import", project="garden", envelope=envelope)["accepted"], 2)
+        self.assertEqual(f("metrics.record", **which, events=fresh)["duplicates"], 5)
+        self.assertEqual(f.fail("metrics.record", **which, events=original), "metric_conflict")
+        for metric, seconds in [("ci.job_seconds", 0), ("ci.queue_seconds", 902)]:
+            query = f("metrics.query", project="garden", metric=metric)
+            self.assertEqual(query["stats"]["total"], seconds)
+            self.assertEqual(query["stats"]["observed"], 1)
+            sample, = query["samples"]
+            self.assertEqual(sample["revision"], 2)
 
     def test_partial_rerun_does_not_bill_carried_results_twice(self):
         at = int(time.time()) - 60

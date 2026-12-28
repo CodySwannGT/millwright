@@ -76,6 +76,50 @@ def measure(c, r, binding):
     )
 
 
+def _applies(rule, binding):
+    # The design driver checks the managed index, never arbitrary replay paths.
+    return (binding["path"] == "app/index.html" and rule.get("selector") == binding["selector"]
+            and rule.get("property") == binding["property"])
+
+
+def _detector(proof, manifest, binding, theme, expected, rules):
+    """Explain a reproduced mismatch using the original release's browser observations."""
+    data = dict(theme=theme, expected=expected)
+
+    def result(kind, message):
+        return dict(detector=message, detection=dict(data, kind=kind))
+
+    unknown = result("unconfirmed", "original design check unavailable or inconsistent")
+    if not proof or proof.get("passed") is not True:
+        return unknown
+    if any(not manifest.get(k) or proof.get(k) != manifest[k] for k in ("run", "verifier", "evidence")):
+        return unknown
+    source = proof.get("manifest")
+    if not isinstance(source, dict) or any(
+        not manifest.get(k) or source.get(k) != manifest[k] for k in ("artifact", "ticket", "project", "candidate")
+    ):
+        return unknown
+    try:
+        screens = proof["integrated"]["ui"]["evidence"]
+        screen, = [row for row in screens if row["colorScheme"] == theme]
+        checks = screen["themeChecks"]
+        # A declaration alone does not establish that an assertion ran.
+        if checks != [dict(selector=r["selector"], property=r["property"], value=r[theme]) for r in rules]:
+            return unknown
+    except (KeyError, TypeError, ValueError):
+        return unknown
+    data["run"] = manifest["run"]
+    values = [row["value"] for row in checks if _applies(row, binding)]
+    if not values:
+        return result("missing_assertion", "acceptance absent from executable design assertions")
+    if len(values) != 1 or not isinstance(values[0], str):
+        return unknown
+    data.update(checked=values[0], declared=values[0])
+    if values[0] != expected:
+        return result("conflicting_assertion", "checked design value differs from requested value")
+    return result("replay_difference", "original browser check and artifact replay disagree")
+
+
 def report(c, a):
     pid = a["project"]
     releases = [r for r in c.all("release") if r["project"] == pid and r["state"] in ("retired", "active")]
@@ -109,8 +153,8 @@ def report(c, a):
         ticket = c.need("ticket", release["manifest"]["ticket"])
         exact = "Rendered " + " ".join([a["theme"], surface, binding["property"], a["expected"]])
         return exact in ticket["acceptance"] or any(
-            spec.get("selector") == binding["selector"] and spec.get("property") == binding["property"]
-            and spec.get(a["theme"]) == a["expected"] for spec in ticket.get("design", [])
+            _applies(spec, binding) and spec.get(a["theme"]) == a["expected"]
+            for spec in ticket.get("design", [])
         )
 
     current = affected[-1] if a.get("current") else next((r for r in affected if r["state"] == "active"), affected[-1])
@@ -155,8 +199,7 @@ def report(c, a):
     elif not commitment(first) and (col(original) != a["expected"] or col(actual) != a["expected"]):
         state = "unconfirmed_commitment"
     elif first != current and col(actual) != a["expected"] and any(
-        rule.get("selector") == binding["selector"] and rule.get("property") == binding["property"]
-        and rule.get(a["theme"]) == col(actual)
+        _applies(rule, binding) and rule.get(a["theme"]) == col(actual)
         for rule in c.need("ticket", actual["ticket"]).get("design", [])
     ):
         state = "superseded_intent"
@@ -165,6 +208,8 @@ def report(c, a):
     else:
         state = "regression" if col(actual) != a["expected"] else "not_reproduced"
     if state in ("incomplete", "corrected"):
+        manifest = first["manifest"]
+        proof = c.get("verification", manifest["run"]) if manifest.get("run") else None
         c.put(
             "correction",
             origin["id"],
@@ -173,10 +218,9 @@ def report(c, a):
                 report=key,
                 original=original,
                 failure="rendered " + binding["property"] + " differs from requested design",
-                detector=("declared computed value disagrees with reproduced artifact"
-                          if origin.get("design") else "acceptance absent from executable design assertions"),
-                evidence=first["manifest"]["evidence"],
+                evidence=manifest["evidence"],
                 declared=origin.get("design", []),
+                **_detector(proof, manifest, binding, a["theme"], a["expected"], origin.get("design", [])),
             ),
         )
     conflict = set(policy.get("protected_themes", [])) & set(target)

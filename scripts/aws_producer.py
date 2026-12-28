@@ -1,4 +1,4 @@
-"""Check the installed producer as data. Only a separate upgrade may replace it."""
+"""Check installed programs as data. A reviewed change replaces only the producer or only the uploader."""
 import fcntl
 import hashlib
 import json
@@ -31,6 +31,15 @@ def original(path, expected):
         return data
 
 
+def uploader(path, *args):
+    return [sys.executable, "-IB", str(path), *args]
+
+
+def stage_uploader(stage, expected):
+    # Run the exact approved uploader without sending it again.
+    (stage / "upload.py").write_bytes(original(BASE / "upload.py", expected))
+
+
 def idle():
     return subprocess.check_output(["systemctl", "show", "millwright-archive.service",
                                     "--property=ActiveState", "--value"]).strip() == b"inactive"
@@ -49,8 +58,41 @@ def usable(program, config, *, return_plan=None):
     return p.returncode == 0 and p.stdout == b"ready\n"
 
 
-def run(stage, mode, expected):
-    require(mode in ("status", "upgrade", "confirm") and BASE.resolve() == BASE and os.geteuid() == OWNER)
+def replace_uploader(stage, directory, old):
+    target = BASE / "upload.py"
+    prior = original(target, old)
+    desired = (stage / "upload.py").read_bytes()
+
+    def answer(state):
+        print(json.dumps(dict(state=state, prior=old, target=hashlib.sha256(desired).hexdigest())))
+
+    if not idle():
+        return answer("busy")
+    # The new uploader must accept every other installed file before it replaces the old one.
+    check = uploader(stage / "upload.py", "status", "--replacing", old)
+    if subprocess.run(check, stdout=subprocess.DEVNULL).returncode:
+        return answer("unavailable")
+    with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as output:
+        temp = Path(output.name)
+        try:
+            output.write(desired)
+            output.flush()
+            os.fchmod(output.fileno(), 0o644)
+            os.fsync(output.fileno())
+            if not idle():
+                return answer("busy")
+            require(original(target, old) == prior)
+            os.replace(temp, target)
+            os.fsync(directory)
+        finally:
+            temp.unlink(missing_ok=True)
+    answer("replaced")
+
+
+def run(stage, mode, expected, installed):
+    """Every mode checks the installed uploader's digest. Only an uploader change brings new bytes."""
+    require(mode in ("status", "upgrade", "confirm", "uploader") and BASE.resolve() == BASE and os.geteuid() == OWNER
+            and re.fullmatch("[0-9a-f]{64}", installed))
     directory = os.open(BASE, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -58,10 +100,13 @@ def run(stage, mode, expected):
         require(meta.st_uid == OWNER and not meta.st_mode & 0o022)
         target = BASE / "produce.py"
         prior = original(target, expected)
-        # The existing status command compares all staged files, units and configuration.
-        # It executes only the trusted staged uploader, never the installed producer.
+        # The status command compares all staged files, units and configuration. It executes only
+        # an uploader whose bytes match the approved digest, never the installed producer.
         (stage / "produce.py").write_bytes(prior)
-        status = [sys.executable, "-IB", str(stage / "upload.py"), "status"]
+        if mode == "uploader":
+            return replace_uploader(stage, directory, installed)
+        stage_uploader(stage, installed)
+        status = uploader(stage / "upload.py", "status")
         if mode == "status":
             subprocess.run(status, check=True)
             return

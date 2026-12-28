@@ -79,3 +79,57 @@ class BrowserEvidence(unittest.TestCase):
                 with self.assertRaises(core.Error) as exc:
                     self.measure(json.dumps(dict(self.sample, dark=dict(count=count, value=value))))
                 self.assertEqual(exc.exception.code, "unavailable_surface")
+
+
+class DetectionEvidence(unittest.TestCase):
+    binding = dict(path="app/index.html", selector="button", property="color")
+    manifest = dict(project="p", candidate="c", artifact="a", ticket="t", run="r", evidence=["e"], verifier="v")
+    rule = dict(selector="button", property="color", light="red", dark="purple")
+
+    def proof(self, *rules):
+        screens = [dict(colorScheme=theme, themeChecks=[
+            dict(selector=r["selector"], property=r["property"], value=r[theme]) for r in rules
+        ]) for theme in ("light", "dark")]
+        return dict(passed=True, run="r", verifier="v", evidence=["e"], manifest=self.manifest,
+                    integrated=dict(ui=dict(evidence=screens)))
+
+    def explain(self, proof, *rules, binding=None):
+        return economy_report._detector(
+            proof, self.manifest, binding or self.binding, "dark", "red", rules
+        )["detection"]
+
+    def test_unrelated_assertions_do_not_cover_the_requested_surface(self):
+        for rules in ([], [dict(self.rule, selector="header")], [dict(self.rule, property="display")]):
+            with self.subTest(rules=rules):
+                self.assertEqual(self.explain(self.proof(*rules), *rules),
+                                 dict(kind="missing_assertion", run="r", theme="dark", expected="red"))
+        other = dict(self.binding, path="app/other.html")
+        self.assertEqual(self.explain(self.proof(self.rule), self.rule, binding=other)["kind"], "missing_assertion")
+
+    def test_checked_value_separates_a_conflict_from_a_replay_difference(self):
+        extra = dict(self.rule, selector="header")
+        for value, kind in [("purple", "conflicting_assertion"), ("red", "replay_difference")]:
+            rule = dict(self.rule, dark=value)
+            self.assertEqual(self.explain(self.proof(extra, rule), extra, rule),
+                             dict(kind=kind, run="r", theme="dark", expected="red", checked=value, declared=value))
+
+    def test_only_the_original_successful_verification_can_explain_a_miss(self):
+        proof = self.proof(self.rule)
+        for key in ("run", "verifier", "evidence", "artifact", "ticket", "project", "candidate"):
+            with self.subTest(key=key):
+                changed = dict(proof, **{key: "other"}) if key in proof else dict(
+                    proof, manifest=dict(self.manifest, **{key: "other"})
+                )
+                self.assertEqual(self.explain(changed, self.rule)["kind"], "unconfirmed")
+        for bad in (None, dict(proof, passed=False), dict(proof, integrated=None), self.proof(),
+                    self.proof(dict(self.rule, dark="red"))):
+            self.assertEqual(self.explain(bad, self.rule)["kind"], "unconfirmed")
+
+    def test_missing_or_ambiguous_theme_evidence_is_inconclusive(self):
+        proof = self.proof(self.rule)
+        light, dark = proof["integrated"]["ui"]["evidence"]
+        for screens in ([light], [light, dark, dark], [dict(colorScheme="dark")], [None]):
+            proof["integrated"]["ui"]["evidence"] = screens
+            self.assertEqual(self.explain(proof, self.rule)["kind"], "unconfirmed")
+        duplicate = (self.rule, self.rule)
+        self.assertEqual(self.explain(self.proof(*duplicate), *duplicate)["kind"], "unconfirmed")

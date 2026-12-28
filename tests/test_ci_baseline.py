@@ -32,6 +32,18 @@ class Baseline(unittest.TestCase):
         self.assertEqual(subset["duration_seconds"]["p95"], 40)
         self.assertEqual((whole["failures"], subset["failures"], data["failures"]), (1, 1, 1))
 
+    def test_cancelled_without_runner_and_carried_attempt(self):
+        empty = job(0, conclusion="cancelled", runner_id=0, runner_group_id=0,
+                    runner_name="", runner_group_name="", steps=[])
+        active = dict(empty, runner_id=684, runner_name="builder", steps=[{"status": "completed"}])
+        copied = job(5, run_attempt=2, created_at="2026-01-01T00:20:00Z")
+        result = summarize([empty, active, copied])
+        self.assertEqual([result[k] for k in ("jobs", "cancelled", "excluded_from_timing")], [3, 2, 1])
+        self.assertEqual(result["duration_seconds"], dict(observed=2, missing=0, p50=0, p95=60))
+        self.assertEqual(result["queue_seconds"], dict(observed=2, missing=0, p50=0, p95=60))
+        self.assertEqual(result["total_job_minutes"], 1)
+        self.assertNotIn("builder", json.dumps(result))
+
     def test_absent_invalid_skipped_and_zero(self):
         data = summarize([
             job(0, completed_at=None), job(30, created_at=None, labels=[], conclusion="timed_out"),
