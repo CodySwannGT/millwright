@@ -31,7 +31,8 @@ def run(rid, **changes):
 
 def job(rid, jid, seconds, conclusion="success", *, age=90, **changes):
     end = int(time.time()) - age
-    return dict(dict(id=jid, run_id=rid, run_attempt=1, started_at=timestamp(end - seconds),
+    return dict(dict(id=jid, run_id=rid, run_attempt=1, created_at=timestamp(end - seconds - 2),
+                     started_at=timestamp(end - seconds),
                      completed_at=timestamp(end), conclusion=conclusion, status="completed",
                      name="PRIVATE", labels=["PRIVATE"]), **changes)
 
@@ -86,6 +87,26 @@ class Observations(unittest.TestCase):
             pages.runs[1].update(extra)
             with self.assertRaisesRegex(ci.Invalid, "invalid_or_unexpected_run"):
                 ci.sample(args(), o, {}, pages)
+
+    def test_retry_ignores_prior_execution_with_new_job_id(self):
+        pages = Pages()
+        pages.runs = [run(5, run_attempt=2)]
+        copied = job(5, 501, 54, age=1000, run_attempt=2, created_at=timestamp(int(time.time()) - 200))
+        current = job(5, 502, 8, run_attempt=2)
+        pages.jobs[5] = [copied, current]
+        o = dict(source="github", rev=1, standing=dict(seconds=86400))
+        report, events, cached, _ = ci.sample(args(limit=1), o, {}, pages)
+        self.assertEqual(report["excluded"]["carried"], 1)
+        self.assertEqual([x["amount"] for x in events], [8])
+        again, replayed, _, _ = ci.sample(args(limit=1), o, cached, pages)
+        self.assertEqual(again["cached_attempts"], 1)
+        self.assertEqual(replayed, events)
+        pages.jobs[5] = [copied]
+        with self.assertRaisesRegex(ci.Invalid, "run_without_timed_jobs"):
+            ci.sample(args(limit=1), o, {}, pages)
+        pages.jobs[5] = [dict(current, created_at=None)]
+        with self.assertRaisesRegex(ci.Invalid, "invalid_github_timestamp"):
+            ci.sample(args(limit=1), o, {}, pages)
 
     def test_timeout_and_retry_identity(self):
         pages = Pages()

@@ -7,6 +7,7 @@ The controller and a remote CI host use exactly the same reducer.
 from datetime import datetime
 import re
 
+import ci_timing
 from core import digest, now, require, safe
 
 
@@ -89,7 +90,7 @@ def minimize(job, run_id, attempt, sha):
         and isinstance(job.get("name"), str),
         "ci_job_metadata",
     )
-    return dict(
+    row = dict(
         job_id=number(job["id"]),
         conclusion=job["conclusion"],
         runner=digest(sorted(set(labels))) if labels else "unknown",
@@ -98,6 +99,28 @@ def minimize(job, run_id, attempt, sha):
         start=stamp(job.get("started_at")),
         end=stamp(job.get("completed_at")),
     )
+    if ci_timing.unassigned(job):
+        row["unassigned"] = True
+    return row
+
+
+def timing_proof(prior_hash, row):
+    tags = {k: v for k, v in row["tags"].items() if k != "proof"}
+    return digest([prior_hash, row["project"], row["id"], row["metric"], row["at"], row["amount"], tags])
+
+
+def reconcile_timing(row, old, stamp):
+    """A corrected collection can be a first observation or a rescan of the original clocks."""
+    tags = row["tags"]
+    if not (row["metric"] in ("ci.job_seconds", "ci.queue_seconds")
+            and tags.get("conclusion") == "cancelled" and tags.get("reason") == "runner_unassigned"
+            and "revision" not in row and "supersedes" not in row):
+        return row
+    if old["revision"] == 2 and old["hash"] == stamp:
+        return dict(row, revision=2)
+    if old["revision"] == 1 and tags.get("proof") == timing_proof(old["hash"], row):
+        return dict(row, revision=2, supersedes=old["hash"])
+    return row
 
 
 def attempt_facts(project, repository_id, run_id, attempt, sha, jobs, workflow=None):
@@ -116,17 +139,21 @@ def attempt_facts(project, repository_id, run_id, attempt, sha, jobs, workflow=N
         yield fact(project, "ci.job", job, at, 1, tags)
         if j["conclusion"] == "skipped":
             continue
-        # A partial rerun can return a new job ID with the prior execution's
-        # entire time interval. Retain the provider record but charge no work
-        # or waiting time to the new attempt for an earlier result.
-        if (attempt > 1 and j["created"] and j["start"] and j["end"]
-                and j["start"] <= j["end"] < j["created"]):
+        if ci_timing.carried(attempt, j["created"], j["start"], j["end"]):
             continue
         timed.append(j)
         if j["conclusion"] in FAILURES:
             failed.append(j["end"])
-        yield fact(project, "ci.queue_seconds", job, at, between(j["created"], j["start"]), tags)
-        yield fact(project, "ci.job_seconds", job, at, between(j["start"], j["end"]), tags)
+        wait, work = between(j["created"], j["start"]), between(j["start"], j["end"])
+        queued = j.get("unassigned") is True and wait == 0 and work is not None and work > 0
+        for metric, seconds, corrected in (("ci.queue_seconds", wait, work), ("ci.job_seconds", work, 0)):
+            row = fact(project, metric, job, at, seconds, tags)
+            if queued:
+                # Bind a rescan to the exact observation made by an older collector.
+                prior = digest({k: row[k] for k in ("metric", "id", "at", "amount", "tags")})
+                row.update(amount=corrected, tags=dict(tags, reason="runner_unassigned"))
+                row["tags"]["proof"] = timing_proof(prior, row)
+            yield row
     at = max(j["end"] or j["start"] or j["created"] for j in jobs)
     yield fact(project, "ci.retry", key, at, int(attempt > 1), scope)
     if timed:

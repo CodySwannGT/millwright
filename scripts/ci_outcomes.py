@@ -10,11 +10,12 @@ import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ci_baseline import Parser, Unavailable, page, timing
+import ci_timing
 from factory_common import ID, Invalid, SCRIPTS, directory, encode, lock, private, read, require, save, sha, valid
 
 MAX_RUNS = 100
 RUN = "id,run_attempt,status,conclusion,path,updated_at,repository_id:.repository.id,repo:.repository.full_name"
-JOB = "id,run_id,run_attempt,status,conclusion,started_at,completed_at"
+JOB = "id,run_id,run_attempt,status,conclusion,created_at,started_at,completed_at"
 TIMED = {"success", "neutral", "failure", "timed_out"}
 EXCLUDED = {"skipped", "cancelled"}
 
@@ -93,6 +94,13 @@ def jobs(base, run, fetch):
         if conclusion in TIMED:
             start, end = timestamp(job.get("started_at")), timestamp(job.get("completed_at"))
             require(start <= end <= time.time(), "invalid_job_timing")
+            if attempt > 1:
+                created = timestamp(job.get("created_at"))
+                require(created <= time.time(), "invalid_job_timing")
+                if ci_timing.carried(attempt, created, start, end):
+                    minimized.append([job["id"], "carried", None, None])
+                    continue
+                require(created <= start, "invalid_job_timing")
             duration, at = end - start, int(end)
         minimized.append([job["id"], conclusion, duration, at])
     return minimized
@@ -139,6 +147,9 @@ def sample(a, o, cache, fetch):
         counts["prior_attempts_outside_sample"] += attempt - 1
         release = sha(encode([repo_id, rid, attempt]))
         key = sha(encode([release, timestamp(run.get("updated_at")), run["conclusion"]]))
+        if attempt > 1:
+            # Older retry projections did not distinguish copied results. Keep the coverage anchor.
+            key = sha(encode([key, "created_at"]))
         rows = cache.get("attempts", {}).get(key)
         if rows is None:
             rows = jobs(base, run, fetch)
@@ -153,7 +164,7 @@ def sample(a, o, cache, fetch):
         for job_id, conclusion, seconds, at in rows:
             require(job_id not in seen, "duplicate_job")
             seen.add(job_id)
-            if conclusion in EXCLUDED:
+            if conclusion in EXCLUDED or conclusion == "carried":
                 counts[conclusion] += 1
                 continue
             if at <= cutoff:
@@ -173,6 +184,8 @@ def sample(a, o, cache, fetch):
                   failed=counts["failed"], duration_seconds=timing(durations), cutoff=cutoff, gap=gap, recorded=False)
     if a.lookback is not None:
         report["coverage"] = coverage
+    if counts["carried"]:
+        report["excluded"]["carried"] = counts["carried"]
     updated = dict(repository_id=repo_id, attempts=attempts, recorded_head=anchor)
     return report, events, updated, runs[0]["id"]
 
