@@ -118,6 +118,7 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/sdk"
           "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
             -r .github/sdk-requirements.txt
+          "$RUNNER_TEMP/sdk/bin/python" -m pip check
           cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
       - name: Record release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
