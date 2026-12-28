@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+import index_rows
 import intent
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
@@ -407,7 +408,7 @@ def search(c, a, *, at=None):
 
     sources = []
     expanded = set().union(*aliases.values())
-    for r in json.loads(c.read(idx["blob"])):
+    for r in index_rows.read(c, idx):
         text = words(r["text"])
         rank = score([text, words(r["path"])], expanded)
         if rank:

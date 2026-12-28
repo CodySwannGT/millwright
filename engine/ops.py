@@ -774,9 +774,11 @@ def restore(c, a, *, checked=False):
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 version = src.execute("pragma user_version").fetchone()[0]
-                require(version in (1, 2, 3) and (meta["schema"] in (1, 2) if version == 1
+                require(version in (1, 2, 3, 4) and (meta["schema"] in (1, 2) if version == 1
                         else meta["schema"] == version + 1), "INCOMPATIBLE")
-                if version == 3:
+                if version == 4:
+                    c.db.execute("pragma user_version=4")
+                elif version == 3:
                     c.db.execute("pragma user_version=3")
                 elif version == 2:
                     c.db.execute("pragma user_version=2")
@@ -798,6 +800,8 @@ def restore(c, a, *, checked=False):
                 require(not c.get("execution", "local")
                         and not any("execution" in p["policy"] for p in projects)
                         and not any("execution" in t for t in c.all("ticket")), "INCOMPATIBLE")
+            import index_rows
+            index_rows.check_restore(c, p, version)
             for row in c.db.execute("select * from records").fetchall():
                 if meta["home"] + "/" in row["data"]:
                     c.put(
