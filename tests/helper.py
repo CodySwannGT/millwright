@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -56,14 +57,25 @@ class Factory:
                 "superseded_intent", "incomplete", "corrected", "regression", "not_reproduced",
             ):
                 state = "other"
+            probe = None
+            if reply and not reply["ok"] and status == 1 and isinstance(message := reply.get("message"), str):
+                if reason == "executor_failed" and (match := re.fullmatch(
+                    r"Browser replay (error|timeout) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", message
+                )):
+                    probe = dict(stage=match[2], kind=match[1])
+                elif reason == "executor_unavailable" and message == "node TimeoutExpired":
+                    probe = dict(stage="node", kind="timeout")
             if path := os.getenv("MW_TRACE"):
                 row = dict(test=self.test, elapsed=time.monotonic() - start, op="learning.report",
                            ok=bool(reply and reply["ok"]), reason=reason, request=None, instance=None,
                            result={"state": state} if state else None, failure=failure, exit=status)
+                if probe:
+                    row["probe"] = probe
                 with open(path, "a") as log:
                     log.write(json.dumps(row) + "\n")
             if failure:
-                raise AssertionError(f"learning.report failure={failure} exit={status} reason={reason}") from None
+                detail = " stage={stage} kind={kind}".format(**probe) if probe else ""
+                raise AssertionError(f"learning.report failure={failure} exit={status} reason={reason}{detail}") from None
             return reply
 
         try:
