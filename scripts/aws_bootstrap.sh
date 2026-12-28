@@ -212,7 +212,9 @@ if ! as_controller millwright commission >"$tmp/commission.json" ||
         "Worker qualification failed: " + .' "$tmp/commission.json" >&2
     exit 1
 fi
-as_controller millwright status | jq -e '.ok and .result.instance.autonomous == false' >/dev/null
+controller=$(as_controller millwright status |
+    jq -esr 'select(length == 1) | .[0] | select(.ok == true and .result.instance.autonomous == false) |
+        .result.instance.uuid | select(type == "string" and length == 32 and test("^[0-9a-f]{32}$"))')
 if [[ -n $recipient ]]; then
     install -d -m 700 -o millwright -g millwright "$data/backups"
     install -m 644 aws_backup.py "$base/backup.py"
@@ -223,7 +225,7 @@ ConditionUser=millwright
 [Service]
 Type=oneshot
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-ExecStart=/usr/bin/python3 -IB $base/backup.py $recipient
+ExecStart=/usr/bin/python3 -IB $base/backup.py $recipient $controller
 UMask=0077
 UNIT
     cat >/etc/systemd/user/millwright-backup.timer <<'UNIT'

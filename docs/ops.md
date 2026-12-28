@@ -120,12 +120,18 @@ age-keygen -o "$RECOVERY_KEY"
 RECIPIENT=$(age-keygen -y "$RECOVERY_KEY")
 millwright pause
 millwright backup --recipient "$RECIPIENT" --output "$OFFSITE"
-# On a fresh installation with access to the same fencing authority
+# Keep the successful backup receipt independently. On a fresh host with the same fencing authority,
+# use its sha256 and snapshot_audit JSON object after authenticating the receipt.
 millwright setup
-millwright restore --file "$OFFSITE" --identity "$RECOVERY_KEY" --sha256 "$DIGEST"
+millwright restore checked --file "$OFFSITE" --identity "$RECOVERY_KEY" \
+  --sha256 "$DIGEST" --snapshot-audit "$SNAPSHOT_AUDIT"
 millwright audit verify
 millwright doctor
 ```
+
+Ordinary and staged backup receipts include `snapshot_audit`, the event count and last hash from the frozen database. The live controller can advance before it records the export. Use the receipt for the exact archive. Its time and the later upload time cannot identify the last included event. This receipt alone cannot confirm an offsite upload.
+
+`restore checked` verifies the event chain and requires the supplied count and head to match before transferring the writer. Stop on disagreement, missing evidence or an unsupported operation. Keep the original receipt and reconcile later work separately. Older receipts may lack this field. For those archives, the original `millwright restore --file "$OFFSITE" --identity "$RECOVERY_KEY" --sha256 "$DIGEST"` remains available. Keep dispatch paused until the restored history and the gap have been checked against independent records.
 
 Restore checks that the decrypted input contains one complete compressed stream and one tar with its end markers. Keep the original ciphertext and receipt. If the decoder reports `INVALID_BACKUP`, inspect the source copy and the digest before taking further action. A rejected input leaves the writer authority in place.
 

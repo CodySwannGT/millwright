@@ -80,6 +80,110 @@ class Producer(unittest.TestCase):
         return subprocess.run([sys.executable, "-IB", script, self.public], env=dict(self.env, INTERRUPT=mode),
                               capture_output=True, text=True, cwd=self.root, timeout=60)
 
+    def scheduled(self, mode, *options):
+        instance = self.controller("status")["instance"]["uuid"]
+        return subprocess.run([sys.executable, "-IB", ROOT / "scripts/aws_backup.py",
+                               self.public, instance, *options], env=dict(self.env, INTERRUPT=mode),
+                              capture_output=True, text=True, cwd=self.root, timeout=60)
+
+    def test_missing_fifth_reply_blocks_the_next_scheduled_export(self):
+        for _ in range(4):
+            self.assertEqual(self.scheduled("initial").returncode, 0)
+        failed = self.scheduled("lost")
+        self.assertNotEqual(failed.returncode, 0)
+        self.assertEqual(failed.stdout, "")
+        self.intact(5)
+        before = {p: p.read_bytes() for p in self.backups.iterdir()}
+        for args in ((), ("--probe",)):
+            result = self.scheduled("initial", *args)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(result.stdout, "")
+            self.assertIn("retention", result.stderr)
+            self.assertEqual(before, {p: p.read_bytes() for p in self.backups.iterdir()})
+            self.intact(5)
+
+    def test_failed_rotation_still_returns_the_current_file_but_blocks_the_next_timer(self):
+        for _ in range(4):
+            self.assertEqual(self.scheduled("initial").returncode, 0)
+        exported = self.scheduled("history-cut")
+        self.assertEqual(exported.returncode, 0, exported.stderr)
+        self.assertIn("preserved for inspection", exported.stderr)
+        self.assertTrue(Path(json.loads(exported.stdout)["output"]).is_file())
+        result = self.scheduled("initial")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.intact(5)
+
+    def test_count_unmatched_names_without_following_them_or_relying_on_receipts(self):
+        for i in range(4):
+            (self.backups / f"mw-{i:032x}.age").write_bytes(b"unconfirmed")
+        (self.backups / "notes.age").write_bytes(b"unrelated")
+        link = self.backups / ("mw-" + "f" * 32 + ".age")
+        link.symlink_to(self.root / "missing")
+        result = self.scheduled("initial")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("retention", result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(link.is_symlink())
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+        link.unlink()
+        probe = self.scheduled("initial", "--probe")
+        self.assertEqual((probe.returncode, probe.stdout), (0, "ready\n"))
+        self.assertFalse((self.root / "count").exists())
+
+    def test_ordinary_schedule_can_rotate_again_after_a_success(self):
+        for _ in range(6):
+            done = self.scheduled("initial")
+            self.assertEqual(done.returncode, 0, done.stderr)
+            self.assertTrue(Path(json.loads(done.stdout)["output"]).is_file())
+        self.assertEqual(len(list(self.backups.glob("mw-*.age"))), 4)
+        self.assertEqual(len(self.controller("list", kind="backup")), 6)
+
+    def test_inspect_retention_only_reports_local_evidence(self):
+        approved = self.public
+        key = self.root / "second"
+        subprocess.run(["age-keygen", "-o", key], check=True, capture_output=True)
+        other = subprocess.check_output(["age-keygen", "-y", key], text=True).strip()
+        paths = []
+        for recipient in (approved, approved, other, approved):
+            self.public = recipient
+            response = self.scheduled("initial")
+            self.assertEqual(response.returncode, 0, response.stderr)
+            paths.append(Path(json.loads(response.stdout)["output"]))
+        damaged = paths[1]
+        data = damaged.read_bytes()
+        damaged.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+        orphan = self.backups / ("mw-" + "c" * 32 + ".age")
+        orphan.write_bytes(b"unconfirmed")
+        before = {p: p.read_bytes() for p in self.backups.iterdir()}
+        old = self.controller("list", kind="backup")
+        report = self.scheduled("initial", "--inspect-retention")
+        self.assertEqual(report.returncode, 0, report.stderr)
+        result = json.loads(report.stdout)
+        self.assertEqual(result, dict(blocked=True, upload="unknown", files={
+            paths[0].name: "matched", damaged.name: "unverified", paths[2].name: "other_recipient",
+            paths[3].name: "matched", orphan.name: "unmatched"}))
+        repeated = self.scheduled("repeat", "--inspect-retention")
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(sum(v == "ambiguous" for v in json.loads(repeated.stdout)["files"].values()), 1)
+        for mode in ("history-lost", "history-cut"):
+            bad = self.scheduled(mode, "--inspect-retention")
+            self.assertNotEqual(bad.returncode, 0)
+            self.assertEqual(bad.stdout, "")
+        self.assertEqual(before, {p: p.read_bytes() for p in self.backups.iterdir()})
+        self.assertEqual(old, self.controller("list", kind="backup"))
+        self.assertEqual((self.root / "count").read_text(), "1111")
+
+    def test_inspection_cannot_resolve_an_interrupted_staged_request(self):
+        pending = self.backups / ".pending-staged-export"
+        pending.write_bytes(b"evidence")
+        result = self.scheduled("initial", "--inspect-retention")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertEqual(pending.read_bytes(), b"evidence")
+        self.assertFalse((self.root / "count").exists())
+
     def intact(self, count):
         self.assertEqual((self.root / "count").read_text(), "1" * count)
         records = self.controller("list", kind="backup")
@@ -321,3 +425,60 @@ class Producer(unittest.TestCase):
         self.assertFalse(marker.exists())
         self.assertEqual(list(folder.iterdir()), [])
         self.intact(3)
+
+
+class StagedRetention(unittest.TestCase):
+    """A staged request never adds a sixth local export (#154)."""
+    setUp = Producer.setUp
+
+    def staged(self, *flags):
+        sys.path.insert(0, str(ROOT / "scripts"))
+        self.addCleanup(sys.path.remove, str(ROOT / "scripts"))
+        import factory_recovery
+        base, fs = self.backups.stat(), os.statvfs(self.backups)
+        spec = dict(material=2 << 20, data_reserve=1 << 20, data_filesystem=fs.f_fsid,
+                    data_device=base.st_dev, output_inode=base.st_ino,
+                    scratch=dict(directory=str(self.root / "scratch"), device=base.st_dev + 1, inode=1,
+                                 limit=4 << 20, reserve=1 << 20), scratch_filesystem=fs.f_fsid + 1)
+        program = factory_recovery.scripts(spec)["produce.py"]
+        program = program.decode() if isinstance(program, bytes) else program
+        instance = self.controller("status")["instance"]["uuid"]
+        return subprocess.run([sys.executable, "-IB", "-", self.public, instance, *flags], input=program,
+                              env=dict(self.env, INTERRUPT="initial"), capture_output=True, text=True,
+                              cwd=self.root, timeout=60)
+
+    def names(self, count):
+        for n in range(count):
+            (self.backups / ("mw-%032x.age" % n)).write_bytes(b"x")
+
+    def held(self, result):
+        return result.returncode != 0 and "inspect backup retention before retry" in result.stderr
+
+    def test_five_managed_names_stop_a_staged_request_and_probe_before_any_backup(self):
+        self.names(3)
+        (self.backups / ("mw-%032x.age" % 7)).symlink_to(self.root / "missing")  # Never followed.
+        (self.backups / ("mw-%032x.age" % 8)).mkdir()
+        before = sorted(os.listdir(self.backups))
+        for flags in ((), ("--probe",)):
+            self.assertTrue(self.held(self.staged(*flags)))
+        self.assertEqual(sorted(os.listdir(self.backups)), before)
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_a_pending_record_is_kept_for_inspection(self):
+        self.names(5)
+        pending = self.backups / ".pending-staged-export"
+        pending.write_bytes(b"evidence")
+        self.assertTrue(self.held(self.staged()))
+        self.assertEqual(pending.read_bytes(), b"evidence")
+        inspected = self.staged("--inspect-pending")
+        self.assertFalse(self.held(inspected))  # Inspection still reads the record as before.
+        self.assertEqual(pending.read_bytes(), b"evidence")
+        self.assertFalse((self.root / "count").exists())
+
+    def test_four_managed_names_and_unrelated_files_do_not_hold(self):
+        self.names(4)
+        for other in ("notes.txt", "mw-short.age", "mw-%032x.age.tmp" % 9):
+            (self.backups / other).write_bytes(b"x")
+        self.assertFalse(self.held(self.staged()))
+        self.assertFalse(self.held(self.staged("--probe")))

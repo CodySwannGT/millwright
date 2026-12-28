@@ -573,7 +573,7 @@ def backup(c, a, retire=False, staged=False):
                 generations = backup_snapshot.inventory(c.home, BACKUP_DIRS)
                 c.unlock()
             require(dst.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
-            if "rehearsal" in a:
+            if not retire:
                 # The live log can advance after unlock. Use the frozen copy.
                 count = dst.execute("select count(*) from events").fetchone()[0]
                 head = dst.execute("select hash from events order by seq desc limit 1").fetchone()
@@ -633,7 +633,7 @@ def backup(c, a, retire=False, staged=False):
             material.check()
         staging.close()
         receipt = seal_snapshot(snapshot, destinations)
-        if "rehearsal" in a:
+        if not retire:
             receipt["snapshot_audit"] = boundary
         if material:
             receipt["material"] = dict(plan=digest(a["material"]), bytes=material.used)
@@ -719,7 +719,13 @@ def invalidate(c):
             )
 
 
-def restore(c, a):
+def restore(c, a, *, checked=False):
+    expected = a.get("snapshot_audit")
+    if checked or "snapshot_audit" in a:
+        require(isinstance(expected, dict) and set(expected) == {"count", "head"}
+                and type(expected["count"]) is int and expected["count"] > 0
+                and isinstance(expected["head"], str) and re.fullmatch("[0-9a-f]{64}", expected["head"]),
+                "INVALID_SNAPSHOT_AUDIT")
     require(
         not c.all("project") and not c.all("ticket") and not c.all("grant") and not c.all("restore"),
         "FRESH_INSTANCE_REQUIRED",
@@ -784,6 +790,8 @@ def restore(c, a):
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
             # Capture the verified prefix before relocation and access reset append events.
             boundary = c.call("audit.verify", {})
+            if expected is not None:
+                require(boundary == expected, "SNAPSHOT_AUDIT_MISMATCH")
             projects = c.all("project")
             require(version >= 2 or not any(row.get("preserved_assets") for row in projects), "INCOMPATIBLE")
             if version < 3:
@@ -882,8 +890,8 @@ def handle(c, op, a):
         return backup_receipt(c, a)
     if op in ("backup", "offboard", "backup.staged"):
         return backup(c, a, retire=op == "offboard", staged=op == "backup.staged")
-    if op == "restore":
-        return restore(c, a)
+    if op in ("restore", "restore.checked"):
+        return restore(c, a, checked=op == "restore.checked")
     if op == "archive":
         return archive(c, a)
     if op == "provision":

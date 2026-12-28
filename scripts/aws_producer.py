@@ -78,19 +78,18 @@ def run(stage, mode, expected):
         subprocess.run(status, check=True, stdout=subprocess.DEVNULL)
         desired = (stage / "next.py").read_bytes()
         marker = b"\nSTAGING = json.loads(bytes.fromhex("
-        if marker in desired or marker in prior:
-            require(b'"--probe"' in desired)
-            previous = None
-            if marker not in desired:
-                # Only the literal policy on the already verified producer is data.
-                # Do not assume the original filesystem can still hold a full tar.
-                encoded = re.findall(rb'^STAGING = json.loads\(bytes.fromhex\("([0-9a-f]+)"\)\)$', prior, re.M)
-                require(len(encoded) == 1)
-                previous = json.loads(bytes.fromhex(encoded[0].decode("ascii")))
-                require(isinstance(previous, dict))
-            if not usable(desired, json.loads((stage / "config.json").read_bytes()), return_plan=previous):
-                print(json.dumps(dict(state="unavailable", prior=expected, target=hashlib.sha256(desired).hexdigest())))
-                return
+        require(b'"--probe"' in desired)
+        previous = None
+        if marker in prior and marker not in desired:
+            # Only the literal policy on the already verified producer is data.
+            # Do not assume the original filesystem can still hold a full tar.
+            encoded = re.findall(rb'^STAGING = json.loads\(bytes.fromhex\("([0-9a-f]+)"\)\)$', prior, re.M)
+            require(len(encoded) == 1)
+            previous = json.loads(bytes.fromhex(encoded[0].decode("ascii")))
+            require(isinstance(previous, dict))
+        if not usable(desired, json.loads((stage / "config.json").read_bytes()), return_plan=previous):
+            print(json.dumps(dict(state="unavailable", prior=expected, target=hashlib.sha256(desired).hexdigest())))
+            return
         with tempfile.NamedTemporaryFile(dir=BASE, delete=False) as output:
             temp = Path(output.name)
             try:

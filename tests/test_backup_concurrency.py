@@ -141,6 +141,7 @@ class BackupConcurrency(unittest.TestCase):
         f("project.create", id="before")
         item = f.home / "intelligence" / "value"
         item.write_text("before")
+        boundary = f("audit.verify")
         # Gate the real encryptor at startup without relying on CPU speed or archive size.
         gate = self.root / "age"
         gate.write_text('#!/bin/sh\nset -eu\ntouch "$READY"\nwhile [ ! -f "$GO" ]; do sleep 0.05; done\n'
@@ -179,13 +180,46 @@ class BackupConcurrency(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(f.rpc(request), result)
         receipt = result["result"]
+        self.assertEqual(receipt["snapshot_audit"], boundary)
+        self.assertGreater(f("audit.verify")["count"], boundary["count"])
+        lookup = f.rpc(dict(op="backup.receipt", args=request))
+        self.assertTrue(lookup["ok"], lookup)
+        self.assertEqual(lookup["result"], receipt)
         self.assertEqual(receipt["sha256"], hashlib.sha256(self.dest.read_bytes()).hexdigest())
         self.assertEqual(receipt["bytes"], self.dest.stat().st_size)
         self.assertEqual(len(f("list", kind="backup")), 1)
         restored = Factory(self.root / "restored")
-        restored("restore", identity=str(self.identity), file=str(self.dest), sha256=receipt["sha256"])
+        result = restored("restore", identity=str(self.identity), file=str(self.dest), sha256=receipt["sha256"])
+        self.assertEqual(result["snapshot_audit"], boundary)
         self.assertEqual([p["id"] for p in restored("list", kind="project")], ["before"])
         self.assertEqual((restored.home / "intelligence" / "value").read_text(), "before")
+
+    def test_checked_restore_refuses_the_wrong_history_before_writer_transfer(self):
+        f = self.factory
+        f("project.create", id="before")
+        boundary = f("audit.verify")
+        receipt = f("backup", recipient=self.recipient, output=str(self.dest))
+        args = dict(file=str(self.dest), identity=str(self.identity), sha256=receipt["sha256"])
+        restored = Factory(self.root / "checked")
+        fresh = restored("audit.verify")
+        owner = Path(json.loads((f.home / "writer.json").read_bytes())["path"])
+        marker = owner.read_bytes()
+        self.assertEqual(restored.fail("restore.checked", **args), "INVALID_SNAPSHOT_AUDIT")
+        for bad in [None, {}, dict(boundary, extra=0), dict(boundary, count=True),
+                    dict(boundary, count=float(boundary["count"])), dict(boundary, head="invalid")]:
+            self.assertEqual(restored.fail("restore.checked", **args, snapshot_audit=bad), "INVALID_SNAPSHOT_AUDIT")
+        for bad in [dict(boundary, head="0"*64), dict(boundary, count=boundary["count"] + 1), f("audit.verify")]:
+            self.assertEqual(restored.fail("restore.checked", **args, snapshot_audit=bad), "SNAPSHOT_AUDIT_MISMATCH")
+            self.assertEqual(owner.read_bytes(), marker)
+            self.assertEqual(restored("audit.verify"), fresh)
+            self.assertFalse(restored("list", kind="restore"))
+            self.assertFalse(restored("list", kind="project"))
+        f("project.create", id="later")
+        got = restored("restore.checked", **args, snapshot_audit=boundary)
+        self.assertEqual(got["snapshot_audit"], receipt["snapshot_audit"])
+        self.assertNotEqual(owner.read_bytes(), marker)
+        self.assertTrue(restored("status")["instance"]["paused"])
+        self.assertEqual([p["id"] for p in restored("list", kind="project")], ["before"])
 
     def test_failed_encryption_never_publishes_or_replaces_an_archive(self):
         args = dict(output=str(self.dest), recipient="age1invalid")
