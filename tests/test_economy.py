@@ -500,7 +500,8 @@ class Economy(unittest.TestCase):
         f = self.f
         self.addCleanup(f, "release.stop", project="lab")
         red = "rgb(179, 38, 30)"
-        first = self.intent("Red sign-in button in both themes", edits=["copy.patch"])
+        header = dict(selector="header", property="display", light="flex", dark="flex")
+        first = self.intent("Red sign-in button in both themes", edits=["copy.patch"], design=[header])
         # Reproduce a historical gap. The browser ran, but its design assertions missed the colors.
         colors = [f"Rendered {theme} sign-in background-color {red}" for theme in ("light", "dark")]
         f("ticket.revise", ticket=first["id"], expected=1, changes=dict(
@@ -513,6 +514,10 @@ class Economy(unittest.TestCase):
         report = dict(project="lab", theme="dark", expected=red, first=first["release"])
         issue = f("learning.report", surface="login", **report)
         self.assertEqual(issue["state"], "incomplete")
+        correction = f("record", kind="correction", id=issue["original"]["ticket"])
+        self.assertEqual(correction["declared"], [header])
+        self.assertEqual(correction["detection"]["kind"], "missing_assertion")
+        self.assertFalse(f("record", kind="ticket", id=issue["ticket"])["authorized"])
         self.assertEqual(issue, f("learning.report", surface="sign-in", **report))
         self.assertEqual(f("learning.report", surface="admin", **report)["state"], "unlinked")
 
