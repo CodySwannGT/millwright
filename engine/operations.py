@@ -222,8 +222,14 @@ AGENTS = {
     "preview": "Temporary private preview of {environment,generation,ttl?}",
 }
 
+WORKER_CAPACITY = {
+    "worker.capacity": "Preview one spare for waiting work {ticket,expected,primary,spare,mib,prior?,study?}",
+}
+
 WORKER_TRANSFER = {
     "worker.pull": "Lease authorized remote work",
+    "worker.checkout": "Lease opted-in bounded source transfer {ticket,expected,mib}",
+    "worker.chunk": "Read a current checkout by {attempt,fence,manifest,index}",
     "worker.return": "Submit fenced remote patch and optional shadow prediction",
     "worker.heartbeat": "Inspect generation and lease",
 }
@@ -378,6 +384,7 @@ HANDLERS = {
     "knowledge": KNOWLEDGE,
     "agents": AGENTS,
     "worker_transfer": WORKER_TRANSFER,
+    "worker_capacity": WORKER_CAPACITY,
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,
