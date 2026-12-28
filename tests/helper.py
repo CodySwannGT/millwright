@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import subprocess
@@ -92,3 +93,18 @@ class Factory:
     def close(self):
         if self.tmp:
             self.tmp.cleanup()
+
+
+def unpack(script, directory):
+    """Run a recovery command's unpack line into a directory, check its digests and return the files."""
+    lines = script.splitlines()
+    line, = (x for x in lines if x.startswith("echo ") and " | base64 -d | /usr/bin/python3 -IBc " in x)
+    line = line.replace("/usr/bin/python3", sys.executable).replace('"$d"', '"$1"')
+    subprocess.run(["sh", "-c", line, "unpack", str(directory)], check=True)
+    start = lines.index("sha256sum --check --status <<E")
+    checks = dict(reversed(x.split("  $d/")) for x in lines[start + 1:lines.index("E", start)])
+    files = {p.name: p.read_bytes() for p in Path(directory).iterdir()}
+    assert set(files) == set(checks), (set(files), set(checks))
+    for name, data in files.items():
+        assert hashlib.sha256(data).hexdigest() == checks[name], name
+    return files

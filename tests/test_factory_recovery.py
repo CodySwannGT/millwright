@@ -49,8 +49,9 @@ class Recovery(unittest.TestCase):
         rule, = props["LifecycleConfiguration"]["Rules"]
         self.assertNotIn("Expiration", rule)
         self.assertEqual(rule["NoncurrentVersionExpiration"]["NoncurrentDays"], 14)
+        self.assertEqual(rule["AbortIncompleteMultipartUpload"], {"DaysAfterInitiation": 1})
         statement, = resources["Writer"]["Properties"]["PolicyDocument"]["Statement"]
-        self.assertEqual(statement["Action"], "s3:PutObject")
+        self.assertEqual(statement["Action"], ["s3:PutObject", "s3:AbortMultipartUpload"])
         self.assertNotIn("*", json.dumps(statement["Resource"]))
         self.assertIn(recovery.KEY, json.dumps(statement["Resource"]))
         self.assertEqual(statement["Condition"]["Bool"]["aws:SecureTransport"], "true")
@@ -59,7 +60,7 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(Invalid):
             recovery.command({"../redirect": b""}, self.cfg, "apply")
         script = recovery.command(recovery.scripts(), self.cfg, "status")
-        self.assertLess(len(script), 15000)
+        self.assertLess(len(script), recovery.COMMAND)
         self.assertNotIn("AGE-SECRET", script)
         subprocess.run(["sh", "-n"], check=True, input=script.encode())
 
@@ -129,7 +130,7 @@ class Recovery(unittest.TestCase):
     def preview_recipient(self, recipient):
         c = dict(backupRecipient="", account="0"*12, region="us-east-1")
         receipt = dict(instance="fixture", controller="b"*32)
-        entry = dict(id="stack", bucket="archive", ready_after=0)
+        entry = dict(id="stack", bucket="archive", ready_after=0, multipart=True)
         with patch.object(recovery, "storage_check", return_value=entry), patch.object(recovery.cloud, "remote") as remote:
             result = recovery.schedule(self.work, c, receipt, recipient, None)
             self.assertEqual(result["proposal"]["recipient"], recipient)
@@ -145,13 +146,13 @@ class Recovery(unittest.TestCase):
             helper = (recovery.SCRIPTS / "aws_producer.py").read_bytes()
             upgrade = recovery.command(recovery.scripts(), cfg, "upgrade", "f"*64, helper)
             self.assertLess(upgrade.index("age -r"), upgrade.index('"$d/change.py" upgrade'))
-            self.assertLess(len(upgrade), 15000)
-        self.assertLess(len(script), 15000)
+            self.assertLess(len(upgrade), recovery.COMMAND)
+        self.assertLess(len(script), recovery.COMMAND)
 
     def test_hybrid_preview_checks_command_size_and_preserves_previous_custody(self):
         recipient = "age1pq1" + "p"*1952
         receipt = dict(instance="fixture", controller="b"*32)
-        entry = dict(id="stack", bucket="archive", ready_after=0)
+        entry = dict(id="stack", bucket="archive", ready_after=0, multipart=True)
         cfg = dict(backupRecipient="", account="0"*12, region="us-east-1")
         files = dict(recovery.scripts())
         files["produce.py"] = os.urandom(16000)
@@ -203,8 +204,11 @@ class Recovery(unittest.TestCase):
                 client = aws_archive.writer(session)
                 config.Config.assert_called_with(retries={"total_max_attempts": 1})
                 session.client.assert_called_with("s3", config=config.Config.return_value)
-                event, first = client.meta.events.register_first.call_args.args
-                self.assertEqual(event, "before-send.s3.PutObject")
+                (put, first), (complete, other) = [c.args for c in client.meta.events.register_first.call_args_list]
+                self.assertEqual((put, complete),
+                                 ("before-send.s3.PutObject", "before-send.s3.CompleteMultipartUpload"))
+                # A PUT and a completion share one budget.
+                self.assertIs(first, other)
                 first(request=object())
                 for _ in range(2):
                     with self.assertRaisesRegex(RuntimeError, "unconfirmed"):
@@ -231,7 +235,7 @@ class Recovery(unittest.TestCase):
         client.put_object.side_effect = accept
         with patch.dict(sys.modules, {"boto3": sdk, "botocore.config": config}), \
                 patch.multiple(aws_archive, BASE=self.work, LOCAL=self.work, LAST=last), \
-                patch.object(aws_archive, "owner", return_value=export):
+                patch.object(aws_archive, "produce", return_value=export):
             with self.assertRaises(TimeoutError):
                 aws_archive.upload(os.getuid())
         self.assertEqual(stored, [self.data])
@@ -327,7 +331,7 @@ class Recovery(unittest.TestCase):
                     agents={}, routes={}, projects=[], autonomous=False, updates={})
         self.enterContext(patch.object(factory_control, "probe", return_value=data))
         self.enterContext(patch.object(factory_control.cloud, "snapshots", return_value=True))
-        self.enterContext(patch.object(recovery, "readiness", return_value=True))
+        self.enterContext(patch.object(recovery, "archive_status", return_value=(True, None)))
         self.enterContext(patch("factory_access.readiness", return_value={}))
         self.enterContext(patch("factory_console.readiness", return_value=[]))
         self.enterContext(patch("factory_updates.readiness", return_value=ok))
