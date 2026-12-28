@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.31", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-197", "title": "Name the first failed browser replay step without keeping page content", "body": "When an offline browser replay fails, the report names the first failed step and whether it was a driver timeout or another error. A later failure while closing the browser cannot replace the first one, and a timeout of the whole Node process has its own label. Only an exact known label with the expected exit status is accepted; page content, selectors and error text stay out of reports."}
+      ]
+    },
+    {
       "version":"1.40.30", "date":"2026-12-28",
       "audience":"operators",
       "changes":[

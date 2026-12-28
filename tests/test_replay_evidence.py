@@ -36,6 +36,16 @@ class BrowserEvidence(unittest.TestCase):
         with patch.object(economy_report, "cmd", probe):
             return economy_report.measure(context, self.release, self.binding)
 
+    def run_driver(self, driver):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            module = root / "node_modules/playwright"
+            module.mkdir(parents=True)
+            (module / "index.js").write_text(driver)
+            context = Mock(root=root)
+            context.read.return_value = delivery_checks.tar({"app/index.html": (0o644, b"<button>Enter</button>")})
+            return economy_report.measure(context, self.release, self.binding)
+
     def test_each_theme_uses_one_selection_for_count_and_style(self):
         # A second lookup would silently bind the observation to a replacement element.
         driver = """
@@ -65,15 +75,40 @@ class BrowserEvidence(unittest.TestCase):
           }
         })};
         """
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            module = root / "node_modules/playwright"
-            module.mkdir(parents=True)
-            (module / "index.js").write_text(driver)
-            context = Mock(root=root)
-            context.read.return_value = delivery_checks.tar({"app/index.html": (0o644, b"<button>Enter</button>")})
-            result = economy_report.measure(context, self.release, self.binding)
-            self.assertEqual(result["render"], self.sample)
+        self.assertEqual(self.run_driver(driver)["render"], self.sample)
+
+    def test_first_driver_failure_survives_browser_cleanup(self):
+        driver = """
+        exports.chromium = {launch: async () => ({
+          async close() {throw Error("private cleanup")},
+          async newContext({colorScheme}) {
+            return {
+              async route() {}, async close() {},
+              async newPage() {
+                return {
+                  async setContent() {},
+                  locator: () => ({evaluateAll: async () => {
+                    if (colorScheme === 'light') return {count:1,value:'red'};
+                    throw Object.assign(Error("private selection"), {name:"TimeoutError"});
+                  }})
+                };
+              }
+            };
+          }
+        })};
+        """
+        with self.assertRaises(core.Error) as exc:
+            self.run_driver(driver)
+        self.assertEqual(exc.exception.code, "executor_failed")
+        self.assertEqual(str(exc.exception), "Browser replay timeout at dark.selection")
+
+    def test_malformed_diagnostics_cannot_label_a_failure(self):
+        token = "Browser replay error at light.content"
+        for text, status in ((token + "\n", 1), (token + " private", 1), (token, 2), ("", 1)):
+            with self.subTest(status=status), self.assertRaises(core.Error) as exc:
+                self.measure(text, token, status)
+            self.assertEqual(exc.exception.code, "executor_failed")
+            self.assertEqual(str(exc.exception), f"Browser replay exited with status {status}")
 
     def test_warning_does_not_change_either_observed_theme(self):
         clean = self.measure(json.dumps(self.sample))
