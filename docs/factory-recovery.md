@@ -152,6 +152,10 @@ A lost reply keeps the pending record. The same approval resolves it only by rea
 
 Every helper command checks the installed uploader by digest and runs it without resending it. Each command sends its files as one xz-compressed tar, unpacked by the host's Python into a temporary directory, and checks every file's SHA-256 before running anything. The longest command, a first installation with a hybrid recipient and a 63-character bucket, stays at least 1,000 characters under the 15,000-character bound. A pending change keeps the helper it was approved with. Earlier helpers, including the one 1.40.27 approves changes with, are pinned by digest under `scripts/recovery_helpers/` and can only check or confirm.
 
+### Rolling back after a storage or uploader change
+
+Rolling back Millwright does not roll back recovery storage. Releases before 1.40.28 accept the recovery stack only in `CREATE_COMPLETE`. After the stack update they report `recovery_stack_changed` and refuse readiness, although the schedule itself still verifies. After the uploader change they also reject the schedule. Before either change, keep the matching 1.40.28 or later operator, with its registry, available for recovery. Keep it even if the controller is later rolled back. A producer-only change leaves older operators working.
+
 ## Recover an interrupted writer transfer
 
 Keep the shared authority directory on storage with working POSIX file locks, atomic rename and directory sync. Mount the directory at its original path on both hosts. A copy of the file or a bind mount of one inode cannot follow an ownership change.
