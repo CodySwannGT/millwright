@@ -5,10 +5,12 @@
   const es = (navigator.language || document.documentElement.lang).startsWith('es');
   const select = (en, spanish) => es ? spanish : en;
   const host = document.createElement('aside');
+  host.lang=select('en','es');
   host.setAttribute('aria-label',select('Release information','Información de versión'));
   const root = host.attachShadow({mode:'open'});
-  function el(tag,parent,text=''){
+  function el(tag,parent,text='',lang){
     const n=document.createElement(tag);
+    if(lang)n.lang=lang;
     n.textContent=text;
     parent.append(n);
     return n;
@@ -84,14 +86,21 @@
     el('time',body,release.date);
     for(const note of release.notes){
       const data=es && note.es || note;
-      el('h3',body,data.title);
-      el('p',body,data.body);
+      const lang=es && note.es ? 'es' : 'en';
+      el('h3',body,data.title,lang);
+      el('p',body,data.body,lang);
       for(const field of details){
-        if(data[field])el('p',body,data[field]);
+        if(data[field])el('p',body,data[field],lang);
       }
     }
+    const focused=root.activeElement;
     older.disabled=i===history.length-1;
     next.disabled=i===0;
+    // Disabling the focused button drops keyboard users out of the controls.
+    if((focused===older || focused===next) && focused.disabled){
+      const other=focused===older ? next : older;
+      (other.disabled ? close : other).focus();
+    }
   }
   copy.onclick=async()=>{
     clearCopy();
