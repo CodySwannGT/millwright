@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.33", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-85", "title": "Change a deployed AWS factory's CPU credit mode in place", "body": "millwright factory plan NAME --config CHANGED.json previews a CPU credit change for a running AWS factory, and millwright factory show NAME --update reads that exact proposal back. With the approved digest, factory deploy runs one CloudFormation change set that keeps the same instance, data volume and startup script and replaces nothing. It stops if the stack, its template, its credit mode or its other pending change sets differ from what the plan read. Success is recorded only after this exact stack operation completes and EC2 reports the new credit mode. After an interruption, the same command either continues the same change set or only reads the result; it never sends a second update. Only cpuCredits can change in place. Anything else still needs a new host."}
+      ]
+    },
+    {
       "version":"1.40.32", "date":"2026-12-28",
       "audience":"operators",
       "changes":[

@@ -298,7 +298,7 @@ def synth(path, c):
                 expires=meta["expires"], stack="millwright-" + path.name, **template)
 
 
-def render(path, component, fields):
+def render(path, component, fields, out="template.json"):
     cdk = path / "cdk"
     require((cdk / "package-lock.json").is_file() and
             (cdk / "package-lock.json").read_bytes() == (SCRIPTS / "aws/package-lock.json").read_bytes(),
@@ -309,7 +309,7 @@ def render(path, component, fields):
         env=dict(PATH=os.environ["PATH"], HOME=str(cdk), AWS_EC2_METADATA_DISABLED="true"))
     template = read(cdk / "stack.json")
     require(len(encode(template)) <= 51200, "template_too_large")
-    save(path / "template.json", encode(template))
+    save(path / out, encode(template))
     return dict(template_sha256=sha(encode(template)),
                 resource_types=sorted(r["Type"] for r in template["Resources"].values()))
 

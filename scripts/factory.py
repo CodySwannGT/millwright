@@ -74,7 +74,7 @@ def parse():
         "prepare": "Install optional CDK dependencies and cache the verified Linux package",
         "inspect": "Check AWS account, target and list pricing without creating resources",
         "plan": "Synthesize a local proposal. Review its files before authorizing",
-        "show": "Read the most recent proposal",
+        "show": "Read the saved deployment plan or in-place update",
         "deploy": "Apply an approved plan once. Resume with the same digest",
         "status": "Read current service and onboarding checks on the target",
         "steps": "Read the last cached status offline",
@@ -84,6 +84,11 @@ def parse():
         sub.add_argument("name")
         if op in ("init", "adopt"):
             sub.add_argument("--config", type=Path, required=True)
+        if op == "show":
+            sub.add_argument("--update", action="store_true", help="Read the last in-place update proposal")
+        if op == "plan":
+            sub.add_argument("--config", type=Path,
+                             help="Propose this changed configuration for a deployed AWS host, changed in place")
         if op in ("deploy", "adopt"):
             sub.add_argument("--approve", required=op == "deploy")
         if op == "prepare":
@@ -146,6 +151,40 @@ def handle(a):
         os.close(fd)
 
 
+def update(path, c, approve):
+    """Apply one approved in-place update, then let the saved configuration and receipt follow the host."""
+    import factory_update
+    saved = read(path / "update-plan.json")
+    new = validate(saved.pop("proposed"))
+    receipt_file = path / "deployment.json"
+    receipt = read(receipt_file)
+    factory_update.check_plan(new, saved, receipt, approve)
+    intent = path / "update-intent.json"
+    history = receipt.get("updates", [])
+    if intent.exists():
+        require(read(intent)["plan_sha256"] == approve, "reconcile_prior_update")
+    if receipt["config"] == saved["config"]:
+        # The receipt is the commit point. A retry can finish either remaining local write.
+        require(len(history) == saved["prior_updates"] + 1 and history[-1]["plan_sha256"] == approve,
+                "reconcile_prior_update")
+        if c != new:
+            require(intent.exists() and sha(encode(c)) == saved["previous_config"], "plan_changed")
+            save(path / "factory.json", new)
+        intent.unlink(missing_ok=True)
+        return dict(receipt, replayed=True, next="Historical update. Run factory status for live readiness.")
+    require(sha(encode(c)) == saved["previous_config"], "plan_changed")
+    if not intent.exists():
+        require(factory_update.plan(path, new, c, receipt) == saved, "plan_changed")
+    result = factory_update.apply(path, new, saved)
+    # Receipt first: host commands compare it with the saved configuration, which follows at once.
+    receipt.update(config=saved["config"], updates=history + [
+        dict(plan_sha256=approve, fields=saved["fields"], at=int(time.time()), confirmed=result["confirmed"])])
+    save(receipt_file, receipt)
+    save(path / "factory.json", new)
+    intent.unlink(missing_ok=True)
+    return dict(result, name=path.name, next="Run factory status for live readiness.")
+
+
 def operate(a, path):
     config = path / "factory.json"
     if a.op == "init":
@@ -156,6 +195,12 @@ def operate(a, path):
             save(config, c)
         return dict(name=a.name, provider=c["provider"], next="prepare" if c["provider"] == "aws" else "plan")
     c = validate(read(config))
+    if a.op == "show" and a.update:
+        import factory_update
+        saved = read(path / "update-plan.json")
+        new = validate(saved.pop("proposed"))
+        factory_update.check_plan(new, saved, read(path / "deployment.json"), saved["plan_sha256"])
+        return saved
     if a.op in ("steps", "show"):
         return read(path / ("plan.json" if a.op == "show" else "status.json"))
     if a.op in ("prepare", "inspect"):
@@ -164,9 +209,20 @@ def operate(a, path):
         return cloud.prepare(path, a) if a.op == "prepare" else cloud.inspect(path, c)
     from factory_control import plan, deploy, observe, adopt
     if a.op == "plan":
+        if a.config is not None:
+            # The saved configuration stays until the host matches the new one, so host commands keep working.
+            import factory_update
+            new = validate(read(a.config))
+            require((path / "deployment.json").exists(), "deploy_first")
+            p = factory_update.plan(path, new, c, read(path / "deployment.json"))
+            save(path / "update-plan.json", dict(p, proposed=new))
+            return p
         p = plan(path, c)
         save(path / "plan.json", p)
         return p
+    if a.op == "deploy" and (path / "update-plan.json").exists() and \
+            read(path / "update-plan.json")["plan_sha256"] == a.approve:
+        return update(path, c, a.approve)
     if a.op == "deploy":
         approved = read(path / "plan.json")
         require(valid(r"[a-f0-9]{64}", a.approve) and approved["plan_sha256"] == a.approve, "approval_mismatch")
