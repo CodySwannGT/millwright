@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.32", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-182", "title": "Build each merged change's packages early in an isolated lane, for comparison only", "body": "A shadow lane builds a merged pull request's Linux and Mac packages with the network off, using the release's own toolchains, and records only their digests. It measures whether building early would give the same bytes as the signed release and how much time that would save. Nothing it produces is signed, installed or reused. The Mac executable no longer records where the Rust toolchain was installed, so the same source and toolchain give the same bytes wherever they are built."}
+      ]
+    },
+    {
       "version":"1.40.31", "date":"2026-12-28",
       "audience":"operators",
       "changes":[
