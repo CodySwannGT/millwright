@@ -816,16 +816,22 @@ def capacity(c, op, a):
     sampled = a.get("at", now())
     require(type(sampled) is int and sampled <= now() and sampled >= state.get("sampled", 0),
             "out_of_order_sample")
-    if "at" in a and sampled == state.get("sampled") and a == state.get("sample"):
+    tied = "at" in a and sampled == state.get("sampled")
+    if tied and canonical(a) == canonical(state.get("sample")):
         return state
     state["sampled"] = sampled
     state.pop("comparison", None)
+    state.pop("conflict_at", None)
     target, action = n, "freeze_missing_measurement"
     if now() - sampled > state.get("freshness", state["cooldown"]):
         state["low"] = 0
     elif a.get("healthy") is False:
         target, action = state.get("prior", n), "restore"
         state["low"] = 0
+    elif tied:
+        # Delayed samples in the same second have no reliable order. Keep the
+        # existing freeze action so older controllers also defer new imports.
+        state["conflict_at"] = sampled
     elif all(numeric(a.get(k)) for k in ("arrival", "saturation")) and a.get("healthy") is True:
         demand = a["arrival"]
         require(numeric(a.get("remaining", 0)), "invalid_remaining")
