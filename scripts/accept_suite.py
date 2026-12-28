@@ -78,6 +78,7 @@ class Shards(unittest.TestSuite):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
         self.limit, self.peak = limit, 0
+        self.timings = [None] * len(groups)
 
     def run(self, result, debug=False):
         known = {}
@@ -87,43 +88,54 @@ class Shards(unittest.TestSuite):
         # A module starts only while the load is under the ceiling, unless nothing else is running.
         limit, gate, running = self.limit, threading.Lock(), [0]
 
+        # One monotonic origin for all modules. Only time after a pool worker
+        # picks up the module can be attributed to the admission gate.
+        origin = time.monotonic_ns()
+
         def admit():
+            waits = 0
             while True:
                 with gate:
                     if running[0] == 0 or os.getloadavg()[0] < limit:
                         running[0] += 1
                         self.peak = max(self.peak, running[0])
-                        return
+                        return time.monotonic_ns() - origin, waits
+                waits += 1
                 time.sleep(2)
 
         def leave():
             with gate:
                 running[0] -= 1
+                return time.monotonic_ns() - origin
 
         with tempfile.TemporaryDirectory(prefix="mw-accept-") as tmp:
             trace = self.env.get("MW_TRACE")
 
-            def shard(item):
+            def shard(item, queued):
+                picked = time.monotonic_ns() - origin
                 index, (module, path, selectors) = item
                 report = Path(tmp) / f"{index}.json"
                 env = dict(self.env, PYTHONPATH=os.pathsep.join(
                     p for p in (path, self.env.get("PYTHONPATH")) if p))
                 if trace:
                     env["MW_TRACE"] = str(Path(tmp) / f"{index}.trace")
-                admit()
+                ready = time.monotonic_ns() - origin
+                started, waits = admit()
                 try:
-                    started = time.monotonic()
                     proc = subprocess.run(
                         [sys.executable, "-B", __file__, "--shard", str(report), *selectors],
                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
                 finally:
-                    leave()
-                return module, proc, report, time.monotonic() - started
+                    ended = leave()
+                self.timings[index] = dict(module=module, queued_ns=queued, picked_ns=picked, ready_ns=ready,
+                                           start_ns=started, end_ns=ended, waits=waits)
+                return module, proc, report
 
             with ThreadPoolExecutor(max_workers=self.jobs) as pool:
                 # The largest modules start first. Each module's output is printed whole as it finishes.
-                for job in as_completed([pool.submit(shard, item) for item in enumerate(self.groups)]):
-                    module, proc, report, elapsed = job.result()
+                tasks = [pool.submit(shard, item, time.monotonic_ns() - origin) for item in enumerate(self.groups)]
+                for job in as_completed(tasks):
+                    module, proc, report = job.result()
                     result.stream.write(proc.stdout.decode(errors="replace"))
                     result.stream.flush()
                     self.merge(result, known, module, proc, report)
@@ -228,6 +240,8 @@ class Runner(unittest.TextTestRunner):
             test = Shards(selected, plan, count, limit, dict(os.environ))
         result = super().run(test)
         result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
+        if sharded:
+            result.execution["modules"] = test.timings
         if result.wasSuccessful():
             passed = sorted(names[id(case)] for case in result.passed)
             skipped = sorted(names[id(case)] for case, _ in result.skipped)

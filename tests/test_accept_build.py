@@ -131,6 +131,7 @@ class InstalledScheduling(unittest.TestCase):
         self.assertEqual(processes, 1)
         self.assertEqual(result["execution"], dict(jobs=1, ceiling=99, sharded=False, peak=1))
         self.assertEqual(result["passed"], 2)
+        self.assertNotIn("module_timing", result)
 
     def test_zero_load_ceiling_limits_the_child_even_with_six_slots(self):
         result, processes = self.launch("6", "0")
@@ -138,6 +139,18 @@ class InstalledScheduling(unittest.TestCase):
         self.assertEqual(result["execution"], dict(jobs=6, ceiling=0, sharded=True, peak=1))
         self.assertEqual(processes, 2)
         self.assertEqual(result["passed"], 2)
+        modules = result["module_timing"]
+        self.assertEqual([q["module"] for q in modules], ["test_alpha", "test_beta"])
+        for q in modules:
+            self.assertLessEqual(0, q["queued_ns"])
+            self.assertLessEqual(q["queued_ns"], q["picked_ns"])
+            self.assertLessEqual(q["picked_ns"], q["ready_ns"])
+            self.assertLessEqual(q["ready_ns"], q["start_ns"])
+            self.assertLess(q["start_ns"], q["end_ns"])
+            self.assertGreaterEqual(q["waits"], 0)
+        first, second = sorted(modules, key=lambda q: q["start_ns"])
+        self.assertLessEqual(first["end_ns"], second["start_ns"])
+        self.assertEqual(first["waits"], 0)
 
     def test_defaults_and_failure_keep_the_childs_evidence(self):
         result, _ = self.launch(fail=True)
@@ -145,6 +158,8 @@ class InstalledScheduling(unittest.TestCase):
         self.assertEqual(actual["jobs"], min(4, os.cpu_count() or 1))
         self.assertEqual(actual["ceiling"], result["preflight"]["ceiling"])
         self.assertTrue(1 <= actual["peak"] <= min(2, actual["jobs"]))
+        if actual["sharded"]:
+            self.assertEqual([q["module"] for q in result["module_timing"]], ["test_alpha", "test_beta"])
         self.assertNotIn("complete", result)
 
     def test_dropped_limit_cannot_claim_a_successful_run(self):

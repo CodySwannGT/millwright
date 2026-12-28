@@ -250,6 +250,8 @@ def main():
                     or type(actual["sharded"]) is not bool or type(actual["peak"]) is not int
                     or not 1 <= actual["peak"] <= (count if actual["sharded"] else 1)):
                 raise RuntimeError("Installed acceptance reported inconsistent scheduling")
+            if "modules" in actual:
+                data["module_timing"] = actual.pop("modules")
             data["execution"] = actual
         if rc == 0:
             content = cases.read_bytes()
