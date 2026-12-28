@@ -266,8 +266,10 @@ class Staging(unittest.TestCase):
         query = dict(schema=1, op="backup.receipt", args=original, target=self.instance)
         self.assertEqual(self.invoke(query)["reason"], "UNCONFIRMED_BACKUP")
         self.assertFalse(self.output.exists())
+        boundary = self.invoke(dict(schema=1, op="audit.verify"))["result"]
         response = self.rpc(request="stable")
         receipt = response["result"]
+        self.assertEqual(receipt["snapshot_audit"], boundary)
         # Recording success can grow the live ledger. Measure the database in this export.
         data = subprocess.check_output(["age", "-d", "-i", key, self.output])
         block = os.statvfs(self.home).f_frsize

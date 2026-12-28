@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.27", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-169", "title": "Send each new scheduled backup to S3 at most once", "body": "A new recovery schedule sends each encrypted export with one S3 transmission. The AWS library no longer retries the upload, and a guard on the actual send stops any second attempt, so a lost reply can no longer hide an earlier stored copy. A new receipt is written only after the stored version and checksum match. Schedules approved earlier keep their exact uploader."},
+        {"id": "pr-157", "title": "Record the last event in each backup and check it before moving the writer", "body": "Ordinary and staged backup receipts now include the frozen event count and last event hash. A new restore checked operation verifies the archive, the full event chain and that exact prefix before relocation or writer transfer, so recovery review cannot miss work sent after the backup froze. Existing receipts and the original restore still work."},
+        {"id": "pr-155", "title": "Stop a backup before it adds a sixth local export", "body": "Ordinary and staged backups now stop with a clear message when more than four managed exports are already on disk, instead of adding another and filling the host. The pending record is kept for inspection, and a new read-only --inspect-retention option reports exactly what is there. Includes #149."}
+      ]
+    },
+    {
       "version":"1.40.26", "date":"2026-12-28",
       "audience":"operators",
       "changes":[
