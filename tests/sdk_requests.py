@@ -2,7 +2,7 @@
 
 Not part of the installed suite (unittest discovery only collects test*.py), because the release
 environment has no AWS SDK and a skipped case would fail its zero-skip gate. Hosted checks run it with the
-hash-pinned SDK in scripts/aws/sdk-requirements.txt.
+hash-pinned SDK in .github/sdk-requirements.txt.
 """
 
 import hashlib
