@@ -49,6 +49,42 @@ class MissingWorkspace(unittest.TestCase):
         shutil.rmtree(self.checkout)
         self.f("pause", reason="maintenance")
 
+    def test_prune_preserves_a_waiting_or_cancelled_draft_without_a_candidate(self):
+        saved = self.f("suspend", **self.suspend)
+        workspace = self.row("workspace", self.id)
+        self.assertNotIn("candidate", workspace)
+        for state in ("waiting", "cancelled"):
+            ticket = self.row("ticket", self.ticket)
+            if state == "cancelled":
+                ticket = self.f("ticket.cancel", ticket=self.ticket, expected=ticket["rev"], reason="Stop trial")
+            with self.subTest(state=state):
+                self.assertEqual(ticket["state"], state)
+                self.assertEqual(self.f.fail("git.prune", attempt=self.id), "unmerged")
+                self.assertEqual(self.row("workspace", self.id), workspace)
+                self.assertEqual(self.row("ticket", self.ticket), ticket)
+                self.assertEqual(ticket["checkpoint"], saved["checkpoint"])
+                self.assertEqual(git(self.checkout, "branch", "--show-current"), workspace["branch"])
+                self.assertEqual((self.checkout / "index").read_bytes(), b"second\n")
+                self.assertEqual((self.checkout / "scripts/verify").read_bytes(), b"draft\n")
+                self.assertFalse((self.checkout / "obsolete").exists())
+
+    def test_prune_requires_a_landed_candidate_and_clean_worktree(self):
+        candidate = self.f("git.commit", ticket=self.ticket, attempt=self.id)
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "unmerged")
+        self.f("check.run", candidate=candidate["id"])
+        self.f("git.land", candidate=candidate["id"])
+        note = self.checkout / "note"
+        note.write_bytes(b"unpublished")
+        self.assertEqual(self.f.fail("git.prune", attempt=self.id), "at_risk")
+        self.assertEqual(note.read_bytes(), b"unpublished")
+        note.unlink()
+        retired = self.f("git.prune", attempt=self.id)
+        self.assertTrue(retired["removed"])
+        self.assertEqual(self.f("git.prune", attempt=self.id), retired)
+        self.assertFalse(self.checkout.exists())
+        self.assertEqual(git(self.mirror, "rev-parse", "main"), candidate["pins"]["app"])
+        self.assertEqual(git(self.mirror, "branch", "--list", retired["branch"]), "")
+
     def test_callback_identity_must_match_the_registered_types(self):
         self.f("suspend", **self.suspend)
         attempts = self.f("list", kind="attempt")

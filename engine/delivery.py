@@ -1986,7 +1986,8 @@ def handle(c, op, a):
             return w
         validate(w)
         p = c.need("project", w["project"])
-        require(c.need("pr", w["candidate"])["state"] == "landed", "unmerged")
+        candidate = w.get("candidate")
+        require(candidate and c.get("pr", candidate, {}).get("state") == "landed", "unmerged")
         for n, path in w["paths"].items():
             require(
                 not git(path, "status", "--porcelain", "--ignored") and not git(path, "stash", "list"),
