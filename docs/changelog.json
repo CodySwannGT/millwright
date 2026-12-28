@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.26", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-171", "title": "Keep time spent waiting for an update across one inconsistent release reply", "body": "A busy factory that is waiting to update no longer restarts its twelve-hour wait when one poll briefly reports the release it already runs. Waiting time is kept only for the same installation, choice and release, only when the next poll is within thirty minutes, and never counts the gap itself."},
+        {"id": "pr-170", "title": "Honor indivisible inventory jobs in measurements and imports", "body": "An import that cannot be split now runs on one worker even when more slots are reserved, and capacity measurement and sampling count its throughput the same way, so the controller no longer overstates capacity or asks for slots the job cannot use."},
+        {"id": "pr-168", "title": "Test the five-second release notes fallback independently of runner speed", "body": "The release notes reader's offline fallback is tested on a controlled clock, so a slow test machine cannot make it fail or pass by accident."}
+      ]
+    },
+    {
       "version":"1.40.25", "date":"2026-12-27",
       "audience":"operators",
       "changes":[

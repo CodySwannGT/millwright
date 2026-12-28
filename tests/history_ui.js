@@ -33,7 +33,11 @@ async function reader(browser,history,width,locale){
     return payload ? route.fulfill({json:{schema:1,history:payload}}) : route.abort('internetdisconnected');
   });
   const page=await context.newPage();
+  // A held fixture must not time out while the test runner is waiting for CPU.
+  // Advance the page's five-second deadline explicitly in deadline().
+  await page.clock.install({time:new Date('2026-01-01T00:00:00Z')});
   await page.goto(origin+'/');
+  await page.clock.pauseAt(new Date('2026-01-01T00:05:00Z'));
   const es=locale==='es-ES';
   const label=es?'Versión ':'Version ';
   const version=history[0].version;
@@ -70,6 +74,24 @@ async function reader(browser,history,width,locale){
     return [version,width,locale];
   }
   return {page,dialog,open,text,enter,button,offline,reply:entries=>respond(entries)};
+}
+
+async function deadline({page,dialog,open,text,button,enter,reply}){
+  const notice='Live updates unavailable. Showing bundled notes.';
+  await open();
+  await enter(button('Older'));
+  await text('Second');
+  await page.clock.runFor(4999);
+  assert.equal(await dialog.getByText(notice,{exact:true}).count(),0);
+  const aborted=page.waitForEvent('requestfailed',request=>request.url()===origin+'/notes.json');
+  await page.clock.runFor(1);
+  await text(notice);
+  reply([service,third,updated,shared]);
+  await aborted;
+  await text('Second');
+  assert.equal(await dialog.getByText('Corrected',{exact:true}).count(),0);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
 }
 
 async function refresh(reader){
@@ -142,6 +164,7 @@ async function clipboard({page,open,button,enter,text,reply,dialog}){
     const en=await reader(browser,[third,second,shared],1220,'en-US');
     const es=await reader(browser,[second,shared],320,'es-ES');
     const offline=await Promise.all([en.offline(),es.offline()]);
+    await deadline(en);
     await refresh(en);
     await clipboard(en);
     process.stdout.write(JSON.stringify(offline));
