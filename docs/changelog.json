@@ -2,6 +2,19 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.28", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-185", "title": "Send recovery exports above 4 GiB in verified parts", "body": "Encrypted recovery exports larger than S3's 5 GiB single-request limit now upload in 256 MiB parts, each with its own SHA-256, and S3 checks the composite checksum. The final completion is sent once; a lost or contradictory reply stops with archive_unconfirmed and is settled only by an exact readback. Existing schedules keep their approved uploader until an operator previews and approves the new one, and the reviewed recovery stack adds abort permission and a one-day cleanup rule for incomplete uploads. Status names a retention stop as retention_blocked with the read-only check to run. Rolling back Millwright does not roll back recovery storage: after the stack update, releases before 1.40.28 refuse recovery readiness, so keep a 1.40.28 or later operator for recovery. Fixes #175 and #174."},
+        {"id": "pr-183", "title": "Count CI runner time only for work that actually ran", "body": "Cancelled jobs that never got a runner no longer count their wait as execution time, and a partial rerun no longer counts copied earlier jobs twice. An exact earlier measurement can be corrected once; update receiving controllers before importing corrected pages."},
+        {"id": "pr-180", "title": "Explain a missed design requirement from the original browser evidence", "body": "A failed offline design check now compares the asserted value with the recorded observation for the same page, theme, selector and property, and says whether the assertion was missing, conflicting or the page really changed. An assertion on one page no longer counts as coverage for another."},
+        {"id": "pr-178", "title": "Apply waitlist decisions only to the offer the visitor saw", "body": "The waitlist example sends the displayed hour and offer generation with each decision, so a late click in another tab can no longer accept or dismiss a replacement offer. A lost reply offers a status refresh instead of replaying the decision."},
+        {"id": "pr-177", "title": "Reduce overlap between the encrypted transfer and the restore in a disk rehearsal", "body": "An opt-in --disk --handoff-plan rehearsal hands the transferred file to the restore only after it is complete and space is rechecked, reducing peak disk use. Existing plans, schedules, off-site restores and retention are unchanged."},
+        {"id": "pr-176", "title": "Classify failed learning reports without logging replay content", "body": "The installed test helper records why a learning.report call failed using bounded labels only, with no replay content in logs. No runtime behavior changes."},
+        {"id": "pr-173", "title": "Require a visible, clickable running version before accepting a client build", "body": "Client build verification now requires the running version control to be painted readably and to reopen its notes with a real pointer click, and includes the driver digest in the verification identity so older results cannot be reused."}
+      ]
+    },
+    {
       "version":"1.40.27", "date":"2026-12-28",
       "audience":"operators",
       "changes":[

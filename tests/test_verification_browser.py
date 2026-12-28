@@ -19,18 +19,31 @@ from core import Error
 class Browser(unittest.TestCase):
     def test_default_and_operator_selection(self):
         original = {"executable": "bundled", "playwright": "local"}
+        expected = dict(original, ui=hashlib.sha256((checks.ROOT / "delivery_ui.js").read_bytes()).hexdigest())
         external = {"channel": "chrome", "executable": "/opt/google/chrome/chrome", "sha256": "a" * 64}
         with mock.patch.dict(os.environ, {}, clear=True), mock.patch.object(checks.sys, "platform", "linux"), \
                 mock.patch.object(checks, "playwright_identity", return_value=original), \
                 mock.patch.object(checks, "system_chrome", return_value=external) as available:
-            self.assertEqual(checks.browser_identity(), original)
+            self.assertEqual(checks.browser_identity(), expected)
             available.assert_not_called()
             os.environ["MW_CHECK_CHROME_SHA256"] = external["sha256"]
-            self.assertEqual(checks.browser_identity(), {**original, **external})
+            self.assertEqual(checks.browser_identity(), {**expected, **external})
             available.assert_called_once_with(external["sha256"])
             del os.environ["MW_CHECK_CHROME_SHA256"]
-            self.assertEqual(checks.browser_identity(), original)
+            self.assertEqual(checks.browser_identity(), expected)
             self.assertNotIn("channel", original)
+
+    def test_browser_evidence_uses_the_current_ui_driver(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(checks, "ROOT", Path(folder)), \
+                mock.patch.object(checks, "playwright_identity", return_value={"node": "same"}), \
+                mock.patch.dict(os.environ, {}, clear=True):
+            driver = Path(folder, "delivery_ui.js")
+            driver.write_bytes(b"first")
+            first = checks.browser_identity()
+            driver.write_bytes(b"other")
+            second = checks.browser_identity()
+            self.assertEqual(first["ui"], hashlib.sha256(b"first").hexdigest())
+            self.assertEqual(second["ui"], hashlib.sha256(b"other").hexdigest())
 
     def test_paths_and_unknown_channels_are_rejected(self):
         for host, value in (("linux", "/opt/google/chrome/chrome"), ("darwin", "a" * 64), ("linux", "auto"),

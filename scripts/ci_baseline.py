@@ -9,6 +9,10 @@ import os
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
+import ci_timing
 
 
 class Unavailable(Exception):
@@ -17,7 +21,10 @@ class Unavailable(Exception):
 
 def page(path, kind, bound, *, fields=None):
     fields = fields or ("id,run_attempt,conclusion" if kind == "workflow_runs" else
-                        "labels,created_at,started_at,completed_at,conclusion,status")
+                        "labels,created_at,started_at,completed_at,conclusion,status,run_attempt,"
+                        "runner_id,runner_group_id,runner_name:(if .runner_name == \"\" then \"\" else null end),"
+                        "runner_group_name:(if .runner_group_name == \"\" then \"\" else null end),"
+                        "steps:(if .steps == [] then [] else null end)")
     projection = "{total_count, rows: [." + kind + "[] | {" + fields + "}]}"
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_DEBUG="")
     try:
@@ -34,13 +41,28 @@ def page(path, kind, bound, *, fields=None):
     raise Unavailable()
 
 
-def interval(start, end):
+def timestamp(value):
     try:
-        a, b = datetime.fromisoformat(start), datetime.fromisoformat(end)
+        t = datetime.fromisoformat(value)
     except (TypeError, ValueError):
         return None
-    if a.tzinfo and b.tzinfo and b >= a:
-        return (b - a).total_seconds()
+    return t if t.tzinfo else None
+
+
+def interval(start, end):
+    if start is not None and end is not None and end >= start:
+        return (end - start).total_seconds()
+
+
+def intervals(job):
+    if job.get("status") != "completed" or job.get("conclusion") == "skipped":
+        return None
+    created, start, end = (timestamp(job.get(k)) for k in ("created_at", "started_at", "completed_at"))
+    if ci_timing.carried(job.get("run_attempt"), created, start, end):
+        return None
+    if ci_timing.unassigned(job) and interval(created, end) is not None:
+        start = end
+    return interval(created, start), interval(start, end)
 
 
 def timing(values):
@@ -64,9 +86,9 @@ def summarize(jobs):
 
     def metrics(rows):
         outcomes = Counter(row.get("conclusion") for row in rows)
-        timed = [j for j in rows if j.get("status") == "completed" and j.get("conclusion") != "skipped"]
-        waits = [interval(j.get("created_at"), j.get("started_at")) for j in timed]
-        times = [interval(j.get("started_at"), j.get("completed_at")) for j in timed]
+        timed = [pair for j in rows if (pair := intervals(j)) is not None]
+        waits = [wait for wait, _ in timed]
+        times = [work for _, work in timed]
         elapsed = [x for x in times if x is not None]
         return dict(jobs=len(rows), failures=outcomes["failure"], timed_out=outcomes["timed_out"],
                     cancelled=outcomes["cancelled"], skipped=outcomes["skipped"], missing_conclusions=outcomes[None],

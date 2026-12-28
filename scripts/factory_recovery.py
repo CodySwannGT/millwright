@@ -2,17 +2,32 @@
 
 import base64
 from datetime import datetime
-import gzip
+import hashlib
+import io
 import json
+import lzma
 import os
 from pathlib import Path
+import tarfile
 import time
 
+from aws_archive import PART, PARTS, SINGLE
 import factory_cloud as cloud
 from factory_common import AGE_RECIPIENT, Invalid, SCRIPTS, encode, run, read, require, save, sha, valid
 
 KEY = "controller/state.age"
 RETENTION = 14
+DONE = ("CREATE_COMPLETE", "UPDATE_COMPLETE")
+COMMAND = 15000
+# The largest export one PUT can carry, for uploaders approved without multipart.
+LIMIT = 5 * 1024**3
+# Named stops an uploader can report for its latest failed run.
+STEPS = dict(
+    retention_blocked="More than four managed local exports remain. On the host, run the verified producer with "
+                      "--inspect-retention for the exact count, then move one export aside. See "
+                      "docs/factory-recovery.md#retention-blocked.",
+    archive_exceeds_upload_limit="The export exceeds the multipart upload limit. Reduce retained data before retry.",
+    archive_unconfirmed="No S3 version matches the unconfirmed multipart export. Inspect the bucket before retry.")
 
 
 def template(role, name):
@@ -26,8 +41,10 @@ def template(role, name):
             dict(ServerSideEncryptionByDefault=dict(SSEAlgorithm="AES256"))]),
         VersioningConfiguration=dict(Status="Enabled"),
         LifecycleConfiguration=dict(Rules=[dict(Id="PreviousExports", Status="Enabled", Prefix=KEY,
-                                                 NoncurrentVersionExpiration=dict(NoncurrentDays=RETENTION))]))
-    statement = dict(Effect="Allow", Action="s3:PutObject",
+                                                 NoncurrentVersionExpiration=dict(NoncurrentDays=RETENTION),
+                                                 AbortIncompleteMultipartUpload=dict(DaysAfterInitiation=1))]))
+    # Multipart uploads use PutObject. Only the abort needs its own grant.
+    statement = dict(Effect="Allow", Action=["s3:PutObject", "s3:AbortMultipartUpload"],
                      Resource={"Fn::Join": ["", [{"Fn::GetAtt": ["Archive", "Arn"]}, "/" + KEY]]},
                      Condition=dict(Bool={"aws:SecureTransport": "true"}))
     policy = dict(PolicyName="MillwrightExport-" + name, Roles=[role],
@@ -47,7 +64,7 @@ def target(path, c):
     return receipt
 
 
-def proposal(path, c, receipt):
+def proposal(path, c, receipt, existing):
     role = cloud.aws(c, "cloudformation", "describe-stack-resource", "--stack-name", receipt["id"],
                      "--logical-resource-id", "HostRole")["StackResourceDetail"]
     require(role["StackId"] == receipt["id"] and role["ResourceType"] == "AWS::IAM::Role",
@@ -56,20 +73,67 @@ def proposal(path, c, receipt):
     save(path / "recovery-template.json", body)
     plan = dict(stack="millwright-recovery-" + path.name, deployment=receipt["id"], region=c["region"],
                 account=c["account"], controller=receipt["controller"], role=role["PhysicalResourceId"],
-                template=sha(encode(body)), object=KEY, retain_previous_days=RETENTION,
-                effect="Private retained S3 bucket. Grant the factory role only PutObject on one key over TLS.",
+                template=sha(encode(body)), object=KEY, retain_previous_days=RETENTION, abort_incomplete_days=1,
+                effect="Private retained S3 bucket. Grant the factory role only PutObject and AbortMultipartUpload "
+                       "on one key over TLS.",
                 cost="S3 usage including each full version and requests. Current version retained until removed.")
+    previous = None
+    if existing.get("bucket") and existing.get("template") != plan["template"]:
+        # A stack created before multipart support. Update it in place, keeping the bucket.
+        previous = existing["approval"]
+    elif existing.get("bucket") and "updated_from" in existing:
+        # A confirmed update keeps its identity, so a replay shows the same proposal and digest.
+        previous = existing["updated_from"]
+    if previous:
+        plan.update(previous=previous, stack=existing["id"], bucket=existing["bucket"],
+                    effect="Update the recovery stack in place. Allow aborting an incomplete upload of one key and "
+                           "remove incomplete uploads after one day. Bucket, versions and retention stay.")
     return plan, body
 
 
+def stack_template(c, stack):
+    body = cloud.aws(c, "cloudformation", "get-template", "--stack-name", stack,
+                     "--template-stage", "Original")["TemplateBody"]
+    return sha(encode(json.loads(body) if isinstance(body, str) else body))
+
+
+def update(file, c, existing, plan, body, digest):
+    require(existing["deployment"] == plan["deployment"], "recovery_stack_mismatch")
+    # Already recorded: recheck read only. The stack's tag then equals the record, so never update again.
+    confirmed = existing["approval"] == digest
+    row = cloud.stack(c, existing["id"])
+    require(row and row["StackId"] == existing["id"], "recovery_stack_missing")
+
+    def tag():
+        return {t["Key"]: t["Value"] for t in row.get("Tags", [])}.get("MillwrightPlan")
+
+    if not confirmed and tag() == plan["previous"] and row["StackStatus"] in DONE:
+        # A repeated token cannot start a second update.
+        cloud.aws(c, "cloudformation", "update-stack", "--stack-name", existing["id"],
+                  "--template-body", encode(body).decode(), "--capabilities", "CAPABILITY_IAM",
+                  "--client-request-token", digest, "--tags", "Key=MillwrightPlan,Value=" + digest)
+        row = cloud.stack(c, existing["id"])
+    if row["StackStatus"] in ("UPDATE_IN_PROGRESS", "UPDATE_COMPLETE_CLEANUP_IN_PROGRESS"):
+        return dict(state="updating", next="Repeat this storage approval to confirm the update.")
+    require(tag() == digest and row["StackStatus"] == "UPDATE_COMPLETE"
+            and any(o["OutputKey"] == "Bucket" and o["OutputValue"] == existing["bucket"] for o in row["Outputs"])
+            and stack_template(c, existing["id"]) == plan["template"], "inspect_recovery_stack")
+    entry = dict(existing, approval=digest, template=plan["template"], multipart=True, updated_from=plan["previous"])
+    if entry != existing:
+        save(file, entry)
+    return dict(entry, state="updated", next="Preview a new schedule to send exports above 4 GiB in parts.")
+
+
 def storage(path, c, receipt, approval):
-    plan, body = proposal(path, c, receipt)
+    file = path / "recovery-storage.json"
+    existing = read(file) if file.exists() else {}
+    plan, body = proposal(path, c, receipt, existing)
     digest = sha(encode(plan))
     if approval is None:
         return dict(proposal=plan, plan_sha256=digest)
     require(approval == digest, "approval_mismatch")
-    file = path / "recovery-storage.json"
-    existing = read(file) if file.exists() else {}
+    if "previous" in plan:
+        return update(file, c, existing, plan, body, digest)
     require(existing.get("approval", digest) == digest, "storage_plan_changed")
     row = cloud.stack(c, existing.get("id", plan["stack"]))
     if not row:
@@ -86,7 +150,8 @@ def storage(path, c, receipt, approval):
         return dict(state="creating", next="Repeat this storage approval to confirm the stack.")
     require(row["StackStatus"] == "CREATE_COMPLETE", "inspect_recovery_stack")
     bucket = next(o["OutputValue"] for o in row["Outputs"] if o["OutputKey"] == "Bucket")
-    entry.update(bucket=bucket, ready_after=int(datetime.fromisoformat(row["CreationTime"]).timestamp()) + 960)
+    entry.update(bucket=bucket, ready_after=int(datetime.fromisoformat(row["CreationTime"]).timestamp()) + 960,
+                 template=plan["template"], multipart=True)
     save(file, entry)
     return dict(entry, state="created", next="Allow S3 versioning to propagate before scheduling exports.")
 
@@ -95,9 +160,13 @@ def storage_check(path, c, receipt):
     entry = read(path / "recovery-storage.json")
     require(entry.get("bucket") and entry["deployment"] == receipt["id"], "finish_storage_first")
     row = cloud.stack(c, entry["id"])
-    require(row and cloud.owned(row, entry["approval"]) == entry["id"] and row["StackStatus"] == "CREATE_COMPLETE"
+    require(row and cloud.owned(row, entry["approval"]) == entry["id"] and row["StackStatus"] in DONE
             and any(o["OutputKey"] == "Bucket" and o["OutputValue"] == entry["bucket"] for o in row["Outputs"]),
             "recovery_stack_changed")
+    # An update is only accepted when the stack still has the reviewed template.
+    require(row["StackStatus"] == "CREATE_COMPLETE" or stack_template(c, entry["id"]) == entry.get("template"),
+            "recovery_stack_changed")
+    multipart = entry.get("multipart") is True
     for action, check in (
         ("get-bucket-versioning", lambda r: r.get("Status") == "Enabled"),
         ("get-public-access-block", lambda r: len(r["PublicAccessBlockConfiguration"]) == 4
@@ -105,14 +174,15 @@ def storage_check(path, c, receipt):
         ("get-bucket-lifecycle-configuration", lambda r: len(r["Rules"]) == 1 and r["Rules"][0]["Status"] == "Enabled"
          and r["Rules"][0].get("NoncurrentVersionExpiration", {}).get("NoncurrentDays") == RETENTION
          and "Expiration" not in r["Rules"][0] and
-         r["Rules"][0].get("Filter", r["Rules"][0]).get("Prefix") == KEY),
+         r["Rules"][0].get("Filter", r["Rules"][0]).get("Prefix") == KEY and
+         (not multipart or r["Rules"][0].get("AbortIncompleteMultipartUpload", {}).get("DaysAfterInitiation") == 1)),
     ):
         response = cloud.aws(c, "s3api", action, "--bucket", entry["bucket"], "--expected-bucket-owner", c["account"])
         require(check(response), "recovery_bucket_changed")
     return entry
 
 
-def staging_policy(policy):
+def staging_policy(policy, ceiling=LIMIT):
     fields = {"material", "data_reserve", "data_device", "output_inode"}
     volumes = {"data_filesystem", "scratch_filesystem"}
     require(isinstance(policy, dict) and set(policy) == fields | volumes | {"scratch"}
@@ -128,48 +198,92 @@ def staging_policy(policy):
     bound = scratch["limit"]
     require(folder.anchor == "/" and len(folder.parts) > 1 and ".." not in folder.parts
             and str(folder) == scratch["directory"] and scratch["device"] != policy["data_device"]
-            and policy["data_reserve"] + 5 * 1024**3 < 2**63
-            and bound + (bound + 49) // 50 + (16 << 20) <= 5 * 1024**3, "invalid_archive_staging")
+            and policy["data_reserve"] + ceiling < 2**63
+            and bound + (bound + 49) // 50 + (16 << 20) <= ceiling, "invalid_archive_staging")
     return policy
 
 
-def scripts(staging=None):
+def scripts(staging=None, ceiling=LIMIT):
     producer = (SCRIPTS / "aws_backup.py").read_bytes()
     if staging is not None:
         # Only hexadecimal digits cross into the standalone producer program.
-        data = encode(staging_policy(staging)).hex().encode("ascii")
+        data = encode(staging_policy(staging, ceiling)).hex().encode("ascii")
         marker = b"\nSTAGING = None\n"
         require(producer.count(marker) == 1, "producer_template_changed")
         producer = producer.replace(marker, b'\nSTAGING = json.loads(bytes.fromhex("' + data + b'"))\n')
     return {"produce.py": producer, "upload.py": (SCRIPTS / "aws_archive.py").read_bytes()}
 
 
-def command(files, cfg, mode, installed=None, helper=None):
+def command(files, cfg, mode, installed=None, helper=None, replacing=None):
     invocation = f'/usr/bin/python3 -IB "$d/upload.py" {mode}'
     names = {"upload.py", "produce.py"}
     require(set(files) == names, "invalid_recovery_script")
     if installed is not None:
-        require(mode in ("status", "upgrade", "confirm") and valid("[0-9a-f]{64}", installed), "invalid_recovery_command")
-        candidate = files["produce.py"]
-        files = {"upload.py": files["upload.py"], "change.py": helper}
-        if mode == "upgrade":
-            files["next.py"] = candidate
-        invocation = f'/usr/bin/python3 -IB "$d/change.py" {mode} {installed}'
+        require(mode in ("status", "upgrade", "confirm", "uploader") and valid("[0-9a-f]{64}", installed)
+                and (mode == "uploader") == (replacing is not None), "invalid_recovery_command")
+        if helper != (SCRIPTS / "aws_producer.py").read_bytes():
+            # An earlier helper can only check or confirm a change approved with it. It needs the uploader sent.
+            require(mode in ("status", "confirm"), "invalid_recovery_command")
+            files, args = {"upload.py": files["upload.py"], "change.py": helper}, [installed]
+        elif mode == "uploader":
+            require(valid("[0-9a-f]{64}", replacing), "invalid_recovery_command")
+            files, args = {"upload.py": files["upload.py"], "change.py": helper}, [installed, replacing]
+        else:
+            # The helper runs the installed uploader only if it has the approved digest.
+            # Not sending it again keeps every command well under the size bound.
+            staged = {"change.py": helper}
+            if mode == "upgrade":
+                staged["next.py"] = files["produce.py"]
+            files, args = staged, [installed, sha(files["upload.py"])]
+        invocation = f'/usr/bin/python3 -IB "$d/change.py" {mode} {" ".join(args)}'
     else:
         require(mode in ("apply", "status"), "invalid_recovery_command")
-    script = ['set -eu', 'umask 077', 'd=$(mktemp -d /run/mw.XXXXXXXX)', """trap 'rm -rf "$d"' EXIT"""]
-    for name, content in dict(files, **{"config.json": encode(cfg)}).items():
-        encoded = base64.b64encode(gzip.compress(content, mtime=0)).decode()
-        script.extend([f'echo {encoded} | base64 -d | gzip -d >"$d/{name}"',
-                       f'echo "{sha(content)}  $d/{name}" | sha256sum --check --status -'])
+    files = dict(files, **{"config.json": encode(cfg)})
+    script = ['set -eu', 'umask 077', 'd=$(mktemp -d /run/mw.XXXXXXXX)', """trap 'rm -rf "$d"' EXIT""",
+              # One xz stream shares vocabulary across files. Every file is still checked by digest.
+              f'echo {bundle(files)} | base64 -d | /usr/bin/python3 -IBc {UNPACK} "$d"',
+              'sha256sum --check --status <<E', *(f'{sha(content)}  $d/{name}' for name, content in files.items()), 'E']
     if mode in ("apply", "upgrade") and cfg["recipient"].startswith("age1pq1"):
         # The operator and the scheduled writer may have different versions of age.
         # Probe as the writer, before executing either installation program.
         script.append('runuser -u millwright -- age -r "$(jq -er .recipient "$d/config.json")" </dev/null >/dev/null')
     script.append(invocation)
     result = "\n".join(script)
-    require(len(result) < 15000, "invalid_recovery_command")
+    require(len(result) < COMMAND, "invalid_recovery_command")
     return result
+
+
+# Only the Python already required on the host. The data filter refuses links, devices and paths outside.
+UNPACK = """'import sys,tarfile;tarfile.open(fileobj=sys.stdin.buffer,mode="r|xz").extractall(sys.argv[1],filter="data")'"""
+
+
+def bundle(files):
+    """A deterministic tar of exactly these files, compressed with xz and encoded for one shell line."""
+    output = io.BytesIO()
+    with tarfile.open(fileobj=output, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for name, content in sorted(files.items()):
+            info = tarfile.TarInfo(name)
+            info.size, info.mode = len(content), 0o600
+            archive.addfile(info, io.BytesIO(content))
+    # Settings measured smallest for these programs. Each file's digest is checked after unpacking.
+    # A 64 KiB dictionary holds every bundle whole, so output is unchanged, and keeps both the
+    # operator and the factory host from reserving the 64 MiB that preset 9 would.
+    filters = [dict(id=lzma.FILTER_LZMA2, preset=9 | lzma.PRESET_EXTREME, dict_size=1 << 16, lc=3, lp=0, pb=0)]
+    return base64.b64encode(lzma.compress(output.getvalue(), check=lzma.CHECK_NONE, filters=filters)).decode()
+
+
+def expected_checksum(upload):
+    if upload.get("mode", "single") == "single":
+        require(not {"part_size", "parts", "part_sha256"} & set(upload), "archive_readback_mismatch")
+        return base64.b64encode(bytes.fromhex(upload["sha256"])).decode()
+    # S3 reports SHA-256 of the concatenated part digests, suffixed with the part count.
+    digests = upload.get("part_sha256")
+    require(upload["mode"] == "multipart" and upload.get("part_size") == PART and type(upload["size"]) is int
+            and SINGLE < upload["size"] <= PART * PARTS and isinstance(digests, list)
+            and upload.get("parts") == len(digests) == -(-upload["size"] // PART)
+            and all(isinstance(d, str) and valid(r"[0-9a-f]{64}", d) for d in digests), "archive_readback_mismatch")
+    joined = b"".join(bytes.fromhex(d) for d in digests)
+    return base64.b64encode(hashlib.sha256(joined).digest()).decode() + "-" + str(len(digests))
 
 
 def verify_object(cfg, upload, obj):
@@ -177,14 +291,14 @@ def verify_object(cfg, upload, obj):
             and obj.get("ServerSideEncryption") == "AES256" and obj["ContentLength"] == upload["size"] > 0
             and obj["Metadata"] == {k: cfg[k] for k in ("recipient", "controller")}
             and valid(r"[0-9a-f]{64}", upload["sha256"]) and obj.get("ChecksumSHA256")
-            == base64.b64encode(bytes.fromhex(upload["sha256"])).decode(), "archive_readback_mismatch")
+            == expected_checksum(upload), "archive_readback_mismatch")
     stamp = datetime.fromisoformat(obj["LastModified"]).timestamp()
     require(0 <= time.time() - stamp < 86400 and abs(stamp - upload["updated"]) < 3600, "archive_stale")
     return dict(upload, observed=int(time.time()), controller=cfg["controller"], bucket=cfg["bucket"],
                 key=KEY, recipient=cfg["recipient"])
 
 
-def schedule_plan(c, receipt, entry, recipient, pins, change=None):
+def schedule_plan(c, receipt, entry, recipient, pins, change=None, multipart=False):
     plan = dict(storage=entry["id"], bucket=entry["bucket"], controller=receipt["controller"],
                 instance=receipt["instance"], recipient=recipient, replace_local_timer=bool(c["backupRecipient"]),
                 files=pins,
@@ -192,7 +306,15 @@ def schedule_plan(c, receipt, entry, recipient, pins, change=None):
                 retention="Four local exports. Previous S3 versions expire after 14 days.")
     if pins["upload.py"] != ORIGINAL_UPLOADER:
         plan["put_attempts_per_export"] = 1
-    if change is not None:
+    if multipart:
+        plan["multipart"] = dict(above_bytes=SINGLE, part_bytes=PART, max_parts=PARTS, attempts_per_part=3,
+                                 complete_attempts_per_export=1)
+    if change is not None and "uploader" in change:
+        # The proposal a person approves must name the file it replaces.
+        plan.update(change=change, effect="Replace only the approved uploader. The producer, timer and custody stay"
+                                          " as approved, and no upload starts now.")
+    elif change is not None:
+        # Exact wording of every earlier producer-only approval.
         plan.update(change=change, effect="Replace only the approved producer. No timer, upload or custody change.")
     return plan
 
@@ -204,29 +326,44 @@ ORIGINAL = "209363348e906d96d221ca0ae3e7d07888bc687bbd7ec418692a947d73914c11"
 
 # Status and producer-only upgrades must still stage the exact approved uploader.
 ORIGINAL_UPLOADER = "9e74b7898e213fcaddf8e8887edb4ffdeaf7aebb57e0e69049b47ed6765d82d4"
+# Exact bytes of every uploader an earlier release could have scheduled, named by digest.
+UPLOADERS = SCRIPTS / "recovery_uploaders"
 
 
-def original_uploader(source):
-    prefix, _, rest = source.partition(b"def writer(session):")
-    _, start, tail = rest.partition(b"def upload(uid):")
-    original = prefix + start + tail.replace(b'client = writer(session)', b'client = session.client("s3")')
-    require(sha(original) == ORIGINAL_UPLOADER, "uploader_template_changed")
-    return original
+def earlier_uploaders():
+    for file in sorted(UPLOADERS.glob("*.py")):
+        data = file.read_bytes()
+        require(sha(data) == file.stem, "uploader_template_changed")
+        yield data
+
+
+# Exact bytes of every change helper an earlier release could have approved, named by digest.
+HELPERS = SCRIPTS / "recovery_helpers"
+
+
+def earlier_helpers():
+    for file in sorted(HELPERS.glob("*.py")):
+        data = file.read_bytes()
+        require(sha(data) == file.stem, "helper_template_changed")
+        yield data
 
 
 def approved(settings, c, receipt, entry, recipient, files):
+    """Return the producer, the exact staged files and whether the approved uploader sends parts."""
     prior = settings.get("producer", ORIGINAL)
 
-    def matches(uploader):
-        pins = {"produce.py": prior, "upload.py": uploader}
-        plan = schedule_plan(c, receipt, entry, recipient, pins, settings.get("change"))
+    def matches(uploader, multipart):
+        pins = {"produce.py": prior, "upload.py": sha(uploader)}
+        plan = schedule_plan(c, receipt, entry, recipient, pins, settings.get("change"), multipart)
         return settings["approval"] == sha(encode(plan))
 
     require(settings["recipient"] == recipient, "recovery_schedule_changed")
-    if not matches(sha(files["upload.py"])):
-        require(matches(ORIGINAL_UPLOADER), "recovery_schedule_changed")
-        files = {**files, "upload.py": original_uploader(files["upload.py"])}
-    return prior, files
+    # The current uploader sends parts. Only a stack reviewed with the abort grant and cleanup rule can run it.
+    candidates = [(files["upload.py"], True)] if entry.get("multipart") is True else []
+    for uploader, multipart in [*candidates, *((u, False) for u in earlier_uploaders())]:
+        if matches(uploader, multipart):
+            return prior, {**files, "upload.py": uploader}, multipart
+    raise Invalid("recovery_schedule_changed")
 
 
 def configuration(c, receipt, entry, recipient):
@@ -234,24 +371,56 @@ def configuration(c, receipt, entry, recipient):
                 region=c["region"], account=c["account"], recipient=recipient)
 
 
+def observed(c, receipt, action):
+    """Run a status command. A failed run can name its stop or leave an unconfirmed completion."""
+    sent = []
+    try:
+        return cloud.remote(c, receipt, action, dispatched=sent.append)
+    except Invalid as error:
+        if not sent or error.args != ("ssm_operation_failed",):
+            raise
+        try:
+            failure = json.loads(cloud.remote_invocation(c, receipt, sent[-1]).get("StandardOutputContent", ""))
+        except ValueError:
+            raise error from None
+        if not isinstance(failure, dict) or failure.get("reason") not in STEPS:
+            raise error from None
+        if failure["reason"] != "archive_unconfirmed" or not isinstance(failure.get("pending"), dict):
+            raise Invalid(failure["reason"]) from None
+        return failure
+
+
 def check(path, c, receipt, entry, recipient, mode, *, files=None, settings=None, helper=None, withdraw=False):
     files = files or scripts()
     if settings is None:
         settings = read(path / "recovery.json")
         require("pending_change" not in settings, "reconcile_producer_change")
-    prior, files = approved(settings, c, receipt, entry, recipient, files)
-    if mode != "confirm" and prior == sha(files["produce.py"]):
+    prior, files, _ = approved(settings, c, receipt, entry, recipient, files)
+    if mode == "apply":
         prior = None
-    elif mode == "status" and helper is None:
+    elif helper is None:
+        # Status always goes through the helper, which checks installed programs by digest.
         helper = (SCRIPTS / "aws_producer.py").read_bytes()
     cfg = configuration(c, receipt, entry, recipient)
-    upload = cloud.remote(c, receipt, command(files, cfg, mode, prior, helper))
+    action = command(files, cfg, mode, prior, helper)
+    upload = observed(c, receipt, action) if mode == "status" else cloud.remote(c, receipt, action)
     if mode == "confirm":
         cutover, upload = upload["confirmed"], upload["last"]
         require(type(cutover) is int and cutover > 0, "invalid_cutover")
     obj = cloud.aws(c, "s3api", "head-object", "--bucket", entry["bucket"], "--key", KEY,
                     "--expected-bucket-owner", c["account"], "--checksum-mode", "ENABLED")
-    result = verify_object(cfg, upload, obj)
+    if "pending" in upload:
+        # A lost completion reply. Accept only the exact composite of these parts, never a resend.
+        pending = dict(upload["pending"])
+        evidence = pending.pop("upload_id", None)
+        require(pending.get("mode") == "multipart" and "version" not in pending and isinstance(evidence, str)
+                and 0 < len(evidence) <= 1024, "archive_unconfirmed")
+        try:
+            result = verify_object(cfg, dict(pending, version=obj.get("VersionId")), obj)
+        except Invalid:
+            raise Invalid("archive_unconfirmed") from None
+    else:
+        result = verify_object(cfg, upload, obj)
     if mode == "confirm":
         return result, cutover
     if withdraw:
@@ -280,11 +449,14 @@ def persist(file, settings):
         os.close(fd)
 
 
-def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
+def replace(path, c, receipt, entry, previous, ready, files, helper):
+    """Replace exactly one approved program: the producer, or the uploader."""
     file = path / "recovery.json"
     recipient = ready["recipient"]
     change = ready["change"]
     pending = previous.get("pending_change")
+    uploader = "uploader" in change
+    expected = (change["uploader"], sha(files["upload.py"])) if uploader else (change["producer"], ready["producer"])
 
     def original():
         return check(path, c, receipt, entry, recipient, "status", files=files, settings=previous,
@@ -293,7 +465,10 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
     if pending is None:
         before = original()
         cfg = configuration(c, receipt, entry, recipient)
-        action = command(files, cfg, "upgrade", change["producer"], helper)
+        if uploader:
+            action = command(files, cfg, "uploader", change["producer"], helper, change["uploader"])
+        else:
+            action = command(files, cfg, "upgrade", change["producer"], helper)
         pending = dict(approval=ready["approval"], before=before["version"], script=sha(action.encode()))
         if "staging" in change:
             pending["staging"] = change["staging"]
@@ -327,8 +502,8 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
         # Missing invocation ID or a terminal failure. Only exact new bytes can settle it.
         result = None
     if result is not None:
-        require(result["state"] in ("busy", "unavailable", "replaced") and result["prior"] == change["producer"] and
-                result["target"] == ready["producer"], "unexpected_producer_response")
+        require(result["state"] in ("busy", "unavailable", "replaced")
+                and (result["prior"], result["target"]) == expected, "unexpected_producer_response")
         pending["result"] = result
         persist(file, dict(previous, pending_change=pending))
         if result["state"] in ("busy", "unavailable"):
@@ -337,6 +512,9 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
             restored = dict(previous, refusal=pending)
             restored.pop("pending_change", None)
             persist(file, restored)
+            if result["state"] == "unavailable" and uploader:
+                return dict(state="unchanged", reason="uploader_status_failed",
+                            next="Check the archive service and status, then preview a new change.")
             if result["state"] == "unavailable":
                 if "staging" not in change:
                     return dict(state="unchanged", reason="producer_unavailable",
@@ -344,7 +522,20 @@ def replace_producer(path, c, receipt, entry, previous, ready, files, helper):
                 return dict(state="unchanged", reason="staging_unavailable",
                             next="Check the storage configuration and preview a new change.")
             return dict(state="unchanged", reason="archive_busy", next="Preview a new change after the service exits.")
-    latest, cutover = check(path, c, receipt, entry, recipient, "confirm", files=files, settings=ready, helper=helper)
+    try:
+        latest, cutover = check(path, c, receipt, entry, recipient, "confirm", files=files, settings=ready,
+                                helper=helper)
+    except (Invalid, RuntimeError, OSError):
+        if not (uploader and result is None and pending.get("terminal") and "command" in pending):
+            raise
+        # The command has ended without the new uploader in place. The rename is atomic, so only the exact
+        # old installation can settle this. Never send the replacement again.
+        original()
+        restored = dict(previous, refusal=pending)
+        restored.pop("pending_change", None)
+        persist(file, restored)
+        return dict(state="unchanged", reason="replacement_not_applied",
+                    next="Preview a new change after checking the archive service.")
     persist(file, dict(ready, state="installed", cutover=cutover, prior_versions=[pending["before"], latest["version"]],
                        transition=pending))
     return dict(state="installed", next="Check the next scheduled export and rehearse a new restore.")
@@ -364,17 +555,39 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
         # An ordinary status or retry cannot silently drop an approved volume.
         staging = previous.get("pending_change", {}).get("staging", active)
     require(previous or (staging is None and not reset_staging), "confirmed_schedule_required")
-    files = scripts(staging)
+    files = scripts(staging, PART * PARTS)
     producer = sha(files["produce.py"])
-    change = None
+    current = files["upload.py"]
+    change = kind = helper = None
+    multipart = entry.get("multipart") is True
+    if not previous:
+        # A new schedule always gets the current uploader, which needs the reviewed stack.
+        require(multipart, "update_recovery_storage")
+    pending = previous.get("pending_change")
     if previous:
-        prior, files = approved(previous, c, receipt, entry, recipient, files)
+        prior, files, multipart = approved(previous, c, receipt, entry, recipient, files)
         if prior != producer:
-            withdraw = previous["state"] == "installed" and active is not None and staging is None
+            kind = "producer"
+        elif files["upload.py"] != current and entry.get("multipart") is True and previous["state"] == "ready":
+            # One program per change. A producer change keeps the approved uploader and goes first.
+            kind = "uploader"
+        if kind:
+            withdraw = (kind == "producer" and previous["state"] == "installed" and active is not None
+                        and staging is None)
             require(previous["state"] == "ready" or withdraw, "finish_previous_schedule")
-            helper = (SCRIPTS / "aws_producer.py").read_bytes()
+        else:
+            change = previous.get("change")
+    if kind:
+        approved_uploader = files["upload.py"]
+        if kind == "uploader":
+            files, multipart = {**files, "upload.py": current}, True
+        # A pending change keeps the helper it was approved with.
+        for helper in [(SCRIPTS / "aws_producer.py").read_bytes(), *(earlier_helpers() if pending else ())]:
             change = dict(previous=previous["approval"], producer=prior, helper=sha(helper))
-            if staging is None:
+            if kind == "uploader":
+                change["uploader"] = sha(approved_uploader)
+            elif staging is None:
+                # The producer's retention bound, as 1.40.27 writes it.
                 change["max_existing_exports"] = 4
             if active is not None or staging is not None:
                 change["staging"] = staging
@@ -382,19 +595,25 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
                 change["withdraw_staging"] = True
             if "refusal" in previous:
                 change["after_refusal"] = sha(encode(previous["refusal"]))
-        else:
-            change = previous.get("change")
+            plan = schedule_plan(c, receipt, entry, recipient, {k: sha(v) for k, v in files.items()}, change,
+                                 multipart)
+            if pending is None or pending["approval"] == sha(encode(plan)):
+                break
+    if staging is not None and not multipart:
+        # A single PUT cannot carry a larger export.
+        staging_policy(staging)
     pins = {k: sha(v) for k, v in files.items()}
-    plan = schedule_plan(c, receipt, entry, recipient, pins, change)
+    plan = schedule_plan(c, receipt, entry, recipient, pins, change, multipart)
     digest = sha(encode(plan))
-    pending = previous.get("pending_change")
     if pending is not None:
-        require(pending["approval"] == digest and prior != producer, "reconcile_producer_change")
+        require(pending["approval"] == digest and kind, "reconcile_producer_change")
     elif recipient.startswith("age1pq1"):
         # Reject an oversized message during preview, before recording an intent.
         cfg = configuration(c, receipt, entry, recipient)
-        if previous and prior != producer:
+        if kind == "producer":
             command(files, cfg, "upgrade", prior, helper)
+        elif kind == "uploader":
+            command(files, cfg, "uploader", prior, helper, change["uploader"])
         elif previous.get("state") not in ("installed", "ready"):
             command(files, cfg, "apply")
     if approval is None:
@@ -405,8 +624,8 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
     ready = dict(recipient=recipient, approval=digest, producer=producer, state="ready")
     if change is not None:
         ready["change"] = change
-    if previous and prior != producer:
-        return replace_producer(path, c, receipt, entry, previous, ready, files, helper)
+    if kind:
+        return replace(path, c, receipt, entry, previous, ready, files, helper)
     elif previous.get("state") in ("installed", "ready"):
         return dict(state="ready", latest=check(path, c, receipt, entry, recipient, "status", files=files))
     else:
@@ -416,14 +635,21 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
     return dict(state="ready", latest=result, next="Save an independent receipt and rehearse recovery in isolation.")
 
 
-def readiness(path, c, receipt):
+def archive_status(path, c, receipt):
+    """Off-host readiness and, for a failed run, the uploader's named stop."""
     try:
         entry = storage_check(path, c, receipt)
         recipient = read(path / "recovery.json")["recipient"]
         check(path, c, receipt, entry, recipient, "status")
-        return True
-    except (Invalid, OSError, KeyError, TypeError, ValueError):
-        return False
+        return True, None
+    except Invalid as error:
+        return False, error.args[0] if error.args and error.args[0] in STEPS else None
+    except (OSError, KeyError, TypeError, ValueError):
+        return False, None
+
+
+def readiness(path, c, receipt):
+    return archive_status(path, c, receipt)[0]
 
 
 def matching_drill(path, receipt):
@@ -470,7 +696,8 @@ def recovery(path, c, args):
     source = getattr(args, "staging_plan", None)
     reset = getattr(args, "reset_staging", False)
     require((source is None and not reset) or args.recipient, "staging_requires_schedule")
-    policy = staging_policy(read(source)) if source is not None else None
+    # The schedule checks the single-request ceiling once it knows the approved upload.
+    policy = staging_policy(read(source), PART * PARTS) if source is not None else None
     receipt = target(path, c)
     if args.drill:
         from recovery_drill import drill

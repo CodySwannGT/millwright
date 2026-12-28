@@ -4,6 +4,60 @@ const assert=require("node:assert/strict");
 const {createHash}=require("node:crypto");
 const read=require("node:fs").readFileSync;
 const {html,script,history,design,container,scenario,channel}=JSON.parse(read(0));
+// A fixed layer can cover the version even when a keyboard can focus it.
+// Compare the composited button with the same layout minus only its lettering.
+async function visibleVersion(button,reader){
+  const letters=await button.evaluate(b=>{
+    const box=b.getBoundingClientRect(),range=document.createRange();
+    return Array.from(b.innerText,(_,i)=>{
+      range.setStart(b.firstChild,i);
+      range.setEnd(b.firstChild,i+1);
+      const r=range.getBoundingClientRect();
+      return [Math.ceil(r.left-box.left),Math.floor(r.right-box.left),
+              Math.ceil(r.top-box.top),Math.floor(r.bottom-box.top)];
+    });
+  });
+  const options={animations:'disabled',caret:'hide',scale:'css'};
+  const label=await button.screenshot(options);
+  const blank=await button.screenshot({...options,
+    style:'button.version{-webkit-text-fill-color:transparent!important;text-shadow:none!important}'});
+  const restored=await button.screenshot(options);
+  assert.ok(label.equals(restored),'Running version paint is unstable');
+  // Decode in a clean page, outside the application's JavaScript context.
+  const contrast=await reader.evaluate(async ({letters,frames})=>{
+    async function decode(raw){
+      const png=new Blob([Uint8Array.from(atob(raw),c=>c.charCodeAt(0))],{type:'image/png'});
+      const image=await createImageBitmap(png);
+      const canvas=new OffscreenCanvas(image.width,image.height);
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(image,0,0);
+      return ctx.getImageData(0,0,canvas.width,canvas.height);
+    }
+    const [ink,bg]=await Promise.all(frames.map(decode));
+    if(ink.width!==bg.width||ink.height!==bg.height)return 0;
+    function linear(byte){
+      const c=byte/255;
+      return c<=0.04045?c/12.92:((c+0.055)/1.055)**2.4;
+    }
+    function luminance({data},i){
+      return 0.2126*linear(data[i])+0.7152*linear(data[i+1])+0.0722*linear(data[i+2]);
+    }
+    // A single visible character cannot stand in for an obscured build number.
+    return Math.min(...letters.map(([left,right,top,bottom])=>{
+      let peak=1;
+      for(let y=top;y<bottom;y++)for(let x=left;x<right;x++){
+        const i=4*(y*ink.width+x);
+        const ratio=(luminance(ink,i)+0.05)/(luminance(bg,i)+0.05);
+        peak=Math.max(peak,ratio,1/ratio);
+      }
+      return peak;
+    }));
+  },{letters,frames:[label,blank].map(frame=>frame.toString('base64'))});
+  assert.ok(contrast>=4.5,'Running version text is not visible');
+  return {contrast,label:createHash('sha256').update(label).digest('hex'),
+          blank:createHash('sha256').update(blank).digest('hex')};
+}
+
 (async()=>{
   const browser=await chromium.launch({
     ...(channel === "chrome" ? {channel} : {}),
@@ -13,6 +67,8 @@ const {html,script,history,design,container,scenario,channel}=JSON.parse(read(0)
   });
   const evidence=[];
   try{
+    const reader=await browser.newPage();
+    await reader.context().setOffline(true);
     for(const [width,locale,colorScheme] of [[320,'en-US','light'],[1220,'es-ES','dark']]){
       const c=await browser.newContext({viewport:{width,height:700},locale,colorScheme,
                                         serviceWorkers:'block',acceptDownloads:false});
@@ -58,6 +114,7 @@ sys.stdout.buffer.write(r.read(65536))`;
       const box=await button.boundingBox();
       assert.ok(box.width>32&&box.height>30&&box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=700);
       assert.ok(await button.evaluate(e=>parseFloat(getComputedStyle(e).fontSize)>=14));
+      const versionPaint=await visibleVersion(button,reader);
       const themeChecks=[];
       for(const rule of design||[]){
         const value=await p.locator(rule.selector).evaluate((e,prop)=>getComputedStyle(e).getPropertyValue(prop),rule.property);
@@ -93,7 +150,12 @@ sys.stdout.buffer.write(r.read(65536))`;
       assert.ok((await d.innerText()).includes(version));
       await p.keyboard.press("Escape");
       assert.equal(await d.isVisible(),false);
-      evidence.push({width,locale,colorScheme,es,version,themeChecks,journey,browsed:history.length,offline:true,
+      await button.click();
+      await d.waitFor();
+      assert.ok((await d.innerText()).includes(version));
+      await p.keyboard.press("Escape");
+      assert.equal(await d.isVisible(),false);
+      evidence.push({width,locale,colorScheme,es,version,versionPaint,themeChecks,journey,browsed:history.length,offline:true,
                      screenshot:createHash('sha256').update(picture).digest('hex')});
       await c.close();
     }

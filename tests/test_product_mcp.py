@@ -17,7 +17,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 
-class OrchardMCP(unittest.TestCase):
+class OrchardService(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -70,6 +70,8 @@ class OrchardMCP(unittest.TestCase):
             r = connection.getresponse()
             return r.status, json.loads(r.read())
 
+
+class OrchardMCP(OrchardService):
     def connect(self, *args):
         proc = subprocess.Popen(
             [sys.executable, "-IB", self.product / "orchard_mcp.py", "--port", str(self.port), *args],
