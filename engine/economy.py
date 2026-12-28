@@ -680,6 +680,11 @@ def _summary(c, a):
     )
 
 
+def import_workers(state, slots):
+    """A reserved pool can be larger than the safe parallelism of one import."""
+    return slots if state.get("splittable", True) else 1
+
+
 def run_import(c, state, a):
     """Partition a local product import across measured ephemeral execution slots."""
     from concurrent.futures import ThreadPoolExecutor
@@ -707,7 +712,7 @@ def run_import(c, state, a):
     require(state.get("action") not in ("freeze_missing_measurement", "admission_control", "restore")
             and (not state.get("sampled") or now() - state["sampled"] <= state.get("freshness", state["cooldown"])),
             "import_deferred")
-    size = min(state["current"], len(rows))
+    size = min(import_workers(state, state["current"]), len(rows))
     start = perf_counter()
     wait = Barrier(size, timeout=5)
 
@@ -779,7 +784,9 @@ def capacity(c, op, a):
         # the resulting inventory and thread termination on each repeat.
         receipts = []
         floor = None
-        for count in range(state.get("minimum", state["floor"]), min(state["max"], len(a["rows"]))+1):
+        minimum = state.get("minimum", state["floor"])
+        maximum = min(import_workers(state, state["max"]), len(a["rows"]))
+        for count in range(import_workers(state, minimum), maximum + 1):
             trials = [
                 run_import(c, dict(state, current=count), dict(job=uid(), rows=a["rows"]))
                 for _ in range(3)
@@ -791,7 +798,7 @@ def capacity(c, op, a):
                 c.read(x["snapshot"])
             rate = min(x["throughput"] for x in trials)
             if rate >= a["demand"]:
-                floor = count
+                floor = max(minimum, count)
                 break
         require(receipts, "insufficient_sample")
         measured = dict(floor=floor, demand=a["demand"], receipts=[x["id"] for x in receipts],
@@ -802,7 +809,7 @@ def capacity(c, op, a):
             state.update(action="admission_control")
         else:
             state.update(action="measured", floor=floor, current=max(n, floor),
-                         startup=measured["startup"], rate=rate/floor, prior=max(floor,n))
+                         startup=measured["startup"], rate=rate / import_workers(state, floor), prior=max(floor,n))
             if n < floor:
                 state["changed"] = now()
         return c.put("capacity", key, dict(state, measured=measured), a["expected"])
@@ -827,13 +834,14 @@ def capacity(c, op, a):
             require(type(a.get("deadline")) is int, "invalid_deadline")
             window = a["deadline"] - now() - state["startup"]
             demand += a["remaining"] / max(1, window)
-        load = demand / (state["rate"] * n)
-        available = min(state["max"], n + 1) if state.get("splittable", True) else n
+        workers = import_workers(state, n)
+        available = import_workers(state, min(state["max"], n + 1))
+        load = demand / (state["rate"] * workers)
         state["comparison"] = dict(
             required_per_second=demand, service_seconds=window,
-            current_per_second=state["rate"] * n, expanded_per_second=state["rate"] * available,
-            extra_slots=available - n, database_limited=a["saturation"] > 0.8,
-            admission_shortfall=max(0, demand - state["rate"] * n),
+            current_per_second=state["rate"] * workers, expanded_per_second=state["rate"] * available,
+            extra_slots=available - workers, database_limited=a["saturation"] > 0.8,
+            admission_shortfall=max(0, demand - state["rate"] * workers),
             expansion_shortfall=max(0, demand - state["rate"] * available),
         )
         if a["saturation"] > 0.8 or (window is not None and window <= 0):
@@ -841,7 +849,7 @@ def capacity(c, op, a):
         elif now() - state["changed"] < state["cooldown"]:
             action = "cooldown"
         elif load > 0.8:
-            if n < state["max"] and state.get("splittable", True):
+            if available > workers:
                 target, action = n + 1, "expand"
             else:
                 action = "admission_control"

@@ -138,6 +138,45 @@ class Economy(unittest.TestCase):
         receipt("changed", model="unpriced", input=1000, output=100)
         self.assertIn(attempt["id"], f("cost.results", ticket=t["id"])["unknown"])
 
+    def test_measurement_respects_whether_an_import_can_be_split(self):
+        rows = [dict(sku=i % 7, quantity=i) for i in range(41)]
+        snapshots = set()
+        for name, split, counts in [("serial", False, [1]), ("parallel", True, [1, 2, 3])]:
+            state = self.f("capacity.set", project="lab", id=name, floor=1, max=3, rate=8,
+                           startup=1, cooldown=30, splittable=split)
+            result = self.f("capacity.measure", id=name, rows=rows, demand=10**12, expected=state["rev"])
+            self.assertEqual(result["action"], "admission_control")
+            self.assertEqual(result["current"], 1)
+            receipts = [self.f("record", kind="import", id=i) for i in result["measured"]["receipts"]]
+            self.assertEqual([r["workers"] for r in receipts], [n for n in counts for _ in range(3)])
+            self.assertTrue(all(r["cleaned"] and r["cash"] == 0 for r in receipts))
+            snapshots.update(r["snapshot"] for r in receipts)
+            self.assertEqual(self.f.fail("capacity.import", id=name, job="more", rows=rows), "import_deferred")
+        self.assertEqual(len(snapshots), 1)
+
+    def test_indivisible_import_keeps_the_reserved_floor_and_uses_one_worker(self):
+        f = self.f
+        state = f("capacity.set", project="lab", id="jobs", floor=2, max=4, rate=8,
+                  startup=1, cooldown=30, splittable=False)
+        rows = [dict(sku=i, quantity=2) for i in range(20)]
+        first = f("capacity.import", id="jobs", job="order", rows=rows)
+        self.assertEqual(first["workers"], 1)
+        self.assertEqual(state["current"], 2)
+        sample = f("capacity.sample", id="jobs", healthy=True, saturation=0.2, arrival=6)
+        self.assertEqual(sample["comparison"]["current_per_second"], 8)
+        self.assertEqual(sample["comparison"]["expanded_per_second"], 8)
+        measured = f("capacity.measure", id="jobs", rows=rows, demand=1, expected=sample["rev"])
+        self.assertEqual((measured["floor"], measured["current"]), (2, 2))
+        rate = measured["measured"]["minimum_throughput"]
+        self.assertEqual(measured["rate"], rate)
+        busy = f("capacity.sample", id="jobs", healthy=True, saturation=0.2, arrival=rate * 1.25)
+        self.assertEqual(busy["action"], "admission_control")
+        report = busy["comparison"]
+        self.assertEqual((report["current_per_second"], report["expanded_per_second"]), (rate, rate))
+        self.assertEqual(report["extra_slots"], 0)
+        self.assertGreater(report["admission_shortfall"], 0)
+        self.assertEqual(f("capacity.import", id="jobs", job="order", rows=rows), first)
+
     def test_capacity(self):
         f = self.f
         f("capacity.set", id="jobs", project="lab", floor=1, max=2, rate=8, startup=3, cooldown=60)
