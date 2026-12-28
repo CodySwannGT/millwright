@@ -322,6 +322,28 @@ class Transfer(unittest.TestCase):
             self.assertEqual(reads, [0, 1, 1, 2, 3, 4, 5])
             self.assertFalse((job / "pending").exists())
             self.assertFalse((job / "parts").exists())
+            # The process can exit after removing pending but before returning its reply.
+            saved = (job / "lease").read_bytes()
+            self.assertEqual(send("retry", *destination, *args), result)
+            self.assertEqual((job / "lease").read_bytes(), saved)
+            index = job / "git/app/index"
+            tree_id = client.git(job, "app", "rev-parse", "HEAD^{tree}").strip()
+            obj = job / "git/app/objects" / tree_id[:2] / tree_id[2:]
+            blob_id = client.git(job, "app", "rev-parse", "HEAD:count.txt").strip()
+            blob = job / "git/app/objects" / blob_id[:2] / blob_id[2:]
+            for path in (index, obj, blob):
+                backup = root / "saved-private-file"
+                path.rename(backup)
+                try:
+                    if path in (index, blob):
+                        path.write_bytes(b"broken")
+                    self.assertEqual(send("retry", *destination, ok=False)["error"], "invalid checkout")
+                finally:
+                    backup.replace(path)
+            self.assertEqual(send("retry", *destination), result)
+            for key, bad in (("--ticket", "other"), ("--expected", "0")):
+                self.assertEqual(send("retry", *destination, key, bad, ok=False)["error"],
+                                 "different ticket or revision")
             source = job / "source/app"
             self.assertTrue((source / "folder/launch").stat().st_mode & 0o111)
             for name, text in tree.items():
@@ -335,7 +357,10 @@ class Transfer(unittest.TestCase):
             self.assertEqual(len(sizes), 1)
             self.assertLess(sizes[0][0], 65536)
             (source / "count.txt").write_text("2\n")
+            self.assertEqual(send("retry", *destination, ok=False)["error"], "checkout changed")
+            self.assertEqual((source / "count.txt").read_text(), "2\n")
             submitted = send("return", *destination)
+            self.assertEqual(send("retry", *destination, ok=False)["error"], "already returned")
             self.assertEqual(submitted, send("return", *destination))
             with self.assertRaises(RuntimeError):
                 rpc(opts, "worker.chunk", params)

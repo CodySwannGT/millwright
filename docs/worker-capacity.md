@@ -48,8 +48,13 @@ assembly. A failed attempt may leave private staging files on the worker.
 
 Wait for a successful pull or retry before passing only `$JOB/source` to the
 editor. Keep credentials, local Git metadata, staging and the lease private.
-A retry resumes checkout only, including after an interrupted `run`. Inspect
-the workspace before applying an edit. A lost return reply can be reconciled
+A retry resumes checkout only, including after an interrupted `run`. If a
+chunked pull finished but its reply was lost, the same command can confirm
+an unchanged workspace under a current lease. The client checks the saved
+copy, asks the controller to confirm the transfer and verifies the private
+Git index and object contents before reporting success. It never reapplies a patch.
+Pass the original `--ticket` and `--expected` to check them as well. Keep any
+edits if inspection fails. Inspect the workspace before applying an edit. A lost return reply can be reconciled
 by returning the identical result under the same lease. The existing patch
 limit, independent verification and owner continuation still apply. Stop on
 a hold, expired lease, revocation or changed assignment. Keep any unreturned

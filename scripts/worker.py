@@ -160,23 +160,25 @@ def fingerprint(value):
     return sha(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
 
 
+def read_chunk(a, receipt, index, token=None):
+    identity = {k: receipt[k] for k in ("attempt", "fence", "manifest")}
+    require(time.time() < receipt["expires"], "stale lease")
+    res = rpc(a, "worker.chunk", dict(identity, index=index), token=token)
+    require(res.pop("attempt") == identity["attempt"] and res.pop("manifest") == identity["manifest"]
+            and res.pop("index") == index, "wrong transfer")
+    require(time.time() < receipt["expires"], "stale lease")
+    if index == "ready":
+        require(set(res) == {"verified"} and res["verified"] is True, "incomplete transfer")
+    return res
+
+
 def index_checkout(a, p, receipt, requested):
     # A private pending request owns the staging area. Never merge partial input
     # with a source tree the editor may have touched.
-    identity = {k: receipt[k] for k in ("attempt", "fence", "manifest")}
-
-    def read(index):
-        require(time.time() < receipt["expires"], "stale lease")
-        res = rpc(a, "worker.chunk", dict(identity, index=index))
-        require(res.pop("attempt") == identity["attempt"] and res.pop("manifest") == identity["manifest"]
-                and res.pop("index") == index, "wrong transfer")
-        require(time.time() < receipt["expires"], "stale lease")
-        return res
-
-    m = read("manifest")
+    m = read_chunk(a, receipt, "manifest")
     size = m["total"]
     part = m["part"]
-    require(fingerprint(m) == identity["manifest"] and m["version"] == 1 and part == 2 << 20,
+    require(fingerprint(m) == receipt["manifest"] and m["version"] == 1 and part == 2 << 20,
             "invalid manifest")
     require(0 <= size <= receipt["limit"] <= requested << 20 <= 96 << 20
             and len(m["blocks"]) == (size + part - 1) // part and len(m["files"]) <= 20000,
@@ -205,7 +207,7 @@ def index_checkout(a, p, receipt, requested):
                 require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "invalid staged part")
                 if st.st_size == length and sha(dest.read_bytes()) == checksum:
                     continue
-            data = base64.b64decode(read(i)["data"], validate=True)
+            data = base64.b64decode(read_chunk(a, receipt, i)["data"], validate=True)
             require(len(data) == length and sha(data) == checksum, "corrupt transfer")
             tmp = parts / "incoming"
             tmp.unlink(missing_ok=True)
@@ -258,7 +260,7 @@ def index_checkout(a, p, receipt, requested):
     require(not source.is_symlink() and source.is_dir(), "invalid source")
     actual = inventory(source.parent, receipt["limit"], hashes=True)
     require(actual == expected, "source mismatch")
-    require(read("ready") == {"verified": True}, "incomplete transfer")
+    read_chunk(a, receipt, "ready")
     if source != p / "source":
         require(not os.path.lexists(p / "source"), "source exists")
         os.rename(source, p / "source")
@@ -268,6 +270,58 @@ def index_checkout(a, p, receipt, requested):
         shutil.rmtree(parts)
     if build.exists():
         build.rmdir()
+    return expected
+
+
+def same_request(a, saved):
+    for key in ("ticket", "expected"):
+        value = getattr(a, key, None)
+        require(value is None or saved[key] == value, "different ticket or revision")
+
+
+def confirmation(p, lease, files, binding):
+    heads = {}
+    for repo in lease["bases"]:
+        for path in (p / "source" / repo, p / "git" / repo):
+            require(path.is_dir() and path.resolve() == path, "invalid checkout")
+        try:
+            heads[repo] = git(p, repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        except subprocess.CalledProcessError:
+            raise RuntimeError("invalid checkout") from None
+    return fingerprint([binding, lease, private(p / "context.json"), heads, files])
+
+
+def confirmed_checkout(a, p):
+    # A reply can be lost after pending was removed. Inspect the existing
+    # checkout only. Never start another attempt or reconstruct edited files.
+    original = private(p / "lease")
+    lease = json.loads(original)
+    saved = lease.pop("confirmation", None)
+    require(saved and lease.get("manifest"), "no confirmed chunked checkout")
+    same_request(a, lease)
+    require(lease["instance"] == a.instance and 0 < lease["limit"] <= 96 << 20, "different checkout")
+    token = private(a.credential)
+
+    def unchanged():
+        require(not os.path.lexists(p / "receipt"), "already returned")
+        require((p / "source").is_dir() and not (p / "source").is_symlink(), "invalid source")
+        files = inventory(p, lease["limit"], hashes=True)
+        require(confirmation(p, lease, files, sha(token.encode())) == saved, "checkout changed")
+        require(private(a.credential) == token and private(p / "lease") == original, "checkout changed")
+        require(time.time() < lease["expires"], "stale lease")
+
+    unchanged()
+    read_chunk(a, lease, "ready", token)
+    # The commit ID alone does not prove that the private index and the
+    # original objects needed to construct a return patch are still usable.
+    for repo in lease["bases"]:
+        try:
+            git(p, repo, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--")
+            git(p, repo, "fsck", "--full", "--no-reflogs", "--no-dangling", "HEAD")
+        except subprocess.CalledProcessError:
+            raise RuntimeError("invalid checkout") from None
+    unchanged()
+    return dict(lease, confirmation=saved)
 
 
 def acquire(a, p):
@@ -276,7 +330,10 @@ def acquire(a, p):
     fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if a.action == "retry" and not os.path.lexists(p / "pending"):
+            return confirmed_checkout(a, p)
         q = json.loads(private(p / "pending"))
+        same_request(a, q["args"])
         mode = q.get("op", "worker.pull")
         require(mode in ("worker.pull", "worker.checkout"), "unknown transfer")
         token = private(a.credential)
@@ -288,8 +345,10 @@ def acquire(a, p):
         lease = dict(attempt=receipt["attempt"], fence=receipt["fence"], expires=receipt["expires"],
                      bases=receipt["bases"], instance=a.instance)
         if mode == "worker.checkout":
-            index_checkout(a, p, receipt, q["args"]["mib"])
-            lease.update(manifest=receipt["manifest"], limit=receipt["limit"])
+            files = index_checkout(a, p, receipt, q["args"]["mib"])
+            lease.update(manifest=receipt["manifest"], limit=receipt["limit"],
+                         ticket=q["args"]["ticket"], expected=q["args"]["expected"])
+            lease["confirmation"] = confirmation(p, lease, files, q["binding"])
         else:
             checkout(p, receipt)
         require(receipt["expires"] > time.time(), "stale lease")
