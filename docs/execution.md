@@ -14,7 +14,7 @@ Use the owner RPC on a private controller. The examples below are JSON input to 
 
 Use `{"ticket":"T1"}` instead of the project to see the ticket requirements too. The response reports `selected`, `eligible`, `blocked` by provider, caps and decision inputs. A null selection prevents admission. `check.plan` includes the decision on configured work. A plan describes eligibility. The command and cleanup receipts establish what actually ran.
 
-Before enabling any execution policy, ensure the active controller, recovery tools and rollback installation understand database reader version 3 and backup format 4. Approving `execution.configure` permanently raises this minimum, even for Docker alone. Until then, project and ticket `execution` fields return `execution_not_configured` and the home keeps its existing format. Older versions cannot open a home after opt-in. Keep a verified pre-change backup and rehearse recovery on a disposable home.
+Before enabling any execution policy, ensure the active controller, recovery tools and rollback installation understand database reader version 3 and backup format 4. Approving `execution.configure` sets at least that minimum, even for Docker alone. A [higher reader requirement](control.md#recovering-knowledge-and-connector-state) stays in effect and appears in the preview. Reading newer data does not authorize execution. Until then, project and ticket `execution` fields return `execution_not_configured` and the home keeps its existing format. Older versions cannot open a home after opt-in. Keep a verified pre-change backup and rehearse recovery on a disposable home.
 
 Preview the configuration while the controller is idle.
 

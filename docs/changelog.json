@@ -2,6 +2,17 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.29", "date":"2026-12-28",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-193", "title": "Update the test-only AWS SDK dependency", "body": "The hash-pinned urllib3 used only by the hosted S3 request check moves to 2.8.1, and the check now runs pip check. Nothing in a release or a factory changes."},
+        {"id": "pr-192", "title": "Keep focus and language correct in release history", "body": "When the Older or Newer button is disabled at either end, keyboard focus moves to the other control or to Close. Each note and the panel carry the language actually shown, so mixed-language pages and untranslated notes are announced correctly."},
+        {"id": "pr-188", "title": "Read a browser design value in one observation", "body": "The offline design check reads an element's count and style in a single browser call, so a slow renderer no longer times out between them or reads a different element. The overall time limit is unchanged."},
+        {"id": "pr-187", "title": "Keep a rollback target during planned signing-key rotation", "body": "The signed upgrade guide now keeps the old signing key trusted until both the current and previous builds are signed by the new one, because revoking a signer blocks rollback to builds it signed. A compromised key still goes to incident response immediately."},
+        {"id": "pr-186", "title": "Read packed source indexes", "body": "Millwright can read compressed source indexes, checking their size, digest and every row, and restore verifies current and retired index revisions before moving files. Nothing writes compressed indexes yet. Releases before 1.40.29 refuse a factory that has them instead of misreading it."}
+      ]
+    },
+    {
       "version":"1.40.28", "date":"2026-12-28",
       "audience":"operators",
       "changes":[

@@ -155,6 +155,8 @@ Keep dispatch paused while you account for work the old controller could have se
 2. Under existing read authority, compare affected branches, reviews, tracker items and deployments with the receiving systems. Include requests still in flight when the writer stopped. Match stable request or delivery IDs where available. A missing local record or lost reply is insufficient evidence to send again.
 3. Keep unresolved work on hold. If you cannot bound the gap or isolate the affected work, keep dispatch paused. Before resuming, recheck current decisions and budgets, reconcile suspended tickets, reconnect repositories, re-enroll credentials and workers, and recommission under current authority.
 
+For an inbound relay, verify that it still has the events after the restored cursor before re-enabling the route and its grants. Replaying an incident first recorded after the snapshot can create a ticket with a different local ID. Match the project, route, delivery ID and receipt fingerprint against the old history. For a local incident ticket, compare its `dedup` field with the episode ID. Check any external effects separately. Keep gaps on hold.
+
 Restore reports `uncertain` effects and `detached` environments. Do not resubmit an uncertain operation to see whether it worked. Inspect its stable ID at the receiver. For a tracker issue, authorize the same route under fresh credentials and run `millwright effects reconcile --effect ID`. A matching receiver marker can close the record without a second write. If readback is unavailable, keep it unresolved. A detached container belongs to the prior host. Look up its preserved descriptor with `record --kind detached_environment --id ID`, reconcile the resource on that host and prepare a fresh environment on the replacement. Old previews check the writer fence on every request.
 
 After restore, inspect delivery separately for each active release. The signed archive and past receipt are historical evidence. The backup excludes `targets/`, running containers and external deployments. Check the intended target with a new `millwright release readback --release RELEASE_ID` request after reestablishing any required access. A missing target requires separate authorized recovery. A replay of an old response cannot establish readiness. See [delivery evidence](readiness.md).
@@ -277,20 +279,41 @@ A short read or write stops publication. The scratch descriptor stays open while
 
 ## Signed upgrades
 
-The operator starts with an independently trusted key. The release manifest binds platform, architecture, schema, file inventory, source revision, digest, channel, sequence and expiry. Use stable, early, canary or conservative. Keep sequence increasing even when version strings repeat. The updater accepts local directories and HTTPS feeds. Trust rotation requires explicitly pinning the replacement public key before retiring the old one.
+The operator starts with an independently trusted key. The release manifest binds platform, architecture, schema, file inventory, source revision, digest, channel, sequence and expiry. Use stable, early, canary or conservative. Keep sequence increasing even when version strings repeat. The updater accepts local directories and HTTPS feeds.
+
+Read the installation with `millwright platform status --prefix "$prefix"`. Compare the digests in `install.json` with the target of `current`. Two different builds can display the same version.
+
+For a [managed Linux factory](factory-updates.md), use its existing updater. For a standalone installation, choose one update path. Run `millwright update --prefix "$prefix" --feed "$FEED"` once or run the independent watcher as a separate service.
 
 ```sh
-python3 "$prefix/recovery.py" trust --prefix "$prefix" --trust "$NEW_PUBLIC_KEY"
-python3 "$prefix/recovery.py" revoke --prefix "$prefix" --fingerprint "$OLD_KEY_SHA256"
 python3 "$prefix/recovery.py" watch --prefix "$prefix" --feed "$FEED"
-millwright update --prefix "$prefix" --feed "$FEED"
-millwright platform status --prefix "$prefix"
-millwright platform rollback --prefix "$prefix"
 ```
+
+For a manual rollback, turn off automatic updates and let any active check finish. Verify the previous build is still trusted, then run `millwright platform rollback --prefix "$prefix"`. Confirm the pinned digest and service health before resuming work.
 
 An interrupted switch leaves a digest and direction in `install.json`. The supervisor checks the committed digest before starting a service. Run `python3 "$prefix/recovery.py" recover --prefix "$prefix"` independently while offline to complete a pending rollback or restore the last healthy link after an interrupted activation. The updater checks the installed file inventory and signer revocation before recovery. If this was the first installation and there is no healthy digest, rerun the signed install. Do not delete or edit the receipt to clear a hold.
 
-Use watch as a separate persistent job. A one-shot install on recovery.py also reconciles a staged or interrupted update. Rollback pins the last alternate healthy local release until explicit install. The service supervisor pauses admissions and drains active leases before switching controller processes. A manual serve process needs a controlled restart. Verify the new worker qualification before unattended operation. First install checks the signed package, process restart, an intentionally missed job, recovery, the scheduler and journal on a synthetic home. Before replacing a healthy version, each new digest must also pass commissioning using a local Docker Unix socket. The independent supervisor attempts a pinned rollback on unexpected controller exit or three consecutive failed reachability or scheduler probes. Rehearse supervisor recovery on the deployment host. Native hardware trust and arbitrary database format migration require separate checks. Incompatible schema is refused.
+A one-shot install with `recovery.py` also reconciles a staged or interrupted update. The service supervisor pauses admissions and drains active leases before switching controller processes. A manual serve process needs a controlled restart. Verify the new worker qualification before unattended operation. First install checks the signed package, process restart, an intentionally missed job, recovery, the scheduler and journal on a synthetic home. Before replacing a healthy version, each new digest must also pass commissioning using a local Docker Unix socket. The independent supervisor attempts a pinned rollback on unexpected controller exit or three consecutive failed reachability or scheduler probes. Rehearse supervisor recovery on the deployment host. Native hardware trust and arbitrary database format migration require separate checks. Incompatible schema is refused.
+
+### Keep a rollback target during planned key rotation
+
+Adding a key leaves the signatures on installed builds unchanged. Revoking a signer blocks recovery of a healthy build signed by that key and rollback to a previous build signed by it. If a key is compromised, follow the incident response procedure immediately. The overlap below is for planned rotation only.
+
+1. Independently verify the replacement public key. Check that any [independent monitors](factory-updates.md#offline-compatibility-checks-for-operator-tools) can verify the new signer before the first activation. Under the existing operator authority, enroll the key.
+
+   ```sh
+   python3 "$prefix/recovery.py" trust --prefix "$prefix" --trust "$NEW_PUBLIC_KEY"
+   ```
+
+2. Keep the old key trusted while the new builds qualify. After the first successful activation under the new key, `previous` can still point to a build signed by the old key. A second distinct healthy build signed by the new key can supply the needed overlap.
+3. Stop updates and wait for any in-flight operation. Check that `switch` is absent, `current` points to `active`, `active` equals `healthy`, and `previous` is a distinct usable rollback target. For both digests, check `versions[digest].signer`, the signed receipts and the installed inventories. Both signers must remain in `keys` and outside `revoked`. If either build still depends on the retiring signer, stop here. Rehearse rollback on an isolated copy before retiring the key.
+4. With authorization to retire the old key, revoke its fingerprint.
+
+   ```sh
+   python3 "$prefix/recovery.py" revoke --prefix "$prefix" --fingerprint "$OLD_KEY_SHA256"
+   ```
+
+5. Read back `revoked` and confirm that the active and previous digests are unchanged. Check service health, then restore the prior update setting.
 
 ## Lisa migration
 

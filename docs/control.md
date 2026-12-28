@@ -133,6 +133,10 @@ Use the [backup and recovery instructions](ops.md) to confirm the latest encrypt
 
 ## Recovering knowledge and connector state
 
+This controller can search and restore both plain source indexes and independently compressed revisions. Installing it keeps existing data and new index writes in the plain format. When reading a packed revision it checks the artifact digest, the declared decompression limit, the digest of the original rows and the source references. Recovery also checks retained packed revisions before moving files or transferring writer authority. Each revision stands alone.
+
+A home that already uses packed indexes requires database reader 4 and backup format 5. Keep a tested controller with that capability for rollback. Rebuilding an index with a compatible controller can write a new plain revision, but it leaves earlier revisions in place and preserves the minimum reader. If a restore rejects the index, retain the original home and try a verified recovery point with a compatible controller. Never edit the database version or discard historical artifacts to force a restore.
+
 Run `millwright ontology rebuild --project NAME` after losing a derived index or wiki. It checks journal integrity, regenerates the source index from pinned Git heads and restores missing pages. If the entire private wiki is absent, it reconstructs all projects in that installation because they share a history. A surviving wiki keeps existing drafts. The operation refuses an untracked, nonempty wiki root. Claim search results report agreement with the currently effective decision for that scope. A claim cannot override intent.
 
 Check the machine-readable category, independently of the local display label. The Linear adapter understands `triage`, `backlog`, `unstarted`, `started`, `completed` and `canceled`. Jira uses `new`, `indeterminate` and `done`. An unknown category, including Jira `undefined`, makes the snapshot incomplete with `unsupported_tracker_state`. Keep the earlier issues and resolve the mapping before dispatch. A complete, understood snapshot restores normal eligibility checks.

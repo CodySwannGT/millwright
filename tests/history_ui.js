@@ -11,12 +11,14 @@ function release(version,title,es){
     es:{title:es,body:'Ya disponible',restriction:'Solo para miembros'}}]};
 }
 const shared=release('1.1.0','Original','Inicial');
+const mixed={...shared,notes:[...shared.notes,{title:'English only',body:'Not translated',action:'Check eligibility'}]};
 const second=release('1.2.0','Second','Segunda');
 const third=release('1.3.0','Third','Tercera');
 const updated=release('1.2.0','Corrected','Corregida');
 const service={...release('1.4.0','Service','Servicio'),client_version:'1.3.0'};
 
 async function reader(browser,history,width,locale){
+  const es=locale==='es-ES';
   const context=await browser.newContext({viewport:{width,height:660},locale,serviceWorkers:'block',
     acceptDownloads:false});
   context.setDefaultTimeout(4000);
@@ -25,7 +27,7 @@ async function reader(browser,history,width,locale){
   await context.route('**/*',async route=>{
     const url=route.request().url();
     if(url===origin+'/')return route.fulfill({contentType:'text/html',
-      body:'<!doctype html><meta charset="utf-8"><body><script src="/millwright.js"></script>'});
+      body:`<!doctype html><html lang="${es?'en':'es'}"><meta charset="utf-8"><body><script src="/millwright.js"></script>`});
     if(url===origin+'/millwright.js')return route.fulfill({contentType:'text/javascript',body:script});
     if(url!==origin+'/notes.json')return route.abort();
     assert.equal(route.request().headers().cookie,undefined);
@@ -38,7 +40,6 @@ async function reader(browser,history,width,locale){
   await page.clock.install({time:new Date('2026-01-01T00:00:00Z')});
   await page.goto(origin+'/');
   await page.clock.pauseAt(new Date('2026-01-01T00:05:00Z'));
-  const es=locale==='es-ES';
   const label=es?'Versión ':'Version ';
   const version=history[0].version;
   const badge=page.getByRole('button',{name:label+version+(es?', ver novedades':', view release notes'),exact:true});
@@ -64,9 +65,32 @@ async function reader(browser,history,width,locale){
     await text(es?'Solo para miembros':'Members only');
     await text('2026-08-24');
     assert.ok(await dialog.evaluate(d=>d.scrollWidth<=d.clientWidth));
-    await enter(button(es?'Anterior':'Older'));
+    const older=button(es?'Anterior':'Older');
+    const newer=button(es?'Siguiente':'Newer');
+    const lang=es?'es':'en';
+    for(const target of [badge,dialog,older,dialog.locator('h3'),dialog.locator('[role=status]').first()]){
+      assert.ok(await target.evaluate((n,l)=>n.matches(':lang('+l+')'),lang));
+    }
+    await enter(older);
     await text(label+history[1].version);
     await text(es?'Inicial':'Second');
+    if(es){
+      for(const value of ['English only','Not translated','Check eligibility']){
+        assert.ok(await dialog.getByText(value,{exact:true}).evaluate(n=>n.matches(':lang(en)')));
+      }
+      assert.ok(await dialog.getByText('Inicial').evaluate(n=>n.matches(':lang(es)')));
+    }
+    // Reverse direction at each end without refocusing a control from the test.
+    for(let i=2;i<history.length;i++){
+      await page.keyboard.press('Enter');
+      await text(label+history[i].version);
+    }
+    assert.ok(await newer.evaluate(n=>n.matches(':enabled:focus-visible')));
+    for(let i=history.length-2;i>=0;i--){
+      await page.keyboard.press('Enter');
+      await text(label+history[i].version);
+    }
+    assert.ok(await older.evaluate(n=>n.matches(':enabled:focus-visible')));
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});
     assert.ok(await badge.evaluate(b=>b.matches(':focus')));
@@ -97,6 +121,15 @@ async function deadline({page,dialog,open,text,button,enter,reply}){
 async function refresh(reader){
   const {page,dialog,open,text,button,enter,reply}=reader;
   const live=[service,third,updated,shared];
+  for(const [initial,expected] of [['Older','Close'],['Copy version','Copy version']]){
+    await open();
+    await button(initial).focus();
+    reply([third]);
+    await dialog.getByRole('button',{name:'Older',disabled:true}).waitFor();
+    assert.ok(await button(expected).evaluate(n=>n.matches(':focus')));
+    await page.keyboard.press('Escape');
+    await dialog.waitFor({state:'hidden'});
+  }
   await open();
   await enter(button('Older'));
   await text('Second');
@@ -162,7 +195,7 @@ async function clipboard({page,open,button,enter,text,reply,dialog}){
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']});
   try{
     const en=await reader(browser,[third,second,shared],1220,'en-US');
-    const es=await reader(browser,[second,shared],320,'es-ES');
+    const es=await reader(browser,[second,mixed],320,'es-ES');
     const offline=await Promise.all([en.offline(),es.offline()]);
     await deadline(en);
     await refresh(en);

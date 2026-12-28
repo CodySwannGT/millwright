@@ -31,6 +31,15 @@ def digest(obj):
     return hashlib.sha256(obj if isinstance(obj, bytes) else canonical(obj).encode()).hexdigest()
 
 
+def read_artifact(home, h):
+    require(re.fullmatch("[0-9a-f]{64}", h), "digest")
+    path = home / "artifacts" / h
+    require(path.is_file(), "missing_artifact")
+    b = path.read_bytes()
+    require(digest(b) == h, "artifact_corrupt")
+    return b
+
+
 def now():
     return int(time.time())
 
@@ -101,7 +110,7 @@ class Context:
         home = self.home
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("pragma user_version").fetchone()[0]
-        require(version in (0, 1, 2, 3), "schema")
+        require(version in (0, 1, 2, 3, 4), "schema")
         if init:
             # Repeated setup must never lower the minimum reader of an existing home.
             if not version:
@@ -211,12 +220,7 @@ class Context:
         return h
 
     def read(self, h):
-        require(re.fullmatch("[0-9a-f]{64}", h), "digest")
-        path = self.home / "artifacts" / h
-        require(path.is_file(), "missing_artifact")
-        b = path.read_bytes()
-        require(digest(b) == h, "artifact_corrupt")
-        return b
+        return read_artifact(self.home, h)
 
     def call(self, op, a):
         if op == "platform.notes":
