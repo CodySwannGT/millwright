@@ -201,26 +201,64 @@ class Delivery(unittest.TestCase):
         live = """
 const {chromium}=require("playwright");
 const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
+let stage="launch";
 (async()=>{
   const browser=await chromium.launch({chromiumSandbox:true});
   try{
-    const page=await browser.newPage({serviceWorkers:"block"});
+    stage="page";
+    const page=await browser.newPage({serviceWorkers:"block",locale:"en-US"});
     await page.route("**/*",route=>new URL(route.request().url()).origin===url ?
       route.continue({headers:{...route.request().headers(),authorization:"Bearer "+key}}) : route.abort());
+    stage="navigation";
     await page.goto(url);
-    await page.getByRole("button",{name:"Version "+version+", view release notes"}).click();
-    await page.getByText("Updated colors").waitFor({timeout:8000});
-    await page.getByText("Older",{exact:true}).click();
-    await page.getByText("Join the waitlist for an earlier visit").waitFor({timeout:5000});
-    await page.keyboard.press("Escape");
-    await page.getByText("Updated colors").waitFor({state:"detached"});
+    const launch=page.getByRole("button",{name:"Version "+version+", view release notes",exact:true});
+    const dialog=page.getByRole("dialog",{name:"Release history"});
+    const current=page.getByText("Updated colors",{exact:true});
+    const previous=page.getByText("Join the waitlist for an earlier visit",{exact:true});
+    async function open(){
+      stage="open";
+      await launch.click();
+      stage="correction";
+      await current.waitFor({timeout:8000});
+      await dialog.waitFor({state:"visible"});
+    }
+    async function dismiss(selected){
+      stage="dismiss";
+      await page.keyboard.press("Escape");
+      await dialog.waitFor({state:"hidden",timeout:2500});
+      stage="cleanup";
+      await selected.waitFor({state:"detached",timeout:2500});
+      stage="focus";
+      if(!await launch.evaluate(button=>button.matches(":focus")))throw Error();
+    }
+    await open();
+    stage="older";
+    await page.getByRole("button",{name:"Older",exact:true}).click();
+    await previous.waitFor({timeout:5000});
+    await dismiss(previous);
+    await open();
+    await dismiss(current);
+    stage="finish";
   }finally{await browser.close()}
-})().catch(e=>{console.error(e);process.exitCode=1});
+})().then(()=>console.log("complete")).catch(error=>{
+  const reason=error.name==="TimeoutError"?"timeout":String(error.message).includes("net::")?"network":"other";
+  console.log(stage+" "+reason);
+  process.exitCode=1;
+});
 """
-        subprocess.run(["node", "-e", live], check=True, timeout=40,
-                       cwd=Path(__file__).resolve().parents[1],
-                       input=json.dumps(dict(url=g1["url"], key=(f.home/"keys/pilot").read_text(),
-                                             version=active["manifest"]["version"])), text=True)
+        result = subprocess.run(
+            ["node", "-e", live], timeout=40, cwd=Path(__file__).resolve().parents[1],
+            input=json.dumps(dict(url=g1["url"], key=(f.home/"keys/pilot").read_text(),
+                                  version=active["manifest"]["version"])), text=True, capture_output=True,
+        )
+        if result.returncode or result.stdout.strip() != "complete":
+            # Browser errors may contain headers or private page text. Accept only the fixed vocabulary.
+            fields = result.stdout.split()
+            phases = {"launch", "page", "navigation", "open", "correction", "older", "dismiss", "cleanup",
+                      "focus", "finish"}
+            if len(fields) == 2 and fields[0] in phases and fields[1] in {"timeout", "network", "other"}:
+                self.fail(f"live history step={fields[0]} reason={fields[1]} exit={result.returncode}")
+            self.fail(f"live history step=unknown reason=process exit={result.returncode}")
         f("release.rollback", release=rid)
         self.assertEqual(pilot("/")[0], done["release"])
         f("release.revoke", gateway=g1["id"])

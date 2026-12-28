@@ -452,26 +452,49 @@ def test_command(artifact, policy, spec, *, executor=None):
 
 FETCH = """
 import http.client,json,sys,time,base64
-for n in range(25):
-    try:
+def fetch(path):
+    for n in range(25):
         c=http.client.HTTPConnection('127.0.0.1',8025,timeout=2)
-        c.request('GET',sys.argv[1])
-        r=c.getresponse()
-        print(json.dumps({'status':r.status,'content':base64.b64encode(r.read(512*1024)).decode()}))
-        break
-    except OSError:
-        if n==24:raise
-        time.sleep(.08)
+        try:
+            c.request('GET',path)
+            r=c.getresponse()
+            return {'status':r.status,'content':base64.b64encode(r.read(512*1024)).decode()}
+        except OSError:
+            if n==24:raise
+            time.sleep(.08)
+        finally:
+            c.close()
 """
 
 
 def response(name, path):
     require(path.startswith("/") and not path.startswith("//"), "invalid_path")
-    _, value = cmd("docker", "exec", name, "/usr/local/bin/python3", "-ISc", FETCH, path, timeout=10)
+    _, value = cmd("docker", "exec", name, "/usr/local/bin/python3", "-ISc",
+                   FETCH + "print(json.dumps(fetch(sys.argv[1])))", path, timeout=10)
     return json.loads(value)
 
 
-def readback(name, release, artifact=None):
+# Keep every observation fresh. Starting three separate interpreters per request
+# can leave concurrent readers waiting past the live notes deadline.
+READBACK = FETCH + """
+import hashlib,tarfile
+from pathlib import Path
+result = {'status':fetch('/')['status']}
+if result['status'] == 200:
+    if sys.argv[1]:
+        archive = Path('/input.tar')
+        assert hashlib.sha256(archive.read_bytes()).hexdigest() == sys.argv[1]
+        with tarfile.open(archive) as tf:
+            for item in tf:
+                p = Path('/tmp/app') / item.name
+                assert p.resolve() == p and p.is_file() and p.read_bytes() == tf.extractfile(item).read()
+    if sys.argv[2] == 'script':
+        result['script'] = fetch('/millwright.js')
+print(json.dumps(result))
+"""
+
+
+def readback(name, release, artifact=None, *, script=None):
     data = json.loads(cmd("docker", "inspect", "--type=container", name)[1])[0]
     require(
         data["Config"]["Labels"].get("millwright") == release
@@ -479,22 +502,16 @@ def readback(name, release, artifact=None):
         and data["HostConfig"]["NetworkMode"] == "none",
         "target_mismatch",
     )
-    require(response(name, "/")["status"] == 200, "unhealthy_target")
-    if artifact:
-        # Probe the installed files independently of the application's health
-        # response. Only data outside the packaged source may change at runtime.
-        probe = """
-import hashlib, sys, tarfile
-from pathlib import Path
-archive = Path('/input.tar')
-assert hashlib.sha256(archive.read_bytes()).hexdigest() == sys.argv[1]
-with tarfile.open(archive) as tf:
-    for item in tf:
-        p = Path('/tmp/app') / item.name
-        assert p.resolve() == p and p.is_file() and p.read_bytes() == tf.extractfile(item).read()
-"""
-        code, _ = cmd("docker", "exec", name, "/usr/local/bin/python3", "-ISc", probe, artifact, check=False)
-        require(not code, "target_mismatch")
+    # Use the inspected instance. Verify the script against the manifest here,
+    # independently of the application's reported status and installed files.
+    code, raw = cmd("docker", "exec", data["Id"], "/usr/local/bin/python3", "-ISc", READBACK,
+                    artifact or "", "script" if script is not None else "", timeout=10, check=False)
+    require(not code, "target_mismatch")
+    result = json.loads(raw)
+    require(result["status"] == 200, "unhealthy_target")
+    if script is not None:
+        reply = result["script"]
+        require(reply["status"] == 200 and digest(base64.b64decode(reply["content"])) == script, "serving_version")
     return data["Id"]
 
 

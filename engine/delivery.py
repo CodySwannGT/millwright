@@ -1386,13 +1386,8 @@ def production(c, r, install=False):
     name = r["container"]
     if install and not checks.container_exists(name):
         checks.launch(artifact, policy, ["python3", "server.py"], "app", True, name, r["id"])
-    instance = checks.readback(name, r["id"], r["manifest"]["artifact"])
-    response = checks.response(name, "/millwright.js")
-    require(
-        response["status"] == 200
-        and digest(base64.b64decode(response["content"])) == r["manifest"]["script"],
-        "serving_version",
-    )
+    require(isinstance(r["manifest"]["script"], str), "serving_version")
+    instance = checks.readback(name, r["id"], r["manifest"]["artifact"], script=r["manifest"]["script"])
     return dict(container=name, instance=instance, artifact=r["manifest"]["artifact"])
 
 
