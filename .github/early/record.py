@@ -32,12 +32,15 @@ def now():
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
-def sh(cmd):
+def sh(*argv, lines=None):
     try:
-        r = subprocess.run(cmd, shell=True, capture_output=True, text=True, timeout=120)
-        return (r.stdout + r.stderr).strip()[:2000]
-    except Exception as e:  # a tool missing on this host is a fact worth recording
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError) as e:  # a missing tool is a fact worth recording
         return f"unavailable: {e}"
+    text = (r.stdout + r.stderr).strip()
+    if lines:
+        text = "\n".join(text.splitlines()[:lines])
+    return text[:2000]
 
 
 def toolchain(name, extra):
@@ -46,20 +49,20 @@ def toolchain(name, extra):
         machine=platform.machine(),
         python=sys.version,
         zlib=[zlib.ZLIB_VERSION, getattr(zlib, "ZLIB_RUNTIME_VERSION", None)],
-        rustc=sh("rustc -vV"),
-        cargo=sh("cargo -V"),
-        cc=sh("cc --version | head -2"),
+        rustc=sh("rustc", "-vV"),
+        cargo=sh("cargo", "-V"),
+        cc=sh("cc", "--version", lines=2),
     )
     if name == "mac":
         info.update(
             sw_vers=sh("sw_vers"),
-            xcode=sh("xcodebuild -version"),
-            developer_dir=sh("xcode-select -p"),
-            sdk=sh("xcrun --sdk macosx --show-sdk-version"),
-            ld=sh("ld -v 2>&1 | head -3"),
+            xcode=sh("xcodebuild", "-version"),
+            developer_dir=sh("xcode-select", "-p"),
+            sdk=sh("xcrun", "--sdk", "macosx", "--show-sdk-version"),
+            ld=sh("ld", "-v", lines=3),
         )
     else:
-        info.update(os_release=sh("head -4 /etc/os-release"), ld=sh("ld --version | head -1"))
+        info.update(os_release=sh("head", "-4", "/etc/os-release"), ld=sh("ld", "--version", lines=1))
     commit = re.search(r"^commit-hash: ([0-9a-f]{40})$", info["rustc"], re.M)
     release = re.search(r"^release: (\S+)$", info["rustc"], re.M)
     info["rustc_commit"] = commit and commit.group(1)
