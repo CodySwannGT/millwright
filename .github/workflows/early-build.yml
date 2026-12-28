@@ -1,0 +1,207 @@
+# Early build lane, shadow only. It builds a pull request's unsigned Linux and
+# Mac packages in isolation and uploads one artifact holding their digests.
+# Nothing it produces is signed, installable or reused by a release. A trusted
+# comparison outside this repository checks the digests against the official
+# signed release afterwards, to measure whether early builds would be correct
+# and how much time they would save.
+#
+# It runs when a pull request is merged, not while it is open. The release
+# lane's PR gate waits for every check on the PR head and requires all of them
+# to succeed, so a check here while the PR is open would delay a release, and a
+# missing hosted Mac would fail it. Building the same head at merge measures
+# correctness and build time without touching the release. Pushes to
+# early-build-* branches run the lane to test changes to the lane itself.
+name: Early build (shadow)
+on:
+  pull_request:
+    types: [closed]
+  push:
+    branches: ["early-build-*", "early-build/**"]
+permissions:
+  contents: read
+concurrency:
+  group: early-build-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
+env:
+  # The image the release's linux.sh builds in (rustc 1.93.1). Never build Linux outside it.
+  LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+  # The release Mac's toolchain. A change on either side makes the comparison
+  # report a toolchain mismatch instead of silently differing.
+  MAC_RUST: 1.99.1
+  MAC_XCODE: /Applications/Xcode_27.3.app
+  MAC_XCODE_BUILD: 27C47
+  HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  linux:
+    name: Early Linux package (shadow)
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      started: ${{ steps.start.outputs.at }}
+      record: ${{ steps.digest.outputs.record }}
+    steps:
+      - name: Start
+        id: start
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Fetch the head (public, no token)
+        run: |
+          set -eu
+          sudo mkdir -p /build /work && sudo chown "$(id -un)" /build /work
+          git init -q /build/source
+          git -C /build/source fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$HEAD_SHA"
+          git -C /build/source checkout -q --detach FETCH_HEAD
+          test "$(git -C /build/source rev-parse HEAD)" = "$HEAD_SHA"
+          printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
+            '[source.vendored-sources]' 'directory = "/work/vendor"' > /work/frozen.toml
+      - name: Fetch dependencies (the only networked step)
+        run: |
+          set -eu
+          (cd /build/source && npm ci --ignore-scripts --no-audit --no-fund)
+          docker pull -q "$LINUX_IMAGE"
+          docker run --rm -v /build/source:/build/source:ro -v /work:/work -w /build/source "$LINUX_IMAGE" \
+            sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
+      - name: Build unsigned in the release image with no network
+        run: |
+          set -eu
+          echo "early-image $LINUX_IMAGE"
+          repo_digests=$(docker image inspect --format '{{json .RepoDigests}}' "$LINUX_IMAGE")
+          image_id=$(docker image inspect --format '{{.Id}}' "$LINUX_IMAGE")
+          docker run --rm --network none -e EARLY_IMAGE="$LINUX_IMAGE" -e EARLY_IMAGE_ID="$image_id" \
+            -e EARLY_IMAGE_REPO_DIGESTS="$repo_digests" -v /work/vendor:/work/vendor:ro \
+            -v /work/frozen.toml:/work/frozen.toml:ro -v /build:/build -w /build/source "$LINUX_IMAGE" sh -ec '
+              umask 077
+              git config --global --add safe.directory /build/source
+              cargo --config /work/frozen.toml build --frozen --release
+              python3 -IB .github/early/package.py /build/source /build/early.tar.gz
+              python3 -IB .github/early/record.py toolchain linux "image=$EARLY_IMAGE" "image_id=$EARLY_IMAGE_ID" \
+                "image_repo_digests=$EARLY_IMAGE_REPO_DIGESTS" "network=none" > /build/toolchain.json
+              test -z "$(git status --porcelain)"'
+          sudo chown -R "$(id -un)" /build
+      - name: Digest
+        id: digest
+        run: |
+          set -eu
+          tree=$(git -C /build/source rev-parse 'HEAD^{tree}')
+          python3 -IB /build/source/.github/early/record.py digest /build/early.tar.gz linux /build/toolchain.json \
+            "head_sha=$HEAD_SHA" "tree=$tree" "runner=$RUNNER_NAME" "image_os=${ImageOS:-}" \
+            "image_version=${ImageVersion:-}" "job_started_at=${{ steps.start.outputs.at }}" > /build/linux.json
+          rm -f /build/early.tar.gz
+          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["member_count"], d["toolchain"]["image"])' /build/linux.json
+          echo "record=$(gzip -9c /build/linux.json | base64 -w0)" >> "$GITHUB_OUTPUT"
+
+  mac:
+    name: Early Mac package (shadow)
+    if: >-
+      github.event_name == 'push' ||
+      (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository)
+    # The only hosted image with the release Mac's Xcode build. When no runner
+    # takes the job, GitHub cancels it and the record marks Mac "unavailable".
+    runs-on: xcode-27
+    timeout-minutes: 30
+    outputs:
+      started: ${{ steps.start.outputs.at }}
+      record: ${{ steps.digest.outputs.record }}
+    steps:
+      - name: Start
+        id: start
+        run: echo "at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+      - name: Fetch the head (public, no token)
+        run: |
+          set -eu
+          src="$RUNNER_TEMP/build/source"
+          git init -q "$src"
+          git -C "$src" fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$HEAD_SHA"
+          git -C "$src" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$src" rev-parse HEAD)" = "$HEAD_SHA"
+          echo "SRC=$src" >> "$GITHUB_ENV"
+      - name: Select the release Mac's Xcode and Rust in a fixed build folder
+        run: |
+          set -eu
+          # One neutral folder holds the cargo and rustup homes, remapped to /builder
+          # exactly as the release remaps its own home. Nothing depends on a username.
+          root="$RUNNER_TEMP/toolchain"
+          mkdir -p "$root"
+          echo "BUILD_ROOT=$root" >> "$GITHUB_ENV"
+          echo "CARGO_HOME=$root/.cargo" >> "$GITHUB_ENV"
+          echo "RUSTUP_HOME=$root/.rustup" >> "$GITHUB_ENV"
+          echo "DEVELOPER_DIR=$MAC_XCODE/Contents/Developer" >> "$GITHUB_ENV"
+          echo "$root/.cargo/bin" >> "$GITHUB_PATH"
+          export CARGO_HOME="$root/.cargo" RUSTUP_HOME="$root/.rustup" DEVELOPER_DIR="$MAC_XCODE/Contents/Developer"
+          test "$(xcodebuild -version | awk '/Build version/ {print $3}')" = "$MAC_XCODE_BUILD"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
+            sh -s -- -y -q --profile minimal --default-toolchain "$MAC_RUST" --no-modify-path
+          test "$("$CARGO_HOME/bin/rustc" -vV | awk '/^release:/ {print $2}')" = "$MAC_RUST"
+      - name: Fetch dependencies (the only networked step)
+        run: |
+          set -eu
+          cd "$SRC"
+          cargo fetch --locked
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build unsigned with IP networking denied
+        run: |
+          set -eu
+          umask 077
+          cd "$SRC"
+          export RUSTFLAGS="--remap-path-prefix=$BUILD_ROOT=/builder" CARGO_NET_OFFLINE=true
+          network="offline flags only"
+          deny='(version 1) (allow default) (deny network-outbound (remote ip)) (deny network-inbound (local ip))'
+          if command -v sandbox-exec >/dev/null; then
+            sandbox-exec -p "$deny" cargo build --release --frozen
+            network="ip denied by sandbox-exec"
+          else
+            cargo build --release --frozen
+          fi
+          python3 -IB .github/early/package.py "$SRC" "$RUNNER_TEMP/early.tar.gz"
+          python3 -IB .github/early/record.py toolchain mac "network=$network" > "$RUNNER_TEMP/toolchain.json"
+          test -z "$(git status --porcelain)"
+      - name: Digest
+        id: digest
+        run: |
+          set -eu
+          tree=$(git -C "$SRC" rev-parse 'HEAD^{tree}')
+          python3 -IB "$SRC/.github/early/record.py" digest "$RUNNER_TEMP/early.tar.gz" mac "$RUNNER_TEMP/toolchain.json" \
+            "head_sha=$HEAD_SHA" "tree=$tree" "runner=$RUNNER_NAME" "image_os=${ImageOS:-}" \
+            "image_version=${ImageVersion:-}" "job_started_at=${{ steps.start.outputs.at }}" > "$RUNNER_TEMP/mac.json"
+          rm -f "$RUNNER_TEMP/early.tar.gz"
+          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["member_count"], d["binary"]["macho"])' "$RUNNER_TEMP/mac.json"
+          echo "record=$(gzip -9c "$RUNNER_TEMP/mac.json" | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
+
+  record:
+    name: Early build record (shadow)
+    needs: [linux, mac]
+    if: >-
+      always() && (github.event_name == 'push' ||
+      (github.event.pull_request.merged && github.event.pull_request.head.repo.full_name == github.repository))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Assemble the digest record
+        env:
+          EARLY_HEAD: ${{ env.HEAD_SHA }}
+          EARLY_BASE: ${{ github.event.pull_request.base.sha }}
+          EARLY_PR: ${{ github.event.pull_request.number }}
+          EARLY_ACTION: ${{ github.event.action }}
+          EARLY_MERGED: ${{ github.event.pull_request.merged }}
+          EARLY_LINUX_RESULT: ${{ needs.linux.result }}
+          EARLY_LINUX_STARTED: ${{ needs.linux.outputs.started }}
+          EARLY_LINUX_RECORD: ${{ needs.linux.outputs.record }}
+          EARLY_MAC_RESULT: ${{ needs.mac.result }}
+          EARLY_MAC_STARTED: ${{ needs.mac.outputs.started }}
+          EARLY_MAC_RECORD: ${{ needs.mac.outputs.record }}
+        run: |
+          set -eu
+          mkdir -p out lane
+          # The assembler comes from the head that was built, fetched without a token.
+          git -C lane init -q
+          git -C lane fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$EARLY_HEAD"
+          git -C lane checkout -q --detach FETCH_HEAD
+          python3 -IB lane/.github/early/record.py assemble "out/early-record.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: early-build-record-attempt-${{ github.run_attempt }}
+          path: out/early-record.json
+          if-no-files-found: error
+          retention-days: 90
