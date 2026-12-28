@@ -479,17 +479,31 @@ def response(name, path):
 READBACK = FETCH + """
 import hashlib,tarfile
 from pathlib import Path
-result = {'status':fetch('/')['status']}
-if result['status'] == 200:
-    if sys.argv[1]:
+def observe(path):
+    try:
+        return fetch(path)
+    except (OSError, http.client.HTTPException):
+        return {'status':None}
+
+def installed(expected):
+    try:
         archive = Path('/input.tar')
-        assert hashlib.sha256(archive.read_bytes()).hexdigest() == sys.argv[1]
+        if hashlib.sha256(archive.read_bytes()).hexdigest() != expected:
+            return False
         with tarfile.open(archive) as tf:
             for item in tf:
                 p = Path('/tmp/app') / item.name
-                assert p.resolve() == p and p.is_file() and p.read_bytes() == tf.extractfile(item).read()
-    if sys.argv[2] == 'script':
-        result['script'] = fetch('/millwright.js')
+                if p.resolve() != p or not p.is_file() or p.read_bytes() != tf.extractfile(item).read():
+                    return False
+    except (OSError, tarfile.TarError, EOFError):
+        return False
+    return True
+
+result = {'status':observe('/')['status']}
+if result['status'] == 200:
+    result['installed'] = not sys.argv[1] or installed(sys.argv[1])
+    if result['installed'] and sys.argv[2] == 'script':
+        result['script'] = observe('/millwright.js')
 print(json.dumps(result))
 """
 
@@ -506,11 +520,13 @@ def readback(name, release, artifact=None, *, script=None):
     # independently of the application's reported status and installed files.
     code, raw = cmd("docker", "exec", data["Id"], "/usr/local/bin/python3", "-ISc", READBACK,
                     artifact or "", "script" if script is not None else "", timeout=10, check=False)
-    require(not code, "target_mismatch")
+    require(not code, "executor_failed")
     result = json.loads(raw)
     require(result["status"] == 200, "unhealthy_target")
+    require(result["installed"] is True, "target_mismatch")
     if script is not None:
         reply = result["script"]
+        require(reply["status"] is not None, "unhealthy_target")
         require(reply["status"] == 200 and digest(base64.b64decode(reply["content"])) == script, "serving_version")
     return data["Id"]
 
