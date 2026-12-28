@@ -154,15 +154,19 @@ def platform_result(name):
     result = os.environ.get(f"EARLY_{name.upper()}_RESULT", "")
     started = os.environ.get(f"EARLY_{name.upper()}_STARTED", "")
     encoded = os.environ.get(f"EARLY_{name.upper()}_RECORD", "")
-    if result == "success" and encoded:
+    unavailable = os.environ.get(f"EARLY_{name.upper()}_UNAVAILABLE", "")
+    reason = None
+    if result == "success" and encoded and not unavailable:
         return json.loads(gzip.decompress(base64.b64decode(encoded)))
-    if result == "cancelled" and not started:
-        status = "unavailable"  # no runner took the job, e.g. no hosted Mac capacity
+    if unavailable:
+        status, reason = "unavailable", unavailable  # e.g. no network-denying sandbox
+    elif result == "cancelled" and not started:
+        status, reason = "unavailable", "no runner took the job"  # e.g. no hosted Mac capacity
     elif result == "skipped":
         status = "skipped"
     else:
         status = "failed"
-    return dict(platform=name, status=status, job_result=result, job_started_at=started or None)
+    return dict(platform=name, status=status, reason=reason, job_result=result, job_started_at=started or None)
 
 
 def assemble(out):

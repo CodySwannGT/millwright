@@ -11,6 +11,14 @@
 # missing hosted Mac would fail it. Building the same head at merge measures
 # correctness and build time without touching the release. Pushes to
 # early-build-* branches run the lane to test changes to the lane itself.
+#
+# Network: code from the candidate tree (build, packaging, digesting, record
+# assembly) only ever runs with the network off: `docker --network none` on
+# Linux, a sandbox-exec profile denying IP on Mac, and an empty network
+# namespace for assembly. Each stage first proves it cannot reach GitHub.
+# Without sandbox-exec the Mac build does not run and is recorded unavailable.
+# Only dependency fetching (npm ci --ignore-scripts, cargo vendor/fetch) and
+# the toolchain install use the network, and they run no candidate code.
 name: Early build (shadow)
 on:
   pull_request:
@@ -56,40 +64,42 @@ jobs:
           test "$(git -C /build/source rev-parse HEAD)" = "$HEAD_SHA"
           printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' \
             '[source.vendored-sources]' 'directory = "/work/vendor"' > /work/frozen.toml
-      - name: Fetch dependencies (the only networked step)
+      - name: Fetch dependencies (networked, runs no candidate code)
         run: |
           set -eu
           (cd /build/source && npm ci --ignore-scripts --no-audit --no-fund)
           docker pull -q "$LINUX_IMAGE"
           docker run --rm -v /build/source:/build/source:ro -v /work:/work -w /build/source "$LINUX_IMAGE" \
             sh -ec 'git config --global --add safe.directory /build/source; cargo vendor -q --locked /work/vendor >/dev/null'
-      - name: Build unsigned in the release image with no network
+      - name: Build, package and digest in the release image with no network
+        id: digest
+        env:
+          JOB_STARTED_AT: ${{ steps.start.outputs.at }}
         run: |
           set -eu
           echo "early-image $LINUX_IMAGE"
           repo_digests=$(docker image inspect --format '{{json .RepoDigests}}' "$LINUX_IMAGE")
           image_id=$(docker image inspect --format '{{.Id}}' "$LINUX_IMAGE")
+          # Every step that runs code from the candidate tree (build, packaging,
+          # digesting) runs in this container, which has no network.
           docker run --rm --network none -e EARLY_IMAGE="$LINUX_IMAGE" -e EARLY_IMAGE_ID="$image_id" \
-            -e EARLY_IMAGE_REPO_DIGESTS="$repo_digests" -v /work/vendor:/work/vendor:ro \
+            -e EARLY_IMAGE_REPO_DIGESTS="$repo_digests" -e HEAD_SHA -e JOB_STARTED_AT -e RUNNER_NAME \
+            -e IMAGE_OS="${ImageOS:-}" -e IMAGE_VERSION="${ImageVersion:-}" -v /work/vendor:/work/vendor:ro \
             -v /work/frozen.toml:/work/frozen.toml:ro -v /build:/build -w /build/source "$LINUX_IMAGE" sh -ec '
               umask 077
+              command -v curl >/dev/null && ! curl -s --max-time 5 -o /dev/null https://github.com || { echo "network not proven off" >&2; exit 1; }
               git config --global --add safe.directory /build/source
               cargo --config /work/frozen.toml build --frozen --release
               python3 -IB .github/early/package.py /build/source /build/early.tar.gz
               python3 -IB .github/early/record.py toolchain linux "image=$EARLY_IMAGE" "image_id=$EARLY_IMAGE_ID" \
-                "image_repo_digests=$EARLY_IMAGE_REPO_DIGESTS" "network=none" > /build/toolchain.json
+                "image_repo_digests=$EARLY_IMAGE_REPO_DIGESTS" "network=none (docker --network none)" > /build/toolchain.json
+              python3 -IB .github/early/record.py digest /build/early.tar.gz linux /build/toolchain.json \
+                "head_sha=$HEAD_SHA" "tree=$(git rev-parse "HEAD^{tree}")" "runner=$RUNNER_NAME" \
+                "image_os=$IMAGE_OS" "image_version=$IMAGE_VERSION" "job_started_at=$JOB_STARTED_AT" > /build/linux.json
+              rm -f /build/early.tar.gz
               test -z "$(git status --porcelain)"'
           sudo chown -R "$(id -un)" /build
-      - name: Digest
-        id: digest
-        run: |
-          set -eu
-          tree=$(git -C /build/source rev-parse 'HEAD^{tree}')
-          python3 -IB /build/source/.github/early/record.py digest /build/early.tar.gz linux /build/toolchain.json \
-            "head_sha=$HEAD_SHA" "tree=$tree" "runner=$RUNNER_NAME" "image_os=${ImageOS:-}" \
-            "image_version=${ImageVersion:-}" "job_started_at=${{ steps.start.outputs.at }}" > /build/linux.json
-          rm -f /build/early.tar.gz
-          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["member_count"], d["toolchain"]["image"])' /build/linux.json
+          jq -r '[.package_sha256, .member_count, .toolchain.image] | @tsv' /build/linux.json
           echo "record=$(gzip -9c /build/linux.json | base64 -w0)" >> "$GITHUB_OUTPUT"
 
   mac:
@@ -103,6 +113,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       started: ${{ steps.start.outputs.at }}
+      unavailable: ${{ steps.sandbox.outputs.unavailable }}
       record: ${{ steps.digest.outputs.record }}
     steps:
       - name: Start
@@ -134,40 +145,48 @@ jobs:
           curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs |
             sh -s -- -y -q --profile minimal --default-toolchain "$MAC_RUST" --no-modify-path
           test "$("$CARGO_HOME/bin/rustc" -vV | awk '/^release:/ {print $2}')" = "$MAC_RUST"
-      - name: Fetch dependencies (the only networked step)
+      - name: Fetch dependencies (networked, runs no candidate code)
         run: |
           set -eu
           cd "$SRC"
           cargo fetch --locked
           npm ci --ignore-scripts --no-audit --no-fund
-      - name: Build unsigned with IP networking denied
+      - name: Require the network-denying sandbox
+        id: sandbox
+        run: |
+          # Without the deny profile there is no isolated build: report Mac unavailable.
+          if command -v sandbox-exec >/dev/null; then
+            echo "ok=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::sandbox-exec is missing; Mac is recorded as unavailable and not built"
+            echo "unavailable=sandbox-exec missing on the runner" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Build, package and digest with IP networking denied
+        id: digest
+        if: steps.sandbox.outputs.ok == 'true'
+        env:
+          JOB_STARTED_AT: ${{ steps.start.outputs.at }}
         run: |
           set -eu
           umask 077
           cd "$SRC"
           export RUSTFLAGS="--remap-path-prefix=$BUILD_ROOT=/builder" CARGO_NET_OFFLINE=true
-          network="offline flags only"
+          export IMAGE_OS="${ImageOS:-}" IMAGE_VERSION="${ImageVersion:-}" OUT="$RUNNER_TEMP"
           deny='(version 1) (allow default) (deny network-outbound (remote ip)) (deny network-inbound (local ip))'
-          if command -v sandbox-exec >/dev/null; then
-            sandbox-exec -p "$deny" cargo build --release --frozen
-            network="ip denied by sandbox-exec"
-          else
+          # Every step that runs code from the candidate tree (build, packaging,
+          # digesting) runs under this profile.
+          sandbox-exec -p "$deny" sh -ec '
+            command -v curl >/dev/null && ! curl -s --max-time 5 -o /dev/null https://github.com || { echo "network not proven off" >&2; exit 1; }
             cargo build --release --frozen
-          fi
-          python3 -IB .github/early/package.py "$SRC" "$RUNNER_TEMP/early.tar.gz"
-          python3 -IB .github/early/record.py toolchain mac "network=$network" > "$RUNNER_TEMP/toolchain.json"
-          test -z "$(git status --porcelain)"
-      - name: Digest
-        id: digest
-        run: |
-          set -eu
-          tree=$(git -C "$SRC" rev-parse 'HEAD^{tree}')
-          python3 -IB "$SRC/.github/early/record.py" digest "$RUNNER_TEMP/early.tar.gz" mac "$RUNNER_TEMP/toolchain.json" \
-            "head_sha=$HEAD_SHA" "tree=$tree" "runner=$RUNNER_NAME" "image_os=${ImageOS:-}" \
-            "image_version=${ImageVersion:-}" "job_started_at=${{ steps.start.outputs.at }}" > "$RUNNER_TEMP/mac.json"
-          rm -f "$RUNNER_TEMP/early.tar.gz"
-          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["member_count"], d["binary"]["macho"])' "$RUNNER_TEMP/mac.json"
-          echo "record=$(gzip -9c "$RUNNER_TEMP/mac.json" | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
+            python3 -IB .github/early/package.py "$SRC" "$OUT/early.tar.gz"
+            python3 -IB .github/early/record.py toolchain mac "network=ip denied (sandbox-exec)" > "$OUT/toolchain.json"
+            python3 -IB .github/early/record.py digest "$OUT/early.tar.gz" mac "$OUT/toolchain.json" \
+              "head_sha=$HEAD_SHA" "tree=$(git rev-parse "HEAD^{tree}")" "runner=$RUNNER_NAME" \
+              "image_os=$IMAGE_OS" "image_version=$IMAGE_VERSION" "job_started_at=$JOB_STARTED_AT" > "$OUT/mac.json"
+            rm -f "$OUT/early.tar.gz"
+            test -z "$(git status --porcelain)"'
+          jq -r '[.package_sha256, .member_count, (.binary.macho | tostring)] | @tsv' "$OUT/mac.json"
+          echo "record=$(gzip -9c "$OUT/mac.json" | base64 | tr -d '\n')" >> "$GITHUB_OUTPUT"
 
   record:
     name: Early build record (shadow)
@@ -191,6 +210,7 @@ jobs:
           EARLY_MAC_RESULT: ${{ needs.mac.result }}
           EARLY_MAC_STARTED: ${{ needs.mac.outputs.started }}
           EARLY_MAC_RECORD: ${{ needs.mac.outputs.record }}
+          EARLY_MAC_UNAVAILABLE: ${{ needs.mac.outputs.unavailable }}
         run: |
           set -eu
           mkdir -p out lane
@@ -198,7 +218,11 @@ jobs:
           git -C lane init -q
           git -C lane fetch -q --depth 1 "https://github.com/$GITHUB_REPOSITORY" "$EARLY_HEAD"
           git -C lane checkout -q --detach FETCH_HEAD
-          python3 -IB lane/.github/early/record.py assemble "out/early-record.json"
+          # Assembling runs code from the candidate tree, so it gets no network either:
+          # a new network namespace with no interfaces, as the runner user.
+          sudo -E unshare --net -- sudo -E -u "$(id -un)" sh -ec '
+            command -v curl >/dev/null && ! curl -s --max-time 5 -o /dev/null https://github.com || { echo "network not proven off" >&2; exit 1; }
+            exec python3 "$@"' sh -IB lane/.github/early/record.py assemble out/early-record.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: early-build-record-attempt-${{ github.run_attempt }}
