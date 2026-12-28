@@ -1,0 +1,157 @@
+# Probe only: can a GitHub-hosted runner rebuild the v1.40.26 release packages
+# byte for byte? Builds unsigned, uses no secrets, uploads only digest JSON.
+name: Probe release reproducibility
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  REPO_URL: https://github.com/CodySwannGT/millwright
+  RELEASE_COMMIT: fb5f717051953337003a7ff1fe19decaad036aad
+  RELEASE_URL: https://github.com/CodySwannGT/millwright/releases/download/v1.40.26
+  MAC_PACKAGE: 73df190c74d465f885ecd77e9d832da3a1bf81f89010ba62b5f6ae6bfbf65988
+  LINUX_PACKAGE: 8a95ce4c60d542ed5bca30d583b5edec4c8ec1ed590eebd5ccb4792424994298
+  # The image linux.sh used for the official Linux package (rustc 1.93.1).
+  LINUX_IMAGE: rust@sha256:7c4ae649a84014c467d79319bbf17ce2632ae8b8be123ac2fb2ea5be46823f31
+  PROBE: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  mac:
+    name: Mac (${{ matrix.variant }}, ${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest]
+        # runner-home: RUSTFLAGS remap the runner's own $HOME, as build.sh does on its host.
+        # release-paths: the release host's $HOME (/Users/cody), so the RUSTFLAGS string and CARGO_HOME match it;
+        # the checkout itself sits elsewhere, to show its path does not matter.
+        variant: [runner-home, release-paths]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    steps:
+      - name: Fetch probe tools and the release tree (public, no token)
+        run: |
+          git clone -q "$REPO_URL" "$RUNNER_TEMP/probe"
+          git -C "$RUNNER_TEMP/probe" checkout -q --detach "$PROBE"
+          if [ "${{ matrix.variant }}" = release-paths ]; then
+            sudo mkdir -p /Users/cody && sudo chown "$(id -un)" /Users/cody
+            echo "BUILD_HOME=/Users/cody" >> "$GITHUB_ENV"
+            src=/Users/cody/src/ship
+          else
+            echo "BUILD_HOME=$HOME" >> "$GITHUB_ENV"
+            src="$RUNNER_TEMP/ship"
+          fi
+          mkdir -p "$(dirname "$src")"
+          git clone -q "$REPO_URL" "$src"
+          git -C "$src" checkout -q --detach "$RELEASE_COMMIT"
+          test "$(git -C "$src" rev-parse 'HEAD^{tree}')" = "$(git -C "$src" rev-parse "$RELEASE_COMMIT^{tree}")"
+          echo "SRC=$src" >> "$GITHUB_ENV"
+      - name: Select the newest Xcode 27 if the image has one
+        run: |
+          ls -d /Applications/Xcode*.app || true
+          x=$(ls -d /Applications/Xcode_27.3*.app 2>/dev/null | head -1 || true)
+          [ -n "$x" ] || x=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -1 || true)
+          if [ -n "$x" ]; then echo "DEVELOPER_DIR=$x/Contents/Developer" >> "$GITHUB_ENV"; fi
+      - name: Install the release's Rust toolchain (1.99.1)
+        run: |
+          export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.99.1 --no-modify-path
+          "$CARGO_HOME/bin/rustc" -vV
+      - name: Build unsigned
+        run: |
+          umask 077
+          export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          export PATH="$CARGO_HOME/bin:$PATH"
+          cd "$SRC"
+          cargo fetch --locked
+          export RUSTFLAGS="--remap-path-prefix=$HOME=/builder"
+          echo "RUSTFLAGS=$RUSTFLAGS"
+          cargo build --release --frozen
+          npm ci --ignore-scripts --no-audit --no-fund
+          test "$(./target/release/millwright --version)" = "millwright 1.40.26"
+          python3 -IB "$RUNNER_TEMP/probe/.github/probe/package.py" "$SRC" "$RUNNER_TEMP/built.tar.gz"
+          test -z "$(git status --porcelain)"
+      - name: Digest and compare with the official package
+        run: |
+          export HOME="$BUILD_HOME" CARGO_HOME="$BUILD_HOME/.cargo" RUSTUP_HOME="$BUILD_HOME/.rustup"
+          export PATH="$CARGO_HOME/bin:$PATH"
+          p="$RUNNER_TEMP/probe/.github/probe"
+          cd "$RUNNER_TEMP"
+          curl -fsSL "$RELEASE_URL/$MAC_PACKAGE.tar.gz" -o official.tar.gz
+          echo "$MAC_PACKAGE  official.tar.gz" | shasum -a 256 -c -
+          (cd "$SRC" && sh "$p/toolchain.sh" "rustflags=--remap-path-prefix=$HOME=/builder" "variant=${{ matrix.variant }}" "runner=${{ matrix.runner }}" "image_version=$ImageVersion" "developer_dir=${DEVELOPER_DIR:-default}") > toolchain.json
+          python3 -IB "$p/diagnose.py" built.tar.gz official.tar.gz > diagnosis.json
+          mkdir -p out
+          python3 -IB "$p/digests.py" built.tar.gz "mac-${{ matrix.variant }}" toolchain=toolchain.json comparison=diagnosis.json > "out/mac-${{ matrix.variant }}.json"
+          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["tar_sha256"], "differing:", [r["path"] for r in d["comparison"]["differing"]])' "out/mac-${{ matrix.variant }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-mac-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out/*.json
+          if-no-files-found: error
+
+  linux:
+    name: Linux (${{ matrix.variant }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # image: the release's own container image, paths and flags, as linux.sh runs it.
+        # bare: the runner's own OS, GCC and Python with rustc 1.93.1 and the same paths.
+        variant: [image, bare]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Fetch probe tools and the release tree (public, no token)
+        run: |
+          git clone -q "$REPO_URL" "$RUNNER_TEMP/probe"
+          git -C "$RUNNER_TEMP/probe" checkout -q --detach "$PROBE"
+          sudo mkdir -p /build /work && sudo chown "$(id -un)" /build /work
+          git clone -q "$REPO_URL" /build/source
+          git -C /build/source checkout -q --detach "$RELEASE_COMMIT"
+          printf '%s\n' '[source.crates-io]' 'replace-with = "vendored-sources"' '' '[source.vendored-sources]' 'directory = "/work/vendor"' > /work/frozen.toml
+      - name: Install node modules on the host, as linux.sh does
+        run: cd /build/source && npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build unsigned in the release image (offline)
+        if: matrix.variant == 'image'
+        run: |
+          docker pull "$LINUX_IMAGE"
+          docker run --rm -v /build/source:/build/source -v /work:/work -w /build/source "$LINUX_IMAGE" sh -ec '
+            git config --global --add safe.directory /build/source
+            cargo vendor --locked /work/vendor >/dev/null'
+          docker run --rm --network none -v /work/vendor:/work/vendor:ro -v /work/frozen.toml:/work/frozen.toml:ro \
+            -v /build:/build -v "$RUNNER_TEMP/probe/.github/probe:/probe:ro" -w /build/source "$LINUX_IMAGE" sh -ec '
+            umask 077
+            git config --global --add safe.directory /build/source
+            cargo --config /work/frozen.toml build --frozen --release
+            test "$(./target/release/millwright --version)" = "millwright 1.40.26"
+            python3 -IB /probe/package.py /build/source /build/built.tar.gz
+            sh /probe/toolchain.sh image="$LINUX_IMAGE" > /build/toolchain.json
+            test -z "$(git status --porcelain)"'
+          sudo chown -R "$(id -un)" /build
+      - name: Build unsigned on the bare runner with rustc 1.93.1
+        if: matrix.variant == 'bare'
+        run: |
+          umask 077
+          rustup toolchain install 1.93.1 --profile minimal
+          cd /build/source
+          cargo +1.93.1 vendor --locked /work/vendor >/dev/null
+          cargo +1.93.1 --config /work/frozen.toml build --frozen --release
+          test "$(./target/release/millwright --version)" = "millwright 1.40.26"
+          python3 -IB "$RUNNER_TEMP/probe/.github/probe/package.py" /build/source /build/built.tar.gz
+          RUSTUP_TOOLCHAIN=1.93.1 sh "$RUNNER_TEMP/probe/.github/probe/toolchain.sh" > /build/toolchain.json
+          test -z "$(git status --porcelain)"
+      - name: Digest and compare with the official package
+        run: |
+          p="$RUNNER_TEMP/probe/.github/probe"
+          cd /build
+          curl -fsSL "$RELEASE_URL/$LINUX_PACKAGE.tar.gz" -o official.tar.gz
+          echo "$LINUX_PACKAGE  official.tar.gz" | sha256sum -c -
+          python3 -IB "$p/diagnose.py" built.tar.gz official.tar.gz > diagnosis.json
+          mkdir -p "$RUNNER_TEMP/out"
+          python3 -IB "$p/digests.py" built.tar.gz "linux-${{ matrix.variant }}" toolchain=toolchain.json comparison=diagnosis.json > "$RUNNER_TEMP/out/linux-${{ matrix.variant }}.json"
+          python3 -IB -c 'import json,sys; d=json.load(open(sys.argv[1])); print(d["package_sha256"], d["tar_sha256"], "differing:", [r["path"] for r in d["comparison"]["differing"]])' "$RUNNER_TEMP/out/linux-${{ matrix.variant }}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digests-linux-${{ matrix.variant }}
+          path: ${{ runner.temp }}/out/*.json
+          if-no-files-found: error
