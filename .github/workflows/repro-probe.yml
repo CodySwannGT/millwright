@@ -25,11 +25,9 @@ jobs:
         # (/Users/cody), so the RUSTFLAGS string build.sh derives from $HOME and CARGO_HOME match.
         # path: where the release tree is checked out. xcode: DEVELOPER_DIR to select, or default.
         include:
-          # Run 3 isolates which $HOME-derived input moves the Mac LC_UUID.
-          # rustup: RUSTUP_HOME outside the release $HOME; flags: same remapping, different RUSTFLAGS text.
-          - {variant: x27-release-home-repeat, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: none}
-          - {variant: x27-release-home-rustup-elsewhere, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: rustup}
-          - {variant: x27-release-home-flags-text, runner: xcode-27, home: release, path: other, xcode: Xcode_27.3.app, tweak: flags}
+          # Run 4: the xcode-27 pool stopped acquiring jobs, so isolate on macos-latest against its
+          # own reproduced baseline (release-home = 1ab27f2b... in runs 52220114255 and 52220457718).
+          - {variant: release-home-rustup-elsewhere, runner: macos-latest, home: release, path: other, xcode: default, tweak: rustup}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
