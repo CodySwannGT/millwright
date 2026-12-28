@@ -41,6 +41,24 @@ def timeout(signum, frame):
     raise TimeoutError("restore deadline")
 
 
+def receive(source, archive, storage):
+    with archive.open("xb") as out:
+        if "incoming" not in storage:
+            shutil.copyfileobj(source, out)
+            return
+        remaining = storage["incoming"]
+        check(type(remaining) is int and remaining > 0)
+        while remaining:
+            data = source.read(min(remaining, 1024 * 1024))
+            check(data and out.write(data) == len(data))
+            remaining -= len(data)
+        check(source.read(1) == b"")
+        out.flush()
+        os.fsync(out.fileno())
+    # The host's last free-space observation cannot account for buffered writes here.
+    return available(storage, "required")
+
+
 def main():
     # A lost Docker client must not leave a stopped reader holding the volume forever.
     signal.signal(signal.SIGALRM, timeout)
@@ -61,8 +79,7 @@ def main():
     with identity.open("x") as key:
         key.write(msg.pop("identity"))
     archive = root / "archive.age"
-    with archive.open("xb") as f:
-        shutil.copyfileobj(sys.stdin.buffer, f)
+    ready = receive(sys.stdin.buffer, archive, routine.get("storage", {}))
     sealed = base64.b64decode(msg["marker"], validate=True)
     binding = json.loads(subprocess.check_output(["age", "-d", "-i", identity], input=sealed))
     check(re.fullmatch("[0-9a-f]{32}", binding["name"]) and re.fullmatch("[0-9a-f]{64}", binding["marker"]))
@@ -111,6 +128,8 @@ def main():
         extra["snapshot_audit"] = result["snapshot_audit"]
         if "storage" in routine:
             extra["storage"] = dict(storage, start=start, finish=available(storage, "reserve"))
+            if ready is not None:
+                extra["storage"]["ready"] = ready
     print(json.dumps(dict(controller=s["uuid"], sha256=result["source"], events=audit["count"],
                           paused=True, **reconciliation(result), **extra)))
 

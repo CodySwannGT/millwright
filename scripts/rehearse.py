@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import resource
+import stat
 import subprocess
 import sys
 import tempfile
@@ -60,18 +61,29 @@ def preflight(image, parent, disk, version, plan):
     return cmd
 
 
-def exercise(controller, image, output, recipient, disk, staging_plan=None, approve=None):
+def check_retained(output, before):
+    current = output.lstat()
+    require(stat.S_ISREG(current.st_mode) and current.st_nlink == before.st_nlink == 1
+            and os.path.samestat(before, current) and before.st_size == current.st_size
+            and before.st_mtime_ns == current.st_mtime_ns and before.st_ctime_ns == current.st_ctime_ns,
+            "retained_archive_changed")
+
+
+def exercise(controller, image, output, recipient, disk, staging_plan=None, approve=None, *, handoff_plan=None):
     home = Path(os.environ["MW_HOME"]).resolve()
     private(home)
     require(valid("[a-f0-9]{32}", controller) and valid("age1[a-z0-9]+", recipient), "invalid_binding")
     require(output.is_absolute() and output == output.resolve() and not output.is_relative_to(home)
             and not output.exists(), "new_private_output_required")
     private(output.parent)
-    require(staging_plan is not None or approve is None, "missing_staging_plan")
+    require(staging_plan is None or handoff_plan is None, "conflicting_storage_plans")
+    path = handoff_plan if handoff_plan is not None else staging_plan
+    require(path is not None or approve is None, "missing_staging_plan")
     plan = None
     storage = {}
-    if staging_plan is not None:
-        plan = rehearsal_storage.propose(staging_plan, home, controller, image, output, recipient, disk)
+    if path is not None:
+        plan = rehearsal_storage.propose(path, home, controller, image, output, recipient, disk,
+                                         handoff=handoff_plan is not None)
         approval = sha(encode(plan))
         if approve is None:
             return dict(scope="preview", plan=plan, approval=approval)
@@ -97,7 +109,8 @@ def exercise(controller, image, output, recipient, disk, staging_plan=None, appr
         sibling = Path(temp) / "drill.age"
         args = dict(output=str(output), recipient=recipient, rehearsal=dict(output=str(sibling), recipient=once))
         if plan:
-            args.update(scratch=plan["scratch"], material=plan["material"], expansion=plan["expansion"])
+            if plan["op"] == "backup.staged":
+                args.update(scratch=plan["scratch"], material=plan["material"], expansion=plan["expansion"])
             storage["capture"] = rehearsal_storage.check(plan, "capture")
         body = encode(dict(schema=1, op=plan["op"] if plan else "backup", target=controller, request=request, args=args))
         response = json.loads(run(["millwright", "rpc"], "backup_failed", timeout=3600, input=body))
@@ -106,6 +119,8 @@ def exercise(controller, image, output, recipient, disk, staging_plan=None, appr
         archive = response["result"]
         trial = archive["rehearsal"]
         with output.open("rb") as f:
+            if handoff_plan is not None:
+                retained = os.fstat(f.fileno())
             require(archive["output"] == str(output) and archive["recipient"] == recipient
                     and hashlib.file_digest(f, "sha256").hexdigest() == archive["sha256"] != trial["sha256"]
                     and output.stat().st_size == archive["bytes"] and sibling.stat().st_size == trial["bytes"],
@@ -117,8 +132,28 @@ def exercise(controller, image, output, recipient, disk, staging_plan=None, appr
             rehearsal_storage.captured(plan, archive)
             storage["restore"] = rehearsal_storage.check(plan, "restore")
             routine["storage"] = plan["guest"]
-        proof = recovery_drill.rehearse(cmd, expected, key.decode(),
-                                        base64.b64encode(sealed).decode(), sibling, routine=routine)
+        handoff = None
+        if handoff_plan is not None:
+            routine["storage"] = dict(plan["guest"], incoming=trial["bytes"])
+
+            def handoff(source):
+                # Only the sibling in this invocation's private temporary directory.
+                # Never remove the retained archive or a caller-selected recovery source.
+                check_retained(output, retained)
+                info = os.fstat(source.fileno())
+                require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and info.st_size == trial["bytes"]
+                        and info.st_dev == plan["guest"]["device"] and os.path.samestat(info, sibling.lstat())
+                        and not os.path.samestat(info, retained), "trial_binding_changed")
+                sibling.unlink()
+                require(os.fstat(source.fileno()).st_nlink == 0, "trial_still_linked")
+                source.close()
+                storage["handoff"] = rehearsal_storage.check(plan, "handoff")
+
+        proof = recovery_drill.rehearse(cmd, expected, key.decode(), base64.b64encode(sealed).decode(),
+                                        sibling, routine=routine, handoff=handoff)
+        if handoff is not None:
+            require("handoff" in storage and not sibling.exists(), "incomplete_trial_handoff")
+            check_retained(output, retained)
     if plan:
         storage["done"] = rehearsal_storage.check(plan, "done")
     require(authority.read_text() == marker, "live_authority_changed")
@@ -134,7 +169,8 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--disk", action="store_true", help="use an anonymous Docker volume for the bulk data")
     parser.add_argument("--staging-plan", type=Path, help="preview one Linux disk rehearsal using a separate volume")
-    parser.add_argument("--approve", help="apply the reviewed staging plan digest")
+    parser.add_argument("--handoff-plan", type=Path, help="preview a disk rehearsal that closes its trial copy before restore")
+    parser.add_argument("--approve", help="apply the reviewed storage plan digest")
     os.umask(0o077)
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     try:

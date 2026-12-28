@@ -187,6 +187,19 @@ Add `--staging-plan "$plan"` to the disk command above. The preview shows its `p
 
 These measurements cannot guarantee future space. Continue enforcing site limits and monitoring peaks. Keep the request, approval and result privately. After an interruption, inspect the original output, backup record and request history before deciding on another drill. The one-time identity cannot be regenerated. A failed rehearsal may have created a valid retained archive. Keep the normal archive schedule, retention and off-host checks separate.
 
+### Close the disposable copy before restoration
+
+For a local Linux disk rehearsal, `--handoff-plan "$plan"` lets the host close its temporary copy before the guest decrypts the archive. Use the same pinned image, private directories, separate filesystems and review process as above. This option requires `--disk`. Choose one plan option per invocation. The existing disk command and `--staging-plan` retain their original behavior and approvals.
+
+* With `directory` in the JSON, the preview selects `backup.staged` and enforces the same material, frozen tar and expansion receipts.
+* Omit only `directory` to select ordinary `backup`. The frozen tar stays on the controller disk, so the preview requires `material + limit + data_spare` there. Ordinary capture has no material, tar or expansion receipts. Use only with independent bounds and monitoring for those costs. If the bounds are uncertain, use the staged option or stop and measure.
+
+Review the operation, destination, input limits, filesystems and both budgets in the preview. Run with the matching `--approve` digest only under existing authority. A staging approval cannot authorize an early close. Keep any independent capacity and retention checks in place.
+
+For this plan, round the encrypted stream allowance up to a filesystem block. During transfer, allow for two host files and the guest input. During restoration, allow for one retained host file, the guest input and its decrypted compressed file. Reserve three stream allowances, twice the larger of `limit` and `expanded`, and the entire `spare`. The staged capture also needs room for its frozen tar and both host files plus `spare`. The preview uses the higher peak. These are admission checks. Other writers can consume free space during a drill.
+
+The sender holds back the final block until it has checked the retained file, removed and closed its own private trial file and measured free space again. The guest requires the exact length and end of input, flushes the file to disk and independently checks capacity before restore. Check `storage.handoff`, `drill.storage.incoming` and `drill.storage.ready` alongside the original audit, repository and storage checks. A lost proof or insufficient space fails the rehearsal. Preserve the retained file and reconcile the original request before taking further action. The off-site drill and all existing retention rules are unchanged.
+
 ## Rehearse and verify restart
 
 Use a trusted Linux image containing a verified Millwright installation for the archive, Python 3.11 or later, Git and age on PATH. The image must work as UID 10001 and declare no volumes. Select its exact local SHA-256 image ID. The container receives the private key through stdin. The Docker daemon and chosen image must be trusted. The command refuses network daemon URLs. Use a genuinely local socket. A forwarded socket can send secrets elsewhere.

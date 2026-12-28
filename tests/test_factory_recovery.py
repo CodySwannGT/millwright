@@ -310,7 +310,7 @@ class Recovery(unittest.TestCase):
 
 
 class RehearsalStorage(unittest.TestCase):
-    """Two encrypted copies stay allocated while only the temporary tar can go away."""
+    """Existing approvals retain both host copies. A new handoff plan can release the trial earlier."""
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -382,6 +382,135 @@ class RehearsalStorage(unittest.TestCase):
     def preview(self):
         self.enterContext(patch("rehearsal_storage.volume", side_effect=self.volume))
         return rehearse.exercise(**self.args)
+
+    def handoff(self, staged=False):
+        self.device = self.probe_device = self.dest.stat().st_dev
+        self.args["handoff_plan"] = self.args.pop("staging_plan")
+        if not staged:
+            save(self.path, {k: v for k, v in self.spec.items() if k != "directory"})
+        return self.preview()
+
+    def transfer_trial(self, cmd, expected, identity, marker, trial, *, routine, handoff):
+        self.assertEqual(routine["storage"]["incoming"], expected["bytes"])
+        with trial.open("rb") as source:
+            self.assertEqual(hashlib.file_digest(source, "sha256").hexdigest(), expected["sha256"])
+            handoff(source)
+            self.assertTrue(source.closed)
+            self.assertFalse(trial.exists())
+            self.assertEqual(self.output.read_bytes(), b"cipher")
+        return dict(paused=True)
+
+    def test_ordinary_disk_handoff_keeps_the_capture_and_earlier_copy(self):
+        prior = self.dest / "earlier.age"
+        prior.write_bytes(b"prior")
+        r = self.handoff()
+        p = r["plan"]
+        self.assertFalse(self.runner.called)
+        self.assertNotIn("scratch", p)
+        self.assertEqual(p["data_required"], self.spec["material"] + self.spec["data_spare"] + self.spec["limit"])
+        charge = p["handoff"]["per_stream"]
+        self.assertGreaterEqual(charge, p["ciphertext_limit"])
+        self.assertEqual(p["peak"], self.spec["spare"] + 3*charge + 2*self.spec["expanded"])
+        self.guest.side_effect = self.transfer_trial
+        self.data_free = p["data_required"]
+        self.before_free = p["peak"]
+        self.after = p["guest"]["required"]
+        out = rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual(out["storage"]["handoff"]["destination"], self.after)
+        self.assertEqual(len(self.submitted), 1)
+        self.assertEqual(self.submitted[0]["op"], "backup")
+        self.assertEqual(set(self.submitted[0]["args"]), {"recipient", "output", "rehearsal"})
+        self.assertEqual(prior.read_bytes(), b"prior")
+        self.assertEqual(set(self.dest.iterdir()), {prior, self.output})
+
+    def test_staged_handoff_needs_a_distinct_approval_and_keeps_the_capture_limits(self):
+        self.device = self.probe_device = self.dest.stat().st_dev
+        old = self.preview()
+        r = self.handoff(staged=True)
+        p = r["plan"]
+        self.assertNotEqual(old["approval"], r["approval"])
+        with self.assertRaisesRegex(Invalid, "approval_changed"):
+            rehearse.exercise(**self.args, approve=old["approval"])
+        with self.assertRaisesRegex(Invalid, "conflicting_storage"):
+            rehearse.exercise(**self.args, staging_plan=self.path)
+        self.assertFalse(self.submitted)
+        self.assertEqual(p["op"], "backup.staged")
+        self.assertEqual(p["data_required"], old["plan"]["data_required"])
+        self.assertGreaterEqual(p["scratch"]["reserve"], old["plan"]["scratch"]["reserve"])
+        self.assertGreaterEqual(p["peak"], p["scratch"]["limit"] + p["scratch"]["reserve"])
+        self.guest.side_effect = self.transfer_trial
+        result = rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual(self.submitted[0]["op"], "backup.staged")
+        self.assertEqual(self.submitted[0]["args"]["expansion"], p["expansion"])
+        self.assertEqual(result["storage"]["plan"], p)
+
+    def test_handoff_refuses_a_one_byte_shortfall_at_each_check(self):
+        r = self.handoff()
+        p = r["plan"]
+        self.before_free = p["peak"] - 1
+        with self.assertRaisesRegex(Invalid, "insufficient_capture"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertFalse(self.submitted)
+        self.before_free += 1
+        def lose_space(*args, **kw):
+            self.after = p["guest"]["required"] - 1
+            return self.transfer_trial(*args, **kw)
+        self.guest.side_effect = lose_space
+        with self.assertRaisesRegex(Invalid, "insufficient_handoff"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual(len(self.submitted), 1)
+        self.assertEqual(self.output.read_bytes(), b"cipher")
+
+    def test_handoff_does_not_unlink_a_shared_trial(self):
+        r = self.handoff()
+        alias = self.dest / "link"
+        def link(*args, **kw):
+            os.link(args[4], alias)
+            return self.transfer_trial(*args, **kw)
+        self.guest.side_effect = link
+        with self.assertRaisesRegex(Invalid, "trial_binding_changed"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual(self.output.read_bytes(), b"cipher")
+        self.assertEqual(alias.read_bytes(), b"rehpic")
+
+    def test_same_size_replacement_before_the_handoff_blocks_release(self):
+        r = self.handoff()
+
+        def replace(*args, **kw):
+            self.output.rename(self.dest / "retained")
+            self.output.write_bytes(b"cipher")
+            with args[4].open("rb") as source:
+                try:
+                    kw["handoff"](source)
+                finally:
+                    self.assertTrue(args[4].exists())
+
+        self.guest.side_effect = replace
+        with self.assertRaisesRegex(Invalid, "retained_archive_changed"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual((self.dest / "retained").read_bytes(), b"cipher")
+
+    def test_a_missing_retained_copy_after_handoff_cannot_pass(self):
+        r = self.handoff()
+
+        def move(*args, **kw):
+            result = self.transfer_trial(*args, **kw)
+            self.output.rename(self.dest / "retained")
+            self.output.write_bytes(b"cipher")
+            return result
+
+        self.guest.side_effect = move
+        with self.assertRaisesRegex(Invalid, "retained_archive_changed"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertEqual((self.dest / "retained").read_bytes(), b"cipher")
+        self.assertEqual(len(self.submitted), 1)
+
+    def test_success_without_a_handoff_cannot_pass(self):
+        r = self.handoff()
+        with self.assertRaisesRegex(Invalid, "incomplete_trial_handoff"):
+            rehearse.exercise(**self.args, approve=r["approval"])
+        self.assertTrue(self.output.exists())
+        self.assertEqual(len(self.submitted), 1)
 
     def test_preview_binds_the_request_to_both_phases_without_an_rpc(self):
         r = self.preview()
@@ -562,6 +691,65 @@ class RehearsalStorage(unittest.TestCase):
 
 
 class RehearsalTransport(unittest.TestCase):
+    def test_last_block_waits_for_the_trial_to_close(self):
+        import io
+        # The child sees EOF only after the parent closes its copy. Forcing a
+        # refusal checks that the last block was never even written to the pipe.
+        program = ("import sys; s=sys.stdin.buffer; s.readline(); "
+                   "print(len(s.read()),flush=True)")
+        for size in (1, 1 << 20, (2 << 20) + 3):
+            for refuse in (True, False):
+                source = io.BytesIO(b"x"*size)
+                request = dict(routine=dict(storage=dict(incoming=size)))
+                def close_trial(f):
+                    self.assertEqual(f.tell(), size)
+                    f.close()
+                    if refuse:
+                        raise Invalid("insufficient_handoff_capacity")
+                cmd = [sys.executable, "-IB", "-c", program]
+                with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                    if refuse:
+                        with self.assertRaisesRegex(Invalid, "insufficient_handoff"):
+                            recovery_drill.transfer(child, source, request, 10, handoff=close_trial)
+                        self.assertEqual(int(child.communicate(timeout=10)[0]), ((size-1) >> 20) << 20)
+                    else:
+                        result = recovery_drill.transfer(child, source, request, 10, handoff=close_trial)
+                        self.assertEqual(int(result), size)
+                self.assertTrue(source.closed)
+
+    def test_length_change_or_open_descriptor_blocks_completion(self):
+        import io
+        program = "import sys; s=sys.stdin.buffer; s.readline(); print(len(s.read()),flush=True)"
+        for length, error in ((2, "length_changed"), (3, "still_open"), (4, "length_changed")):
+            with subprocess.Popen([sys.executable, "-IB", "-c", program],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE) as child:
+                request = dict(routine=dict(storage=dict(incoming=length)))
+                with self.assertRaisesRegex(Invalid, error):
+                    recovery_drill.transfer(child, io.BytesIO(b"abc"), request, 10, handoff=lambda source: None)
+                self.assertEqual(int(child.communicate(timeout=10)[0]), 0)
+
+    def test_guest_rechecks_after_the_last_write_and_host_requires_the_proof(self):
+        import io
+        storage = dict(device=1, filesystem=2, required=200, reserve=50, incoming=3)
+        routine = dict(storage=storage, disk=True)
+        with tempfile.TemporaryDirectory() as tmp:
+            archive = Path(tmp)/"trial"
+            for data in (b"ab", b"abcd"):
+                with self.assertRaises(RuntimeError), patch.object(recovery_guest, "available") as meter:
+                    recovery_guest.receive(io.BytesIO(data), archive, storage)
+                meter.assert_not_called()
+                archive.unlink()
+            with patch.object(recovery_guest, "available", side_effect=RuntimeError) as meter:
+                with self.assertRaises(RuntimeError):
+                    recovery_guest.receive(io.BytesIO(b"abc"), archive, storage)
+                meter.assert_called_once_with(storage, "required")
+                self.assertEqual(archive.read_bytes(), b"abc")
+        proof = dict(storage, start=200, finish=50)
+        for bad in (proof, dict(proof, ready=199), dict(proof, ready=True), dict(proof, ready=200, incoming=2)):
+            with self.assertRaisesRegex(Invalid, "invalid_guest_storage_proof"):
+                recovery_drill.validate_storage(routine, bad)
+        recovery_drill.validate_storage(routine, dict(proof, ready=200))
+
     def stream(self, program, timeout):
         import io
         archive = io.BytesIO(b"x" * (3 << 20))

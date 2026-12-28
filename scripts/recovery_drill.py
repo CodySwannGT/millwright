@@ -62,12 +62,15 @@ def isolated_command(cmd, image):
             "--entrypoint=python3", image, "-IB", "-c", (SCRIPTS / "recovery_guest.py").read_text()]
 
 
-def transfer(proc, source, request, timeout):
+def transfer(proc, source, request, timeout, *, handoff=None):
     """The restore deadline includes backpressure while sending a large archive."""
     end = time.monotonic() + timeout
     fd = proc.stdin.fileno()
     os.set_blocking(fd, False)
     chunk = encode(request) + b"\n"
+    remaining = request.get("routine", {}).get("storage", {}).get("incoming")
+    require((remaining is None and handoff is None) or
+            (callable(handoff) and type(remaining) is int and remaining > 0), "invalid_trial_handoff")
     try:
         with selectors.DefaultSelector() as ready:
             ready.register(fd, selectors.EVENT_WRITE)
@@ -82,7 +85,20 @@ def transfer(proc, source, request, timeout):
                         continue
                     require(written > 0, "isolated_restore_failed")
                     pending = pending[written:]
-                chunk = source.read(1024 * 1024)
+                if remaining is None:
+                    chunk = source.read(1024 * 1024)
+                elif remaining == 0:
+                    break
+                else:
+                    # Do not deliver the last block until the disposable host copy is gone.
+                    block = min(1024 * 1024, remaining)
+                    chunk = source.read(block)
+                    require(len(chunk) == block, "trial_length_changed")
+                    remaining -= block
+                    if remaining == 0:
+                        require(source.read(1) == b"", "trial_length_changed")
+                        handoff(source)
+                        require(source.closed, "trial_still_open")
         output = proc.communicate(timeout=max(0, end - time.monotonic()))[0]
     except BrokenPipeError:
         raise Invalid("isolated_restore_failed") from None
@@ -92,7 +108,7 @@ def transfer(proc, source, request, timeout):
     return output
 
 
-def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
+def rehearse(cmd, latest, identity, marker, archive, *, routine=None, handoff=None):
     with archive.open("rb") as source:
         require(hashlib.file_digest(source, "sha256").hexdigest() == latest["sha256"], "download_mismatch")
         source.seek(0)
@@ -102,7 +118,7 @@ def rehearse(cmd, latest, identity, marker, archive, *, routine=None):
             request["routine"] = routine
         with subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as proc:
             try:
-                output = transfer(proc, source, request, 1800)
+                output = transfer(proc, source, request, 1800, handoff=handoff)
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -147,6 +163,10 @@ def validate_audit(source, proof):
 
 def validate_storage(routine, observed):
     expected = routine["storage"]
+    if "incoming" in expected:
+        require(isinstance(observed, dict) and type(observed.get("ready")) is int
+                and observed["ready"] >= expected["required"], "invalid_guest_storage_proof")
+        expected = dict(expected, ready=observed["ready"])
     require(routine.get("disk") is True and isinstance(observed, dict)
             and type(observed.get("start")) is int and observed["start"] >= expected["required"]
             and type(observed.get("finish")) is int and observed["finish"] >= expected["reserve"]
