@@ -60,7 +60,7 @@ jobs:
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_rollout test_rollout_receiver test_check_placement \
             test_environment_readiness test_effectiveness.Effectiveness.test_controlled_price \
-            test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_stale_install \
+            test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_archive_multipart test_stale_install \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
             test_backup_concurrency.SnapshotBoundary.test_frozen_tar_releases_consumed_space_and_preserves_bytes \
             test_delivery_freshness \
