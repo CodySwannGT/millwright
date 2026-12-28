@@ -95,6 +95,8 @@ class ReportDiagnostics(unittest.TestCase):
         record = json.loads(text)
         self.assertEqual(record["op"], "learning.report")
         expected = "failure={failure} exit={exit} reason={reason}".format(**record)
+        if "probe" in record:
+            expected += " stage={stage} kind={kind}".format(**record["probe"])
         if failure:
             self.assertEqual(expected, failure)
         else:
@@ -123,6 +125,28 @@ class ReportDiagnostics(unittest.TestCase):
         self.assertEqual(reason, "wrong_audience")
         self.assertFalse(record["ok"])
         self.assertIsNone(record["result"])
+
+    def test_only_exact_probe_failures_are_labeled(self):
+        label = "Browser replay timeout at dark.selection"
+        for reason, message, stage in (
+            ("executor_failed", label, "dark.selection"),
+            ("executor_unavailable", "node TimeoutExpired", "node"),
+            ("executor_failed", label + "\n" + self.private, None),
+            ("executor_failed", {"label": label}, None),
+            ("executor_failed", "Browser replay timeout at " + self.private, None),
+            ("executor_unavailable", label, None),
+            ("executor_failed", "node TimeoutExpired", None),
+            ("internal", label, None),
+        ):
+            with self.subTest(reason=reason, stage=stage):
+                data = dict(ok=False, reason=reason, message=message, detail=self.private)
+                proc = subprocess.CompletedProcess([], 1, json.dumps(data), self.private)
+                detail = f" stage={stage} kind=timeout" if stage else ""
+                _, row = self.exercise(proc, f"failure=declined exit=1 reason={reason}{detail}")
+                if stage:
+                    self.assertEqual(row["probe"], dict(stage=stage, kind="timeout"))
+                else:
+                    self.assertNotIn("probe", row)
 
     def test_returned_state_and_comparisons_remain_available_to_the_test(self):
         for state, label in (("superseded_intent", "superseded_intent"), (self.private, "other")):

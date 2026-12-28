@@ -3,6 +3,7 @@
 import io
 import json
 import os
+import re
 import tarfile
 from pathlib import PurePosixPath
 
@@ -10,26 +11,41 @@ from core import Error, digest, require, uid
 from delivery_checks import cmd
 
 CHECK = """
-const {chromium}=require(process.argv[1]);
+let stage='launch', failed=false;
+function fail(error){
+ if(failed) return; // Preserve the first failure even if browser cleanup also fails.
+ failed=true;
+ process.exitCode=1;
+ const reason=error?.name==='TimeoutError' ? 'timeout' : 'error';
+ process.stdout.write('Browser replay '+reason+' at '+stage);
+}
 (async()=>{
+ const {chromium}=require(process.argv[1]);
  const browser=await chromium.launch({chromiumSandbox:true,args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
- const {html,selector,property}=JSON.parse(require('fs').readFileSync(0,'utf-8')), outputs={};
+ const outputs={};
  try {
+  stage='input';
+  const {html,selector,property}=JSON.parse(require('fs').readFileSync(0,'utf-8'));
   for(const colorScheme of ['light','dark']){
+   stage=colorScheme+'.context';
    const c=await browser.newContext({javaScriptEnabled:false,offline:true,serviceWorkers:'block',colorScheme});
    await c.route('**/*',r=>r.abort());
    const p=await c.newPage();
+   stage=colorScheme+'.content';
    await p.setContent(html);
+   stage=colorScheme+'.selection';
    // Sample once. The count and style must describe the same selection, even on a busy renderer.
    outputs[colorScheme]=await p.locator(selector).evaluateAll((nodes,key)=>({
      count:nodes.length,
      value:nodes.length===1 ? getComputedStyle(nodes[0]).getPropertyValue(key) : null
    }),property);
+   stage=colorScheme+'.close';
    await c.close();
   }
-  console.log(JSON.stringify(outputs));
- } finally {await browser.close()}
-})().catch(err=>{console.error(err);process.exitCode=1});
+ } catch(error) {fail(error)}
+ finally {stage='close'; await browser.close()}
+ if(!failed) console.log(JSON.stringify(outputs));
+})().catch(fail);
 """
 
 
@@ -49,7 +65,13 @@ def measure(c, r, binding):
         "node", "-e", CHECK, str(c.root / "node_modules/playwright"), stdin=probe, env=env,
         timeout=20, check=False, diagnostics=diagnostics,
     )
-    require(code == 0, "executor_failed", f"Browser replay exited with status {code}")
+    if code:
+        # The driver emits one fixed label on failure. Never forward a partial label or extra output.
+        if code == 1 and re.fullmatch(
+            r"Browser replay (error|timeout) at (launch|input|close|(?:light|dark)\.(?:context|content|selection|close))", res
+        ):
+            raise Error("executor_failed", res)
+        raise Error("executor_failed", f"Browser replay exited with status {code}")
 
     def distinct(items):
         row = dict(items)
