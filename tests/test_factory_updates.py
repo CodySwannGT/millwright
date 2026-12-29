@@ -968,6 +968,56 @@ class Host(unittest.TestCase):
             self.assertEqual((self.outcome(), self.calls()), ("off", []))
         self.assertNotIn(" enable", self.log.read_text())
 
+    def test_a_light_look_every_minute_starts_the_full_check_once_per_release(self):
+        self.assertTrue(host.ensure(self.prefix))
+        log = self.log.read_text()
+        self.assertIn("enable --now " + host.unit(), log)
+        self.assertIn("enable --now " + host.watch_unit(), log)
+        service = (host.folder() / host.watch_unit("service")).read_text()
+        self.assertIn(f"-IB {self.prefix}/update.py watch", service)
+        self.assertIn("OnUnitInactiveSec=1min", (host.folder() / host.watch_unit()).read_text())
+        self.log.unlink()
+        start = "start --no-block " + host.unit("service")
+
+        def look(tag):
+            with patch.object(host, "latest_tag", return_value=tag):
+                return host.watch(self.prefix)["started"]
+        # Nothing new, nothing found or an outage: no full check.
+        host.record(self.prefix, dict(latest="1.0.0"))
+        self.assertEqual([look("v1.0.0"), look(None)], [False, False])
+        with patch.object(host, "latest_tag", side_effect=OSError("down")):
+            self.assertFalse(host.watch(self.prefix)["started"])
+        self.assertFalse(self.log.exists())
+        # A new latest release starts the full check once, even if that check then holds it back.
+        self.assertEqual([look("v2.0.0"), look("v2.0.0")], [True, False])
+        self.assertEqual(self.log.read_text().count(start), 1)
+        self.assertTrue(look("v2.0.1"))
+        # Off means no look and no start, and both timers go.
+        self.log.unlink()
+        self.assertEqual(host.choose(self.prefix, False)["state"], "off")
+        self.assertIn("disable --now " + host.watch_unit(), self.log.read_text())
+        self.assertIn("disable --now " + host.unit(), self.log.read_text())
+        self.assertFalse(look("v3.0.0"))
+        self.assertNotIn(start, self.log.read_text())
+
+    def test_the_light_look_reads_only_where_latest_points(self):
+        def reply(code, location):
+            def open_(request, timeout):
+                if code == 200:
+                    return io.BytesIO(b"page")
+                raise host.urllib.error.HTTPError(host.RELEASES + "latest", code, "moved",
+                                                  {"Location": location}, io.BytesIO(b""))
+            return SimpleNamespace(open=open_)
+        cases = [((302, host.RELEASES + "tag/v1.40.35"), "v1.40.35"),
+                 ((302, "/CodySwannGT/millwright/releases/tag/v1.40.35"), "v1.40.35"),
+                 ((302, "https://example.com/CodySwannGT/millwright/releases/tag/v1.40.35"), None),
+                 ((302, host.RELEASES + "tag/v1.40.35/../x"), None),
+                 ((302, host.RELEASES + "tag/latest"), None),
+                 ((404, ""), None), ((200, ""), None)]
+        for (code, location), expected in cases:
+            with patch.object(host.urllib.request, "build_opener", return_value=reply(code, location)):
+                self.assertEqual(host.latest_tag(), expected, location)
+
     def test_damaged_records_are_reported_and_repaired(self):
         (self.prefix / "update.py").touch()
         (self.prefix / "updates-seen.json").write_text("")

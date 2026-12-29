@@ -18,7 +18,7 @@ These commands talk to the updater itself, so they also work after a rollback to
 
 ## What happens on the factory
 
-The controller schedules a systemd user timer whose name starts with `millwright-updates-`. About every 15 minutes it looks up the newest release on GitHub. Only the installation that the controller's service runs is updated. A second one started with the same `MW_HOME` is left alone.
+The controller schedules a systemd user timer whose name starts with `millwright-updates-`. About every 15 minutes it looks up the newest release on GitHub. A second, lighter timer (`millwright-updates-…-watch`) asks GitHub once a minute only where its latest release points, downloading nothing. When that names a release this factory has not checked, it starts the full check at once, once per release. A new release is therefore picked up within about a minute of becoming latest. A release the factory holds back is not checked again every minute; the 15-minute check retries it. Turning updates off stops both timers. Only the installation that the controller's service runs is updated. A second one started with the same `MW_HOME` is left alone.
 
 1. The manifest must carry a signature from a key this factory already trusts, and must not be older than the installed release.
 2. A factory with application backups needs one from the last day. At least 2 GiB must be free.
