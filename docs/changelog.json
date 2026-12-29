@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.38", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-212", "title": "Reserve time for recovery jobs during automatic factory updates", "body": "A managed Linux factory can defer automatic updates while scheduled backups and rehearsals run. Preview UTC reservations with millwright factory updates NAME --windows FILE. Configure the trusted job adapter separately and verify that both the active and fallback updaters support reservations. Missing confirmations hold updates until the operator verifies the result. No schedule is enabled by default. Review a saved enable request again if its preview has changed."}
+      ]
+    },
+    {
       "version":"1.40.37", "date":"2026-12-29",
       "audience":"operators",
       "changes":[
