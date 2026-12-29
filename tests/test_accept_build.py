@@ -398,7 +398,7 @@ class ParallelCases(unittest.TestCase):
                      "            open(os.environ['MW_TRACE'], 'a').write('beta.three\\n')\n",
     }
 
-    def run_suite(self, jobs, extra=None, selectors=("discover", "-v")):
+    def run_suite(self, jobs, extra=None, selectors=("discover", "-v"), execution=None):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name)
@@ -408,9 +408,13 @@ class ParallelCases(unittest.TestCase):
         env = dict(os.environ, MW_ACCEPT_JOBS=str(jobs), MW_TRACE=str(trace))
         # unittest gained --durations in Python 3.12; the Linux guest runs 3.11, like accept.py allows.
         durations = ["--durations", "3"] if sys.version_info >= (3, 12) else []
+        timing = root / "execution.json"
+        record = ["--execution", timing] if execution is not None else []
         proc = subprocess.run([sys.executable, "-B", script.with_name("accept_suite.py"), cases, "complete",
-                               *selectors, *durations],
+                               *record, *selectors, *durations],
                               cwd=root, text=True, capture_output=True, env=env)
+        if execution is not None:
+            execution.update(json.loads(timing.read_text()))
         report = json.loads(cases.read_text()) if cases.exists() else None
         return proc, report, trace.read_text() if trace.exists() else ""
 
@@ -444,6 +448,37 @@ class ParallelCases(unittest.TestCase):
         proc, report, _ = self.run_suite(4, selectors=("-v", "test_beta", "test_alpha.Alpha.test_two"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertEqual(report["passed"], ["test_alpha.Alpha.test_two", "test_beta.Beta.test_three"])
+
+    def test_exclusive_modules_finish_before_the_pool(self):
+        module = ("import unittest\nclass Live(unittest.TestCase):\n"
+                  "    requires_exclusive_executor = True\n"
+                  "    def test_live(self): pass\n")
+        extra = {"test_gamma": module, "test_delta": module}
+        for selectors in (("discover", "-v"), ("-v", "test_alpha", "test_gamma.Live.test_live",
+                                                "test_beta", "test_delta")):
+            with self.subTest(selectors=selectors):
+                timing = {}
+                proc, report, trace = self.run_suite(4, extra, selectors, timing)
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertEqual(len(report["passed"]), 5)
+                self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
+                first, second, *pool = sorted(timing["modules"], key=lambda t: t["start_ns"])
+                self.assertEqual({first["module"], second["module"]}, set(extra))
+                self.assertEqual({t["module"] for t in pool}, set(self.MODULES))
+                self.assertLessEqual(first["end_ns"], second["start_ns"])
+                self.assertLessEqual(second["end_ns"], pool[0]["start_ns"])
+
+    def test_exclusive_failure_is_reported_once_and_other_modules_run(self):
+        extra = {"test_gamma": "import unittest\nclass Gamma(unittest.TestCase):\n"
+                               "    requires_exclusive_executor = True\n"
+                               "    def test_bad(self): self.fail('real failure')\n"}
+        proc, report, trace = self.run_suite(4, extra)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(report)
+        self.assertEqual(proc.stderr.count("test_bad (test_gamma.Gamma.test_bad) ... FAIL"), 1)
+        self.assertIn("Ran 4 tests", proc.stderr)
+        self.assertIn("FAILED (failures=1)", proc.stderr)
+        self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
 
     def test_failure_in_one_shard_fails_the_run(self):
         extra = {"test_gamma": "import unittest\nclass Gamma(unittest.TestCase):\n"

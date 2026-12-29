@@ -10,6 +10,9 @@ from test_runtime import IMAGE
 
 
 class SharedGuidance(unittest.TestCase):
+    # Both comparisons launch 16 containers with a five-second limit per call.
+    requires_exclusive_executor = True
+
     def setUp(self):
         f = self.f = Factory()
         self.addCleanup(f.close)
