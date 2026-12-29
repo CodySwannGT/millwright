@@ -154,6 +154,11 @@ class Shards(unittest.TestSuite):
                                   f"Shard exited {proc.returncode} without a report"))
             return
         data = json.loads(report.read_bytes())
+        # Exit 1 also signals a normal unittest failure. A passing report cannot
+        # explain it, even if all the bytes reached disk before the shard failed.
+        if proc.returncode and not (data["errors"] or data["failures"] or data["unexpectedSuccesses"]):
+            result.errors.append((Placeholder(f"module {module}"),
+                                  f"Shard exited {proc.returncode} after reporting success"))
 
         def case(name):
             if name not in known:
