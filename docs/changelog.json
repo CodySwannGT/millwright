@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.35", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-204", "title": "Require every selected hosted test to pass once", "body": "Hosted pull-request checks now run each selected module through the installed acceptance runner and accept it only when every selected case passed exactly once with nothing skipped. A printed test summary, a repeated pass, a skip or an expected failure can no longer make a module look complete. Release acceptance and test selection are unchanged."},
+        {"id": "pr-205", "title": "Reconcile uncertain announcements without repeating the write", "body": "When an announcement's outcome is uncertain, for example after a restart or a lost reply, the factory now only reads back whether it arrived and never sends the same announcement again. It records its intent before the first send, after a lookup shows nothing there, so a restart can reconcile it. Hosted CI deliveries keep their safe retries. An announcement that 1.40.34 or earlier left pending before its first lookup cannot be reconciled automatically. Check for unresolved announcements before resuming delivery after a rollback to 1.40.34 or earlier, because those versions can repeat the write. Receivers should keep deduplicating by ID."}
+      ]
+    },
+    {
       "version":"1.40.34", "date":"2026-12-29",
       "audience":"operators",
       "changes":[
