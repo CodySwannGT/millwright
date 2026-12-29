@@ -65,6 +65,8 @@ The full check takes shared locks without waiting, releases them for the downloa
 
 Status checks the local locks and receipts afresh even when the release feed is unreachable. In `deferred`, `observed` dates that read and `at` dates the latest matching attempt, or is null when none was recorded. A known reservation or occupied lock reports `waiting`. A missing, pending or inconsistent record holds the update. Prior failures and stopped or stale timers remain visible.
 
+An unresolved job takes precedence over an ordinary wait, regardless of schedule order. For a pending start, `due` identifies the oldest unresolved slot of the reported job. A running job can have its own start record. A different pending slot still requires attention, even while the job holds its lock.
+
 An automatic switch with reservations requires the `# millwright-update-windows-v1` compatibility marker in both signed programs, `scripts/update_host.py` and `scripts/release.py`. Preserve that marker only while the programs support this protocol.
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_update_windows` to exercise late starts, interrupted receipts, inherited locks, signed installation boundaries and resumed worker checks.

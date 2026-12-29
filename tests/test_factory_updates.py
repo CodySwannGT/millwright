@@ -2103,6 +2103,11 @@ class Operator(unittest.TestCase):
     def test_changes_only_what_was_approved(self):
         current = dict(state="current", latest="2.0.0", enabled=True)
         self.assertEqual(self.call(current)[0]["updates"], current)
+        enable, sent = self.call(current, on=True)
+        self.assertFalse(sent)
+        for consequence in ("15 minutes", "every minute", "reservations", "unconfirmed jobs", "manual rollback"):
+            self.assertIn(consequence, enable["proposal"]["effect"])
+        self.assertEqual(enable["plan_sha256"], sha(encode(enable["proposal"])))
         preview, sent = self.call(current, off=True)
         self.assertFalse(sent)
         self.assertIn("security fixes", preview["proposal"]["effect"])

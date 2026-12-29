@@ -252,15 +252,33 @@ class Windows(ExitStack):
 
     def journal(self, name, due, now):
         path = self.prefix / "priority" / name
-        if path not in self.locks:
+        fd = self.locks.get(path)
+        busy = False
+        if fd is None:
             fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
             self.callback(os.close, fd)
-            fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            self.locks[path] = fd
-        if not os.path.samestat(os.fstat(self.locks[path]), private(path, directory=True)):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+            except BlockingIOError:
+                busy = True
+            else:
+                self.locks[path] = fd
+        if not os.path.samestat(os.fstat(fd), private(path, directory=True)):
             raise Deferred("journal_changed", name, due)
-        if any(entry.startswith("pending-") for entry in os.listdir(self.locks[path])):
-            raise Deferred("pending", name, due)
+        # During a job, names can flag an unresolved earlier start. Never read a receipt
+        # or grant admission without the lock. The current job's own start is expected.
+        pending = []
+        for entry in os.listdir(fd):
+            if entry.startswith("pending-"):
+                slot = entry.removeprefix("pending-")
+                if not re.fullmatch("[1-9][0-9]*", slot) or int(slot) % 60:
+                    raise ValueError("invalid pending slot")
+                if not busy or int(slot) != due:
+                    pending.append(int(slot))
+        if pending:
+            raise Deferred("pending", name, min(pending))
+        if busy:
+            return False
         private(path / "last.json")
         row = load(path / "last.json", {})
         if not (isinstance(row, dict) and set(row) == {"name", "due", "started", "finished", "receipt"}
@@ -268,6 +286,7 @@ class Windows(ExitStack):
                 and row["due"] == due <= row["started"] <= row["finished"] <= now
                 and isinstance(row["receipt"], str) and re.fullmatch("[0-9a-f]{64}", row["receipt"])):
             raise Deferred("unconfirmed", name, due)
+        return True
 
     def check(self):
         job = due = None
@@ -280,18 +299,21 @@ class Windows(ExitStack):
                 self.admitted = True
                 return
             now = int(time.time())
+            waiting = None
             for entry in policy["jobs"]:
                 job = entry["name"]
                 due, limit = slots(entry, now)
-                if now >= limit:
-                    raise Deferred("reserved", job, limit + entry["lead_seconds"])
-                self.journal(job, due, now)
+                # A routine wait must not hide a problem in this or any other journal.
+                if not self.journal(job, due, now):
+                    waiting = waiting or Deferred("busy", job, due)
+                elif now >= limit:
+                    waiting = waiting or Deferred("reserved", job, limit + entry["lead_seconds"])
                 self.deadline = min(self.deadline, limit) if self.deadline is not None else limit
+            if waiting is not None:
+                raise waiting
             if self.deadline is not None and time.time() >= self.deadline:
                 raise Deferred("reserved")
             self.admitted = True
-        except BlockingIOError:
-            raise Deferred("busy", job, due) from None
         except FileNotFoundError:
             raise Deferred("missing", job, due) from None
         except (OSError, ValueError, TypeError):

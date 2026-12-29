@@ -98,6 +98,38 @@ class Schedule(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.finish(NOON + 43200)
 
+    def test_an_older_pending_slot_stays_visible_during_the_next_lead_and_after_completion(self):
+        host.configure_windows(self.prefix, None, [BACKUP])
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            with jobs.priority_job(self.prefix, "backup", NOON):
+                pass
+
+        def pending():
+            with self.assertRaises(host.Deferred) as failed:
+                self.check()
+            self.assertEqual(failed.exception.detail, dict(reason="pending", job="backup", due=NOON))
+
+        self.now = NOON + 43200 - 300
+        pending()
+        self.now += 300
+        with jobs.priority_job(self.prefix, "backup", NOON + 43200) as done:
+            pending()
+            done(PROOF)
+        pending()
+        jobs.reconcile(self.prefix, "backup", NOON, NOON + 40, PROOF)
+        self.check()
+
+    def test_unreadable_pending_name_cannot_be_treated_as_ordinary_activity(self):
+        host.configure_windows(self.prefix, None, [BACKUP])
+        with jobs.priority_job(self.prefix, "backup", NOON) as done:
+            damage = self.prefix / "priority/backup/pending-unknown"
+            damage.touch()
+            self.blocked("unreadable")
+            damage.unlink()
+            self.blocked("busy")
+            done(PROOF)
+        self.check()
+
     def test_newer_success_cannot_erase_the_identity_of_an_interrupted_confirmation(self):
         host.configure_windows(self.prefix, None, [BACKUP])
         directory = self.prefix / "priority/backup"
@@ -584,6 +616,34 @@ os.replace(prefix / "next", prefix / "current")
                 report("busy", "waiting")
         self.now += 75
         report("pending", "held")
+
+    def test_a_reservation_or_active_backup_cannot_hide_a_different_interrupted_job(self):
+        due = SUNDAY + 14400
+        self.policy = host.configure_windows(self.prefix, self.policy["revision"], [DRILL, BACKUP])
+        started = self.now
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            with jobs.priority_job(self.prefix, "drill", due):
+                pass
+
+        def check():
+            self.assertFalse(self.watch())
+            row = host.status(self.prefix)
+            self.assertEqual(row["state"], "held")
+            self.assertFalse(operator.readiness("trial", row)[0])
+            self.assertEqual(row["deferred"], dict(reason="pending", job="drill", due=due,
+                                                   at=self.now, observed=self.now))
+
+        self.now = NOON - 300
+        for policy in ([DRILL, BACKUP], [BACKUP, DRILL]):
+            self.policy = host.configure_windows(self.prefix, self.policy["revision"], policy)
+            check()
+        self.now = NOON
+        with jobs.priority_job(self.prefix, "backup", NOON) as done:
+            check()
+            done(PROOF)
+        jobs.reconcile(self.prefix, "drill", due, started, PROOF)
+        self.assertTrue(self.watch())
+        self.assertEqual(self.case.calls(), [])
 
     def test_local_readiness_is_independent_of_discovery_and_preserves_the_last_attempt(self):
         self.now = NOON + 50

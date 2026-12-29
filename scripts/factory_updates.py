@@ -4,9 +4,11 @@ from factory_common import encode, read, require, sha
 from factory_control import host
 
 EFFECTS = {
-    True: "Check for a new signed Millwright release about every 15 minutes and install it without asking. Each one "
-          "is qualified beside the running release first. Running work finishes before the switch. A release that "
-          "fails is rolled back and skipped. This also ends a hold left by a manual rollback.",
+    True: "Install signed Millwright releases automatically. Full checks run about every 15 minutes. On supported "
+          "hosts a lighter check about every minute can start a full check sooner. Configured reservations and "
+          "unconfirmed jobs can delay installation. Each release is qualified beside the running release first. "
+          "Running work finishes before the switch. A failed release is rolled back and skipped. Turning updates "
+          "on also ends a hold left by a manual rollback.",
     False: "Stay on the installed release until updates are turned on again or someone upgrades this factory. It "
            "stops receiving fixes, including security fixes. An update already being installed finishes.",
 }
