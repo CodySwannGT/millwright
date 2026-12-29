@@ -1,4 +1,5 @@
 import argparse
+import fnmatch
 import hashlib
 from http.client import IncompleteRead
 import io
@@ -6,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -968,6 +970,89 @@ class Host(unittest.TestCase):
             self.assertEqual((self.outcome(), self.calls()), ("off", []))
         self.assertNotIn(" enable", self.log.read_text())
 
+    def test_a_light_look_every_minute_starts_the_full_check_once_per_release(self):
+        self.assertTrue(host.ensure(self.prefix))
+        log = self.log.read_text()
+        self.assertIn("enable --now " + host.unit(), log)
+        self.assertIn("enable --now " + host.watch_unit(), log)
+        service = (host.folder() / host.watch_unit("service")).read_text()
+        self.assertIn(f"-IB {self.prefix}/update.py watch", service)
+        self.assertIn("OnUnitInactiveSec=1min", (host.folder() / host.watch_unit()).read_text())
+        # An older update.py put back by a rollback has no watch: the unit's condition skips it cleanly.
+        condition = next(line for line in service.splitlines() if line.startswith("ExecCondition="))
+        argv = shlex.split(condition.split("=", 1)[1])
+        self.assertEqual(subprocess.run(argv).returncode, 0)
+        older = (self.prefix / "update.py").read_text().replace(host.WATCHES, "def removed(prefix):")
+        (self.prefix / "update.py").write_text(older)
+        self.assertEqual(subprocess.run(argv).returncode, 1)
+        (self.prefix / "update.py").unlink()
+        self.assertNotIn(subprocess.run(argv, stderr=subprocess.DEVNULL).returncode, (0, 255))
+        self.log.unlink()
+        start = "start --no-block " + host.unit("service")
+
+        def look(tag):
+            with patch.object(host, "latest_tag", return_value=tag):
+                return host.watch(self.prefix)["started"]
+        # Nothing new, nothing found or an outage: no full check.
+        host.record(self.prefix, dict(latest="1.0.0"))
+        self.assertEqual([look("v1.0.0"), look(None)], [False, False])
+        with patch.object(host, "latest_tag", side_effect=OSError("down")):
+            self.assertFalse(host.watch(self.prefix)["started"])
+        self.assertFalse(self.log.exists())
+        # A new latest release starts the full check once, even if that check then holds it back.
+        self.assertTrue(look("v2.0.0"))
+        host.record(self.prefix, dict(latest="1.0.0", checked=int(time.time()) + 1))
+        self.assertFalse(look("v2.0.0"))
+        self.assertEqual(self.log.read_text().count(start), 1)
+        watch = host.status(self.prefix)["watch"]
+        self.assertEqual({k: watch[k] for k in ("latest", "result", "started")},
+                         dict(latest="v2.0.0", result="repeat", started="v2.0.0"))
+        self.assertEqual(watch["timer"], "done")  # The stand-in systemctl succeeds silently.
+        self.assertIn("is-active " + host.watch_unit(), self.log.read_text())
+        # No check has finished since that start: one retry, and only while no check is running.
+        host.record(self.prefix, dict(latest="1.0.0", checked=1))
+        with patch.object(host, "checking", return_value=True):
+            self.assertFalse(look("v2.0.0"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "busy")
+        self.assertEqual([look("v2.0.0"), look("v2.0.0")], [True, False])
+        self.assertEqual(self.log.read_text().count(start), 2)
+        # A check that finished after the start decided, even if it held the release back.
+        with patch.object(host, "systemctl", return_value="done"):
+            self.assertTrue(look("v2.0.2"))
+        host.record(self.prefix, dict(latest="1.0.0", checked=int(time.time()) + 1))
+        self.assertFalse(look("v2.0.2"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "repeat")
+        # A start that fails is tried again at the next look.
+        with patch.object(host, "systemctl", return_value=None):
+            self.assertFalse(look("v2.0.1"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "start_failed")
+        self.assertTrue(look("v2.0.1"))
+        # Off means no look and no start, and both timers go.
+        self.log.unlink()
+        self.assertEqual(host.choose(self.prefix, False)["state"], "off")
+        self.assertIn("disable --now " + host.watch_unit(), self.log.read_text())
+        self.assertIn("disable --now " + host.unit(), self.log.read_text())
+        self.assertFalse(look("v3.0.0"))
+        self.assertNotIn(start, self.log.read_text())
+
+    def test_the_light_look_reads_only_where_latest_points(self):
+        def reply(code, location):
+            def open_(request, timeout):
+                if code == 200:
+                    return io.BytesIO(b"page")
+                raise host.urllib.error.HTTPError(host.RELEASES + "latest", code, "moved",
+                                                  {"Location": location}, io.BytesIO(b""))
+            return SimpleNamespace(open=open_)
+        cases = [((302, host.RELEASES + "tag/v1.40.35"), "v1.40.35"),
+                 ((302, "/CodySwannGT/millwright/releases/tag/v1.40.35"), "v1.40.35"),
+                 ((302, "https://example.com/CodySwannGT/millwright/releases/tag/v1.40.35"), None),
+                 ((302, host.RELEASES + "tag/v1.40.35/../x"), None),
+                 ((302, host.RELEASES + "tag/latest"), None),
+                 ((404, ""), None), ((200, ""), None)]
+        for (code, location), expected in cases:
+            with patch.object(host.urllib.request, "build_opener", return_value=reply(code, location)):
+                self.assertEqual(host.latest_tag(), expected, location)
+
     def test_damaged_records_are_reported_and_repaired(self):
         (self.prefix / "update.py").touch()
         (self.prefix / "updates-seen.json").write_text("")
@@ -1045,6 +1130,13 @@ class Host(unittest.TestCase):
             other = host.unit()
         self.assertNotEqual(host.unit(), other)
         self.assertRegex(host.unit(), "^millwright-updates-[0-9a-f]{16}[.]timer$")
+        # The minute look shares the factory's ID but not the full update's name, so a check for any active
+        # millwright-updates-*.service never mistakes a look for an update.
+        self.assertRegex(host.watch_unit(), "^millwright-watch-[0-9a-f]{16}[.]timer$")
+        self.assertEqual(host.watch_unit().split("-")[2], host.unit().split("-")[2])
+        self.assertFalse(fnmatch.fnmatch(host.watch_unit("service"), "millwright-updates-*.service"))
+        self.assertFalse(fnmatch.fnmatch(host.watch_unit("service"), "millwright-updates*"))
+        self.assertTrue(fnmatch.fnmatch(host.unit("service"), "millwright-updates-*.service"))
 
     def test_the_engine_behaves_as_the_updater_expects(self):
         f = Factory(self.path / "engine")

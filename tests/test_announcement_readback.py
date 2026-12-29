@@ -30,10 +30,11 @@ class AnnouncementReadback(unittest.TestCase):
         self.enterContext(patch.object(transport, "now", lambda: self.clock))
         self.enterContext(patch.object(transport, "secret", return_value="example"))
         self.enterContext(patch.object(transport.urllib.request, "build_opener", return_value=self))
-        target = dict(origin="https://example.invalid", credential="news", format="email",
+        target = dict(origin="https://example.invalid", credential="private-grant", format="email",
                       audience="public", corrections=True, consent_until=2000)
         self.c.put("grant", "news", dict(url=target["origin"]))
-        self.c.put("project", "site", dict(policy=dict(destinations=dict(news=target))))
+        self.c.put("grant", target["credential"], dict(url=target["origin"]))
+        self.c.put("project", "site", dict(managed=False, mirrors=[], policy=dict(destinations=dict(news=target))))
         self.c.put("deployment", "site", dict(active="release"))
         self.c.commit()
         self.writes, self.accepted = [], {}
@@ -50,6 +51,8 @@ class AnnouncementReadback(unittest.TestCase):
             if self.fault == "interrupted":
                 raise SystemExit("controller stopped before delivery")
             self.writes.append(path)
+            if self.fault == "dropped":
+                raise OSError("lost before acceptance")
             row = dict(id=path.split("/")[-1], input=hashlib.sha256(req.data).hexdigest(), state="sent")
             if path.startswith("/checks/"):
                 body = json.loads(req.data)
@@ -66,6 +69,8 @@ class AnnouncementReadback(unittest.TestCase):
         observed = self.accepted[path].copy()
         if self.fault == "queued":
             observed["state"] = "queued"
+        if self.fault == "private":
+            observed.update(state="recipient@example.org", subject="Updated hours")
         if self.fault == "incomplete":
             del observed["state"]
         raw = json.dumps(observed).encode()
@@ -157,4 +162,161 @@ class AnnouncementReadback(unittest.TestCase):
         self.fault = "lag-once"
         self.assertEqual(check()["state"], "passed")
         self.assertEqual(self.writes, [self.writes[0]] * 2)
+
+    def test_unconfirmed_ci_is_not_an_announcement(self):
+        spec = dict(id="sample", origin="https://example.invalid", credential="news",
+                    no_charge=True, cases=["sample"], verifier="test")
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            transport.attest(self.c, {"id": "site"}, spec, dict(pins={}, artifact="example"))
+        self.reopen()
+        self.assertEqual(self.status(), [])
+
+    def status(self, project="site"):
+        before = self.c.db.total_changes
+        with patch.object(sys, "path", [str(ROOT / "engine"), *sys.path]), patch.object(
+            self, "open", side_effect=AssertionError("status contacted receiver")
+        ):
+            from readiness import handle
+            report = handle(self.c, "mission.status", dict(project=project))
+        self.assertEqual(self.c.db.total_changes, before)
+        return report["announcement_readbacks"]
+
+    def one_pending(self, result, *, started=1000, destination="news"):
+        row, = self.status()
+        self.assertEqual(set(row), {"effect", "destination", "started", "last_readback", "next"})
+        self.assertEqual(row["effect"], self.writes[-1].split("/")[-1])
+        self.assertEqual((row["destination"], row["started"], row["last_readback"]),
+                         (destination, started, result))
+        self.assertIn("receiver", row["next"])
+        self.assertIn("notes.compensate", row["next"])
+        for value in ("Updated hours", "example.invalid", "private-grant", "recipient@example.org"):
+            self.assertNotIn(value, json.dumps(row))
+
+    def test_lost_write_stays_visible_after_the_hold(self):
+        self.fault = "dropped"
+        with self.assertRaises(Error):
+            self.publish()
+        self.assertFalse(self.accepted)
+        self.clock += 59
+        self.assertEqual(self.status(), [])
+        self.clock += 1
+        self.one_pending("not_observed")
+        with self.assertRaises(Error):
+            self.publish()
+        self.one_pending("absent")
+        self.reopen()
+        self.one_pending("absent")
+        self.assertEqual(len(self.writes), 1)
+
+    def test_waiting_does_not_reset_intent_and_confirmation_clears_it(self):
+        self.fault = "queued"
+        with self.assertRaises(Error):
+            self.publish()
+        self.reopen()
+        with self.assertRaises(Error):
+            self.publish()
+        self.one_pending("waiting")
+        self.fault = None
+        self.assertTrue(self.publish()["sent"])
+        self.assertEqual(self.status(), [])
+        self.assertEqual(len(self.writes), 1)
+
+    def test_status_is_local_to_the_owner_and_project(self):
+        self.c.put("project", "other", dict(managed=False, mirrors=[], policy={}))
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            self.publish()
+        self.reopen()
+        self.assertEqual(self.status("other"), [])
+        self.one_pending("not_observed")
+        self.c.role = "worker"
+        with self.assertRaises(Error) as denied:
+            self.status()
+        self.assertEqual(denied.exception.code, "denied")
+
+    def test_readback_failure_is_attributed_to_one_intent(self):
+        self.fault = "offline"
+        with self.assertRaises(Error):
+            self.publish()
+        self.reopen()
+        self.assertEqual(self.status(), [])
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            self.publish()
+        self.reopen()
+        for fail, outcome in (("offline", "unavailable"), ("incomplete", "invalid_receipt")):
+            self.fault = fail
+            with self.assertRaises(Error):
+                self.publish()
+            self.one_pending(outcome, started=1061)
+            self.reopen()
+        self.assertEqual(len(self.writes), 1)
+
+    def test_correction_does_not_expose_receiver_data(self):
+        sent = self.publish()
+        self.c.put("release", "release", dict(state="withdrawn", manifest=dict(version="1.0.1")))
+        args = dict(release="release", receipt=sent["receipt"])
+        self.fault = "private"
+        with self.assertRaises(Error):
+            transport.compensate(self.c, args)
+        self.reopen()
+        self.one_pending("waiting")
+        self.fault = None
+        transport.compensate(self.c, args)
+        self.assertEqual(self.status(), [])
+        self.assertEqual(len(self.writes), 2)
+
+    def test_legacy_intent_does_not_guess_a_destination(self):
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            self.publish()
+        record, = self.c.all("delivery_effect")
+        old = {k: record[k] for k in ("action", "project", "started", "state", "ref", "attempt", "body_hash")}
+        self.c.put("delivery_effect", record["id"], old)
+        self.c.commit()
+        self.reopen()
+        self.one_pending("unknown", destination=None)
+        self.fault = "lag"
+        with self.assertRaises(Error):
+            self.publish()
+        self.one_pending("absent", destination=None)
+        self.assertEqual(len(self.writes), 1)
         self.assertEqual(len(self.accepted), 1)
+
+    def test_receipts_are_independent_even_on_one_grant(self):
+        self.fault = "queued"
+        with self.assertRaises(Error):
+            self.publish()
+        self.clock += 9
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            transport.publish(self.c, dict(project="site", destination="news", draft="two"),
+                              dict(id="two", body="New date", format="email", language="en"))
+        self.reopen()
+        self.fault = "lag"
+        with self.assertRaises(Error):
+            self.publish()
+        rows = self.status()
+        self.assertEqual([r["started"] for r in rows], [1000, 1009])
+        self.assertEqual([r["effect"] for r in rows], [path.split("/")[-1] for path in self.writes])
+        self.assertEqual([r["last_readback"] for r in rows], ["absent", "not_observed"])
+        self.reopen()
+        self.fault = None
+        self.assertTrue(self.publish()["sent"])
+        self.assertEqual(self.status(), rows[1:])
+        self.assertEqual(len(self.writes), 2)
+
+    def test_status_withholds_an_address_used_as_an_alias(self):
+        site = self.c.need("project", "site")
+        dest = site["policy"]["destinations"]
+        dest["recipient@example.org"] = dest.pop("news")
+        self.c.put("project", "site", site)
+        self.fault = "lost"
+        with self.assertRaises(Error):
+            transport.publish(self.c, dict(project="site", destination="recipient@example.org", draft="one"),
+                              dict(id="one", body="Updated hours", format="email", language="en"))
+        self.reopen()
+        effect, = self.c.all("delivery_effect")
+        self.assertNotIn("recipient@example.org", json.dumps(effect))
+        self.one_pending("not_observed", destination=None)

@@ -11,11 +11,44 @@ import json
 import urllib.error
 import urllib.request
 
-from core import Error, canonical, digest, now, require
+from core import Error, canonical, digest, now, require, safe
 from ops import NoRedirect, secret
 
 
-def deliver(c, project, target, action, body, *, readback=False):
+OUTAGE_HOLD = 60
+
+
+def destination_name(name):
+    """Never substitute a grant reference or address for a missing destination alias."""
+    try:
+        return safe(name)
+    except Error:
+        return None
+
+
+def announcement_readbacks(c, project):
+    """Only local facts about unresolved writes. A missing receipt never authorizes a repeat send."""
+    rows = c.db.execute(
+        """SELECT id, json_extract(data, '$.destination'), json_extract(data, '$.started') AS started,
+                  json_extract(data, '$.last_readback')
+           FROM records WHERE kind='delivery_effect' AND json_extract(data, '$.project')=?
+             AND json_extract(data, '$.action')='announce' AND json_extract(data, '$.state') IN ('pending','waiting')
+             AND json_extract(data, '$.started')<=? ORDER BY started, id""",
+        (project, now() - OUTAGE_HOLD),
+    )
+    guidance = ("Check the original ID with the receiver before taking action. "
+                "Review any correction separately. Use notes.compensate only for a confirmed announcement "
+                "on a withdrawn release.")
+    pending = []
+    for key, name, started, result in rows:
+        name = destination_name(name)
+        if result not in ("not_observed", "absent", "waiting", "invalid_receipt", "unavailable"):
+            result = "unknown"
+        pending.append(dict(effect=key, destination=name, started=started, last_readback=result, next=guidance))
+    return pending
+
+
+def deliver(c, project, target, action, body, *, readback=False, destination=None):
     origin = target["origin"].rstrip("/")
     ref = target["credential"]
     grant = c.need("grant", ref)
@@ -75,6 +108,10 @@ def deliver(c, project, target, action, body, *, readback=False):
         attempt=(previous or {}).get("attempt", 0) + 1,
     )
 
+    if action == "announce" and previous:
+        # A retry must not reset the clock or assign today's policy name to an older intent.
+        record.update(started=previous["started"], destination=previous.get("destination"))
+
     def exchange(method, data=b"", *, allow_missing=False):
         try:
             observed = request(method, data)
@@ -83,7 +120,12 @@ def deliver(c, project, target, action, body, *, readback=False):
                 require(isinstance(observed.get("state"), str), "bad_receipt")
             return observed
         except (OSError, ValueError, TypeError, KeyError, Error) as e:
-            c.put("delivery_outage", ref, dict(retry=now() + 60, reason=type(e).__name__))
+            if action == "announce" and method == "GET" and not allow_missing:
+                result = "unavailable" if isinstance(e, OSError) else "invalid_receipt"
+                if isinstance(e, Error) and e.code == "unconfirmed":
+                    result = "absent"
+                c.put("delivery_effect", effect, dict(previous or record, last_readback=result))
+            c.put("delivery_outage", ref, dict(retry=now() + OUTAGE_HOLD, reason=type(e).__name__))
             c.commit()
             raise Error("service_unavailable", ref) from e
 
@@ -98,6 +140,7 @@ def deliver(c, project, target, action, body, *, readback=False):
         if action == "announce":
             # A failed initial GET leaves no intent. Commit before the PUT
             # so a restart can reconcile, but never submit the same note again.
+            record.update(started=now(), destination=destination_name(destination), last_readback="not_observed")
             c.put("delivery_effect", effect, record)
             c.commit()
         exchange("PUT", payload)
@@ -108,6 +151,8 @@ def deliver(c, project, target, action, body, *, readback=False):
         c.event("verdict.readback", effect, dict(project=project, receipt=digest(result)))
         return result
     terminal = result.get("state") == "sent" and action == "announce"
+    if action == "announce":
+        record["last_readback"] = "sent" if terminal else "waiting"
     if action == "ci":
         # Do not cache an incomplete green wrapper. An exception can land
         # trunk, but a later GET must independently attest every missing case.
@@ -181,7 +226,7 @@ def publish(c, a, draft):
     d = c.need("deployment", project)
     require(d.get("active") and not d.get("pending"), "not_active")
     body = dict(schema=1, format=draft["format"], audience=audience, text=draft["body"], draft=draft["id"])
-    receipt = deliver(c, project, target, "announce", body)
+    receipt = deliver(c, project, target, "announce", body, destination=a["destination"])
     require(receipt["state"] == "sent", "announcement_pending")
     if not c.get("announcement", receipt["id"]):
         c.put("announcement", receipt["id"], dict(project=project, release=d["active"],
@@ -205,7 +250,7 @@ def compensate(c, a):
         text = "Se retiró la versión " + r["manifest"]["version"] + ". Consulta la versión actual para más detalles."
     body = dict(schema=1, format=target["format"], audience=target["audience"], text=text,
                 draft=digest([record["id"], text]), corrects=record["id"])
-    receipt = deliver(c, project, target, "announce", body)
+    receipt = deliver(c, project, target, "announce", body, destination=record["destination"])
     require(receipt["state"] == "sent", "announcement_pending")
     return c.put("announcement", record["id"], dict(record, state="corrected", correction=receipt["id"]))
 

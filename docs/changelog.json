@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.36", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-208", "title": "Notice a new release within about a minute", "body": "Each factory now also asks GitHub once a minute where its latest release points, downloading nothing, and starts the full update check as soon as a release it has not checked becomes latest. While a check is already running it waits for the next minute, and if no check has finished since its start it starts one more, once. A release the factory holds back is still retried only by the 15-minute check. About a minute is the time to notice a release; installing it still takes the full check and any wait for running work. The minute look runs as its own millwright-watch-ID units, so nothing reads it as an update in progress. update status shows the last look, its result and the timer. On 1.40.36, turning updates off disables both timers. After a rollback to 1.40.35 or earlier the minute timer remains installed and skips its checks."},
+        {"id": "pr-209", "title": "Show overdue announcement readbacks in project owner status", "body": "When an announcement is still unconfirmed 60 seconds after its intent, millwright mission status --project PROJECT lists its effect ID, destination alias when known, intent time, last lookup result and guidance for checking with the receiver. The list only reads local records and changes no readiness or delivery state. A confirmed send clears the row, and a correction still needs separate review. Mission-filtered results and the smaller MCP summary leave the list out."}
+      ]
+    },
+    {
       "version":"1.40.35", "date":"2026-12-29",
       "audience":"operators",
       "changes":[

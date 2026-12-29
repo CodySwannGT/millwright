@@ -454,7 +454,11 @@ def handle(c, op, a):
     project = p["id"]
     if op == "mission.status":
         require(set(a) <= {"project", "id"}, "invalid_mission")
-        return report(c, p, safe(a["id"]) if "id" in a else None)[0]
+        from delivery_transport import announcement_readbacks
+        result = report(c, p, safe(a["id"]) if "id" in a else None)[0]
+        if "id" not in a:
+            result["announcement_readbacks"] = announcement_readbacks(c, project)
+        return result
     if op == "mission.scan":
         require(set(a) == {"project"}, "invalid_mission")
         return reconcile(c, p)
