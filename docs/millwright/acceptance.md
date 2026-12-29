@@ -11,6 +11,14 @@ Run `python3 -IB scripts/compare_acceptance.py baseline candidate` on two retain
 
 The comparison is observational. For a causal trial, run both artifacts on the same inputs, alternate order, include preparation costs, and compare returned values and persistent effects. Check whether faster local work changes time to healthy deployment, interventions and later corrections before adopting a policy.
 
+## Timing-sensitive executor checks
+
+The shared guidance comparison launches 32 containers across two evaluations. One baseline call timed out during a parallel installed run. Nearby host load samples were below the admission ceiling. Other runs passed with the same modules active. Overlap is a risk we can remove, but the timeout alone does not establish its cause.
+
+Set `requires_exclusive_executor = True` on a test class when competing modules could change what its timed comparison measures. In sharded acceptance, selecting a case on that class puts its entire selected module before the parallel pool. These modules run one at a time with the usual child process, deadlines and failure checks. This orders children of one runner only. Other processes can still use the executor.
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_accept_build.ParallelCases`. In an installed run, compare the module times recorded by `scripts/accept_suite.py --execution`. Each exclusive module must finish by the next module's start. Compare all case names, verdicts and full elapsed time. The pool queue starts after the exclusive phase, so queue and load waits alone miss its cost.
+
 ## Adding a controller operation
 
 Register the operation and its owning module in `engine/operations.py`. Keep the catalog independent of handler imports. Implement authorization and behavior in the owner. The controller imports the selected owner only after the ordinary request checks. `core.registry()` still loads the complete registry for explicit runtime verification. Run `PYTHONPATH=tests python3 -B -m unittest -v test_dispatch test_accept_build` and the check for the operation itself.
