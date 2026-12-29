@@ -60,6 +60,7 @@ def deliver(c, project, target, action, body, *, readback=False):
                 require(observed["input"] == digest(payload) and observed["id"] == effect, "stale_receipt")
                 return observed
         except urllib.error.HTTPError as e:
+            e.close()
             if method == "GET" and e.code == 404:
                 return None
             raise
@@ -73,19 +74,34 @@ def deliver(c, project, target, action, body, *, readback=False):
         started=now(),
         attempt=(previous or {}).get("attempt", 0) + 1,
     )
-    if not readback:
+
+    def exchange(method, data=b"", *, allow_missing=False):
+        try:
+            observed = request(method, data)
+            require(observed or allow_missing, "unconfirmed")
+            if action == "announce" and observed is not None:
+                require(isinstance(observed.get("state"), str), "bad_receipt")
+            return observed
+        except (OSError, ValueError, TypeError, KeyError, Error) as e:
+            c.put("delivery_outage", ref, dict(retry=now() + 60, reason=type(e).__name__))
+            c.commit()
+            raise Error("service_unavailable", ref) from e
+
+    if action == "ci" and not readback:
         c.put("delivery_effect", effect, record)
         c.commit()
-    try:
-        receipt = request("GET")
-        if receipt is None and not readback:
-            request("PUT", payload)
-            receipt = request("GET")
-        require(receipt, "unconfirmed")
-    except (OSError, ValueError, TypeError, KeyError, Error) as e:
-        c.put("delivery_outage", ref, dict(retry=now() + 60, reason=type(e).__name__))
-        c.commit()
-        raise Error("service_unavailable", ref) from e
+    # An announcement receipt can lag the write. Once an intent exists,
+    # even a 404 must lead to readback only. No-charge CI keeps its retries.
+    can_start = not readback and (action == "ci" or previous is None)
+    receipt = exchange("GET", allow_missing=can_start)
+    if receipt is None:
+        if action == "announce":
+            # A failed initial GET leaves no intent. Commit before the PUT
+            # so a restart can reconcile, but never submit the same note again.
+            c.put("delivery_effect", effect, record)
+            c.commit()
+        exchange("PUT", payload)
+        receipt = exchange("GET")
     # Store only protocol fields. No arbitrary receiver logs or identifiers.
     result = {k: receipt[k] for k in ("id", "input", "state", "cases", "verifier", "subject") if k in receipt}
     if readback:
