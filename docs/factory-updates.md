@@ -16,6 +16,61 @@ The first command only reads the state. A factory with updates turned off stays 
 
 These commands talk to the updater itself, so they also work after a rollback to a release before 1.40 or when the controller is down. An update that is already being installed finishes. One that is still downloading or waiting stops.
 
+## Reserve time for recovery jobs
+
+A managed Linux factory can give priority to a scheduled archive or recovery rehearsal. By default there are no reservations. This setting affects automatic Millwright updates only. It never launches a job, changes a pin or turns updates on. Continue coordinating manual upgrades, operator maintenance and emergency recovery separately.
+
+An operator supplies the complete list in a JSON file. For example, `jobs.json` could contain
+
+```json
+[
+  {"name":"archive", "days":[1,2,3,4,5,6,7], "times":["00:00","12:00"], "lead_seconds":900},
+  {"name":"rehearsal", "days":[7], "times":["04:00"], "lead_seconds":900}
+]
+```
+
+Days run from Monday (1) through Sunday (7). Use sorted, distinct days and UTC times. Give each job a distinct name of up to 48 lowercase letters, digits and hyphens, starting with a letter. The list accepts at most 16 jobs and 4 KiB of normalized JSON. `lead_seconds` is a whole number from 0 through 86399. The example reserves the preceding 15 minutes. Measure the time needed to finish or recover an operation on this host before choosing a lead. A long operation already underway can still delay a job. Overlapping reservations can prevent every update.
+
+```sh
+millwright factory updates forge --windows jobs.json
+millwright factory updates forge --windows jobs.json --approve PLAN_SHA256
+millwright factory updates forge
+```
+
+Review both the factory identity and the schedule being replaced. Approval is tied to the deployment and the previous revision. After a lost reply, read the settings or repeat the same approved request. If another change won the race, review a fresh preview. To remove reservations, preview and approve an empty list (`[]`). This preserves job records and the existing on/off choice.
+
+### Connect both sides
+
+The operator must integrate each priority job separately. Keep reviewed copies of [priority_job.py](../scripts/priority_job.py) and [update_host.py](../scripts/update_host.py) together outside the rotating release. Use the account that owns the installation with its normal service environment, including `MW_HOME`, the systemd user bus and a trusted program path. Use a local filesystem with shared directory locks and durable rename. Run the job and its independent result check inside the context. The following illustrates the interface with site-provided functions.
+
+```python
+from priority_job import priority_job
+
+with priority_job(prefix, "archive", scheduled_epoch_seconds) as confirm:
+    version = create_archive()
+    confirm(verify_offsite_version_and_hash_receipt(version))
+```
+
+Pass the fixed absolute installation prefix and the original scheduled UTC minute in epoch seconds, even for a late start. Confirm once with the lowercase SHA-256 hex digest of the verified receipt. Keep that receipt. The adapter records the digest and cannot judge the storage provider's result. Do not send a background job and leave the context before it finishes. A new schedule waits for the most recent due slot to be confirmed. Plan the first run accordingly. Verify both the active updater and the fallback release support reservations before relying on them. An older updater after rollback may ignore them.
+
+The job has exclusive use of `priority/NAME` through confirmation. The active, healthy and serving versions and the `current` link must agree before work starts and again before success. An unsettled controller prevents entry. Recover and verify the service before trying a job that never entered. If another service owns the upload or verification, coordinate the entire operation before enabling the reservation. Protecting just the local archive step leaves the rest exposed.
+
+A pending start survives process loss, failed verification and unhandled exceptions. Later slots can run. Automatic updates still wait for every pending start to be resolved and for `last.json` to match the most recent slot. Verify an uncertain result independently. For a confirmed result with a lost acknowledgement, import `reconcile` from `priority_job` and call `reconcile(prefix, name, due, started, receipt_digest)` with the exact saved start. An interrupted confirmation keeps its own verified digest across later completions. A mismatch stops reconciliation. Never retry an uncertain external effect to obtain a receipt. Inspect a failed job under the site's recovery procedure. Do not delete its evidence.
+
+### What an update waits for
+
+The full check takes shared locks without waiting, releases them for the download, then checks again before pausing work. The installer inherits the locks and rechecks the reservation after qualification and immediately before switching. Crossing the deadline can leave a verified archive staged while the previous version serves. An uncertain switch keeps the usual failure protections. The updater checks again before starting another worker check. The supervisor can still recover a failed release.
+
+`factory updates` shows the policy revision, installed, healthy and observed serving digests, prior release, pin and failure under `windows` and `activation`. A missing serving digest means that observation is unavailable. `deferred` reports the job, due time and reason when known. The next minute look can start a fresh full check for the same tag after the reservation clears. The reported earliest look is a lower bound. A stopped timer or a missing completion has no guaranteed retry time. The ordinary full timer remains in place, and each check repeats the existing signature, backup, disk, work and rollback checks.
+
+Status checks the local locks and receipts afresh even when the release feed is unreachable. In `deferred`, `observed` dates that read and `at` dates the latest matching attempt, or is null when none was recorded. A known reservation or occupied lock reports `waiting`. A missing, pending or inconsistent record holds the update. Prior failures and stopped or stale timers remain visible.
+
+An unresolved job takes precedence over an ordinary wait, regardless of schedule order. For a pending start, `due` identifies the oldest unresolved slot of the reported job. A running job can have its own start record. A different pending slot still requires attention, even while the job holds its lock.
+
+An automatic switch with reservations requires the `# millwright-update-windows-v1` compatibility marker in both signed programs, `scripts/update_host.py` and `scripts/release.py`. Preserve that marker only while the programs support this protocol.
+
+Run `PYTHONPATH=tests python3 -B -m unittest -v test_update_windows` to exercise late starts, interrupted receipts, inherited locks, signed installation boundaries and resumed worker checks.
+
 ## What happens on the factory
 
 The controller schedules a systemd user timer whose name starts with `millwright-updates-`. About every 15 minutes it looks up the newest release on GitHub. A second, lighter timer (`millwright-watch-…`, named apart so that nothing reads it as an update in progress) asks GitHub once a minute only where its latest release points, downloading nothing. When that names a release this factory has not checked, it starts the full check at once, unless a check is already running, in which case it tries again the next minute. A start that joined a check already under way may end before that check saw the release, so if no check has finished since, the look starts one more. A new release is therefore usually found within about a minute of becoming latest; installing it takes as long as the full check and any wait below. A release the factory holds back is not checked again every minute; the 15-minute check retries it. Since a rollback can put back an updater without the light look, its timer then skips each run until a newer updater returns. Turning updates off stops both timers. Only the installation that the controller's service runs is updated. A second one started with the same `MW_HOME` is left alone.
