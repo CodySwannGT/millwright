@@ -72,6 +72,19 @@ def compare_build(root, prepared, meta):
 
 
 
+SELECTOR = re.compile(r"test_[A-Za-z0-9_]+(\.[A-Za-z_][A-Za-z0-9_]*){0,2}")
+
+
+def selected(path):
+    """A change-scoped run: unique test modules or cases, as unittest names them, read from a JSON list."""
+    content = path.read_bytes()
+    names = json.loads(content)
+    if (not isinstance(names, list) or not names or len(set(names)) != len(names)
+            or not all(isinstance(n, str) and SELECTOR.fullmatch(n) for n in names)):
+        raise SystemExit("--only needs a non-empty JSON list of unique test modules or cases")
+    return dict(selectors=names, sha256=hashlib.sha256(content).hexdigest())
+
+
 def power():
     """The power source and charge on macOS, or None where it cannot be read."""
     if sys.platform != "darwin":
@@ -108,9 +121,13 @@ def main():
     arg.add_argument("--evidence", type=Path)
     arg.add_argument("--prefix", type=Path)
     arg.add_argument("--prepared", type=Path, help="require a matching private dogfood build before acceptance")
+    arg.add_argument("--only", type=Path, help="JSON list of test modules or cases to run instead of discovering all")
     a = arg.parse_args()
     if a.prepared and a.mode != "accept":
         arg.error("--prepared requires full acceptance")
+    if a.only and a.mode != "accept":
+        arg.error("--only selects from full acceptance")
+    selection = selected(a.only) if a.only else None
     count, ceiling = limits()
     os.umask(0o077)
     start, wall = time.monotonic(), time.time()
@@ -172,7 +189,8 @@ def main():
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
         cmd = [sys.executable, "-B", str(ROOT / "scripts/accept_suite.py"), str(cases),
-               "complete" if prepared else "local", "--execution", str(execution), *MODES[a.mode]]
+               "complete" if prepared else "local", "--execution", str(execution),
+               *(["-v", *selection["selectors"]] if selection else MODES[a.mode])]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
         # Executor health first: timing-sensitive cases fail falsely on an overloaded host (1.40.17's J6
@@ -227,6 +245,10 @@ def main():
             package=meta,
             compared_build=prepared,
             mode=a.mode,
+            # A change-scoped run names exactly what it ran. Whoever reuses earlier results for the rest
+            # must prove them separately; this run alone never claims the whole suite.
+            scope="selected" if selection else "full",
+            selection=selection,
             command=cmd,
             host=os.uname().sysname,
             arch=os.uname().machine,

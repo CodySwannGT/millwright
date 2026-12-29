@@ -83,7 +83,7 @@ class AcceptanceBuild(unittest.TestCase):
 class InstalledScheduling(unittest.TestCase):
     """Run the actual launcher and suite with a two-module stand-in for an installed feed."""
 
-    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False):
+    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False, only=None, ran=2):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -112,6 +112,9 @@ class InstalledScheduling(unittest.TestCase):
         if ceiling is not None:
             env["MW_ACCEPT_MAX_LOAD"] = ceiling
         argv = [str(script), "accept", "--feed", str(root), "--prefix", str(prefix), "--evidence", str(evidence)]
+        if only is not None:
+            (root / "only.json").write_text(json.dumps(only))
+            argv += ["--only", str(root / "only.json")]
         mask = os.umask(0o077)
         self.addCleanup(os.umask, mask)
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
@@ -123,7 +126,7 @@ class InstalledScheduling(unittest.TestCase):
         self.assertEqual(result["exit_code"], status)
         self.assertEqual((evidence / "cases.json").exists(), not fail)
         pids = (evidence / "trace.jsonl").read_text().splitlines()
-        self.assertEqual(len(pids), 2)
+        self.assertEqual(len(pids), ran)
         return result, len(set(pids))
 
     def test_serial_request_reaches_the_installed_suite(self):
@@ -172,6 +175,24 @@ class InstalledScheduling(unittest.TestCase):
         with mock.patch.object(accept.subprocess, "Popen", side_effect=lose_setting), \
                 self.assertRaisesRegex(RuntimeError, "inconsistent scheduling"):
             self.launch("6", "99")
+
+    def test_scoped_run_names_what_it_ran_and_never_claims_the_suite(self):
+        full, _ = self.launch("2", "99")
+        self.assertEqual((full["scope"], full["selection"]), ("full", None))
+        for only, jobs in ((["test_beta"], "2"), (["test_beta.Case.test_seen"], "1")):
+            with self.subTest(only=only):
+                result, processes = self.launch(jobs, "99", only=only, ran=1)
+                self.assertEqual(result["scope"], "selected")
+                self.assertEqual(result["selection"]["selectors"], only)
+                self.assertEqual(result["selection"]["sha256"], hashlib.sha256(json.dumps(only).encode()).hexdigest())
+                self.assertEqual((result["passed"], processes), (1, 1))
+                self.assertTrue(result["complete"])
+
+    def test_scoped_selection_must_be_exact_names(self):
+        for only in ([], ["test_beta", "test_beta"], ["beta"], ["test_beta;rm"], ["-v"], "test_beta",
+                     ["test_beta.Case.test_seen.extra"], [1]):
+            with self.subTest(only=only), self.assertRaisesRegex(SystemExit, "--only"):
+                self.launch(only=only, invalid=True)
 
     def test_bad_limits_stop_before_install(self):
         for jobs, load in (("0", None), ("1.5", None), (None, "-1"), (None, "nan"), (None, "inf")):
