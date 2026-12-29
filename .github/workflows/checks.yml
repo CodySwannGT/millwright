@@ -48,6 +48,7 @@ jobs:
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"
           python3 -IB scripts/quality_gate.py "$GITHUB_WORKSPACE"
+          python3 -IB "$GITHUB_WORKSPACE/.github/test_smoke.py"
           # Use the same age tools as installed Linux acceptance, without a system install.
           tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
           curl --fail --silent --show-error --retry 2 --max-time 30 \

@@ -4,7 +4,6 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import subprocess
 import sys
@@ -46,11 +45,35 @@ def environment(prime):
         print(f"Controller launches with private cache: {uses.stat().st_size if uses.exists() else 0}")
 
 
+def completed(report, selectors):
+    """The installed runner accounts for discovered cases. Also reject an empty dotted selector."""
+    try:
+        data = json.loads(report.read_bytes())
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(data, dict) or data.get("skipped") != []:
+        return 0
+    passed = data.get("passed")
+    if not isinstance(passed, list) or not all(isinstance(name, str) and name for name in passed):
+        return 0
+    covered = set()
+    for selector in selectors:
+        matches = {name for name in passed if name == selector or name.startswith(selector + ".")}
+        if not matches or matches & covered:
+            return 0
+        covered.update(matches)
+    return len(covered) if len(covered) == len(passed) else 0
+
+
 def run(selectors, env):
     started = time.monotonic()
-    proc = subprocess.run([sys.executable, "-B", "-m", "unittest", "-v", *selectors],
-                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env)
-    return proc, time.monotonic() - started
+    with tempfile.TemporaryDirectory(prefix="mw-smoke-cases-") as tmp:
+        report = Path(tmp) / "cases.json"
+        # This process pool already owns parallelism. Keep one runner per module.
+        proc = subprocess.run([sys.executable, "-B", "scripts/accept_suite.py", report, "complete", "-v", *selectors],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=dict(env, MW_ACCEPT_JOBS="1"))
+        count = completed(report, selectors) if proc.returncode == 0 else 0
+    return proc, time.monotonic() - started, count
 
 
 def main(selectors):
@@ -64,30 +87,25 @@ def main(selectors):
     modules = {}
     for selector in selectors:
         modules.setdefault(selector.partition(".")[0], []).append(selector)
-    failed, total, skipped = [], 0, 0
+    failed, total = [], 0
     with environment(prime) as env, ThreadPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as pool:
         jobs = {pool.submit(run, group, env): module for module, group in modules.items()}
         for job in as_completed(jobs):
-            proc, elapsed = job.result()
+            proc, elapsed, count = job.result()
             module = jobs[job]
             print(f"::group::{module} ({elapsed:.1f}s)", flush=True)
             sys.stdout.buffer.write(proc.stdout)
             print("\n::endgroup::", flush=True)
-            count = re.search(rb"^Ran (\d+) tests? in ", proc.stdout, re.MULTILINE)
-            if not count or int(count[1]) == 0 or proc.returncode:
+            if not count:
                 failed.append(module)
-            if count:
-                total += int(count[1])
-            omissions = re.search(rb"^OK \(.*?skipped=(\d+)", proc.stdout, re.MULTILINE)
-            if omissions:
-                skipped += int(omissions[1])
-    print(f"Ran {total} installed tests across {len(modules)} modules")
-    print(f"Skipped {skipped} of {total} selected tests")
+            total += count
     after = os.times()
     cpu = sum(after[:4]) - sum(before[:4])
     print(f"Smoke CPU including setup: {cpu:.2f}s")
     if failed:
-        raise SystemExit("Failed or empty modules: " + ", ".join(failed))
+        raise SystemExit("Failed or incomplete modules: " + ", ".join(failed))
+    print(f"Ran {total} installed tests across {len(modules)} modules")
+    print(f"Skipped 0 of {total} selected tests")
 
 
 if __name__ == "__main__":
