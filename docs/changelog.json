@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.39", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-214", "title": "Run a named selection of installed acceptance tests", "body": "scripts/accept.py accept --only FILE runs only the test modules or single cases named in a JSON list, on the installed candidate, and records scope selected with the list and its digest in run.json. Every name must run at least one test, otherwise the run fails and lists it as unmatched. A selected run never claims the full suite. Without --only, acceptance discovers and runs every test as before."},
+        {"id": "pr-215", "title": "Exercise service paths and delayed installer refresh in updater tests", "body": "The factory updater tests now use a fixture-local Python for managed-host stand-ins, so they pass when the host Python is a Homebrew build, and cover a refused service argument and the order in which the prior installer is refreshed. Tests and documentation only."}
+      ]
+    },
+    {
       "version":"1.40.38", "date":"2026-12-29",
       "audience":"operators",
       "changes":[

@@ -72,6 +72,20 @@ def compare_build(root, prepared, meta):
 
 
 
+# A whole module, or one case as unittest names it. Classes are not selectable: a module is the unit.
+SELECTOR = re.compile(r"test_[A-Za-z0-9_]+(\.[A-Za-z_][A-Za-z0-9_]*\.test[A-Za-z0-9_]*)?")
+
+
+def selected(path):
+    """A change-scoped run: unique test modules or cases, as unittest names them, read from a JSON list."""
+    content = path.read_bytes()
+    names = json.loads(content)
+    if (not isinstance(names, list) or not names or len(set(names)) != len(names)
+            or not all(isinstance(n, str) and SELECTOR.fullmatch(n) for n in names)):
+        raise SystemExit("--only needs a non-empty JSON list of unique test modules or cases")
+    return dict(selectors=names, sha256=hashlib.sha256(content).hexdigest())
+
+
 def power():
     """The power source and charge on macOS, or None where it cannot be read."""
     if sys.platform != "darwin":
@@ -108,9 +122,13 @@ def main():
     arg.add_argument("--evidence", type=Path)
     arg.add_argument("--prefix", type=Path)
     arg.add_argument("--prepared", type=Path, help="require a matching private dogfood build before acceptance")
+    arg.add_argument("--only", type=Path, help="JSON list of test modules or cases to run instead of discovering all")
     a = arg.parse_args()
     if a.prepared and a.mode != "accept":
         arg.error("--prepared requires full acceptance")
+    if a.only and a.mode != "accept":
+        arg.error("--only selects from full acceptance")
+    selection = selected(a.only) if a.only else None
     count, ceiling = limits()
     os.umask(0o077)
     start, wall = time.monotonic(), time.time()
@@ -171,8 +189,13 @@ def main():
         env.update(MW_ACCEPT_JOBS=str(count), MW_ACCEPT_MAX_LOAD=str(ceiling))
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
+        if selection:
+            # A selection may hold no test that writes a trace. Start the trace empty, owned by this run, so
+            # the run is always recorded; a trace that already exists is a reused evidence folder.
+            os.close(os.open(evidence / "trace.jsonl", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         cmd = [sys.executable, "-B", str(ROOT / "scripts/accept_suite.py"), str(cases),
-               "complete" if prepared else "local", "--execution", str(execution), *MODES[a.mode]]
+               "complete" if prepared else "local", "--execution", str(execution),
+               *(["-v", *selection["selectors"]] if selection else MODES[a.mode])]
         if sys.version_info >= (3, 12):
             cmd.extend(["--durations", "10"])
         # Executor health first: timing-sensitive cases fail falsely on an overloaded host (1.40.17's J6
@@ -227,6 +250,10 @@ def main():
             package=meta,
             compared_build=prepared,
             mode=a.mode,
+            # A change-scoped run names exactly what it ran. Whoever reuses earlier results for the rest
+            # must prove them separately; this run alone never claims the whole suite.
+            scope="selected" if selection else ("full" if a.mode == "accept" else a.mode),
+            selection=selection,
             command=cmd,
             host=os.uname().sysname,
             arch=os.uname().machine,
@@ -256,10 +283,19 @@ def main():
         if rc == 0:
             content = cases.read_bytes()
             report = json.loads(content)
+            if selection:
+                # Every requested name must have run: a module with no tests, or a case that is not there,
+                # fails the run rather than letting it look complete.
+                ran = report["passed"] + report["skipped"]
+                data["unmatched"] = [n for n in selection["selectors"]
+                                     if not any(c == n or c.startswith(n + ".") for c in ran)]
+                if data["unmatched"]:
+                    print("Selected names ran no test: " + ", ".join(data["unmatched"]), file=sys.stderr, flush=True)
+                    rc = data["exit_code"] = 1
             data.update(cases_sha256=hashlib.sha256(content).hexdigest(),
                         tests_sha256=hashlib.sha256((evidence / "tests.log").read_bytes()).hexdigest(),
                         passed=len(report["passed"]), skipped=len(report["skipped"]),
-                        complete=not report["skipped"])
+                        complete=rc == 0 and not report["skipped"])
         (evidence / "run.json").write_text(json.dumps(data, indent=2))
         return rc
 
