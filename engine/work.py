@@ -1102,17 +1102,16 @@ def handle(c, op, a):
             import signals
 
             signals.poll(c)
+        import assurance
+
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
-            import assurance
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.
             delivery.expire_flags(c, progressive_only=not c.need("system", "instance")["autonomous"])
             delivery_rollout.schedule(c)
-            # Deferred checks run against deployed releases on their cadence, one per tick.
-            assurance.schedule(c)
         s = c.need("system", "instance")
         if s["autonomous"] and not s["paused"]:
             try:
@@ -1121,6 +1120,7 @@ def handle(c, op, a):
                 # Keep what this tick did, such as recovered attempts and delivery receipts, and finish the job. An
                 # unfinished one stays an alert after the worker qualifies. Health names the reason until then.
                 c.call("schedule.record", dict(id=job, stage="empty", blocked=e.code))
+                assurance.schedule(c)  # Independent checks can still run without a dispatch worker.
                 c.commit()
                 raise
             import friction
@@ -1141,6 +1141,8 @@ def handle(c, op, a):
                     c.event("dispatch.error", t["id"], dict(code=e.code))
                     continue
                 c.call("schedule.record", dict(id=job, stage="success"))
+                # Dispatch gets first use of the slot. A busy queue still advances one deferred check.
+                assurance.schedule(c)
                 if t.get("kind") != "incident" and c.all("lesson"):
                     # Preserve the dispatch before optional work releases the database lock.
                     c.commit()
@@ -1152,6 +1154,8 @@ def handle(c, op, a):
                         c.lock()
                         c.event("maintenance.deferred", job, dict(reason=e.code))
                 return result
+        assurance.schedule(c)
+        s = c.need("system", "instance")
         # Project observations only after dispatch has first use of the slot.
         import metrics
         progress = metrics.advance(c)

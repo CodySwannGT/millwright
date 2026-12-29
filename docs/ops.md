@@ -71,6 +71,8 @@ python3 scripts/worker.py pull --host PRIVATE --instance "$UUID" --credential "$
 python3 scripts/worker.py return --host PRIVATE --instance "$UUID" --credential "$CRED" --workspace "$JOB"
 ```
 
+See [adding a worker](worker-capacity.md) for opt-in resumable transfers and the owner’s capacity preview.
+
 Between pull and return, give the isolated editor access only to JOB/source and selected context from JOB/context.json. Never mount JOB itself or CRED. No project build runs on the administration host. The controller reapplies the returned patch, checks scope and owns Git and verification. For an authorized deterministic patch, replace pull and return with a single run and append --patch PATH --repo app. For interrupted pull use retry with the same workspace and endpoint. Each return uses a request ID derived from the result and lease. An accepted return is only a candidate. The owner continues with `millwright run --ticket "$TICKET" --continue "$FENCE"` using the fence recorded on the active attempt. Revoke with `millwright worker revoke --id builder1` and remove its SSH access. New enrollment changes the generation. Tokens expire after 30 days.
 
 The worker must send a heartbeat before commissioning. The worker reports a host and tool fingerprint. It is self-reported. Commission verifies the controller's pipeline bound to this generation. Independent trust in the worker image, tools, limits and real editor still requires operator qualification. The shipped worker transports offline source patches up to a bounded size. CI-only service integration uses the separate signed check adapter. Tests use --local BINARY to exercise the same restricted RPC in a local process.

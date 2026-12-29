@@ -9,8 +9,21 @@ def handle(c, op, a):
     request = a
     if op == "worker.return" and "prediction" in a:
         request = {key: value for key, value in a.items() if key != "prediction"}
-    result = agents.handle(c, op, request)
-    if op == "worker.pull":
+    if op in ("worker.checkout", "worker.chunk"):
+        import worker_chunks
+
+        if op == "worker.chunk":
+            return worker_chunks.read(c, request)
+        result = worker_chunks.checkout(c, request)
+    else:
+        if op == "worker.return" and c.role == "worker":
+            attempt = c.get("attempt", a.get("attempt"))
+            if attempt and attempt.get("manifest"):
+                import worker_chunks
+
+                worker_chunks.current(c, dict(a, manifest=attempt["manifest"]))
+        result = agents.handle(c, op, request)
+    if op in ("worker.pull", "worker.checkout"):
         import check_placement
 
         lease = c.need("attempt", result["attempt"])

@@ -160,10 +160,37 @@ class Prospective(bed.Case):
         self.seal()
         self.finish()
         self.deliver(other="next")
-        self.c.call("check.periodic", dict(project="p"))
+        trace = bed.assurance.start(self.c, self.project(), "load", "h")
+        current = bed.assurance.step(self.c, trace["id"], "h")
+        self.assertEqual((current["state"], len(current["runs"])), ("running", 1))
+        self.assertEqual(self.scores()["summary"]["unobserved"], 1)
+        self.assertGreater(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+        done = bed.assurance.complete(self.c, trace["id"], "h")
+        self.assertEqual((done["outcome"], len(done["runs"])), ("passed", 2))
         self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
-        score = self.scores()
-        self.assertEqual(score["summary"]["unobserved"], 1)
+        self.assertEqual(self.scores()["summary"]["unobserved"], 0)
+
+    def test_periodic_check_finds_a_regression_already_repaired_in_production(self):
+        self.adopt()
+        _, base = self.deliver(first="base")
+        self.configure()
+        self.stage(load="slow")
+        self.seal()
+        regressed = self.finish()["release"]
+        _, repaired = self.deliver(load="fast")
+        trace, = self.c.call("check.periodic", dict(project="p"))["results"]
+        self.assertEqual(trace["outcome"], "escape")
+        self.assertEqual(trace["responsible"], regressed)
+        self.assertEqual({r["release"]: r["state"] for r in trace["runs"]},
+                         {base["release"]: "passed", regressed: "failed", repaired["release"]: "passed"})
+        rows = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual({r["release"]: r["status"] for r in rows},
+                         {regressed: "escaped", repaired["release"]: "verified"})
+        incident = self.c.need("ticket", trace["escape"]["incident"])
+        self.assertEqual(incident["kind"], "incident")
+        self.assertEqual(self.c.need("deployment", "p")["active"], repaired["release"])
+        score = self.scores()["summary"]
+        self.assertEqual((score["unobserved"], score["eligible_misses"], score["missed_escapes"]), (0, 1, 1))
 
     def test_guarded_changes_remain_blocking_under_a_permissive_forecast(self):
         self.adopt()
