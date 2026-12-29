@@ -20,6 +20,8 @@ HELD = {
     "release_withdrawn": "The newest published release is older than one this factory refused. The next one installs "
                          "normally.",
     "backup_overdue": "Fix the application backup. Updates wait for one from the last day.",
+    "update_window": "Read factory updates {name}. Verify the priority job and its completion record. "
+                     "A deferred check can resume on the next minute look.",
     "disk_low": "Free at least 2 GiB on the factory's data disk.",
     "untrusted_signer": "This factory does not trust the published signing key. If it uses a private feed, turn "
                         "updates off. Otherwise review the key before trusting it.",
@@ -59,7 +61,7 @@ def readiness(name, row):
     if row["state"] == "missing":
         return (False, "unsupported_release", "Upgrade this factory once. Later releases then install themselves.",
                 "agent", "partial", {})
-    extra = {k: row[k] for k in ("installed", "latest", "checked", "updated") if k in row}
+    extra = {k: row[k] for k in ("installed", "latest", "checked", "updated", "deferred") if k in row}
     state = row["state"]
     if state in ("off", "unsupported"):
         return False, dict(off="turned_off", unsupported="unsupported_host")[state], "", "none", "off", extra
@@ -86,16 +88,58 @@ def starvation(row):
 
 def ask(c, receipt, action):
     """Talk to the updater itself. It stays in place when the active release is older or its controller is down."""
+    capability = ""
+    if action == "windows" or action.startswith("set-windows "):
+        capability = ("if ! grep -qxF '# millwright-update-windows-v1' \"$f\"; then "
+                      "echo '{{\"state\": \"missing\"}}'; exit; fi; ")
     return host(c, receipt, "for f in {prefix}/update.py {prefix}/current/scripts/update_host.py; do "
-                "if [ -f \"$f\" ]; then exec python3 -IB \"$f\" " + action + "; fi; done; "
+                "if [ -f \"$f\" ]; then " + capability + "exec python3 -IB \"$f\" " + action + "; fi; done; "
                 "if [ \"$(uname -sm)\" = 'Linux x86_64' ]; then echo '{{\"state\": \"missing\"}}'; "
                 "else echo '{{\"state\": \"unsupported\"}}'; fi")
+
+
+def update_windows(path, c, receipt, a):
+    """Bind approval to the factory and the exact schedule it replaces. Never change on/off or a pin."""
+    from update_host import validate_windows, window_revision
+    try:
+        jobs = validate_windows(read(a.windows))
+    except (TypeError, ValueError):
+        require(False, "invalid_update_windows")
+    current = ask(c, receipt, "windows")
+    require(current.get("state") != "unsupported", "unsupported_host")
+    require("revision" in current and "jobs" in current, "upgrade_factory_first")
+
+    def proposal(previous):
+        return dict(name=path.name, controller=receipt["controller"], instance=receipt["instance"],
+                    config=receipt["config"], previous=previous, windows=jobs,
+                    effect="Defer automatic updates through each reservation and until its exact job is confirmed. "
+                           "Missing or failed jobs can block fixes indefinitely. Job adapters are installed separately."
+                           if jobs else "Remove all priority job reservations from automatic updates.")
+
+    plan = proposal(current["revision"])
+    digest = sha(encode(plan))
+    if a.approve is None:
+        return dict(proposal=plan, plan_sha256=digest, replacing=current["jobs"])
+    if a.approve != digest:
+        # A lost reply may already have applied exactly this proposal.
+        require(current["jobs"] == jobs and "previous" in current
+                and a.approve == sha(encode(proposal(current["previous"])))
+                and current["revision"] == window_revision(current["previous"], jobs), "approval_mismatch")
+        return dict(name=path.name, windows=current)
+    request = dict(previous=current["revision"], jobs=jobs)
+    expected = dict(request, revision=window_revision(request["previous"], jobs))
+    result = ask(c, receipt, "set-windows " + encode(request).hex())
+    require(result == expected and ask(c, receipt, "windows") == expected, "windows_unconfirmed")
+    return dict(name=path.name, windows=result)
 
 
 def updates(path, c, a):
     receipt = read(path / "deployment.json")
     require(receipt["config"] == sha(encode(c)) and receipt["name"] == path.name and receipt.get("controller"),
             "run_factory_status")
+    if getattr(a, "windows", None) is not None:
+        require(not (a.on or a.off), "conflicting_update_options")
+        return update_windows(path, c, receipt, a)
     require(a.approve is None or a.on or a.off, "choose_on_or_off")
     if not (a.on or a.off):
         return dict(name=path.name, updates=ask(c, receipt, "status"))

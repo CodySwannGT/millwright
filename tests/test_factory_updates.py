@@ -2204,11 +2204,14 @@ class InstalledRelease(unittest.TestCase):
         vars(args).update(kw)
         return self.installer.reconcile(args, self.prefix)
 
-    def feed(self, sequence, *, family="millwright 1.40", source=b"step", dirty=False):
+    def feed(self, sequence, *, family="millwright 1.40", source=b"step", dirty=False, windows=False):
         import tarfile
         release = self.installer
         data = {"engine/work.py": source, "scripts/supervise.py": b"watch", "docs/changes": str(sequence).encode(),
                 "bin/millwright": b"launcher"}
+        if windows:
+            for name in ("scripts/release.py", "scripts/update_host.py"):
+                data[name] = (ROOT / name).read_bytes()
         files = {k: [release.sha(v), k.startswith("bin/")] for k, v in data.items()}
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:

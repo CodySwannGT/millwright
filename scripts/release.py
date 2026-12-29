@@ -255,6 +255,33 @@ def switch(prefix, d):
     os.replace(link, prefix / "current")
 
 
+# millwright-update-windows-v1
+class WindowClosed(Exception):
+    """Qualification finished too late for the updater's reserved time."""
+
+
+def check_window(prefix, window):
+    if window is None:
+        return
+    # The updater holds the shared locks. Inherit them through qualification so a
+    # priority job cannot overlap a surviving installer if the updater is lost.
+    folder = prefix / "priority"
+    policy = json.loads((folder / "windows.json").read_bytes())
+    expected = sha(json.dumps([policy["previous"], policy["jobs"]], sort_keys=True).encode())
+    require(expected == policy["revision"] == window["revision"] and policy["jobs"], "window changed")
+    for job, (fd, receipt) in zip(policy["jobs"], window["locks"], strict=True):
+        path = folder / job["name"]
+        require(path.resolve(strict=True) == path and os.path.samestat(os.fstat(fd), path.lstat())
+                and not any(name.startswith("pending-") for name in os.listdir(fd))
+                and sha((path / "last.json").read_bytes()) == receipt,
+                "priority job journal changed")
+    choice = prefix / "updates.json"
+    if choice.exists() and not json.loads(choice.read_bytes()).get("enabled", True):
+        raise WindowClosed
+    if not window["since"] <= time.time() < window["before"]:
+        raise WindowClosed
+
+
 def reconcile(a, prefix):
     path = prefix / "install.json"
     new = not path.exists()
@@ -378,10 +405,19 @@ def reconcile(a, prefix):
             return state
         if a.action == "watch" and state.get("healthy") == d and (prefix / "current").resolve() == root:
             return state
+        window = getattr(a, "window", None)
+        check_window(prefix, window)
+        if window is not None:
+            # A later automatic update must not silently retire the operator's schedule.
+            for name in ("update_host.py", "release.py"):
+                program = root / "scripts" / name
+                require(program.is_file() and b"# millwright-update-windows-v1" in program.read_bytes().splitlines(),
+                        "release lacks update window support")
         # First installation must work before Docker enrollment. An update
         # cannot replace a working release without a side-by-side full probe.
         proof = probe(root, m, commission=bool(state.get("healthy") and state["healthy"] != d
                                                and not state.get("validation",{}).get(d,{}).get("commission")))
+        staged = encode(state) if window is not None else None
         state.setdefault("validation", {})[d] = {**state.get("validation", {}).get(d, {}), **proof}
         # Keep the independently installed bootstrap path available before
         # switching, including during the first activation.
@@ -389,9 +425,16 @@ def reconcile(a, prefix):
             atomic(prefix / "supervise.py", (root / "scripts/supervise.py").read_bytes())
         if not (prefix / "recovery.py").exists():
             atomic(prefix / "recovery.py", Path(__file__).read_bytes())
+        check_window(prefix, window)
         state.update(validated=d, switch=dict(target=d, rollback=False))
         save()
         old = state.get("healthy")
+        try:
+            check_window(prefix, window)
+        except Exception:
+            # Keep the signed sequence and staged bytes. No switch or activation evidence.
+            atomic(path, staged)
+            raise
         switch(prefix, d)
         try:
             probe(prefix / "current", m)
@@ -430,6 +473,7 @@ def main():
     arg.add_argument("--fingerprint")
     arg.add_argument("--failed", help="exact running digest for supervised rollback")
     arg.add_argument("--stage-only", action="store_true")
+    arg.add_argument("--window", type=json.loads, help=argparse.SUPPRESS)
     arg.add_argument("--interval", type=int, default=3600)
     a = arg.parse_args()
     if a.action == "build":
@@ -445,6 +489,9 @@ def main():
             with (p / ".lock").open("a") as f:
                 fcntl.flock(f, fcntl.LOCK_EX)
                 print(encode(reconcile(a, p)).decode(), flush=True)
+        except WindowClosed:
+            print("window closed", flush=True)
+            raise SystemExit(75)
         except Exception as e:
             if a.action != "watch":
                 raise
