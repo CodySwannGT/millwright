@@ -189,6 +189,10 @@ def main():
         env.update(MW_ACCEPT_JOBS=str(count), MW_ACCEPT_MAX_LOAD=str(ceiling))
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
+        if selection:
+            # A selection may hold no test that writes a trace. Start the trace empty, owned by this run, so
+            # the run is always recorded; a trace that already exists is a reused evidence folder.
+            os.close(os.open(evidence / "trace.jsonl", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
         cmd = [sys.executable, "-B", str(ROOT / "scripts/accept_suite.py"), str(cases),
                "complete" if prepared else "local", "--execution", str(execution),
                *(["-v", *selection["selectors"]] if selection else MODES[a.mode])]
@@ -279,6 +283,15 @@ def main():
         if rc == 0:
             content = cases.read_bytes()
             report = json.loads(content)
+            if selection:
+                # Every requested name must have run: a module with no tests, or a case that is not there,
+                # fails the run rather than letting it look complete.
+                ran = report["passed"] + report["skipped"]
+                data["unmatched"] = [n for n in selection["selectors"]
+                                     if not any(c == n or c.startswith(n + ".") for c in ran)]
+                if data["unmatched"]:
+                    print("Selected names ran no test: " + ", ".join(data["unmatched"]), file=sys.stderr, flush=True)
+                    rc = data["exit_code"] = 1
             data.update(cases_sha256=hashlib.sha256(content).hexdigest(),
                         tests_sha256=hashlib.sha256((evidence / "tests.log").read_bytes()).hexdigest(),
                         passed=len(report["passed"]), skipped=len(report["skipped"]),
