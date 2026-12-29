@@ -206,6 +206,7 @@ class InstalledScheduling(unittest.TestCase):
         # A module with no tests loads and runs nothing: the run fails and names it.
         result, _ = self.launch("2", "99", only=["test_beta", "test_empty"], ran=1, status=1)
         self.assertEqual((result["scope"], result["unmatched"], result["exit_code"]), ("selected", ["test_empty"], 1))
+        self.assertIs(result["complete"], False)
         # A case that does not exist fails to load; the run is still recorded as a failed selection.
         result, _ = self.launch("2", "99", only=["test_beta", "test_beta.Case.test_missing"], ran=1, status=1)
         self.assertEqual((result["scope"], result["exit_code"]), ("selected", 1))

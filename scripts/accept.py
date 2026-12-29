@@ -295,7 +295,7 @@ def main():
             data.update(cases_sha256=hashlib.sha256(content).hexdigest(),
                         tests_sha256=hashlib.sha256((evidence / "tests.log").read_bytes()).hexdigest(),
                         passed=len(report["passed"]), skipped=len(report["skipped"]),
-                        complete=not report["skipped"])
+                        complete=rc == 0 and not report["skipped"])
         (evidence / "run.json").write_text(json.dumps(data, indent=2))
         return rc
 
