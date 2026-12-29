@@ -564,20 +564,28 @@ def watch(prefix):
     """Start the full check once for each new latest release instead of waiting up to 20 minutes for it."""
     if not settings(prefix)["enabled"]:
         return dict(started=False)
+    note = prefix / ".watched.json"
+    try:
+        row = dict(load(note, {}))
+    except (ValueError, TypeError):
+        row = {}
     try:
         tag = latest_tag()
     except (OSError, ValueError):
-        return dict(started=False)  # The full check reports outages. A look every minute must not.
-    note = prefix / ".watched.json"
-    try:
-        last = load(note, {}).get("tag")
-    except (ValueError, AttributeError):
-        last = None
-    # Once per tag: a release this factory holds back is not checked again every minute.
-    if tag is None or tag[1:] == history(prefix).get("latest") or tag == last:
-        return dict(started=False)
-    store(note, dict(tag=tag, at=int(time.time())))
-    return dict(started=bool(systemctl("start", "--no-block", unit("service"))))
+        tag, result = None, "outage"  # The full check reports outages. A look every minute only records it.
+    else:
+        # Once per tag: a release this factory holds back is not checked again every minute.
+        result = ("none" if tag is None else "current" if tag[1:] == history(prefix).get("latest")
+                  else "repeat" if tag == row.get("started") else "new")
+    now = int(time.time())
+    row.update(looked=now, latest=tag, result=result)
+    if result == "new":
+        if systemctl("start", "--no-block", unit("service")):
+            row.update(started=tag, started_at=now, result="started")
+        else:
+            row["result"] = "start_failed"  # Not recorded as started, so the next look tries again.
+    store(note, row)
+    return dict(started=row["result"] == "started")
 
 
 def fetch(url, limit):
@@ -1121,6 +1129,13 @@ def status(prefix):
         return dict(state="unsupported", enabled=False)
     choice = settings(prefix)
     row = dict(observe(prefix, choice, history(prefix)), enabled=choice["enabled"])
+    if (prefix / ".watched.json").exists():
+        try:
+            look = dict(load(prefix / ".watched.json", {}))
+        except (ValueError, TypeError):
+            look = dict(result="unreadable")
+        row["watch"] = dict({k: look.get(k) for k in ("looked", "latest", "result", "started", "started_at")},
+                            timer=systemctl("is-active", watch_unit()) or "inactive")
     if starved := starvation(prefix):
         row["starved"] = starved
     return row

@@ -991,6 +991,15 @@ class Host(unittest.TestCase):
         # A new latest release starts the full check once, even if that check then holds it back.
         self.assertEqual([look("v2.0.0"), look("v2.0.0")], [True, False])
         self.assertEqual(self.log.read_text().count(start), 1)
+        watch = host.status(self.prefix)["watch"]
+        self.assertEqual({k: watch[k] for k in ("latest", "result", "started")},
+                         dict(latest="v2.0.0", result="repeat", started="v2.0.0"))
+        self.assertEqual(watch["timer"], "done")  # The stand-in systemctl succeeds silently.
+        self.assertIn("is-active " + host.watch_unit(), self.log.read_text())
+        # A start that fails is tried again at the next look.
+        with patch.object(host, "systemctl", return_value=None):
+            self.assertFalse(look("v2.0.1"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "start_failed")
         self.assertTrue(look("v2.0.1"))
         # Off means no look and no start, and both timers go.
         self.log.unlink()
