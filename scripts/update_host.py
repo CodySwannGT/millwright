@@ -23,6 +23,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 SOURCE = Path(__file__).resolve()
@@ -34,6 +35,17 @@ UNITS = {
     "timer": "[Unit]\nDescription=Check for a new Millwright release\n[Timer]\nOnActiveSec=10min\n"
         "OnUnitInactiveSec=15min\nRandomizedDelaySec=5min\n[Install]\nWantedBy=timers.target\n",
 }
+# A light look every minute starts the full check as soon as a new release is latest: discovery in about a minute, then the full check decides.
+WATCHES = "def watch(prefix):"
+WATCH = {
+    "service": "[Unit]\nDescription=Notice a new Millwright release\n[Service]\nType=oneshot\nUMask=0077\n"
+        # After a rollback an older update.py without the watch may be in place. Skip cleanly until a newer one returns.
+        "Environment=PATH={path}\nEnvironment=MW_HOME={home}\nExecCondition=/usr/bin/grep -qxF \"" + WATCHES + "\" {prefix}/update.py\n"
+        "ExecStart={python} -IB {prefix}/update.py watch\nTimeoutStartSec=60\n",
+    "timer": "[Unit]\nDescription=Look for a new Millwright release every minute\n[Timer]\nOnActiveSec=1min\n"
+        "OnUnitInactiveSec=1min\nRandomizedDelaySec=10s\nAccuracySec=5s\n[Install]\nWantedBy=timers.target\n",
+}
+LOOK = 1 << 16
 MACHINES = ("x86_64",)
 PATIENCE = 12 * 3600
 RETURN_WINDOW = 30 * 60  # Allow one ordinary 15–20 minute poll plus a short connection delay.
@@ -98,6 +110,12 @@ def unit(kind="timer"):
     return "millwright-updates-" + controller_unit().name.split(".")[2] + "." + kind
 
 
+def watch_unit(kind="timer"):
+    """Outside millwright-updates-*: tools that read any active unit of that name as an update in progress must not
+    see the minute look as one."""
+    return "millwright-watch-" + controller_unit().name.split(".")[2] + "." + kind
+
+
 def load(path, default):
     return json.loads(path.read_bytes()) if path.is_file() else default
 
@@ -154,14 +172,15 @@ def ensure(prefix):
     if any(re.search(r"[^a-zA-Z0-9:._+/,-]", str(value)) for value in values.values()):
         raise ValueError("unsafe_service_argument")
     changed = False
-    for kind, text in UNITS.items():
-        name, data = unit(kind), text.format(**values).encode()
-        if not (folder() / name).is_file() or (folder() / name).read_bytes() != data:
-            write(folder() / name, data)
-            changed = True
+    for units, name_of in ((UNITS, unit), (WATCH, watch_unit)):
+        for kind, text in units.items():
+            name, data = name_of(kind), text.format(**values).encode()
+            if not (folder() / name).is_file() or (folder() / name).read_bytes() != data:
+                write(folder() / name, data)
+                changed = True
     if changed and not systemctl("daemon-reload"):
         raise ValueError("user_service_failed")
-    if not systemctl("enable", "--now", unit()):
+    if not systemctl("enable", "--now", unit()) or not systemctl("enable", "--now", watch_unit()):
         raise ValueError("user_service_failed")
     return True
 
@@ -511,8 +530,9 @@ def renew(prefix, seen, install):
 
 def withdraw():
     # An update already being installed finishes. Stopping it halfway would only add a recovery.
-    if (folder() / unit()).exists() and not systemctl("disable", "--now", unit()):
-        raise ValueError("user_service_failed")
+    for name in (watch_unit(), unit()):
+        if (folder() / name).exists() and not systemctl("disable", "--now", name):
+            raise ValueError("user_service_failed")
 
 
 class Secure(urllib.request.HTTPRedirectHandler):
@@ -520,6 +540,73 @@ class Secure(urllib.request.HTTPRedirectHandler):
         if not url.startswith("https://"):
             raise OSError("insecure redirect")
         return super().redirect_request(request, file, code, message, headers, url)
+
+
+class Stay(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, file, code, message, headers, url):
+        return None  # Read where it points without following it.
+
+
+def latest_tag():
+    """Name the release GitHub calls latest, from one small request that downloads nothing."""
+    try:
+        with urllib.request.build_opener(Stay).open(RELEASES + "latest", timeout=20) as reply:
+            reply.read(LOOK)
+            return None
+    except urllib.error.HTTPError as e:
+        location = e.headers.get("Location", "") if e.code in (301, 302, 303, 307, 308) else ""
+        e.close()
+    if location.startswith("/"):
+        location = "https://github.com" + location
+    tag = location.rsplit("/", 1)[-1]
+    if location == RELEASES + "tag/" + tag and re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+        return tag
+    return None
+
+
+def watch(prefix):
+    """Start the full check once for each new latest release instead of waiting up to 20 minutes for it."""
+    if not settings(prefix)["enabled"]:
+        return dict(started=False)
+    note = prefix / ".watched.json"
+    try:
+        row = dict(load(note, {}))
+    except (ValueError, TypeError):
+        row = {}
+    seen = history(prefix)
+    try:
+        tag = latest_tag()
+    except (OSError, ValueError):
+        tag, result = None, "outage"  # The full check reports outages. A look every minute only records it.
+    else:
+        if tag is None or tag[1:] == seen.get("latest"):
+            result = "none" if tag is None else "current"
+        elif tag != row.get("started"):
+            result = "new"
+        # A start that joined a check already under way may end before it saw this tag. Retry once if no
+        # check has finished since. After that, a release this factory holds back waits for the normal schedule.
+        elif not row.get("retried") and seen.get("checked", 0) <= row.get("started_at", 0):
+            result = "unchecked"
+        else:
+            result = "repeat"
+    now = int(time.time())
+    row.update(looked=now, latest=tag, result=result)
+    if result in ("new", "unchecked"):
+        if checking():
+            row["result"] = "busy"  # Nothing recorded, so the next look tries again once this check ends.
+        elif not systemctl("start", "--no-block", unit("service")):
+            row["result"] = "start_failed"
+        elif result == "new":
+            row.update(started=tag, started_at=now, retried=False, result="started")
+        else:
+            row.update(retried=True, result="retried")
+    store(note, row)
+    return dict(started=row["result"] in ("started", "retried"))
+
+
+def checking():
+    state = systemctl("show", "--property=ActiveState", "--value", unit("service"))
+    return state in ("activating", "active", "deactivating", "reloading")
 
 
 def fetch(url, limit):
@@ -1063,6 +1150,13 @@ def status(prefix):
         return dict(state="unsupported", enabled=False)
     choice = settings(prefix)
     row = dict(observe(prefix, choice, history(prefix)), enabled=choice["enabled"])
+    if (prefix / ".watched.json").exists():
+        try:
+            look = dict(load(prefix / ".watched.json", {}))
+        except (ValueError, TypeError):
+            look = dict(result="unreadable")
+        row["watch"] = dict({k: look.get(k) for k in ("looked", "latest", "result", "started", "started_at")},
+                            timer=systemctl("is-active", watch_unit()) or "inactive")
     if starved := starvation(prefix):
         row["starved"] = starved
     return row
@@ -1154,7 +1248,7 @@ def main(action):
         return dict(scheduled=False)  # Every installed controller asks at its start, also outside a managed factory.
     if here is None:
         sys.exit("This is not a managed Linux factory.")
-    return {"run": run, "on": lambda p: choose(p, True), "off": lambda p: choose(p, False),
+    return {"run": run, "watch": watch, "on": lambda p: choose(p, True), "off": lambda p: choose(p, False),
             "ensure": lambda p: dict(scheduled=ensure(p))}[action](here)
 
 
