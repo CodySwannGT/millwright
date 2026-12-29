@@ -30,6 +30,11 @@ PROOF = "c" * 64
 class Schedule(unittest.TestCase):
     def setUp(self):
         self.prefix = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        version = self.prefix / "versions" / fixtures.OLD
+        version.mkdir(parents=True)
+        (self.prefix / "current").symlink_to(version)
+        save(self.prefix / "install.json", dict(active=fixtures.OLD, healthy=fixtures.OLD))
+        self.service = self.enterContext(patch.object(host, "serving", return_value=fixtures.OLD))
         self.now = NOON + 40
         self.clock = SimpleNamespace(time=lambda: self.now)
         for module in (host, jobs):
@@ -92,6 +97,101 @@ class Schedule(unittest.TestCase):
         self.assertEqual(self.check(), NOON + DAY - 300)
         with self.assertRaises(ValueError):
             self.finish(NOON + 43200)
+
+    def test_newer_success_cannot_erase_the_identity_of_an_interrupted_confirmation(self):
+        host.configure_windows(self.prefix, None, [BACKUP])
+        directory = self.prefix / "priority/backup"
+        pending = directory / f"pending-{NOON}"
+        original = Path.unlink
+
+        def cut(path, *args, **kwargs):
+            if path == pending:
+                raise InterruptedError("after durable confirmation")
+            return original(path, *args, **kwargs)
+
+        started = self.now
+        with patch.object(Path, "unlink", cut), self.assertRaises(InterruptedError):
+            self.finish(NOON)
+        self.blocked("pending")
+        self.now += 43200
+        self.finish(NOON + 43200, receipt="b" * 64)
+        with self.assertRaisesRegex(ValueError, "completion changed"):
+            jobs.reconcile(self.prefix, "backup", NOON, started, "a" * 64)
+        self.blocked("pending")
+        self.assertEqual(jobs.read(pending)["receipt"], PROOF)
+        jobs.reconcile(self.prefix, "backup", NOON, started, PROOF)
+        self.assertEqual(jobs.read(directory / "last.json")["receipt"], "b" * 64)
+        self.check()
+
+    def test_replayed_configuration_and_journal_creation_flush_directory_entries(self):
+        synced = []
+        sync = os.fsync
+
+        def observe(fd):
+            for path in (self.prefix, self.prefix / "priority", self.prefix / "priority/backup"):
+                if path.exists() and os.path.samestat(os.fstat(fd), path.stat()):
+                    synced.append(path.name)
+            sync(fd)
+
+        with patch.object(os, "fsync", observe):
+            for _ in range(2):
+                synced.clear()
+                host.configure_windows(self.prefix, None, [BACKUP])
+                self.assertEqual(synced[-2:], ["priority", self.prefix.name])
+            synced.clear()
+            with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
+                self.assertEqual(synced[:2], ["priority", "backup"])
+                confirm(PROOF)
+            self.assertEqual(synced[-1], "backup")
+
+    def test_changing_reservations_excludes_installers_and_running_jobs(self):
+        with (self.prefix / ".lock").open("a") as installer:
+            fcntl.flock(installer, fcntl.LOCK_EX)
+            with self.assertRaises(BlockingIOError):
+                host.configure_windows(self.prefix, None, [BACKUP])
+        policy = host.configure_windows(self.prefix, None, [BACKUP])
+        with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
+            with self.assertRaises(BlockingIOError):
+                host.configure_windows(self.prefix, policy["revision"], [])
+            confirm(PROOF)
+        self.assertEqual(host.configure_windows(self.prefix, policy["revision"], [])["jobs"], [])
+
+    def test_installer_keeps_the_update_lock_even_before_first_reservation(self):
+        case = fixtures.Host()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        passed = []
+        run = subprocess.run
+
+        def intercept(args, **kwargs):
+            if "install" in args:
+                self.assertNotIn("--window", args)
+                lock, = kwargs["pass_fds"]
+                self.assertTrue(os.path.samestat(os.fstat(lock), (case.prefix / ".updates.lock").stat()))
+                passed.append(os.dup(lock))
+                self.addCleanup(os.close, passed[-1])
+            return run(args, **kwargs)
+
+        with case.published(), patch.object(subprocess, "run", intercept):
+            self.assertEqual(case.outcome(), "updated")
+        self.assertEqual(len(passed), 1)
+        with self.assertRaises(BlockingIOError):
+            host.configure_windows(case.prefix, None, [BACKUP])
+        fcntl.flock(passed[0], fcntl.LOCK_UN)
+        self.assertEqual(host.configure_windows(case.prefix, None, [BACKUP])["jobs"], [BACKUP])
+
+    def test_no_work_with_an_unknown_controller_and_no_success_when_it_disappears(self):
+        host.configure_windows(self.prefix, None, [BACKUP])
+        self.service.return_value = None
+        with self.assertRaisesRegex(ValueError, "has not settled"):
+            with jobs.priority_job(self.prefix, "backup", NOON):
+                self.fail("no serving digest")
+        self.service.return_value = fixtures.OLD
+        with self.assertRaisesRegex(ValueError, "has not settled"):
+            with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
+                self.service.return_value = None
+                confirm(PROOF)
+        self.blocked("pending")
 
     def test_reservation_never_expires_into_an_implicit_success(self):
         host.configure_windows(self.prefix, None, [DRILL, BACKUP])
@@ -212,7 +312,7 @@ class Schedule(unittest.TestCase):
                 request()
         applied = request()
         self.assertEqual(request(), applied)  # Lost reply.
-        self.assertEqual(actions.count("set-windows"), 2)
+        self.assertEqual(actions.count("set-windows"), 3)  # Busy, applied, then an idempotent sync.
         self.assertEqual(applied["windows"]["jobs"], [BACKUP])
         old = args.approve
         save(file, [])
@@ -244,6 +344,7 @@ class Activation(unittest.TestCase):
         self.release, self.prefix = self.case.installer, self.case.prefix
         self.old, self.files = self.case.feed(1, windows=True)
         self.case.apply()
+        self.enterContext(patch.object(host, "serving", return_value=self.old))
         self.new, _ = self.case.feed(2, windows=True)
         self.now = NOON - 301
         clock = SimpleNamespace(time=lambda: self.now)
@@ -358,6 +459,12 @@ if os.environ.get("INSTALL") in ("closed", "uncertain", "changed"):
         print("window closed")
     sys.exit(75)
 state.update(previous=""")
+        code += """
+new = prefix / "versions" / state["active"]
+new.mkdir(exist_ok=True)
+(prefix / "next").symlink_to(new)
+os.replace(prefix / "next", prefix / "current")
+"""
         (self.prefix / "recovery.py").write_text(code)
         self.enterContext(patch.object(host, "latest_tag", return_value="v2.0.0"))
         self.assertTrue(host.ensure(self.prefix))
@@ -457,7 +564,70 @@ state.update(previous=""")
             self.assertEqual(self.case.outcome(), "release_refused")
         self.assertEqual(host.history(self.prefix)["refused"]["tries"], 2)
 
-    def test_worker_checks_stop_at_the_lead_and_resume_only_the_remaining_work(self):
+    def test_status_shows_a_later_interrupted_job_even_after_a_full_check_deferred(self):
+        self.now = NOON - 300
+        self.assertEqual(self.case.outcome(), "update_window")
+        self.assertEqual(host.status(self.prefix)["state"], "waiting")
+        self.now = NOON + 9
+        self.assertEqual(host.status(self.prefix)["state"], "held")  # The reservation expired.
+
+        def report(reason, state):
+            self.assertFalse(self.watch())
+            row = host.status(self.prefix)
+            self.assertEqual((row["deferred"]["reason"], row["state"]), (reason, state))
+            self.assertEqual(operator.readiness("trial", row)[0], state == "waiting")
+
+        report("unconfirmed", "held")
+        self.now += 75
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            with jobs.priority_job(self.prefix, "backup", NOON):
+                report("busy", "waiting")
+        self.now += 75
+        report("pending", "held")
+
+    def test_local_readiness_is_independent_of_discovery_and_preserves_the_last_attempt(self):
+        self.now = NOON + 50
+        with self.assertRaisesRegex(ValueError, "unconfirmed"):
+            with jobs.priority_job(self.prefix, "backup", NOON):
+                self.assertEqual(self.case.outcome(), "update_window")
+        # The lock was released in the same second as the full check. Its pending start still matters.
+        row = host.status(self.prefix)
+        self.assertEqual((row["deferred"]["reason"], row["deferred"]["at"]), ("pending", None))
+        self.assertFalse(self.watch())
+        observed = self.now
+        for failure in (patch.object(host, "latest_tag", side_effect=OSError("down")),
+                        patch.object(host, "checking", return_value=True)):
+            self.now += 75
+            with failure:
+                self.assertFalse(self.watch())
+            row = host.status(self.prefix)
+            self.assertEqual(row["deferred"], dict(at=observed, observed=self.now, reason="pending",
+                                                   job="backup", due=NOON))
+            self.assertFalse(operator.readiness("trial", row)[0])
+        for state in ("held", "stale", "stopped", "switching"):
+            row = dict(enabled=True, windows=self.policy, state=state, reason="earlier")
+            host.report_deferral(self.prefix, row, dict(checked=self.now), dict(deferred=dict(at=observed)))
+            self.assertEqual((row["state"], row["reason"], row["deferred"]["at"]), (state, "earlier", None))
+
+    def test_change_to_the_active_link_is_not_proof_of_a_completed_switch(self):
+        self.case.running = fixtures.OLD
+
+        def sleep(seconds):
+            self.now += seconds
+
+        with self.case.published(), patch.object(host.time, "monotonic", lambda: self.now), \
+                patch.object(host.time, "sleep", sleep):
+            self.assertEqual(self.case.outcome(), "switching")
+        self.assertEqual(self.case.active(), fixtures.NEW)
+        self.assertGreaterEqual(self.now, NOON)
+        with self.assertRaisesRegex(ValueError, "has not settled"):
+            with jobs.priority_job(self.prefix, "backup", NOON):
+                self.fail("old controller still serving")
+        self.case.running = fixtures.NEW
+        with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
+            confirm(PROOF)
+
+    def defer_second_worker(self):
         self.case.rows["worker"] = [dict(id=w, enabled=True, qualified=True, fingerprint=fixtures.OLD)
                                     for w in ("one", "two")]
         commission = self.case.commission
@@ -472,6 +642,21 @@ state.update(previous=""")
         self.assertEqual(self.case.trace, ["pause", "resume", "commission one"])
         self.assertEqual(list(host.history(self.prefix)["qualify"]["workers"]), ["two"])
         self.now = NOON + 600
+
+    def test_off_still_honors_the_reservation_before_finishing_owed_worker_checks(self):
+        self.defer_second_worker()
+        with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
+            host.choose(self.prefix, False)
+            self.assertEqual(self.case.outcome(), "update_window")
+            self.assertEqual(list(host.history(self.prefix)["qualify"]["workers"]), ["two"])
+            self.assertEqual(self.case.trace[3:], [])
+            confirm(PROOF)
+        self.assertEqual(self.case.outcome(), "off")
+        self.assertEqual(self.case.trace[3:], ["commission two"])
+        self.assertNotIn("qualify", host.history(self.prefix))
+
+    def test_worker_checks_stop_at_the_lead_and_resume_only_the_remaining_work(self):
+        self.defer_second_worker()
         with jobs.priority_job(self.prefix, "backup", NOON) as confirm:
             confirm(PROOF)
         self.assertTrue(self.watch())

@@ -41,7 +41,7 @@ Review both the factory identity and the schedule being replaced. Approval is ti
 
 ### Connect both sides
 
-The operator must integrate each priority job separately. Use a reviewed copy of [priority_job.py](../scripts/priority_job.py) outside the rotating release, as the account that owns the installation. Use a local filesystem with shared directory locks and durable rename. Run the job and its independent result check inside the context. The following illustrates the interface with site-provided functions.
+The operator must integrate each priority job separately. Keep reviewed copies of [priority_job.py](../scripts/priority_job.py) and [update_host.py](../scripts/update_host.py) together outside the rotating release. Use the account that owns the installation with its normal service environment, including `MW_HOME`, the systemd user bus and a trusted program path. Use a local filesystem with shared directory locks and durable rename. Run the job and its independent result check inside the context. The following illustrates the interface with site-provided functions.
 
 ```python
 from priority_job import priority_job
@@ -53,7 +53,9 @@ with priority_job(prefix, "archive", scheduled_epoch_seconds) as confirm:
 
 Pass the fixed absolute installation prefix and the original scheduled UTC minute in epoch seconds, even for a late start. Confirm once with the lowercase SHA-256 hex digest of the verified receipt. Keep that receipt. The adapter records the digest and cannot judge the storage provider's result. Do not send a background job and leave the context before it finishes. A new schedule waits for the most recent due slot to be confirmed. Plan the first run accordingly. Verify both the active updater and the fallback release support reservations before relying on them. An older updater after rollback may ignore them.
 
-The job has exclusive use of `priority/NAME` through confirmation. A pending start survives process loss, failed verification and unhandled exceptions. Later slots can run. Automatic updates still wait for every pending start to be resolved and for `last.json` to match the most recent slot. Verify an uncertain result independently. For a confirmed result with a lost acknowledgement, import `reconcile` from `priority_job` and call `reconcile(prefix, name, due, started, receipt_digest)` with the exact saved start. A mismatch stops reconciliation. Never retry an uncertain external effect to obtain a receipt. Inspect a failed job under the site's recovery procedure. Do not delete its evidence.
+The job has exclusive use of `priority/NAME` through confirmation. The active, healthy and serving versions and the `current` link must agree before work starts and again before success. An unsettled controller prevents entry. Recover and verify the service before trying a job that never entered. If another service owns the upload or verification, coordinate the entire operation before enabling the reservation. Protecting just the local archive step leaves the rest exposed.
+
+A pending start survives process loss, failed verification and unhandled exceptions. Later slots can run. Automatic updates still wait for every pending start to be resolved and for `last.json` to match the most recent slot. Verify an uncertain result independently. For a confirmed result with a lost acknowledgement, import `reconcile` from `priority_job` and call `reconcile(prefix, name, due, started, receipt_digest)` with the exact saved start. An interrupted confirmation keeps its own verified digest across later completions. A mismatch stops reconciliation. Never retry an uncertain external effect to obtain a receipt. Inspect a failed job under the site's recovery procedure. Do not delete its evidence.
 
 ### What an update waits for
 
@@ -61,7 +63,9 @@ The full check takes shared locks without waiting, releases them for the downloa
 
 `factory updates` shows the policy revision, installed, healthy and observed serving digests, prior release, pin and failure under `windows` and `activation`. A missing serving digest means that observation is unavailable. `deferred` reports the job, due time and reason when known. The next minute look can start a fresh full check for the same tag after the reservation clears. The reported earliest look is a lower bound. A stopped timer or a missing completion has no guaranteed retry time. The ordinary full timer remains in place, and each check repeats the existing signature, backup, disk, work and rollback checks.
 
-A known reservation or occupied lock reports `waiting`. A missing, pending or inconsistent record holds the update. Prior failures and stopped or stale timers remain visible. An automatic switch with reservations requires the `# millwright-update-windows-v1` compatibility marker in both signed programs, `scripts/update_host.py` and `scripts/release.py`. Preserve that marker only while the programs support this protocol.
+Status checks the local locks and receipts afresh even when the release feed is unreachable. In `deferred`, `observed` dates that read and `at` dates the latest matching attempt, or is null when none was recorded. A known reservation or occupied lock reports `waiting`. A missing, pending or inconsistent record holds the update. Prior failures and stopped or stale timers remain visible.
+
+An automatic switch with reservations requires the `# millwright-update-windows-v1` compatibility marker in both signed programs, `scripts/update_host.py` and `scripts/release.py`. Preserve that marker only while the programs support this protocol.
 
 Run `PYTHONPATH=tests python3 -B -m unittest -v test_update_windows` to exercise late starts, interrupted receipts, inherited locks, signed installation boundaries and resumed worker checks.
 

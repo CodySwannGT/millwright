@@ -120,13 +120,14 @@ def update_windows(path, c, receipt, a):
     digest = sha(encode(plan))
     if a.approve is None:
         return dict(proposal=plan, plan_sha256=digest, replacing=current["jobs"])
+    previous = current["revision"]
     if a.approve != digest:
-        # A lost reply may already have applied exactly this proposal.
+        # A lost reply may have left the rename visible before its directory was synced.
         require(current["jobs"] == jobs and "previous" in current
                 and a.approve == sha(encode(proposal(current["previous"])))
                 and current["revision"] == window_revision(current["previous"], jobs), "approval_mismatch")
-        return dict(name=path.name, windows=current)
-    request = dict(previous=current["revision"], jobs=jobs)
+        previous = current["previous"]
+    request = dict(previous=previous, jobs=jobs)
     expected = dict(request, revision=window_revision(request["previous"], jobs))
     result = ask(c, receipt, "set-windows " + encode(request).hex())
     require(result == expected and ask(c, receipt, "windows") == expected, "windows_unconfirmed")

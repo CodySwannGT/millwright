@@ -190,23 +190,34 @@ def windows(prefix):
 
 
 def configure_windows(prefix, previous, jobs):
-    """Serialize with the full check. Repeating the exact last request is a read."""
+    """Serialize with the full check. A replay finishes any interrupted directory sync."""
     proposal = dict(previous=previous, jobs=jobs, revision=window_revision(previous, jobs))
-    with (prefix / ".updates.lock").open("a") as lock:
+    with (prefix / ".updates.lock").open("a") as lock, (prefix / ".lock").open("a") as installer, ExitStack() as held:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(installer, fcntl.LOCK_EX | fcntl.LOCK_NB)
         current = windows(prefix)
-        if current == proposal:
-            return current
-        if previous != current["revision"]:
-            raise ValueError("update windows changed")
         folder = prefix / "priority"
-        if previous is None:
-            with tempfile.TemporaryDirectory(dir=prefix) as tmp:
-                store(Path(tmp) / "windows.json", proposal)
-                Path(tmp).rename(folder)
+        if current != proposal:
+            if previous != current["revision"]:
+                raise ValueError("update windows changed")
+            if previous is None:
+                with tempfile.TemporaryDirectory(dir=prefix) as tmp:
+                    store(Path(tmp) / "windows.json", proposal)
+                    Path(tmp).rename(folder)
+            else:
+                # A replacement must not remove a reservation out from under a running job.
+                fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                held.callback(os.close, fd)
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                store(folder / "windows.json", proposal)
+        if not history(prefix).get("windows_set"):
             record(prefix, dict(history(prefix), windows_set=True))
-        else:
-            store(folder / "windows.json", proposal)
+        for directory in (folder, prefix):
+            fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
         return windows(prefix)
 
 
@@ -763,7 +774,6 @@ def watch(prefix):
             result = "repeat"
     now = int(time.time())
     row.update(looked=now, latest=tag, result=result)
-    row.pop("deferred", None)
     if result in ("new", "unchecked", "cleared"):
         if checking():
             row["result"] = "busy"  # Nothing recorded, so the next look tries again once this check ends.
@@ -772,6 +782,7 @@ def watch(prefix):
             try:
                 with Windows(prefix) as check:
                     check.check()
+                row.pop("deferred", None)
             except Deferred as e:
                 row.update(result="deferred", deferred=dict(e.detail, at=now))
         if row["result"] in ("busy", "deferred"):
@@ -1175,7 +1186,7 @@ def update_wait(prefix, seen, install, target):
     return seen.setdefault("behind", now)
 
 
-def advance(prefix, seen, window):
+def advance(prefix, seen, window, lock):
     """Bring this factory to the newest release. Return what happened, or raise Held."""
     install = load(prefix / "install.json", {})
     if install.get("switch"):
@@ -1242,7 +1253,7 @@ def advance(prefix, seen, window):
         record(prefix, seen)
         done = subprocess.run([sys.executable, "-IB", prefix / "recovery.py", "install", "--prefix", prefix,
                                "--feed", feed, *options], capture_output=True, timeout=2000,
-                              **({"pass_fds": fds} if fds else {}))
+                              pass_fds=(*fds, lock.fileno()))
         if options and done.returncode == 75 and done.stdout == b"window closed\n":
             current = load(prefix / "install.json", {})
             if (current.get("active") == current.get("healthy") == install["active"] and not current.get("switch")
@@ -1318,7 +1329,7 @@ def run(prefix):
                     window.revision = initial.revision
             delayed = seen.pop("deferred", None)
             try:
-                result = dict(state=advance(prefix, seen, window) if enabled else "off", reason="")
+                result = dict(state=advance(prefix, seen, window, lock) if enabled else "off", reason="")
             except Deferred:
                 raise
             except Held as e:
@@ -1333,7 +1344,7 @@ def run(prefix):
             # Only checks that miss the same answer one after another show a broken controller.
             asked = seen.pop("asked", {})
             seen["silent"] = {q: since for q, since in seen.get("silent", {}).items() if q in asked}
-            finish(prefix, seen, result, work=True, window=window if enabled else None)
+            finish(prefix, seen, result, work=True, window=window)
         except Deferred as e:
             seen.pop("asked", None)
             seen["deferred"] = dict(e.detail, at=int(time.time()), id=os.urandom(16).hex())
@@ -1377,6 +1388,31 @@ def finish(prefix, seen, result, work=False, window=None):
         withdraw()  # Until then the timer keeps trying to end the pause and to check the worker.
 
 
+def report_deferral(prefix, row, seen, look):
+    """Discovery can fail independently of local work. Observe admission without starting anything."""
+    if not row["enabled"] or "windows" not in row:
+        return
+    try:
+        with Windows(prefix) as window:
+            window.check()
+    except Deferred as error:
+        now = int(time.time())
+        # An observation is not an update attempt. Attribute only a matching attempt after the last check.
+        attempts = [event["at"] for event in (seen.get("deferred"), look.get("deferred"))
+                    if isinstance(event, dict) and type(event.get("at")) is int
+                    and seen.get("checked", 0) <= event["at"] <= now
+                    and all(event.get(k) == v for k, v in error.detail.items())]
+        row["deferred"] = dict(error.detail, observed=now, at=max(attempts, default=None))
+        if row["state"] not in ("held", "stopped", "stale", "switching"):
+            waiting = error.detail["reason"] in ("reserved", "busy")
+            row.update(state="waiting" if waiting else "held", reason="update_window")
+    else:
+        if "deferred" in seen:
+            row["last_deferral"] = seen["deferred"]
+            if row["state"] in ("scheduled", "current", "updated"):
+                row["state"] = "waiting"
+
+
 def status(prefix):
     if prefix is None:
         return dict(state="unsupported", enabled=False)
@@ -1401,6 +1437,7 @@ def status(prefix):
                 row["activation"] = dict(changed=True)
         except FAILED:
             row["activation"] = dict(unreadable=True)
+    look = {}
     if (prefix / ".watched.json").exists():
         try:
             look = dict(load(prefix / ".watched.json", {}))
@@ -1410,15 +1447,7 @@ def status(prefix):
                             timer=systemctl("is-active", watch_unit()) or "inactive")
         if "windows" in row and isinstance(look.get("looked"), int) and row["watch"]["timer"] == "active":
             row["watch"]["next_look_no_earlier_than"] = look["looked"] + 60
-        if (choice["enabled"] and look.get("result") == "deferred" and type(look.get("looked")) is int
-                and look["looked"] > seen.get("checked", 0)):
-            row["deferred"] = look.get("deferred")
-    if choice["enabled"] and ("deferred" in seen or row.get("deferred")):
-        row["deferred"] = seen.get("deferred", row.get("deferred"))
-        if row["state"] not in ("held", "stopped", "stale", "switching"):
-            detail = row["deferred"]
-            waiting = isinstance(detail, dict) and detail.get("reason") in ("reserved", "busy")
-            row.update(state="waiting" if waiting else "held", reason="update_window")
+    report_deferral(prefix, row, seen, look)
     if starved := starvation(prefix):
         row["starved"] = starved
     return row
