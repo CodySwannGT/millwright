@@ -56,10 +56,18 @@ class Host(unittest.TestCase):
         (self.path / "bin/systemctl").write_text(f'#!/bin/sh\necho "$*" >> {self.log}\nexit 0\n')
         (self.path / "bin/systemctl").chmod(0o700)
         (self.path / "bin/openssl").symlink_to(shutil.which("openssl"))
+        # Give the simulated Linux service a local interpreter path. Homebrew's
+        # versioned Python directory can contain @ even when invoked as python3.
+        python = self.path / "bin/python3"
+        python.symlink_to(sys.executable)
+        # A child interpreter on macOS otherwise resolves the symlink back to
+        # the Homebrew path when it writes its own service definition.
+        (self.path / "pyvenv.cfg").write_text(f"home = {Path(sys.executable).parent}\n")
         env = dict(HOME=str(self.path / "account"), MW_HOME=str(self.path / "home"),
                    PATH=f"{self.path}/bin:/usr/bin:/bin")
         for change in (patch.dict(os.environ, env), patch.object(host.platform, "system", return_value="Linux"),
                        patch.object(host.platform, "machine", return_value="x86_64"),
+                       patch.object(sys, "executable", str(python)),
                        patch.object(host, "PROC", self.path / "proc"),
                        patch.object(host, "SOURCE", self.prefix / "versions" / OLD / "scripts/update_host.py")):
             change.start()
@@ -945,6 +953,19 @@ class Host(unittest.TestCase):
             host.prune(self.prefix)
         self.assertEqual({p.name for p in versions.iterdir()}, {OLD, *names[:host.SPARE], names[-1]})
 
+    def test_service_requires_a_single_safe_interpreter_path(self):
+        for directory in ("two words", "python@3"):
+            with self.subTest(directory=directory), patch.object(sys, "executable", str(self.path / directory / "python3")):
+                with self.assertRaisesRegex(ValueError, "^unsafe_service_argument$"):
+                    host.ensure(self.prefix)
+        self.assertFalse(self.log.exists())
+        for unit in (host.unit, host.watch_unit):
+            self.assertFalse((host.folder() / unit("service")).exists())
+        self.assertTrue(host.ensure(self.prefix))
+        for unit, action in ((host.unit, "run"), (host.watch_unit, "watch")):
+            service = (host.folder() / unit("service")).read_text()
+            self.assertIn(f"ExecStart={self.path}/bin/python3 -IB {self.prefix}/update.py {action}\n", service)
+
     def test_on_by_default_and_off_stays_off(self):
         self.assertEqual(host.find(), self.prefix)
         self.assertTrue(host.ensure(self.prefix))
@@ -1075,6 +1096,7 @@ class Host(unittest.TestCase):
 
         def call(action):
             p = subprocess.run([sys.executable, "-IBc", code, self.prefix / "update.py", action], capture_output=True)
+            self.assertEqual(p.returncode, 0, p.stderr)
             return json.loads(p.stdout)
         self.assertEqual(call("status"), dict(state="scheduled", enabled=True))
         self.assertEqual(call("off"), dict(state="off", enabled=False))
@@ -1860,6 +1882,27 @@ if args[:1] == ["restart"] and "fails" not in (prefix / "supervise.py").read_tex
             self.assertEqual(self.outcome(), "updated")
         self.assertIn("# new installer", (self.prefix / "recovery.py").read_text())
         self.assertEqual(self.calls(), ["new"])
+
+    def test_the_running_release_can_change_before_its_installer_is_refreshed(self):
+        self.programs(supervisor=self.FIRST_SUPERVISOR, installer=INSTALLER)
+        candidate = self.prefix / "versions" / NEW
+        scripts = candidate / "scripts"
+        scripts.mkdir(parents=True)
+        (scripts / "supervise.py").write_text(self.FIRST_SUPERVISOR)
+        (scripts / "release.py").write_text(INSTALLER + "# next installer\n")
+        installer = self.prefix / "recovery.py"
+        with self.published(files=host.inventory(candidate)):
+            self.assertEqual(self.outcome(), "updated")
+            self.assertEqual(self.active(), NEW)
+            self.assertEqual(installer.read_text(), INSTALLER)
+            with patch.object(host, "latest_tag", return_value="v2.0.0"):
+                self.assertFalse(host.watch(self.prefix)["started"])
+            self.assertEqual(installer.read_text(), INSTALLER)
+            self.assertEqual(self.outcome(), "current")
+        self.assertEqual(installer.read_bytes(), (scripts / "release.py").read_bytes())
+        self.assertEqual((self.prefix / "recovery.py.previous").read_text(), INSTALLER)
+        self.assertEqual(self.calls(), ["new"])
+
 
 class Supervisor(unittest.TestCase):
     def test_requires_a_real_pause_flag_and_revision(self):

@@ -83,7 +83,7 @@ class AcceptanceBuild(unittest.TestCase):
 class InstalledScheduling(unittest.TestCase):
     """Run the actual launcher and suite with a two-module stand-in for an installed feed."""
 
-    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False):
+    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False, only=None, ran=2, status=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -105,6 +105,12 @@ class InstalledScheduling(unittest.TestCase):
                     "            print(os.getpid(), file=out)\n"
                     "        self.assertNotIn('MW_PARENT_ONLY', os.environ)\n"
                     f"        self.assertFalse({fail and name == 'alpha'})\n")
+            # When named: a module that writes no trace, and one that holds no test at all.
+            if "test_quiet" in (only or []):
+                (tests / "test_quiet.py").write_text(
+                    "import unittest\nclass Case(unittest.TestCase):\n    def test_quiet(self):\n        pass\n")
+            if "test_empty" in (only or []):
+                (tests / "test_empty.py").write_text("import unittest\n")
         env = {k: v for k, v in os.environ.items() if k not in ("MW_ACCEPT_JOBS", "MW_ACCEPT_MAX_LOAD")}
         env.update(MW_ACCEPT_WAIT_SECONDS="0", MW_PARENT_ONLY="absent from installed tests")
         if jobs is not None:
@@ -112,18 +118,22 @@ class InstalledScheduling(unittest.TestCase):
         if ceiling is not None:
             env["MW_ACCEPT_MAX_LOAD"] = ceiling
         argv = [str(script), "accept", "--feed", str(root), "--prefix", str(prefix), "--evidence", str(evidence)]
+        if only is not None:
+            (root / "only.json").write_text(json.dumps(only))
+            argv += ["--only", str(root / "only.json")]
         mask = os.umask(0o077)
         self.addCleanup(os.umask, mask)
         with mock.patch.dict(os.environ, env, clear=True), mock.patch.object(sys, "argv", argv), \
                 mock.patch.object(accept, "power", return_value=None), \
                 mock.patch.object(accept.subprocess, "run", side_effect=install), redirect_stdout(io.StringIO()):
-            status = accept.main()
-        self.assertEqual(status, int(fail))
+            code = accept.main()
+        self.assertEqual(code, int(fail) if status is None else status)
         result = json.loads((evidence / "run.json").read_text())
-        self.assertEqual(result["exit_code"], status)
-        self.assertEqual((evidence / "cases.json").exists(), not fail)
+        self.assertEqual(result["exit_code"], code)
+        if status is None:
+            self.assertEqual((evidence / "cases.json").exists(), not fail)
         pids = (evidence / "trace.jsonl").read_text().splitlines()
-        self.assertEqual(len(pids), 2)
+        self.assertEqual(len(pids), ran)
         return result, len(set(pids))
 
     def test_serial_request_reaches_the_installed_suite(self):
@@ -172,6 +182,41 @@ class InstalledScheduling(unittest.TestCase):
         with mock.patch.object(accept.subprocess, "Popen", side_effect=lose_setting), \
                 self.assertRaisesRegex(RuntimeError, "inconsistent scheduling"):
             self.launch("6", "99")
+
+    def test_scoped_run_names_what_it_ran_and_never_claims_the_suite(self):
+        full, _ = self.launch("2", "99")
+        self.assertEqual((full["scope"], full["selection"]), ("full", None))
+        for only, jobs in ((["test_beta"], "2"), (["test_beta.Case.test_seen"], "1")):
+            with self.subTest(only=only):
+                result, processes = self.launch(jobs, "99", only=only, ran=1)
+                self.assertEqual(result["scope"], "selected")
+                self.assertEqual(result["selection"]["selectors"], only)
+                self.assertEqual(result["selection"]["sha256"], hashlib.sha256(json.dumps(only).encode()).hexdigest())
+                self.assertEqual((result["passed"], processes), (1, 1))
+                self.assertTrue(result["complete"])
+
+    def test_scoped_run_without_a_trace_is_still_recorded(self):
+        for jobs in ("1", "4"):
+            with self.subTest(jobs=jobs):
+                result, _ = self.launch(jobs, "99", only=["test_quiet"], ran=0)
+                self.assertEqual((result["scope"], result["passed"], result["unmatched"]), ("selected", 1, []))
+                self.assertEqual(result["trace_sha256"], hashlib.sha256(b"").hexdigest())
+
+    def test_every_selected_name_must_run_a_test(self):
+        # A module with no tests loads and runs nothing: the run fails and names it.
+        result, _ = self.launch("2", "99", only=["test_beta", "test_empty"], ran=1, status=1)
+        self.assertEqual((result["scope"], result["unmatched"], result["exit_code"]), ("selected", ["test_empty"], 1))
+        self.assertIs(result["complete"], False)
+        # A case that does not exist fails to load; the run is still recorded as a failed selection.
+        result, _ = self.launch("2", "99", only=["test_beta", "test_beta.Case.test_missing"], ran=1, status=1)
+        self.assertEqual((result["scope"], result["exit_code"]), ("selected", 1))
+        self.assertNotIn("passed", result)
+
+    def test_scoped_selection_must_be_exact_names(self):
+        for only in ([], ["test_beta", "test_beta"], ["beta"], ["test_beta;rm"], ["-v"], "test_beta",
+                     ["test_beta.Case.test_seen.extra"], ["test_beta.Case"], ["test_beta.Case.helper"], [1]):
+            with self.subTest(only=only), self.assertRaisesRegex(SystemExit, "--only"):
+                self.launch(only=only, invalid=True)
 
     def test_bad_limits_stop_before_install(self):
         for jobs, load in (("0", None), ("1.5", None), (None, "-1"), (None, "nan"), (None, "inf")):
