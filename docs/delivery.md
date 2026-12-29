@@ -234,6 +234,10 @@ Set `policy.review.bindings` to map each requirement, exclusion or acceptance st
 
 External announcements are disabled until explicitly granted. Configure `policy.destinations` by name with exact audience, format, consent_until epoch, origin and credential. Provision an announce grant and call notes.publish with destination, project, format, audience and the current draft ID as draft. The operation recomputes the eligible copy. A correction, changed release, wrong audience or pending rollout prevents stale transmission. PUT /announcements/ID contains only schema, audience, format, draft and text. A receiver owns its consented recipient list.
 
+For an announcement or withdrawal, a failed initial lookup leaves the first send available after the outage hold. The controller records the intent immediately before the PUT. From then on, retrying the same operation can only recover its signed receipt. A missing readback can mean the receiver has yet to expose an accepted message. Even a crash between saving intent and sending may leave the message unresolved. Check the original ID with the receiver before taking further action. Preserve receiver deduplication across restarts and recovery.
+
+Treat an existing pending announcement as uncertain during an upgrade. Older controllers recorded intent before the initial lookup and can repeat a PUT after a missing readback. If you roll back to an older controller, reconcile outstanding announcements and corrections directly with the receiver before resuming publication.
+
 The two services share the same request MAC as remote deployment. The body of each PUT and GET response must include id, input (hex SHA-256 of the original PUT body), and state. Use sent for an announcement. CI returns subject, verifier and a cases object mapping each actual case to its verdict. Sign every successful response as X-Signature using hex HMAC-SHA256 of RECEIPT, path and hex response SHA-256 joined with newline. GET returns 404 for an unknown ID. A transport or receipt failure opens a 60-second hold for that grant. Never re-run a paid job on ambiguous state.
 
 ### Combined releases
