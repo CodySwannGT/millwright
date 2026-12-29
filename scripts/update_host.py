@@ -35,7 +35,7 @@ UNITS = {
     "timer": "[Unit]\nDescription=Check for a new Millwright release\n[Timer]\nOnActiveSec=10min\n"
         "OnUnitInactiveSec=15min\nRandomizedDelaySec=5min\n[Install]\nWantedBy=timers.target\n",
 }
-# A light look every minute starts the full check as soon as a new release is latest.
+# A light look every minute starts the full check as soon as a new release is latest: discovery in about a minute, then the full check decides.
 WATCHES = "def watch(prefix):"
 WATCH = {
     "service": "[Unit]\nDescription=Notice a new Millwright release\n[Service]\nType=oneshot\nUMask=0077\n"
@@ -571,23 +571,40 @@ def watch(prefix):
         row = dict(load(note, {}))
     except (ValueError, TypeError):
         row = {}
+    seen = history(prefix)
     try:
         tag = latest_tag()
     except (OSError, ValueError):
         tag, result = None, "outage"  # The full check reports outages. A look every minute only records it.
     else:
-        # Once per tag: a release this factory holds back is not checked again every minute.
-        result = ("none" if tag is None else "current" if tag[1:] == history(prefix).get("latest")
-                  else "repeat" if tag == row.get("started") else "new")
+        if tag is None or tag[1:] == seen.get("latest"):
+            result = "none" if tag is None else "current"
+        elif tag != row.get("started"):
+            result = "new"
+        # A start that joined a check already under way may end before it saw this tag. Retry once if no
+        # check has finished since. After that, a release this factory holds back waits for the normal schedule.
+        elif not row.get("retried") and seen.get("checked", 0) <= row.get("started_at", 0):
+            result = "unchecked"
+        else:
+            result = "repeat"
     now = int(time.time())
     row.update(looked=now, latest=tag, result=result)
-    if result == "new":
-        if systemctl("start", "--no-block", unit("service")):
-            row.update(started=tag, started_at=now, result="started")
+    if result in ("new", "unchecked"):
+        if checking():
+            row["result"] = "busy"  # Nothing recorded, so the next look tries again once this check ends.
+        elif not systemctl("start", "--no-block", unit("service")):
+            row["result"] = "start_failed"
+        elif result == "new":
+            row.update(started=tag, started_at=now, retried=False, result="started")
         else:
-            row["result"] = "start_failed"  # Not recorded as started, so the next look tries again.
+            row.update(retried=True, result="retried")
     store(note, row)
-    return dict(started=row["result"] == "started")
+    return dict(started=row["result"] in ("started", "retried"))
+
+
+def checking():
+    state = systemctl("show", "--property=ActiveState", "--value", unit("service"))
+    return state in ("activating", "active", "deactivating", "reloading")
 
 
 def fetch(url, limit):

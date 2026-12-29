@@ -999,13 +999,28 @@ class Host(unittest.TestCase):
             self.assertFalse(host.watch(self.prefix)["started"])
         self.assertFalse(self.log.exists())
         # A new latest release starts the full check once, even if that check then holds it back.
-        self.assertEqual([look("v2.0.0"), look("v2.0.0")], [True, False])
+        self.assertTrue(look("v2.0.0"))
+        host.record(self.prefix, dict(latest="1.0.0", checked=int(time.time()) + 1))
+        self.assertFalse(look("v2.0.0"))
         self.assertEqual(self.log.read_text().count(start), 1)
         watch = host.status(self.prefix)["watch"]
         self.assertEqual({k: watch[k] for k in ("latest", "result", "started")},
                          dict(latest="v2.0.0", result="repeat", started="v2.0.0"))
         self.assertEqual(watch["timer"], "done")  # The stand-in systemctl succeeds silently.
         self.assertIn("is-active " + host.watch_unit(), self.log.read_text())
+        # No check has finished since that start: one retry, and only while no check is running.
+        host.record(self.prefix, dict(latest="1.0.0", checked=1))
+        with patch.object(host, "checking", return_value=True):
+            self.assertFalse(look("v2.0.0"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "busy")
+        self.assertEqual([look("v2.0.0"), look("v2.0.0")], [True, False])
+        self.assertEqual(self.log.read_text().count(start), 2)
+        # A check that finished after the start decided, even if it held the release back.
+        with patch.object(host, "systemctl", return_value="done"):
+            self.assertTrue(look("v2.0.2"))
+        host.record(self.prefix, dict(latest="1.0.0", checked=int(time.time()) + 1))
+        self.assertFalse(look("v2.0.2"))
+        self.assertEqual(host.status(self.prefix)["watch"]["result"], "repeat")
         # A start that fails is tried again at the next look.
         with patch.object(host, "systemctl", return_value=None):
             self.assertFalse(look("v2.0.1"))
