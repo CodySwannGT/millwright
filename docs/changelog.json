@@ -2,6 +2,14 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.41", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-220", "title": "Run timing-sensitive acceptance modules before parallel work", "body": "The sharded acceptance runner now runs a module whose test class sets requires_exclusive_executor = True on its own, before the parallel pool starts. Only the shared guidance comparison opts in. Every case keeps its deadline, checks and verdicts. Tests and the acceptance runner only. No change to factory operation."},
+        {"id": "release-1.40.40", "title": "1.40.40 is superseded", "body": "1.40.40 failed one installed test while it was being built and was never published. This release carries all of its changes and those of 1.40.39."}
+      ]
+    },
+    {
       "version":"1.40.40", "date":"2026-12-29",
       "audience":"operators",
       "changes":[

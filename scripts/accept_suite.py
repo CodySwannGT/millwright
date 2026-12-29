@@ -82,8 +82,11 @@ class Shards(unittest.TestSuite):
 
     def run(self, result, debug=False):
         known = {}
+        exclusive = set()
         for case in inventory(self):
             known[case.id()] = case
+            if getattr(type(case), "requires_exclusive_executor", False) is True:
+                exclusive.add(type(case).__module__)
         # Timing-sensitive cases fail falsely when the host is oversubscribed (1.40.20: load 120 on 18 CPUs).
         # A module starts only while the load is under the ceiling, unless nothing else is running.
         limit, gate, running = self.limit, threading.Lock(), [0]
@@ -131,14 +134,25 @@ class Shards(unittest.TestSuite):
                                            start_ns=started, end_ns=ended, waits=waits)
                 return module, proc, report
 
+            def collect(outcome):
+                module, proc, report = outcome
+                result.stream.write(proc.stdout.decode(errors="replace"))
+                result.stream.flush()
+                self.merge(result, known, module, proc, report)
+
+            # A shared executor can be busy even on a quiet host. Keep module fixtures
+            # intact and use the same child, deadlines and result checks in both phases.
+            parallel = []
+            for index, group in enumerate(self.groups):
+                module, _, _ = group
+                if module in exclusive:
+                    collect(shard((index, group), time.monotonic_ns() - origin))
+                else:
+                    parallel.append((index, group))
             with ThreadPoolExecutor(max_workers=self.jobs) as pool:
-                # The largest modules start first. Each module's output is printed whole as it finishes.
-                tasks = [pool.submit(shard, item, time.monotonic_ns() - origin) for item in enumerate(self.groups)]
+                tasks = [pool.submit(shard, item, time.monotonic_ns() - origin) for item in parallel]
                 for job in as_completed(tasks):
-                    module, proc, report = job.result()
-                    result.stream.write(proc.stdout.decode(errors="replace"))
-                    result.stream.flush()
-                    self.merge(result, known, module, proc, report)
+                    collect(job.result())
             if trace:
                 # One trace in the parent's module order, whatever order the shards finished in.
                 with open(trace, "ab") as out:
