@@ -72,7 +72,8 @@ def compare_build(root, prepared, meta):
 
 
 
-SELECTOR = re.compile(r"test_[A-Za-z0-9_]+(\.[A-Za-z_][A-Za-z0-9_]*){0,2}")
+# A whole module, or one case as unittest names it. Classes are not selectable: a module is the unit.
+SELECTOR = re.compile(r"test_[A-Za-z0-9_]+(\.[A-Za-z_][A-Za-z0-9_]*\.test[A-Za-z0-9_]*)?")
 
 
 def selected(path):
@@ -247,7 +248,7 @@ def main():
             mode=a.mode,
             # A change-scoped run names exactly what it ran. Whoever reuses earlier results for the rest
             # must prove them separately; this run alone never claims the whole suite.
-            scope="selected" if selection else "full",
+            scope="selected" if selection else ("full" if a.mode == "accept" else a.mode),
             selection=selection,
             command=cmd,
             host=os.uname().sysname,

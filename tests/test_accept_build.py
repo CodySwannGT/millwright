@@ -190,7 +190,7 @@ class InstalledScheduling(unittest.TestCase):
 
     def test_scoped_selection_must_be_exact_names(self):
         for only in ([], ["test_beta", "test_beta"], ["beta"], ["test_beta;rm"], ["-v"], "test_beta",
-                     ["test_beta.Case.test_seen.extra"], [1]):
+                     ["test_beta.Case.test_seen.extra"], ["test_beta.Case"], ["test_beta.Case.helper"], [1]):
             with self.subTest(only=only), self.assertRaisesRegex(SystemExit, "--only"):
                 self.launch(only=only, invalid=True)
 
