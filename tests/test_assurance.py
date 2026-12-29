@@ -397,7 +397,7 @@ class Placement(Case):
         debt = self.c.call("check.debt", dict(project="p"))
         self.assertEqual(debt["outstanding"], 2)
         self.assertEqual(debt["budget"]["load"]["exceeded"], ["deferral_budget_deploys"])
-        # A later release that ran the check before exposure clears the debt behind it.
+        # A later verified release of these same pins clears both deferrals.
         self.release(pins, deferred=())
         self.c.put("verification", self.c.need("release", self.c.need("deployment", "p")["active"])["manifest"]["run"],
                    dict(tests=[dict(rule="content", state="passed"), dict(rule="load", state="passed")]))
@@ -500,11 +500,14 @@ class Periodic(Case):
         ticket = self.c.need("ticket", escape["incident"])
         self.assertEqual((ticket["kind"], ticket["dedup"]), ("incident", core.digest(["p", "load", r3["id"]])))
         rows = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
-        self.assertEqual(rows, {r1["id"]: "verified", r2["id"]: "verified", r3["id"]: "escaped"})
+        self.assertEqual(rows, {r1["id"]: "outstanding", r2["id"]: "verified", r3["id"]: "escaped"})
+        self.assertNotIn(r1["id"], {r["release"] for r in trace["runs"]})
         # Until configure clears it, the same check cannot open a second escape or incident.
         tickets = len(self.c.all("ticket"))
         again, = self.run_periodic(check="load")
         self.assertEqual(again["escape"]["id"], escape["id"])
+        self.assertIn(r1["id"], {r["release"] for r in again["runs"] if r["state"] == "passed"})
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
         self.assertEqual((len(self.c.all("ticket")), len(self.c.all("escape"))), (tickets, 1))
 
     def test_unresolved_escape_blocks_its_check_everywhere(self):
@@ -551,6 +554,236 @@ class Periodic(Case):
         self.assertEqual(r1["manifest"]["previous"], base["id"])
         trace, = self.run_periodic()
         self.assertEqual((trace["baseline"], trace["outcome"], trace["responsible"]), (base["id"], "escape", r1["id"]))
+
+    def test_later_blocking_pass_does_not_clear_different_deployed_pins(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        missed = self.release(self.commit(load="slow"))
+        repaired = self.release(self.commit(load="fast"), deferred=())
+        self.c.put("verification", repaired["manifest"]["run"], dict(tests=[dict(rule="load", state="passed")]))
+        row, = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual(row["status"], "outstanding")
+        trace, = self.run_periodic()
+        self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", missed["id"]))
+
+    def test_passing_active_check_cannot_hide_an_unavailable_older_revision(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        old = self.release(self.commit(notes="first"))
+        current = self.release(self.commit(notes="second"))
+        real = assurance.measure
+
+        def unavailable(c, p, rid, check):
+            if rid == old["id"]:
+                return dict(release=rid, state="unavailable", at=core.now())
+            return real(c, p, rid, check)
+
+        with patch.object(assurance, "measure", unavailable):
+            trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "inconclusive")
+        self.assertFalse(self.c.all("escape"))
+        rows = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual({r["release"]: r["status"] for r in rows},
+                         {old["id"]: "outstanding", current["id"]: "verified"})
+        again, = self.run_periodic()
+        self.assertEqual(again["outcome"], "passed")
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+
+    def test_older_failure_needs_its_own_passing_predecessor(self):
+        # The healthy active revision came later. It cannot establish where the failure began.
+        self.release(self.commit(load="slow"), deferred=())
+        self.release(self.commit(notes="old"))
+        self.release(self.commit(load="fast"))
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "baseline_failing")
+        self.assertIn("incident", trace)
+        self.assertFalse(self.c.all("escape"))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+
+    def test_periodic_budget_keeps_unmeasured_releases_due_and_makes_progress(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        releases = [self.release(self.commit(notes=str(i)))["id"] for i in range(6)]
+        with patch.object(assurance, "MAX_RUNS", 3):
+            first, = self.run_periodic()
+            self.assertEqual(first["outcome"], "partial")
+            self.assertEqual(len(first["runs"]), 3)
+            self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 3)
+            self.assertLessEqual(assurance.due(self.c, self.project())[0], core.now())
+            second, = self.run_periodic()
+            self.assertEqual(second["outcome"], "partial")
+            self.assertEqual(len(second["runs"]), 3)
+            last, = self.run_periodic()
+        self.assertEqual(last["outcome"], "passed")
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+        self.assertEqual({r["release"] for t in (first, second, last) for r in t["runs"]}, set(releases))
+
+    def test_non_deferred_active_failure_is_not_a_deferred_escape(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        older = self.release(self.commit(notes="one"))
+        self.release(self.commit(load="slow"), deferred=())
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "no_debt")
+        self.assertIn("incident", trace)
+        self.assertFalse(self.c.all("escape"))
+        row, = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual((row["release"], row["status"]), (older["id"], "verified"))
+
+    def test_bisection_cannot_skip_a_failing_non_deferred_predecessor(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(notes="first"))
+        earlier = self.release(self.commit(load="slow"), deferred=())
+        latest = self.release(self.commit(notes="second"))
+        trace, = self.run_periodic()
+        self.assertEqual(trace["outcome"], "baseline_failing")
+        self.assertEqual(trace["runs"][-1]["release"], earlier["id"])
+        self.assertFalse(self.c.all("escape"))
+        rows = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual([r["release"] for r in rows if r["status"] == "outstanding"], [latest["id"]])
+
+    def test_released_writer_cannot_verify_a_superseded_trace(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        older = self.release(self.commit(notes="old"))
+        self.release(self.commit(notes="new"))
+        real = assurance.measure
+
+        def change(c, p, rid, check):
+            result = real(c, p, rid, check)
+            if rid == older["id"]:
+                new = dict(c.need("deployment", "p"), active=older["id"])
+                c.put("deployment", "p", new)
+            return result
+
+        with patch.object(assurance, "measure", change):
+            trace, = self.run_periodic()
+        self.assertEqual((trace["outcome"], trace["state"]), ("superseded", "superseded"))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 2)
+        self.assertFalse(self.c.all("escape"))
+
+    def test_open_escape_does_not_starve_newer_unobserved_pins(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        bad = self.release(self.commit(load="slow"))
+        middle = self.release(self.commit(load="fast"))
+        self.release(self.commit(notes="repair"))
+        first, = self.run_periodic()
+        self.assertEqual(first["responsible"], bad["id"])
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 2)
+        second, = self.run_periodic()
+        self.assertIn(middle["id"], [r["release"] for r in second["runs"] if r["state"] == "passed"])
+        self.assertEqual(len(self.c.all("escape")), 1)
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+        args = dict(project="p", expected=self.revision(), settings=PERIODIC, clear=[first["escape"]["id"]])
+        preview = self.c.call("assurance.configure", args)
+        self.c.call("assurance.configure", dict(args, approve=preview["approve"]))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+        statuses = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
+        self.assertEqual(statuses[bad["id"]], "cleared")
+        self.assertEqual(self.run_periodic(), [])
+        self.assertFalse(assurance.owes(self.c, "p"))
+
+    def test_eligible_work_goes_first_even_between_partial_traces(self):
+        import work
+
+        self.release(delivery.heads(self.project()), deferred=())
+        for i in range(4):
+            self.release(self.commit(notes=str(i)), recorded=core.now() - 2 * 86400)
+        ticket = self.ticket()
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
+        order = []
+        real = assurance.measure
+
+        def measured(*args):
+            order.append("measure")
+            return real(*args)
+
+        def dispatch(c, args):
+            self.assertEqual(args["ticket"], ticket["id"])
+            order.append("dispatch")
+            return dict(state="progress")
+
+        with (patch("agents.qualified"), patch.object(work, "order", return_value=[ticket]),
+              patch.object(work, "blockers", return_value=[]), patch.object(work, "run", dispatch),
+              patch.object(assurance, "MAX_RUNS", 2), patch.object(assurance, "measure", measured)):
+            for _ in range(6):
+                order.clear()
+                self.assertEqual(self.c.call("tick", {})["state"], "progress")
+                self.assertEqual(order, ["dispatch", "measure"])
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+        self.assertCountEqual([t["outcome"] for t in self.c.all("assurance_trace")], ["partial", "partial", "passed"])
+
+    def test_unqualified_dispatch_still_checks_deployed_releases(self):
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
+        with patch("agents.qualified", side_effect=core.Error("commission_required")):
+            with self.code("commission_required"):
+                self.c.call("tick", {})
+        self.c.db.rollback()
+        self.c.lock()
+        trace, = self.c.all("assurance_trace")
+        self.assertEqual((trace["outcome"], len(trace["runs"])), ("passed", 1))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+
+    def test_pause_during_dispatch_prevents_a_following_measurement(self):
+        import work
+
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        ticket = self.ticket()
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
+
+        def pause(c, args):
+            c.put("system", "instance", dict(c.need("system", "instance"), paused=True))
+            return dict(state="progress")
+
+        with (patch("agents.qualified"), patch.object(work, "order", return_value=[ticket]),
+              patch.object(work, "blockers", return_value=[]), patch.object(work, "run", pause),
+              patch.object(assurance, "measure", side_effect=AssertionError("paused"))):
+            self.assertEqual(self.c.call("tick", {})["state"], "progress")
+        self.assertFalse(self.c.all("assurance_trace"))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+
+    def test_active_proof_and_pause_preempt_catch_up(self):
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        self.c.put("proof", "busy", dict(state="running"))
+        with patch.object(assurance, "measure", side_effect=AssertionError("verifier in use")):
+            self.c.call("tick", {})
+            self.assertFalse(self.c.all("assurance_trace"))
+            self.c.put("proof", "busy", dict(state="finished"))
+            self.c.put("system", "instance", dict(self.c.need("system", "instance"), paused=True))
+            self.c.call("tick", {})
+            self.assertFalse(self.c.all("assurance_trace"))
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), paused=False))
+        self.c.call("tick", {})
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 0)
+
+    def test_tick_revisits_a_repaired_failure_one_measurement_at_a_time(self):
+        base = self.release(delivery.heads(self.project()), deferred=())
+        old = self.release(self.commit(load="slow"), recorded=core.now() - 2 * 86400)
+        current = self.release(self.commit(load="fast"))
+        for count, release in enumerate((current, old, base), 1):
+            self.c.call("tick", {})
+            trace, = self.c.all("assurance_trace")
+            self.assertEqual(len(trace["runs"]), count)
+            self.assertEqual(trace["runs"][-1]["release"], release["id"])
+            if count < 3:
+                self.assertEqual(trace["state"], "running")
+                self.assertFalse(self.c.all("escape"))
+        self.assertEqual((trace["outcome"], trace["responsible"]), ("escape", old["id"]))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+
+    def test_attribution_cannot_overrun_the_measurement_limit(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        self.release(self.commit(load="slow"))
+        self.release(self.commit(load="fast"))
+        with patch.object(assurance, "MAX_RUNS", 2):
+            trace, = self.run_periodic()
+        self.assertEqual((trace["outcome"], len(trace["runs"])), ("inconclusive", 2))
+        self.assertFalse(self.c.all("escape"))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+
+    def test_missing_blocking_run_is_not_a_pass_even_on_identical_pins(self):
+        pins = delivery.heads(self.project())
+        self.release(pins, deferred=("content",))
+        later = self.release(pins, deferred=())
+        self.c.delete("verification", later["manifest"]["run"])
+        row, = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual((row["check"], row["status"]), ("content", "outstanding"))
 
     def test_rolled_back_release_after_the_active_one_is_traced(self):
         self.release(delivery.heads(self.project()), deferred=())
@@ -700,6 +933,48 @@ class Periodic(Case):
         trace = self.c.need("assurance_trace", trace["id"])
         self.assertEqual((trace["state"], trace["outcome"], trace["responsible"]), ("finished", "escape", r3["id"]))
         self.assertEqual(len(self.c.all("assurance_trace")), 1)
+
+    def test_legacy_trace_upgrades_before_an_old_controller_can_misread_history(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        older = self.release(self.commit(load="slow"))
+        self.release(self.commit(load="fast"))
+        rev = self.project()["rev"]
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        # A previous controller saved only the project revision before the first step.
+        self.c.put("assurance_trace", trace["id"], dict(trace, revision=rev))
+        for phase in ("history", "predecessor"):
+            assurance.step(self.c, trace["id"], "h")
+            saved = self.c.need("assurance_trace", trace["id"])
+            self.assertEqual(saved["phase"], phase)
+            # This is the revision comparison made by the older reader before measuring.
+            self.assertNotEqual(saved["revision"], rev)
+            self.assertEqual(self.c.call("check.debt", dict(project="p"))["trace"]["revision"], rev)
+        done = assurance.complete(self.c, trace["id"], "h")
+        self.assertEqual((done["outcome"], done["responsible"], done["revision"]), ("escape", older["id"], rev))
+
+    def test_unknown_trace_format_is_superseded_without_a_measurement(self):
+        self.release(delivery.heads(self.project()), recorded=core.now() - 2 * 86400)
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        future = dict(trace, revision=dict(project=self.project()["rev"], format=3), phase="future")
+        self.c.put("assurance_trace", trace["id"], future)
+        with patch.object(assurance, "measure", side_effect=AssertionError("unknown trace format")):
+            stale = assurance.step(self.c, trace["id"], "h")
+        self.assertEqual((stale["outcome"], stale["runs"]), ("superseded", []))
+        self.assertFalse(self.c.all("escape"))
+        self.assertLessEqual(assurance.due(self.c, self.project())[0], core.now())
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 1)
+
+    def test_previous_rolled_back_phase_remains_resumable(self):
+        good = self.release(delivery.heads(self.project()), deferred=())
+        bad = self.release(self.commit(load="slow"), state="withdrawn", receipt=dict(artifact="x"))
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        active = assurance.measure(self.c, self.project(), good["id"], "load")
+        older = dict(trace, revision=self.project()["rev"], phase="rolled_back",
+                     rolled_back_releases=[bad["id"]], runs=[active])
+        self.c.put("assurance_trace", trace["id"], older)
+        done = assurance.complete(self.c, trace["id"], "h")
+        self.assertEqual((done["outcome"], done["responsible"]), ("escape", bad["id"]))
+        self.assertEqual([r["release"] for r in done["runs"]], [good["id"], bad["id"]])
 
     def test_tick_waits_for_the_cadence(self):
         self.release(delivery.heads(self.project()))
