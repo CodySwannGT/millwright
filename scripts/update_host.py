@@ -36,10 +36,12 @@ UNITS = {
         "OnUnitInactiveSec=15min\nRandomizedDelaySec=5min\n[Install]\nWantedBy=timers.target\n",
 }
 # A light look every minute starts the full check as soon as a new release is latest.
+WATCHES = "def watch(prefix):"
 WATCH = {
     "service": "[Unit]\nDescription=Notice a new Millwright release\n[Service]\nType=oneshot\nUMask=0077\n"
-        "Environment=PATH={path}\nEnvironment=MW_HOME={home}\nExecStart={python} -IB {prefix}/update.py watch\n"
-        "TimeoutStartSec=60\n",
+        # After a rollback an older update.py without the watch may be in place. Skip cleanly until a newer one returns.
+        "Environment=PATH={path}\nEnvironment=MW_HOME={home}\nExecCondition=/usr/bin/grep -qxF \"" + WATCHES + "\" {prefix}/update.py\n"
+        "ExecStart={python} -IB {prefix}/update.py watch\nTimeoutStartSec=60\n",
     "timer": "[Unit]\nDescription=Look for a new Millwright release every minute\n[Timer]\nOnActiveSec=1min\n"
         "OnUnitInactiveSec=1min\nRandomizedDelaySec=10s\nAccuracySec=5s\n[Install]\nWantedBy=timers.target\n",
 }

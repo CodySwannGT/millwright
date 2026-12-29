@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -976,6 +977,15 @@ class Host(unittest.TestCase):
         service = (host.folder() / host.watch_unit("service")).read_text()
         self.assertIn(f"-IB {self.prefix}/update.py watch", service)
         self.assertIn("OnUnitInactiveSec=1min", (host.folder() / host.watch_unit()).read_text())
+        # An older update.py put back by a rollback has no watch: the unit's condition skips it cleanly.
+        condition = next(line for line in service.splitlines() if line.startswith("ExecCondition="))
+        argv = shlex.split(condition.split("=", 1)[1])
+        self.assertEqual(subprocess.run(argv).returncode, 0)
+        older = (self.prefix / "update.py").read_text().replace(host.WATCHES, "def removed(prefix):")
+        (self.prefix / "update.py").write_text(older)
+        self.assertEqual(subprocess.run(argv).returncode, 1)
+        (self.prefix / "update.py").unlink()
+        self.assertNotIn(subprocess.run(argv, stderr=subprocess.DEVNULL).returncode, (0, 255))
         self.log.unlink()
         start = "start --no-block " + host.unit("service")
 
