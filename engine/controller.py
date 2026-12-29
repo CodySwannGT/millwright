@@ -80,8 +80,21 @@ def invoke(q, *, timer=False):
             import ops
 
             c.actor, c.role = ops.authenticate(c, q.get("token", ""))
-            allowed = {"worker": {"worker.pull", "worker.return", "worker.heartbeat"}, "enroll": {"join"}}
+            allowed = {"worker": {"worker.pull", "worker.return", "worker.heartbeat",
+                                  "worker.checkout", "worker.chunk"}, "enroll": {"join"}}
             require(op in allowed.get(c.role, set()), "denied")
+        if op == "worker.capacity":
+            # Advisory observations must be fresh even with an explicit request ID.
+            # Close the transaction without persisting a request or reservation.
+            require(c.role == "owner", "denied")
+            return dict(r, result=c.call(op, a))
+        if op == "worker.chunk":
+            # A range read is repeatable only while the lease is current. Never put
+            # source bytes in requests, even temporarily, or serve a cached range.
+            require(c.role == "worker", "worker_token_required")
+            part = c.call(op, a)
+            require(ops.authenticate(c, q["token"]) == (c.actor, c.role), "WORKER_REVOKED")
+            return dict(r, result=part)
         key = c.role + "/" + c.actor + "/" + (digest(q["token"]) + "/" if restricted else "") + req
         fp = digest([op, a, c.instance, c.role])
         prev = c.db.execute("select * from requests where id=?", (key,)).fetchone()
@@ -92,7 +105,12 @@ def invoke(q, *, timer=False):
                 "reconcile",
                 "Operation crossed a durable boundary. Inspect history before retrying.",
             )
-            return json.loads(prev["response"])
+            receipt = json.loads(prev["response"])
+            if op == "worker.checkout":
+                import worker_chunks
+
+                worker_chunks.current(c, receipt["result"])
+            return receipt
         if op == "health" and "request" not in q and not a.get("heartbeat"):
             c.observe_storage = not restricted and not a.get("deep") and "max_bytes" not in a and c.db.total_changes == 0
             return dict(r, result=c.call(op, a))

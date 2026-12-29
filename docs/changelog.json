@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.34", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-181", "title": "Resume bounded offline worker checkouts and preview spare capacity", "body": "A controller can send larger approved source trees to separately enrolled offline workers in verified parts. It is off by default: both the project and the client must opt in. The client checks each part and resumes a partial pull, and the controller checks the current lease on every read. After a lost reply, a retry verifies the saved request, the workspace and its Git index and objects, keeps edits, and never starts a second checkout. Ordinary inline pulls now check the source size before creating a worktree, so an oversized pull fails earlier with transfer_limit. Owners can preview whether a qualified spare could help a waiting ticket. The preview is advisory, needs measured cost and timing, and provisions nothing."},
+        {"id": "pr-201", "title": "Record how long each acceptance module waits and runs", "body": "In sharded installed acceptance, the run record now keeps when each test module was queued, admitted and finished, and how often it waited for the load ceiling. Test selection, order, admission and concurrency are unchanged. This is evidence for later scheduling changes."},
+        {"id": "pr-202", "title": "Verify a deferred check only by measuring the release that deferred it", "body": "A periodic pass on the current release no longer marks older deferred releases as verified. A deferral is verified only by a measured pass on its own deployed pins, or by a blocking pass on identical pins. Periodic traces now measure earlier deferred releases and exposed rollbacks even when the current release passes, so a failure users saw and a later release fixed is still recorded. An escape is attributed only when the failing release's actual predecessor passed in the same trace. Catch-up runs after normal work, at most one measurement per tick, within the existing lease. After updating, releases that were treated as verified only because a later release passed become outstanding again until measured. Until the factory catches up, a check at its deferral budget may run blocking on new releases. Rolling back to 1.40.33 while a check is running supersedes it without attributing a failure."}
+      ]
+    },
+    {
       "version":"1.40.33", "date":"2026-12-28",
       "audience":"operators",
       "changes":[

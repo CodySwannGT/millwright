@@ -3,6 +3,7 @@
 
 import argparse
 import base64
+import fcntl
 import hashlib
 import json
 import os
@@ -10,6 +11,7 @@ import platform
 import re
 import resource
 import secrets
+import shutil
 import stat
 import subprocess
 import sys
@@ -34,10 +36,12 @@ def private(p):
 def atomic(p, obj):
     tmp = p.parent / secrets.token_hex(16)
     with tmp.open("x") as f:
+        os.fchmod(f.fileno(), 0o600)
         json.dump(obj, f)
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, p)
+    sync_directory(p.parent)
 
 
 def rpc(a, action, params, token=None, request=None):
@@ -99,15 +103,19 @@ def git(p, repo, *args, data=None):
     ).stdout.decode()
 
 
-def inventory(p):
+def inventory(p, limit=10 << 20, *, hashes=False):
     size = 0
+    files = {}
     for f in (p / "source").rglob("*"):
         require(not f.is_symlink() and f.name.lower() != ".git", "invalid entry")
         if f.is_dir():
             continue
         require(f.is_file() and f.stat().st_nlink == 1, "unsupported file")
         size += f.stat().st_size
-        require(size <= 10 * 1024 * 1024, "source too large")
+        require(size <= limit, "source too large")
+        if hashes:
+            files[f.relative_to(p / "source").as_posix()] = [sha(f.read_bytes()), bool(f.stat().st_mode & 0o111)]
+    return files
 
 
 def checkout(p, receipt):
@@ -136,7 +144,225 @@ def checkout(p, receipt):
     atomic(p / "context.json", receipt["context"])
 
 
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def sha(value):
+    return hashlib.sha256(value).hexdigest()
+
+
+def fingerprint(value):
+    return sha(json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode())
+
+
+def read_chunk(a, receipt, index, token=None):
+    identity = {k: receipt[k] for k in ("attempt", "fence", "manifest")}
+    require(time.time() < receipt["expires"], "stale lease")
+    res = rpc(a, "worker.chunk", dict(identity, index=index), token=token)
+    require(res.pop("attempt") == identity["attempt"] and res.pop("manifest") == identity["manifest"]
+            and res.pop("index") == index, "wrong transfer")
+    require(time.time() < receipt["expires"], "stale lease")
+    if index == "ready":
+        require(set(res) == {"verified"} and res["verified"] is True, "incomplete transfer")
+    return res
+
+
+def index_checkout(a, p, receipt, requested):
+    # A private pending request owns the staging area. Never merge partial input
+    # with a source tree the editor may have touched.
+    m = read_chunk(a, receipt, "manifest")
+    size = m["total"]
+    part = m["part"]
+    require(fingerprint(m) == receipt["manifest"] and m["version"] == 1 and part == 2 << 20,
+            "invalid manifest")
+    require(0 <= size <= receipt["limit"] <= requested << 20 <= 96 << 20
+            and len(m["blocks"]) == (size + part - 1) // part and len(m["files"]) <= 20000,
+            "invalid transfer limits")
+    expected, total = {}, 0
+    for name, length, checksum, mode in m["files"]:
+        repo, sep, rel = name.partition("/")
+        require(sep and re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", repo) and repo in receipt["bases"]
+                and all(item.lower() not in ("", ".", "..", ".git") for item in rel.split("/"))
+                and name not in expected and type(length) is int and length >= 0 and type(mode) is bool,
+                "invalid source inventory")
+        expected[name] = [checksum, mode]
+        total += length
+    require(total == size, "invalid source size")
+    parts = p / "parts"
+    build = p / "building"
+    if not os.path.lexists(p / "source"):
+        require(shutil.disk_usage(p).free > 4 * size + 4096 * len(expected) + (64 << 20), "worker disk pressure")
+        parts.mkdir(mode=0o700, exist_ok=True)
+        require(not parts.is_symlink(), "invalid staging directory")
+        for i, checksum in enumerate(m["blocks"]):
+            dest = parts / str(i)
+            length = min(part, size - part*i)
+            if os.path.lexists(dest):
+                st = dest.lstat()
+                require(stat.S_ISREG(st.st_mode) and st.st_nlink == 1, "invalid staged part")
+                if st.st_size == length and sha(dest.read_bytes()) == checksum:
+                    continue
+            data = base64.b64decode(read_chunk(a, receipt, i)["data"], validate=True)
+            require(len(data) == length and sha(data) == checksum, "corrupt transfer")
+            tmp = parts / "incoming"
+            tmp.unlink(missing_ok=True)
+            with tmp.open("xb") as f:
+                f.write(data)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, dest)
+            sync_directory(parts)
+        # Rebuild only private, unpublished intermediates, never the visible source.
+        for path in (build, p / "git"):
+            if os.path.lexists(path):
+                shutil.rmtree(path)
+        build.mkdir(mode=0o700)
+        (build / "git").mkdir()
+        for repo in receipt["bases"]:
+            require(re.fullmatch("[A-Za-z0-9][A-Za-z0-9._-]*", repo), "invalid repo id")
+            (build / "source" / repo).mkdir(parents=True)
+        position, chunk = 0, b""
+        for name, length, checksum, mode in m["files"]:
+            target = build / "source" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            remaining = length
+            file_hash = hashlib.sha256()
+            with target.open("xb") as out:
+                while remaining:
+                    number, offset = divmod(position, part)
+                    if not offset:
+                        block = parts / str(number)
+                        require(not block.is_symlink() and block.stat().st_size <= part, "invalid staged part")
+                        chunk = block.read_bytes()
+                        require(sha(chunk) == m["blocks"][number], "corrupt transfer")
+                    segment = chunk[offset:offset+remaining]
+                    require(segment, "short transfer")
+                    out.write(segment)
+                    file_hash.update(segment)
+                    position += len(segment)
+                    remaining -= len(segment)
+                require(file_hash.hexdigest() == checksum, "source mismatch")
+                os.fchmod(out.fileno(), 0o700 if mode else 0o600)
+        for repo in receipt["bases"]:
+            git(build, repo, "init", "-b", "local")
+            git(build, repo, "add", "-f", ".")
+            git(build, repo, "commit", "--allow-empty", "-m", "immutable input")
+        os.rename(build / "git", p / "git")
+        sync_directory(p)
+        source = build / "source"
+    else:
+        source = p / "source"
+    require(not source.is_symlink() and source.is_dir(), "invalid source")
+    actual = inventory(source.parent, receipt["limit"], hashes=True)
+    require(actual == expected, "source mismatch")
+    read_chunk(a, receipt, "ready")
+    if source != p / "source":
+        require(not os.path.lexists(p / "source"), "source exists")
+        os.rename(source, p / "source")
+        sync_directory(p)
+    atomic(p / "context.json", receipt["context"])
+    if parts.exists():
+        shutil.rmtree(parts)
+    if build.exists():
+        build.rmdir()
+    return expected
+
+
+def same_request(a, saved):
+    for key in ("ticket", "expected"):
+        value = getattr(a, key, None)
+        require(value is None or saved[key] == value, "different ticket or revision")
+
+
+def confirmation(p, lease, files, binding):
+    heads = {}
+    for repo in lease["bases"]:
+        for path in (p / "source" / repo, p / "git" / repo):
+            require(path.is_dir() and path.resolve() == path, "invalid checkout")
+        try:
+            heads[repo] = git(p, repo, "rev-parse", "--verify", "HEAD^{commit}").strip()
+        except subprocess.CalledProcessError:
+            raise RuntimeError("invalid checkout") from None
+    return fingerprint([binding, lease, private(p / "context.json"), heads, files])
+
+
+def confirmed_checkout(a, p):
+    # A reply can be lost after pending was removed. Inspect the existing
+    # checkout only. Never start another attempt or reconstruct edited files.
+    original = private(p / "lease")
+    lease = json.loads(original)
+    saved = lease.pop("confirmation", None)
+    require(saved and lease.get("manifest"), "no confirmed chunked checkout")
+    same_request(a, lease)
+    require(lease["instance"] == a.instance and 0 < lease["limit"] <= 96 << 20, "different checkout")
+    token = private(a.credential)
+
+    def unchanged():
+        require(not os.path.lexists(p / "receipt"), "already returned")
+        require((p / "source").is_dir() and not (p / "source").is_symlink(), "invalid source")
+        files = inventory(p, lease["limit"], hashes=True)
+        require(confirmation(p, lease, files, sha(token.encode())) == saved, "checkout changed")
+        require(private(a.credential) == token and private(p / "lease") == original, "checkout changed")
+        require(time.time() < lease["expires"], "stale lease")
+
+    unchanged()
+    read_chunk(a, lease, "ready", token)
+    # The commit ID alone does not prove that the private index and the
+    # original objects needed to construct a return patch are still usable.
+    for repo in lease["bases"]:
+        try:
+            git(p, repo, "diff", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "HEAD", "--")
+            git(p, repo, "fsck", "--full", "--no-reflogs", "--no-dangling", "HEAD")
+        except subprocess.CalledProcessError:
+            raise RuntimeError("invalid checkout") from None
+    unchanged()
+    return dict(lease, confirmation=saved)
+
+
+def acquire(a, p):
+    # Serialize retries of one local destination. The server independently
+    # authenticates the worker and checks the lease for every chunk.
+    fd = os.open(p, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if a.action == "retry" and not os.path.lexists(p / "pending"):
+            return confirmed_checkout(a, p)
+        q = json.loads(private(p / "pending"))
+        same_request(a, q["args"])
+        mode = q.get("op", "worker.pull")
+        require(mode in ("worker.pull", "worker.checkout"), "unknown transfer")
+        token = private(a.credential)
+        if "op" in q:
+            require(q.get("instance") == a.instance and q.get("binding") == sha(token.encode()),
+                    "different worker or controller")
+        receipt = rpc(a, mode, q["args"], token=token, request=q["request"])
+        require(receipt["expires"] > time.time(), "stale lease")
+        lease = dict(attempt=receipt["attempt"], fence=receipt["fence"], expires=receipt["expires"],
+                     bases=receipt["bases"], instance=a.instance)
+        if mode == "worker.checkout":
+            files = index_checkout(a, p, receipt, q["args"]["mib"])
+            lease.update(manifest=receipt["manifest"], limit=receipt["limit"],
+                         ticket=q["args"]["ticket"], expected=q["args"]["expected"])
+            lease["confirmation"] = confirmation(p, lease, files, q["binding"])
+        else:
+            checkout(p, receipt)
+        require(receipt["expires"] > time.time(), "stale lease")
+        atomic(p / "lease", lease)
+        (p / "pending").unlink()
+        sync_directory(p)
+        return lease
+    finally:
+        os.close(fd)
+
+
 def work(a):
+    if a.chunked_mib is not None:
+        require(a.action in ("pull", "run") and 1 <= a.chunked_mib <= 96, "invalid transfer limit")
     if a.action == "join":
         require(a.invitation, "specify --invitation")
         if not a.credential.exists():
@@ -165,34 +391,23 @@ def work(a):
     require(not a.credential.resolve().is_relative_to(p), "credential cannot be in workspace")
     if a.action in ("pull", "run"):
         require(a.ticket and a.expected, "specify --ticket and --expected")
-        p.mkdir()
+        p.mkdir(mode=0o700)
         args = dict(ticket=a.ticket, expected=a.expected)
-        rid = secrets.token_hex(16)
-        atomic(p / "pending", dict(request=rid, args=args))
+        if a.chunked_mib:
+            args["mib"] = a.chunked_mib
+        atomic(p / "pending", dict(request=secrets.token_hex(16), args=args,
+                                   instance=a.instance, binding=sha(private(a.credential).encode()),
+                                   op="worker.checkout" if a.chunked_mib else "worker.pull"))
     if a.action in ("pull", "run", "retry"):
-        q = json.loads(private(p / "pending"))
-        receipt = rpc(a, "worker.pull", q["args"], request=q["request"])
-        require(receipt["expires"] > time.time(), "stale lease")
-        atomic(
-            p / "lease",
-            dict(
-                attempt=receipt["attempt"],
-                fence=receipt["fence"],
-                expires=receipt["expires"],
-                bases=receipt["bases"],
-                instance=a.instance,
-            ),
-        )
-        checkout(p, receipt)
-        require(receipt["expires"] > time.time(), "stale lease")
-        (p / "pending").unlink()
+        lease = acquire(a, p)
         if a.action != "run":
-            return dict(attempt=receipt["attempt"], expires=receipt["expires"], source=str(p / "source"))
-        require(a.patch and a.repo in receipt["bases"], "specify --patch and --repo")
+            return dict(attempt=lease["attempt"], expires=lease["expires"], source=str(p / "source"))
+        require(a.patch and a.repo in lease["bases"], "specify --patch and --repo")
         git(p, a.repo, "apply", "--whitespace=error", "-", data=a.patch.read_bytes())
+    require(not os.path.lexists(p / "pending"), "incomplete transfer")
     lease = json.loads(private(p / "lease"))
     require(lease["instance"] == a.instance and lease["expires"] > time.time(), "stale lease")
-    inventory(p)
+    inventory(p, lease.get("limit", 10 << 20))
     patches = {}
     for repo in lease["bases"]:
         git(p, repo, "add", "-f", "-A", ".")
@@ -219,8 +434,7 @@ def work(a):
     return result
 
 
-def main():
-    os.umask(0o077)
+def parser():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("action", choices=("join", "heartbeat", "pull", "retry", "return", "run"))
     transport = cli.add_mutually_exclusive_group(required=True)
@@ -235,8 +449,14 @@ def main():
     cli.add_argument("--patch", type=Path)
     cli.add_argument("--prediction", type=Path, help="Private JSON check forecasts for this return, outside source")
     cli.add_argument("--repo", default="app")
+    cli.add_argument("--chunked-mib", type=int, help="Opt into resumable pull or run with this source ceiling")
+    return cli
+
+
+def main():
+    os.umask(0o077)
     try:
-        print(json.dumps(work(cli.parse_args())))
+        print(json.dumps(work(parser().parse_args())))
     except RuntimeError as e:
         print(json.dumps(dict(error=str(e))))
         return 1

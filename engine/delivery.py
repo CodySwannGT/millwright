@@ -90,6 +90,15 @@ def guard(c, ticket, attempt):
     return t
 
 
+def check_transfer_size(sizes):
+    """Count canonical file-map bytes without reading or encoding the Git blobs."""
+    size = 2  # braces
+    for index, (name, length) in enumerate(sizes):
+        # Quoted, escaped path, colon and two quotes around the base64 value.
+        size += (index > 0) + len(canonical(name)) + 3 + 4 * ((length + 2) // 3)
+    require(size < 12 << 20, "transfer_limit")
+
+
 def prepare(c, a):
     attempt = safe(a["attempt"])
     t = guard(c, a["ticket"], attempt)
@@ -100,12 +109,28 @@ def prepare(c, a):
         require(existing["ticket"] == t["id"] and not existing.get("removed"), "wrong_workspace")
         return existing
     started = time.monotonic()
+    bases = heads(p)
+    if c.role == "worker" and not t.get("checkpoint"):
+        # A rejected pull rolls back SQLite, but cannot roll back a Git worktree.
+        # Use the checkout's exact pins and exclusions. A restored draft may
+        # replace any file, so it still relies on the final worker payload check.
+        entries = delivery_inputs.entries(p, bases, git)
+        if "chunk_limit" in a:
+            import worker_chunks
+
+            storage = c.need("reservation", attempt)["limits"]["storage"]
+            worker_chunks.preflight(entries, a["chunk_limit"], storage)
+        else:
+            check_transfer_size((name, size) for _, name, _, _, size in entries)
     root = c.home / "workspaces" / attempt
     root.mkdir(parents=True, exist_ok=True)
-    bases = heads(p)
     paths, metadata = {}, {}
     branch = "agent/" + safe(t["id"]) + "-" + attempt
     limit = delivery_inputs.limits(p["policy"])[0]
+    if c.role == "worker" and "chunk_limit" in a:
+        # Preserve the intersection on return, including the controller's
+        # independent application of a patch from any compatible client.
+        limit = min(limit, a["chunk_limit"])
     folders = {name: root / safe(name) for name in mirrors(p)}
     for folder in folders.values():
         require(not folder.exists(), "recover_workspace", str(folder))
