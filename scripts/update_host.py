@@ -111,7 +111,9 @@ def unit(kind="timer"):
 
 
 def watch_unit(kind="timer"):
-    return unit(kind).replace(".", "-watch.", 1)
+    """Outside millwright-updates-*: tools that read any active unit of that name as an update in progress must not
+    see the minute look as one."""
+    return "millwright-watch-" + controller_unit().name.split(".")[2] + "." + kind
 
 
 def load(path, default):

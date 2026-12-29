@@ -1,4 +1,5 @@
 import argparse
+import fnmatch
 import hashlib
 from http.client import IncompleteRead
 import io
@@ -1129,6 +1130,13 @@ class Host(unittest.TestCase):
             other = host.unit()
         self.assertNotEqual(host.unit(), other)
         self.assertRegex(host.unit(), "^millwright-updates-[0-9a-f]{16}[.]timer$")
+        # The minute look shares the factory's ID but not the full update's name, so a check for any active
+        # millwright-updates-*.service never mistakes a look for an update.
+        self.assertRegex(host.watch_unit(), "^millwright-watch-[0-9a-f]{16}[.]timer$")
+        self.assertEqual(host.watch_unit().split("-")[2], host.unit().split("-")[2])
+        self.assertFalse(fnmatch.fnmatch(host.watch_unit("service"), "millwright-updates-*.service"))
+        self.assertFalse(fnmatch.fnmatch(host.watch_unit("service"), "millwright-updates*"))
+        self.assertTrue(fnmatch.fnmatch(host.unit("service"), "millwright-updates-*.service"))
 
     def test_the_engine_behaves_as_the_updater_expects(self):
         f = Factory(self.path / "engine")
