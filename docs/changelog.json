@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.40", "date":"2026-12-29",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-217", "title": "Fail acceptance when a worker exits after reporting success", "body": "A parallel acceptance worker that writes a passing report and then exits with an error now fails the run, and the passing case list is withheld. Failures, errors and skips are reported as before."},
+        {"id": "pr-218", "title": "Show which executor interrupted worker qualification during acceptance", "body": "When worker qualification fails unexpectedly during the installed tests, the test client reads at most one committed proof and adds a note naming the probe, the recognized executor, the exception class and the product result. Missing or mismatched evidence leaves the original failure as it was. Test client only. No change to factory operation or release test selection."},
+        {"id": "release-1.40.39", "title": "1.40.39 is superseded", "body": "1.40.39 was published but failed its downloaded readback. It was never made the default for automatic updates. This release carries all of its changes."}
+      ]
+    },
+    {
       "version":"1.40.39", "date":"2026-12-29",
       "audience":"operators",
       "changes":[

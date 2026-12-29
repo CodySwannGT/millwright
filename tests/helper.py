@@ -28,14 +28,14 @@ class Factory:
         self.home = Path(home or self.tmp.name).resolve()
         self("setup")
 
-    def _invoke(self, q):
+    def _invoke(self, q, *, timeout=420):
         return subprocess.run(
             [BIN, "rpc"],
             input=json.dumps(dict({"schema": 1}, **q)),
             env=dict(os.environ, MW_HOME=str(self.home)),
             capture_output=True,
             text=True,
-            timeout=420,
+            timeout=timeout,
         )
 
     def _report(self, q, expected):
@@ -146,10 +146,56 @@ class Factory:
             print(p.stderr)
         return r
 
+    def _commission_probe(self, reply):
+        # Commission commits its proofs before reporting a refusal. Read the first
+        # unavailable executor once, before the test removes its private home.
+        try:
+            instance = reply["instance"]
+            probes = json.loads(reply["message"])
+            if not re.fullmatch("[a-f0-9]{32}", instance) or not isinstance(probes, list) or len(probes) != 3:
+                return
+            for index, probe in enumerate(probes, 1):
+                if probe["state"] == "unavailable" and probe["reason"] == "executor_unavailable":
+                    break
+            else:
+                return
+            candidate = probe["candidate"]
+            if not re.fullmatch("[a-f0-9]{32}", candidate):
+                return
+            # Never trace a proof. It can include the product's command, logs and files.
+            request = dict(op="record", target=instance, args=dict(kind="proof", id=candidate))
+            process = self._invoke(request, timeout=10)
+            record = json.loads(process.stdout)
+            if (process.returncode or record["ok"] is not True or record["reason"] != "ok"
+                    or record["target"] != "record" or record["instance"] != instance):
+                return
+            proof = record["result"]
+            if (proof["verifier"] != instance or proof["id"] != candidate or proof["passed"] is not False
+                    or any(proof[key] != probe[key] for key in ("candidate", "state", "reason", "evidence"))):
+                return
+            match = re.fullmatch(
+                r"(docker|node) (TimeoutExpired|FileNotFoundError|PermissionError|OSError)", proof["message"]
+            )
+            if not match:
+                return
+            product = "no_result"
+            if proof["tests"] != []:
+                test, = proof["tests"]
+                if test["rule"] != "product" or test["state"] not in ("passed", "failed", "unavailable"):
+                    return
+                product = test["state"]
+            return dict(commission_probe=index, executor=match[1], cause=match[2], product=product)
+        except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+            return  # Diagnostic readback must never replace the original assertion.
+
     def __call__(self, op, **args):
         r = self.rpc(dict(op=op, args=args), expected=True)
         if not r["ok"]:
-            raise AssertionError((op, r))
+            error = AssertionError((op, r))
+            if op == "commission" and r.get("reason") == "qualification_failed":
+                if detail := self._commission_probe(r):
+                    error.add_note(json.dumps(detail, sort_keys=True))
+            raise error
         return r["result"]
 
     def fail(self, op, **args):

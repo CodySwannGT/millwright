@@ -475,6 +475,15 @@ class ParallelCases(unittest.TestCase):
         self.assertIsNone(report)
         self.assertIn("Shard exited 3 without a report", proc.stderr)
 
+    def test_shard_failing_after_writing_a_passing_report_fails_the_run(self):
+        extra = {"test_gamma": "import atexit, os, unittest\nclass Gamma(unittest.TestCase):\n"
+                               "    def test_late_failure(self): atexit.register(os._exit, 1)\n"}
+        proc, report, _ = self.run_suite(4, extra)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(report)
+        self.assertIn("Shard exited 1 after reporting success", proc.stderr)
+        self.assertIn("Ran 4 tests", proc.stderr)
+
     def test_unsupported_options_run_serially(self):
         proc, report, _ = self.run_suite(4, selectors=("discover", "-v", "-k", "three"))
         self.assertEqual(proc.returncode, 0, proc.stderr)
