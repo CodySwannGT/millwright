@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.44", "date":"2026-12-30",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-243", "title": "See which needs a project has covered and offer options for the gaps", "body": "millwright quality guardrails --project NAME now answers plain questions in nine areas, such as testing, review, leaked credentials, security, load and recovery, whatever tool, vendor, person or agent covers them. An agent records answers with evidence using guardrail.assess, and guardrail.choose records the client's pick as one unapproved ticket. Nothing is installed, enforced or paid for. Readiness changes only for a mission that asks for an area. The report no longer proposes work just because it did not recognize a tool. Run millwright ontology.index '{\"project\":\"NAME\"}' once per existing project before recording answers."},
+        {"id": "pr-245", "title": "Keep the earlier mission-priority test and correct the guardrails guide", "body": "Restores the earlier mission-priority test under its original name, with a check that a mission moves the riskier gap to the front of next while high importance still wins, and corrects the guardrails guide: mission signals order next, not proposals. Tests and documentation only."},
+        {"id": "release-1.40.43", "title": "1.40.43 was refused at registration", "body": "1.40.43 removed an installed test that 1.40.42 ran. The release check refused it before anything was built or published. This release carries its change together with the restored test."}
+      ]
+    },
+    {
       "version":"1.40.42", "date":"2026-12-30",
       "audience":"operators",
       "changes":[
