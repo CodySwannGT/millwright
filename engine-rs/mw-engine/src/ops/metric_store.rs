@@ -52,7 +52,9 @@ fn sql(e: rusqlite::Error) -> Error {
         rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::DiskFull => {
             Error::raised("OperationalError")
         }
-        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation => {
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
             Error::raised("IntegrityError")
         }
         _ => Error::raised("OperationalError"),
@@ -174,12 +176,13 @@ pub fn provider_id(value: &Value) -> Result<Value, Error> {
 
 /// `x // DAY` for an int or float `at`.
 fn day(at: &Value) -> Result<Value, Error> {
+    // An integer above i64 still has a day number; binding it later raises OverflowError.
+    if let Some(big) = at.as_u64().filter(|_| at.as_i64().is_none()) {
+        return Ok(json!(big / DAY as u64));
+    }
     match py::Num::of(at)? {
         py::Num::Int(i) => Ok(json!(py::floordiv(i, DAY))),
-        py::Num::Float(x) => {
-            let q = (x / DAY as f64).floor();
-            py::Num::Float(q).value()
-        }
+        py::Num::Float(x) => py::Num::Float(py::float_floordiv(x, DAY as f64)).value(),
     }
 }
 
@@ -348,9 +351,8 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
     let at = now();
     let started = process_time();
     if let Some(l) = &last {
-        let head = c
-            .db
-            .query_row(
+        let head =
+            c.db.query_row(
                 "SELECT hash FROM events WHERE seq=?",
                 [bind(&l["seq"])?],
                 |r| Ok(column(r.get_ref(0)?)),
@@ -476,10 +478,11 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
             let found = facts(c.db, c.instance, c.home, db, event)?;
             for (index, fact) in found.iter().enumerate() {
                 let index = index as i64;
-                if let Some(p) = &partial {
-                    if seq == int(&p["seq"]) && index < int(&p["consumed"]) {
-                        continue;
-                    }
+                if let Some(p) = &partial
+                    && seq == int(&p["seq"])
+                    && index < int(&p["consumed"])
+                {
+                    continue;
                 }
                 if projected >= PAGE {
                     exec(
@@ -507,9 +510,8 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
     if trimmed == 0 && high == end {
         trimmed = prune(db, at, floor)?;
     }
-    let head = c
-        .db
-        .query_row("SELECT hash FROM events WHERE seq=?", [high], |r| {
+    let head =
+        c.db.query_row("SELECT hash FROM events WHERE seq=?", [high], |r| {
             Ok(column(r.get_ref(0)?))
         })
         .optional()
@@ -657,7 +659,10 @@ mod tests {
 
     fn dump(db: &Connection) -> Value {
         let mut out = Map::new();
-        for (table, order) in [("facts", "origin,ref"), ("daily", "project,source,metric,day")] {
+        for (table, order) in [
+            ("facts", "origin,ref"),
+            ("daily", "project,source,metric,day"),
+        ] {
             let found = rows(db, &format!("SELECT * FROM {table} ORDER BY {order}"), &[]).unwrap();
             out.insert(
                 table.into(),
@@ -687,7 +692,8 @@ mod tests {
             let a = &case["args"];
             let got = match case["fn"].as_str().unwrap() {
                 "reference" => outcome(
-                    reference(a[0].as_str().unwrap(), a[1].as_str().unwrap(), &a[2]).map(Value::from),
+                    reference(a[0].as_str().unwrap(), a[1].as_str().unwrap(), &a[2])
+                        .map(Value::from),
                 ),
                 "provider_id" => outcome(provider_id(&a[0])),
                 "steps" => {
@@ -716,7 +722,9 @@ mod tests {
                     match result {
                         Ok(_) => {
                             let mut decoded = Vec::new();
-                            let mut stmt = db.prepare("SELECT * FROM facts ORDER BY origin,ref").unwrap();
+                            let mut stmt = db
+                                .prepare("SELECT * FROM facts ORDER BY origin,ref")
+                                .unwrap();
                             let mut q = stmt.query([]).unwrap();
                             while let Some(r) = q.next().unwrap() {
                                 decoded.push(decode(r).unwrap());

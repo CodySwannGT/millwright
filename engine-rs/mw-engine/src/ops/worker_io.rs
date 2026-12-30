@@ -61,13 +61,13 @@ fn os_error(e: &std::io::Error) -> Error {
 }
 
 /// `delivery_checks.remove(name)`.
-fn remove(_name: &str) -> Result<(), Error> {
-    Err(crate::pending("delivery_checks.remove"))
+fn remove(name: &str) -> Result<(), Error> {
+    super::delivery_checks::remove(name, None)
 }
 
 /// `delivery_checks.PRIVATE.search(path)`.
-fn private(_path: &str) -> Result<bool, Error> {
-    Err(crate::pending("delivery_checks.PRIVATE"))
+fn private(path: &str) -> Result<bool, Error> {
+    Ok(super::delivery_checks::PRIVATE.is_match(path))
 }
 
 /// What the drain loop saw: stdout, the first 12,000 bytes of stderr.
@@ -248,7 +248,9 @@ pub fn exchange(
     let deadline = py::value::getitem(budget, "expires")?;
     let remaining = py::Num::of(py::value::getitem(budget, "remaining_seconds")?)?.float();
     let end = monotonic() + remaining;
-    let (program, args) = cmd.split_first().ok_or_else(|| Error::raised("IndexError"))?;
+    let (program, args) = cmd
+        .split_first()
+        .ok_or_else(|| Error::raised("IndexError"))?;
     let mut command = Command::new(program);
     command
         .args(args)
@@ -396,10 +398,7 @@ fn receive_inner(
         index += 1;
         if entry.name == b"answer" {
             require(
-                answer.is_none()
-                    && entry.isfile()
-                    && entry.size < 4 << 20
-                    && !entry.issparse(),
+                answer.is_none() && entry.isfile() && entry.size < 4 << 20 && !entry.issparse(),
                 "invalid_output",
                 "",
             )?;
@@ -459,7 +458,11 @@ fn write_member(
     let data = archive.read_data(entry).map_err(tar)?;
     f.write_all(&data).map_err(|e| os_error(&e))?;
     drop(f);
-    let mode = if entry.mode & 0o111 != 0 { 0o755 } else { 0o644 };
+    let mode = if entry.mode & 0o111 != 0 {
+        0o755
+    } else {
+        0o644
+    };
     std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(mode)).map_err(|e| os_error(&e))
 }
 
@@ -500,10 +503,10 @@ mod tests {
             };
             let mut budget = case["budget"].clone();
             // The recorded wall-clock deadlines were relative to when Python ran.
-            if let Some(e) = budget.get("expires").and_then(Value::as_i64) {
-                if e > 1000 {
-                    budget["expires"] = json!(wall() as i64 + 3600);
-                }
+            if let Some(e) = budget.get("expires").and_then(Value::as_i64)
+                && e > 1000
+            {
+                budget["expires"] = json!(wall() as i64 + 3600);
             }
             let dir = std::env::temp_dir().join(format!("mw-worker-io-{}-{n}", std::process::id()));
             std::fs::create_dir_all(&dir).unwrap();
@@ -532,6 +535,116 @@ mod tests {
                 },
             };
             assert_eq!(got, case["expect"], "case {n}: {}", case["cmd"]);
+        }
+    }
+
+    fn unbase64(s: &str) -> Vec<u8> {
+        let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        let (mut acc, mut bits, mut out) = (0u32, 0, Vec::new());
+        for b in s.bytes().filter(|b| *b != b'=') {
+            acc = (acc << 6) | table.iter().position(|t| *t == b).unwrap() as u32;
+            bits += 6;
+            if bits >= 8 {
+                bits -= 8;
+                out.push((acc >> bits) as u8);
+                acc &= (1 << bits) - 1;
+            }
+        }
+        out
+    }
+
+    /// The generator's listing: directories, then each file's mode and digest, in walk order.
+    fn tree(base: &Path, rel: &str, out: &mut Vec<Value>) {
+        use std::os::unix::fs::PermissionsExt;
+        let mut entries: Vec<(String, bool)> = std::fs::read_dir(base.join(rel))
+            .unwrap()
+            .map(|e| {
+                let e = e.unwrap();
+                (
+                    e.file_name().into_string().unwrap(),
+                    e.file_type().unwrap().is_dir(),
+                )
+            })
+            .collect();
+        entries.sort();
+        let join = |name: &str| {
+            if rel.is_empty() {
+                name.to_string()
+            } else {
+                format!("{rel}/{name}")
+            }
+        };
+        if !rel.is_empty() {
+            out.push(json!([rel, "dir"]));
+        }
+        for (name, dir) in &entries {
+            if !dir {
+                let path = base.join(join(name));
+                let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+                let data = std::fs::read(&path).unwrap();
+                out.push(json!([
+                    join(name),
+                    format!("0o{mode:o}"),
+                    mw_core::sha256_hex(&data)
+                ]));
+            }
+        }
+        for (name, dir) in &entries {
+            if *dir {
+                tree(base, &join(name), out);
+            }
+        }
+    }
+
+    #[test]
+    fn receive_matches_python() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/vectors/worker_receive.json");
+        let cases: Vec<Value> =
+            serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(cases.len() > 40);
+        for case in &cases {
+            let scratch = crate::ops::twin::Scratch::new("receive");
+            let paths: Vec<(String, PathBuf)> = case["names"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|n| {
+                    let n = n.as_str().unwrap();
+                    (n.to_string(), scratch.0.join(n))
+                })
+                .collect();
+            let got = receive(
+                &unbase64(case["payload"].as_str().unwrap()),
+                &paths,
+                case["limit"].as_i64().unwrap().into(),
+                case["source_limit"].as_i64().unwrap().into(),
+            );
+            let got = match got {
+                Ok(answer) => {
+                    let mut text = String::new();
+                    let table = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+                    for chunk in answer.chunks(3) {
+                        let n = chunk.iter().fold(0u32, |a, b| (a << 8) | u32::from(*b))
+                            << (8 * (3 - chunk.len()));
+                        for i in 0..4 {
+                            if i <= chunk.len() {
+                                text.push(table[(n >> (18 - 6 * i)) as usize & 63] as char);
+                            } else {
+                                text.push('=');
+                            }
+                        }
+                    }
+                    json!({"ok": text})
+                }
+                Err(e) => match e.exception {
+                    Some(name) => json!({"raised": name}),
+                    None => json!({"error": e.code}),
+                },
+            };
+            let mut listing = Vec::new();
+            tree(&scratch.0, "", &mut listing);
+            assert_eq!(got, case["expect"], "{}", case["label"]);
+            assert_eq!(Value::Array(listing), case["tree"], "{}", case["label"]);
         }
     }
 }

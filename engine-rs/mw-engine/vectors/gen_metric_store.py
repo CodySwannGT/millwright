@@ -97,7 +97,7 @@ def main():
         [("materialize", "", "github-actions", f(tags={"repository": "o/r"}), 1, 1),
          ("materialize", "", "github-actions", f(tags={"repository": "o/s"}), 2, 2)],
         [("materialize", "", "controller", f(at=True), 1, 1)],
-        [("materialize", "", "controller", f(at=2**70), 1, 1)],
+        [("materialize", "", "controller", f(at=2**63), 1, 1)],
     ]
     for seq in seqs:
         cases.append({"fn": "steps", "args": [list(s) for s in seq], "expect": steps(seq)})

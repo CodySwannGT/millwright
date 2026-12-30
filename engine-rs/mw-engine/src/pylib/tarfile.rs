@@ -100,10 +100,8 @@ pub fn int_str(text: &str, base: u32) -> Option<i128> {
             ascii.push(ch as u8);
         } else if is_space(ch) {
             ascii.push(b' ');
-        } else if let Some(d) = digit(ch) {
-            ascii.push(b'0' + d as u8);
         } else {
-            return None;
+            ascii.push(b'0' + digit(ch)? as u8);
         }
     }
     int_ascii(&ascii, base, b" \t\n\x0b\x0c\r")
@@ -195,7 +193,9 @@ fn nti(s: &[u8]) -> Result<i128, E> {
             n = n.saturating_mul(256).saturating_add(i128::from(b));
         }
         if first == 0o377 {
-            let span = 1i128.checked_shl(8 * (s.len() as u32 - 1)).unwrap_or(i128::MAX);
+            let span = 1i128
+                .checked_shl(8 * (s.len() as u32 - 1))
+                .unwrap_or(i128::MAX);
             n = -(span.saturating_sub(n));
         }
         return Ok(n);
@@ -403,10 +403,7 @@ impl<'a> Archive<'a> {
                 nti(field(pos + 12, pos + 24))?;
                 pos += 24;
             }
-            extended = *buf
-                .get(504)
-                .ok_or(E::Fail(Fail::Raised("IndexError")))?
-                != 0;
+            extended = *buf.get(504).ok_or(E::Fail(Fail::Raised("IndexError")))? != 0;
         }
         m.sparse = true;
         m.offset_data = self.pos;

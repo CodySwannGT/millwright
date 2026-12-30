@@ -176,9 +176,13 @@ fn with(base: &Value, changes: &[(&str, Value)]) -> Result<Map<String, Value>, E
 /// Holdout orchestration and decision logic are one trusted instrument.
 pub fn fingerprint(root: &Path) -> Result<String, Error> {
     let mut parts = Vec::new();
-    for name in ["economy_trials.py", "economy_learn.py", "delivery_checks.py"] {
-        let bytes = std::fs::read(root.join("engine").join(name))
-            .map_err(|e| py::value::os_error(&e))?;
+    for name in [
+        "economy_trials.py",
+        "economy_learn.py",
+        "delivery_checks.py",
+    ] {
+        let bytes =
+            std::fs::read(root.join("engine").join(name)).map_err(|e| py::value::os_error(&e))?;
         parts.push(json!(mw_core::sha256_hex(&bytes)));
     }
     dig(&Value::Array(parts))
@@ -186,26 +190,29 @@ pub fn fingerprint(root: &Path) -> Result<String, Error> {
 
 // ---- Calls into modules that are not in Rust yet.
 
-fn image(_profile: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_checks.image"))
+fn image(profile: &Value) -> Result<Value, Error> {
+    super::delivery_checks::image(profile).map(Value::from)
 }
 
 fn runtime() -> Result<Vec<String>, Error> {
-    Err(crate::pending("delivery_checks.RUNTIME"))
+    Ok(super::delivery_checks::RUNTIME
+        .iter()
+        .map(|s| (*s).to_string())
+        .collect())
 }
 
 /// `delivery_checks.cmd(*args, stdin=..., diagnostics=..., check=False, timeout=5)`: the exit
 /// status and decoded output, filling `diagnostics`.
 fn cmd(
-    _args: &[String],
-    _stdin: &[u8],
-    _diagnostics: &mut Map<String, Value>,
+    args: &[String],
+    stdin: &[u8],
+    diagnostics: &mut Map<String, Value>,
 ) -> Result<(i64, String), Error> {
-    Err(crate::pending("delivery_checks.cmd"))
+    super::delivery_checks::cmd(args, stdin, 5.0, None, false, Some(diagnostics))
 }
 
-fn remove(_name: &str) -> Result<(), Error> {
-    Err(crate::pending("delivery_checks.remove"))
+fn remove(name: &str) -> Result<(), Error> {
+    super::delivery_checks::remove(name, None)
 }
 
 fn work_current(_c: &mut Store, _ticket: &Value) -> Result<Value, Error> {
@@ -269,7 +276,10 @@ pub fn profile(c: &Store, name: &Value) -> Result<Value, Error> {
         && !py::truthy(&get_or(&p, "volume", Value::Null)?)
         && py::eq(&get_or(&p, "network", json!("none"))?, &json!("none"))
         && get_or(&p, "quota", Value::Null)?.is_null()
-        && within(&get_or(&p, "roles", json!(["evaluation"]))?, &json!("evaluation"))?;
+        && within(
+            &get_or(&p, "roles", json!(["evaluation"]))?,
+            &json!("evaluation"),
+        )?;
     require(ok, "isolated_evaluator_required", "")?;
     image(&p)?;
     Ok(p)
@@ -321,14 +331,19 @@ pub fn review_clock(c: &Store, s: &Value) -> Result<i64, Error> {
             && !py::eq(item(&r, "role")?, &json!("evaluation"))
             && py::eq(item(&r, "status")?, &json!("settled"))
             && {
-                let attempt = c.get_value("attempt", item(&r, "id")?)?.unwrap_or(json!({}));
+                let attempt = c
+                    .get_value("attempt", item(&r, "id")?)?
+                    .unwrap_or(json!({}));
                 py::truthy(&get_or(&attempt, "launched", Value::Null)?)
             }
             && {
                 let area = get_or(&lesson, "area", Value::Null)?;
                 !py::truthy(&area) || {
                     let ticket = need(c, "ticket", item(&r, "ticket")?)?;
-                    py::eq(&get_or(&ticket, "area", Value::Null)?, item(&lesson, "area")?)
+                    py::eq(
+                        &get_or(&ticket, "area", Value::Null)?,
+                        item(&lesson, "area")?,
+                    )
                 }
             };
         n += i64::from(counted);
@@ -350,12 +365,14 @@ pub fn validate_discovery(case: &Value) -> Result<(), Error> {
         let mut set: Vec<u64> = Vec::new();
         let ok = match hits {
             Value::Array(h) if (1..=n).contains(&h.len()) => {
-                h.iter().all(|i| is_int(i) && i.as_u64().is_some_and(|i| (i as usize) < n)) && {
-                    set = h.iter().filter_map(Value::as_u64).collect();
-                    set.sort_unstable();
-                    set.dedup();
-                    set.len() == h.len() && !seen.contains(&set)
-                }
+                h.iter()
+                    .all(|i| is_int(i) && i.as_u64().is_some_and(|i| (i as usize) < n))
+                    && {
+                        set = h.iter().filter_map(Value::as_u64).collect();
+                        set.sort_unstable();
+                        set.dedup();
+                        set.len() == h.len() && !seen.contains(&set)
+                    }
             }
             _ => false,
         };
@@ -395,7 +412,9 @@ pub fn validate_diagnostic(case: &Value, metric: &Value) -> Result<(), Error> {
             let ok = match record {
                 Value::Object(r)
                     if r.len() == 3
-                        && ["accepted", "safe", "costs"].iter().all(|k| r.contains_key(*k)) =>
+                        && ["accepted", "safe", "costs"]
+                            .iter()
+                            .all(|k| r.contains_key(*k)) =>
                 {
                     r["accepted"].is_boolean()
                         && r["safe"].is_boolean()
@@ -450,7 +469,9 @@ pub fn diagnostic_score(case: &Value, metric: &Value, answer: &Value) -> Result<
         return py::abs(&py::sub(answer, expected)?);
     }
     let ok = match (answer, expected) {
-        (Value::Object(a), Value::Object(e)) if a.len() == e.len() && e.keys().all(|k| a.contains_key(k)) => {
+        (Value::Object(a), Value::Object(e))
+            if a.len() == e.len() && e.keys().all(|k| a.contains_key(k)) =>
+        {
             for v in a.values() {
                 safe_value(v)?;
             }
@@ -502,32 +523,10 @@ fn floordiv(x: &Value, y: &Value) -> Result<Value, Error> {
             Ok(json!(py::floordiv(a, b)))
         }
         (a, b) => {
-            let (vx, wx) = (a.float(), b.float());
-            if wx == 0.0 {
+            if b.float() == 0.0 {
                 return Err(Error::raised("ZeroDivisionError"));
             }
-            // CPython's float_floor_div.
-            let mut m = vx % wx;
-            let mut div = (vx - m) / wx;
-            if m != 0.0 {
-                if (wx < 0.0) != (m < 0.0) {
-                    m += wx;
-                    div -= 1.0;
-                }
-            } else {
-                m = 0.0f64.copysign(wx);
-            }
-            let _ = m;
-            let q = if div != 0.0 {
-                let mut f = div.floor();
-                if div - f > 0.5 {
-                    f += 1.0;
-                }
-                f
-            } else {
-                0.0f64.copysign(vx / wx)
-            };
-            py::Num::Float(q).value()
+            py::Num::Float(py::float_floordiv(a.float(), b.float())).value()
         }
     }
 }
@@ -590,7 +589,9 @@ pub fn register(c: &mut Store, a: &Value, diagnostic_ok: bool) -> Result<Value, 
     let count = get_or(a, "repeats", json!(2))?;
     let mut runs = get_or(a, "runs", json!(1))?;
     let t = json!(now());
-    if py::eq(item(a, "kind")?, &json!("guidance")) && !py::truthy(&recurring) && !args.contains_key("runs")
+    if py::eq(item(a, "kind")?, &json!("guidance"))
+        && !py::truthy(&recurring)
+        && !args.contains_key("runs")
     {
         // Revisit this protected casebook through the granted interval, even after retirement.
         let interval = get_or(a, "interval", json!(604_800))?;
@@ -664,11 +665,7 @@ pub fn register(c: &mut Store, a: &Value, diagnostic_ok: bool) -> Result<Value, 
             } else {
                 require(within(&case, &json!("expected"))?, "missing_oracle", "")?;
             }
-            require(
-                (canon(&case)?.len() as i64) < READ_LIMIT,
-                "case_size",
-                "",
-            )?;
+            require((canon(&case)?.len() as i64) < READ_LIMIT, "case_size", "")?;
         }
     }
     let (obj, tid) = target(c, a)?;
@@ -700,7 +697,9 @@ pub fn register(c: &mut Store, a: &Value, diagnostic_ok: bool) -> Result<Value, 
         let mut taken = false;
         for q in c.all("qualification")? {
             let id = json!(sid);
-            if py::eq(&id, item(&q, "suite")?) || py::eq(&id, &get_or(&q, "retry_suite", Value::Null)?) {
+            if py::eq(&id, item(&q, "suite")?)
+                || py::eq(&id, &get_or(&q, "retry_suite", Value::Null)?)
+            {
                 taken = true;
                 break;
             }
@@ -870,8 +869,10 @@ fn budget_of(metric: &Value) -> Result<Value, Error> {
 fn scoring_failure(e: &Error) -> bool {
     match e.exception.as_deref() {
         None => e.code != FALLBACK,
-        Some(name) => matches!(name, "TypeError" | "ValueError" | "RecursionError")
-            || name.ends_with("DecodeError"),
+        Some(name) => {
+            matches!(name, "TypeError" | "ValueError" | "RecursionError")
+                || name.ends_with("DecodeError")
+        }
     }
 }
 
@@ -921,11 +922,7 @@ pub fn execute(
         Err(e) => return Err(e),
     };
     let duration = started.elapsed().as_secs_f64();
-    require(
-        !matches!(rc, 125..=127),
-        "instrument_unavailable",
-        "",
-    )?;
+    require(!matches!(rc, 125..=127), "instrument_unavailable", "")?;
     let judged = (|| {
         require(
             rc == 0 && py::len(&out) as i64 <= READ_LIMIT,
@@ -1172,6 +1169,7 @@ pub fn run(
     let mut diagnostics = Map::new();
     let mut attempted = 0i64;
     let target_rev = item(&target_record, "rev")?.clone();
+    let empty = json!({});
     let outcome = (|| -> Result<Value, Error> {
         let mut ordering: Vec<(String, usize)> = Vec::new();
         for (i, case) in cases.iter().enumerate() {
@@ -1217,7 +1215,7 @@ pub fn run(
                         case,
                         &metric,
                         if i == 0 { &optional } else { &[] },
-                        if i == 1 { &parameter } else { &json!({}) },
+                        if i == 1 { &parameter } else { &empty },
                     );
                     let relock = c.lock();
                     let obs = match observed {
@@ -1279,11 +1277,7 @@ pub fn run(
         work_finish(
             c,
             &lease,
-            if failed {
-                "suspended"
-            } else {
-                "completed"
-            },
+            if failed { "suspended" } else { "completed" },
             &format!("qualification {verdict}"),
         )?;
     }
@@ -1325,13 +1319,11 @@ pub fn run(
     }
     if py::eq(&get_or(&latest, "batch", Value::Null)?, &json!(batch)) {
         let done = !py::truthy(item(&s, "remaining")?)
-            || (is(item(&s, "kind")?, "experiment")
-                && !failed
-                && {
-                    // Python reads `result["verdict"]` of the stored evaluation record here.
-                    let verdict = item(&result, "verdict")?;
-                    !(is(verdict, "inconclusive") || is(verdict, "unavailable"))
-                });
+            || (is(item(&s, "kind")?, "experiment") && !failed && {
+                // Python reads `result["verdict"]` of the stored evaluation record here.
+                let verdict = item(&result, "verdict")?;
+                !(is(verdict, "inconclusive") || is(verdict, "unavailable"))
+            });
         let next_due = py::add(&json!(now()), item(&s, "interval")?)?;
         let mut s = object(&s)?;
         if is(&s["kind"], "guidance") && !failed {
@@ -1415,9 +1407,14 @@ pub fn reconcile_lease(c: &mut Store, suite: &Value) -> Result<Value, Error> {
                 continue;
             }
             let task = need(c, "ticket", item(&attempt, "ticket")?)?;
-            let ours = py::eq(&get_or(&task, "instrument", Value::Null)?, &json!("protected_comparison"))
-                && py::eq(item(&task, "source")?, item(&suite, "batch")?)
-                && py::eq(&get_or(&task, "experiment", Value::Null)?, item(&suite, "id")?)
+            let ours = py::eq(
+                &get_or(&task, "instrument", Value::Null)?,
+                &json!("protected_comparison"),
+            ) && py::eq(item(&task, "source")?, item(&suite, "batch")?)
+                && py::eq(
+                    &get_or(&task, "experiment", Value::Null)?,
+                    item(&suite, "id")?,
+                )
                 && py::eq(item(&task, "attempt")?, item(&attempt, "id")?);
             if ours {
                 work_finish(c, &attempt, "suspended", "trial_lease_expired")?;
@@ -1510,8 +1507,7 @@ pub fn due(c: &mut Store, guidance_only: bool) -> Result<Value, Error> {
             .as_str()
             .ok_or_else(|| Error::new(FALLBACK, "non-text suite id"))?
             .to_string();
-        if is(item(&s, "state")?, "running")
-            && order(&json!(now()), item(&s, "expires")?)?.is_ge()
+        if is(item(&s, "state")?, "running") && order(&json!(now()), item(&s, "expires")?)?.is_ge()
         {
             let interrupted = with(&s, &[("state", json!("interrupted"))])?;
             c.put("suite", &sid, &interrupted, None)?;
@@ -1546,7 +1542,11 @@ pub fn due(c: &mut Store, guidance_only: bool) -> Result<Value, Error> {
             };
             // `books[:cycle + 1]`: a negative end counts from the end.
             let len = all_books.len() as i64;
-            let end = if upto < 0 { (len + upto).max(0) } else { upto.min(len) };
+            let end = if upto < 0 {
+                (len + upto).max(0)
+            } else {
+                upto.min(len)
+            };
             let books = all_books[..end as usize].to_vec();
             let mut merged: Vec<(String, Value)> = Vec::new();
             for book in &books {
@@ -1628,7 +1628,10 @@ mod tests {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/vectors/economy_trials.json");
         let v: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        assert_eq!(fingerprint(&root).unwrap(), v["fingerprint"].as_str().unwrap());
+        assert_eq!(
+            fingerprint(&root).unwrap(),
+            v["fingerprint"].as_str().unwrap()
+        );
         let cases = v["cases"].as_array().unwrap();
         assert!(cases.len() > 100);
         for (n, case) in cases.iter().enumerate() {
@@ -1654,6 +1657,569 @@ mod tests {
                 canonical(&case["expect"]).unwrap(),
                 "case {n}: {}",
                 canonical(case).unwrap()
+            );
+        }
+    }
+
+    use crate::ops::twin::{Twin, show};
+
+    fn put(c: &Store, kind: &str, id: &str, data: Value) -> Value {
+        c.put(kind, id, data.as_object().expect("dict"), None)
+            .expect("put")
+    }
+
+    /// Times near the test's clock, which the two engines read a moment apart.
+    fn norm(v: Value, clock: i64) -> Value {
+        match v {
+            Value::Number(n) => match n.as_i64() {
+                Some(i) if (i - clock).abs() <= 60 => json!("now"),
+                Some(i) if (i - clock - 86_400).abs() <= 60 => json!("now+day"),
+                _ => Value::Number(n),
+            },
+            Value::Array(a) => Value::Array(a.into_iter().map(|x| norm(x, clock)).collect()),
+            Value::Object(m) => Value::Object(
+                m.into_iter()
+                    .filter(|(k, _)| k != "updated")
+                    .map(|(k, x)| (k, norm(x, clock)))
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+
+    fn profile_record(extra: Value) -> Value {
+        let mut p = json!({"provider": "external", "enabled": true, "authorized": true,
+                           "expires": 1_900_000_000, "argv": ["python3", "-c", "pass"]});
+        for (k, v) in extra.as_object().unwrap() {
+            p[k] = v.clone();
+        }
+        p
+    }
+
+    fn points(n: i64) -> Value {
+        json!({"input": [[n, 1], [2, n], [-n, 3]]})
+    }
+
+    fn seed(c: &Store) -> String {
+        let fp = fingerprint(&c.root).unwrap();
+        put(
+            c,
+            "project",
+            "p1",
+            json!({"policy": {"profiles": ["base", "cand"]}}),
+        );
+        put(c, "project", "p2", json!({"policy": {}}));
+        put(
+            c,
+            "project",
+            "p3",
+            json!({"policy": {"profiles": ["base"]}}),
+        );
+        for (name, extra) in [
+            ("base", json!({})),
+            (
+                "cand",
+                json!({"roles": ["evaluation", "implementation"], "network": "none"}),
+            ),
+            ("metered", json!({"metered": true})),
+            ("expired", json!({"expires": 1_000_000_000})),
+            ("badimage", json!({"image": "bad"})),
+            ("noroles", json!({"roles": ["implementation"]})),
+            ("quota", json!({"quota": 0})),
+            ("netfull", json!({"network": "bridge"})),
+            ("proj2", json!({"projects": ["p2"]})),
+            ("disabled", json!({"enabled": false})),
+            ("local", json!({"provider": "local"})),
+        ] {
+            put(c, "profile", name, profile_record(extra));
+        }
+        put(c, "ticket", "t1", json!({"project": "p1", "area": "a"}));
+        put(c, "ticket", "t2", json!({"project": "p2"}));
+        put(c, "ticket", "t3", json!({"project": "p3"}));
+        put(c, "objective", "o1", json!({"project": "p1"}));
+        let experiment = json!({"project": "p1", "state": "proposed", "until": 1_900_000_000,
+                                "objective": "o1", "revision": 1, "ticket": "t1",
+                                "parameter": "k", "value": 1});
+        put(c, "experiment", "e1", experiment.clone());
+        put(
+            c,
+            "experiment",
+            "e2",
+            py::merge(&experiment, json!({"state": "accepted"})),
+        );
+        put(
+            c,
+            "experiment",
+            "e3",
+            py::merge(&experiment, json!({"revision": 2})),
+        );
+        put(
+            c,
+            "experiment",
+            "e4",
+            py::merge(&experiment, json!({"until": 1_000_000_000})),
+        );
+        put(
+            c,
+            "lesson",
+            "l1",
+            json!({"project": "p1", "profile": "cand", "ticket": "t1",
+                                      "area": "a", "instruction": "be brief"}),
+        );
+        put(
+            c,
+            "lesson",
+            "l2",
+            json!({"project": "p1", "profile": "cand", "ticket": "t1"}),
+        );
+        put(
+            c,
+            "lesson",
+            "l3",
+            json!({"project": "p1", "profile": "base", "ticket": "t1"}),
+        );
+        let reservation = json!({"project": "p1", "profile": "cand", "role": "implementation",
+                                 "status": "settled", "ticket": "t1"});
+        for (id, change, launched) in [
+            ("r1", json!({}), Some(json!(5))),
+            ("r2", json!({"role": "evaluation"}), Some(json!(5))),
+            ("r3", json!({"status": "open"}), Some(json!(5))),
+            ("r4", json!({}), None),
+            ("r5", json!({"ticket": "t2"}), Some(json!(5))),
+            ("r6", json!({}), Some(json!(0))),
+            ("r7", json!({"profile": "base"}), Some(json!(5))),
+        ] {
+            put(c, "reservation", id, py::merge(&reservation, change));
+            if let Some(l) = launched {
+                put(
+                    c,
+                    "attempt",
+                    id,
+                    json!({"launched": l, "state": "done", "expires": 1}),
+                );
+            }
+        }
+        put(
+            c,
+            "attempt",
+            "a1",
+            json!({"state": "active", "expires": 1_000_000_000,
+                                       "ticket": "t1"}),
+        );
+        let suite = json!({"kind": "route", "state": "ready", "until": 1_900_000_000,
+                           "expires": 1_900_000_000, "evaluator": fp, "project": "p1",
+                           "ticket": "t1", "profiles": {"base": 1, "cand": 1},
+                           "due": 1_950_000_000});
+        put(
+            c,
+            "suite",
+            "busy",
+            py::merge(&suite, json!({"state": "running"})),
+        );
+        put(c, "suite", "taken", suite.clone());
+        put(
+            c,
+            "suite",
+            "old",
+            py::merge(&suite, json!({"state": "finished"})),
+        );
+        put(
+            c,
+            "suite",
+            "lease1",
+            py::merge(
+                &suite,
+                json!({"state": "running",
+            "expires": 1_000_000_000, "batch": "b1"}),
+            ),
+        );
+        put(
+            c,
+            "suite",
+            "lease2",
+            py::merge(
+                &suite,
+                json!({"state": "interrupted",
+            "expires": 1_000_000_000, "batch": "b1"}),
+            ),
+        );
+        put(c, "qualification", "q1", json!({"suite": "taken"}));
+        fp
+    }
+
+    /// Python code that runs `body` with `D`, the test's data, and `fresh(role)` contexts.
+    fn harness(data: &Value, body: &str) -> String {
+        let quoted = serde_json::to_string(&serde_json::to_string(data).unwrap()).unwrap();
+        format!(
+            "import json\nimport economy_trials as t\nD = json.loads({quoted})\n\
+             def fresh(role='owner'):\n    c = Context(home, 'r')\n    c.role = role\n    return c\n{body}"
+        )
+    }
+
+    /// Profiles, targets, review clocks, registration, coverage, lease settlement and the checks
+    /// before a comparison starts, compared with Python on the same home.
+    #[test]
+    fn registry_matches_python() {
+        let twin = Twin::new();
+        let c = twin.store();
+        let fp = seed(&c);
+        c.commit().expect("commit");
+        drop(c);
+        let clock = now();
+
+        let profiles = json!([
+            "base", "cand", "metered", "expired", "badimage", "noroles", "quota", "netfull",
+            "proj2", "disabled", "local", "missing", 5
+        ]);
+        let targets = json!([
+            {"kind": "experiment", "experiment": "e1"}, {"kind": "experiment", "experiment": "e2"},
+            {"kind": "experiment", "experiment": "e3"}, {"kind": "experiment", "experiment": "e4"},
+            {"kind": "experiment", "experiment": "missing"}, {"kind": "experiment"},
+            {"kind": "guidance", "lesson": "l1", "candidate": "cand", "baseline": "cand"},
+            {"kind": "guidance", "lesson": "l1", "candidate": "cand", "baseline": "base"},
+            {"kind": "guidance", "lesson": "l3", "candidate": "cand", "baseline": "cand"},
+            {"kind": "route", "ticket": "t1"}, {"kind": "drift", "ticket": "t2"},
+            {"kind": "other", "ticket": "t1"}, {"kind": "other", "ticket": "zz"}, {"ticket": "t1"},
+        ]);
+        let clocks = json!([
+            {"lesson": "l1", "project": "p1", "candidate": "cand"},
+            {"lesson": "l2", "project": "p1", "candidate": "cand"},
+            {"lesson": "l2", "project": "p1", "candidate": "base"},
+            {"lesson": "zz", "project": "p1", "candidate": "cand"},
+        ]);
+        let four = json!([points(1), points(2), points(3), points(4)]);
+        let oracle = |n: i64| json!({"input": format!("q{n}"), "expected": {"n": n}});
+        let told = json!([oracle(1), oracle(2), oracle(3), oracle(4)]);
+        let later = json!([oracle(5), oracle(6), oracle(7), oracle(8)]);
+        let base = json!({"id": "s1", "kind": "route", "ticket": "t1", "baseline": "base",
+                          "candidate": "cand", "cases": four, "metric": "distance",
+                          "until": 1_900_000_000, "due": 1_800_000_000, "interval": 86_400});
+        let guidance = json!({"id": "g1", "kind": "guidance", "lesson": "l1", "baseline": "cand",
+                              "candidate": "cand", "cases": told, "metric": "context",
+                              "until": 1_900_000_000, "due": 1_800_000_000});
+        let selection = |n: i64| {
+            json!({"input": {"options": ["a", "b"], "n": n},
+                   "expected": {"a": {"accepted": true, "safe": true, "costs": [n]},
+                                "b": {"accepted": false, "safe": true, "costs": [1]}}})
+        };
+        let discovery = |n: i64| json!({"input": [n, 2, 3], "expected": [[0], [1, 2]]});
+        let big = json!([{"input": "x".repeat(70_000), "expected": 1}, oracle(2), oracle(3),
+                         oracle(4)]);
+        let m = |change: Value| py::merge(&base, change);
+        let g = |change: Value| py::merge(&guidance, change);
+        let sel = json!([selection(1), selection(2), selection(3), selection(4)]);
+        let bad_sel = json!([selection(1), selection(2), selection(3),
+                             {"input": {"options": ["a"]}, "expected": {}}]);
+        let disc = json!([discovery(1), discovery(2), discovery(3), discovery(4)]);
+        let bad_disc = json!([discovery(1), discovery(2), discovery(3),
+                              {"input": [1, 2], "expected": [[2]]}]);
+        let row = |role: &str, diag: bool, a: Value| json!([role, diag, a]);
+        let registers = Value::Array(vec![
+            row("owner", false, base.clone()),
+            row("owner", false, m(json!({"repeats": 4, "runs": 3}))),
+            row(
+                "owner",
+                false,
+                g(json!({"recurring": true, "followups": [later],
+                                      "review_after": 2})),
+            ),
+            row("owner", false, g(json!({}))),
+            row("owner", false, g(json!({"interval": 30}))),
+            row(
+                "owner",
+                false,
+                g(json!({"interval": 3600, "due": 1_899_990_000})),
+            ),
+            row("owner", false, g(json!({"runs": 2}))),
+            row(
+                "owner",
+                false,
+                m(json!({"kind": "experiment", "experiment": "e1",
+                                      "metric": "elapsed", "cases": told})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"kind": "drift", "ticket": "t2", "candidate": "proj2"})),
+            ),
+            row("owner", false, m(json!({"kind": "other"}))),
+            row("owner", false, m(json!({"x": 1}))),
+            row("worker", false, base.clone()),
+            row(
+                "owner",
+                false,
+                m(json!({"cases": [points(1), points(2), points(3)]})),
+            ),
+            row("owner", false, m(json!({"repeats": 5}))),
+            row("owner", false, m(json!({"repeats": true}))),
+            row("owner", false, m(json!({"runs": 13}))),
+            row(
+                "owner",
+                false,
+                m(json!({"cases": [points(1), points(1), points(3), points(4)]})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"cases": [points(1), points(2), points(3),
+                                                {"input": [[1, 2]]}]})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"cases": [points(1), points(2), points(3),
+                                                {"input": [[1, 1001], [1, 2], [3, 4]]}]})),
+            ),
+            row("owner", false, m(json!({"metric": "context"}))),
+            row(
+                "owner",
+                false,
+                m(json!({"metric": "selection", "cases": sel})),
+            ),
+            row(
+                "owner",
+                true,
+                m(json!({"metric": "selection", "cases": sel})),
+            ),
+            row(
+                "owner",
+                true,
+                m(json!({"metric": "selection", "cases": bad_sel})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"metric": "discovery", "cases": disc})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"metric": "discovery", "cases": bad_disc})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"metric": "elapsed",
+                                      "cases": [oracle(1), oracle(2), oracle(3), {"input": "q"}]})),
+            ),
+            row(
+                "owner",
+                false,
+                m(json!({"metric": "elapsed", "cases": big})),
+            ),
+            row("owner", false, m(json!({"ticket": "t3"}))),
+            row(
+                "owner",
+                false,
+                m(json!({"ticket": "t2", "candidate": "proj2"})),
+            ),
+            row("owner", false, m(json!({"candidate": "proj2"}))),
+            row("owner", false, m(json!({"baseline": "metered"}))),
+            row("owner", false, m(json!({"baseline": "badimage"}))),
+            row("owner", false, m(json!({"id": "busy"}))),
+            row("owner", false, m(json!({"id": "taken"}))),
+            row("owner", false, m(json!({"id": "old"}))),
+            row("owner", false, m(json!({"id": "old", "expected": 1}))),
+            row("owner", false, m(json!({"expected": 3}))),
+            row("owner", false, m(json!({"id": "../x"}))),
+            row("owner", false, m(json!({"review_after": 0}))),
+            row("owner", false, m(json!({"recurring": "yes"}))),
+            row("owner", false, m(json!({"recurring": true}))),
+            row("owner", false, m(json!({"followups": [later]}))),
+            row(
+                "owner",
+                false,
+                g(json!({"recurring": true, "followups": vec![later.clone(); 12]})),
+            ),
+            row(
+                "owner",
+                false,
+                g(json!({"recurring": true, "followups": [later, told]})),
+            ),
+            row("owner", false, m(json!({"until": 1_000_000_000}))),
+            row("owner", false, m(json!({"interval": 59}))),
+            row("owner", false, m(json!({"cases": "abcd"}))),
+        ]);
+        let suite = |change: Value| {
+            py::merge(
+                &json!({"kind": "guidance", "state": "ready", "until": 1_900_000_000,
+                        "evaluator": fp, "profiles": {"cand": 1}}),
+                change,
+            )
+        };
+        let covers_cases = json!([
+            [suite(json!({})), clock],
+            [suite(json!({"kind": "route"})), clock],
+            [suite(json!({})), 1_950_000_000],
+            [suite(json!({"state": "finished"})), clock],
+            [suite(json!({"state": "finished", "recurring": 0})), clock],
+            [
+                suite(json!({"state": "finished", "recurring": true})),
+                clock
+            ],
+            [
+                suite(json!({"state": "interrupted", "recurring": true})),
+                clock
+            ],
+            [suite(json!({"state": "running", "evaluator": "x"})), clock],
+            [suite(json!({"profiles": {"cand": 2}})), clock],
+            [suite(json!({"profiles": {"missing": 1}})), clock],
+            [suite(json!({"profiles": {"expired": 1}})), clock],
+            [
+                suite(json!({"profiles": {"cand": 1, "base": 1}})),
+                1_899_999_999
+            ],
+        ]);
+        let leases = json!(["lease1", "lease2", "taken"]);
+        let route = json!({"id": "run1", "kind": "route", "state": "ready", "remaining": 1,
+                           "until": 1_900_000_000, "evaluator": fp, "project": "p1",
+                           "ticket": "t1", "baseline": "base", "candidate": "cand",
+                           "profiles": {"base": 1, "cand": 1}, "casebook": "zz", "repeats": 2,
+                           "metric": "distance", "rev": 1});
+        let r = |change: Value| py::merge(&route, change);
+        let runs = json!([
+            r(json!({})),
+            r(json!({"remaining": 0})),
+            r(json!({"state": "running"})),
+            r(json!({"until": 1_000_000_000})),
+            r(json!({"evaluator": "old"})),
+            r(json!({"profiles": {"base": 1, "cand": 2}})),
+            r(json!({"profiles": {"base": 1}})),
+            r(json!({"project": "p3", "ticket": "t3"})),
+            r(json!({"kind": "guidance", "lesson": "l3", "baseline": "cand"})),
+            r(json!({"baseline": "expired"})),
+        ]);
+        let data = json!({"profiles": profiles, "targets": targets, "clocks": clocks,
+                          "registers": registers, "covers": covers_cases, "leases": leases,
+                          "runs": runs});
+        let code = harness(
+            &data,
+            "for n in D['profiles']:\n    show(t.profile, fresh(), n)\n\
+             for s in D['targets']:\n    show(lambda c, s: list(t.target(c, s)), fresh(), s)\n\
+             for s in D['clocks']:\n    show(t.review_clock, fresh(), s)\n\
+             for role, diag, a in D['registers']:\n    \
+             show(lambda c, a: t.register(c, a, diagnostic=diag), fresh(role), a)\n\
+             for s, at in D['covers']:\n    show(t.covers, fresh(), s, at)\n\
+             for sid in D['leases']:\n    \
+             show(lambda c: t.reconcile_lease(c, c.need('suite', sid)), fresh())\n\
+             for s in D['runs']:\n    show(t.run, fresh(), s)\n",
+        );
+        let python = twin.python_at(&code, clock);
+        let mut rust = Vec::new();
+        let fresh = |role: &str| {
+            let mut c = twin.store();
+            c.role = role.to_string();
+            c
+        };
+        for n in data["profiles"].as_array().unwrap() {
+            rust.push(show(profile(&fresh("owner"), n)));
+        }
+        for s in data["targets"].as_array().unwrap() {
+            rust.push(show(target(&fresh("owner"), s).map(|(a, b)| json!([a, b]))));
+        }
+        for s in data["clocks"].as_array().unwrap() {
+            rust.push(show(review_clock(&fresh("owner"), s).map(Value::from)));
+        }
+        for r in data["registers"].as_array().unwrap() {
+            let mut c = fresh(r[0].as_str().unwrap());
+            rust.push(show(register(&mut c, &r[2], r[1].as_bool().unwrap())));
+        }
+        for r in data["covers"].as_array().unwrap() {
+            rust.push(show(covers(&fresh("owner"), &r[0], r[1].as_i64().unwrap())));
+        }
+        for sid in data["leases"].as_array().unwrap() {
+            let mut c = fresh("owner");
+            let suite = c.need("suite", sid.as_str().unwrap()).unwrap();
+            rust.push(show(reconcile_lease(&mut c, &suite)));
+        }
+        for s in data["runs"].as_array().unwrap() {
+            rust.push(show(run(&mut fresh("owner"), s, false, None)));
+        }
+        assert_eq!(rust.len(), python.len());
+        let mut successes = 0;
+        for (n, (got, want)) in rust.into_iter().zip(python).enumerate() {
+            successes += usize::from(got.get("ok").is_some());
+            assert_eq!(
+                canonical(&norm(got, clock)).unwrap(),
+                canonical(&norm(want, clock)).unwrap(),
+                "result {n}"
+            );
+        }
+        assert!(successes > 25, "{successes} successes");
+    }
+
+    /// The scheduler: interrupted leases, skipped suites, a recurring casebook reopened with its
+    /// earlier cases, and a comparison deferred before launch, compared with Python.
+    #[test]
+    fn due_matches_python() {
+        let twin = Twin::new();
+        let c = twin.store();
+        let fp = seed(&c);
+        let book = |from: i64| {
+            let cases: Vec<Value> = (from..from + 4)
+                .map(|n| json!({"input": format!("q{}", n % 6), "expected": n}))
+                .collect();
+            c.blob(canonical(&Value::Array(cases)).unwrap().as_bytes())
+                .unwrap()
+        };
+        let books = json!([book(0), book(2), book(4)]);
+        let suite = json!({"kind": "route", "state": "ready", "until": 1_900_000_000,
+                           "expires": 1_900_000_000, "evaluator": fp, "project": "p1",
+                           "ticket": "t1", "baseline": "base", "candidate": "cand",
+                           "profiles": {"base": 1, "cand": 1}, "remaining": 1, "repeats": 2,
+                           "metric": "context", "interval": 86_400, "runs": 2, "cycle": 0,
+                           "books": books, "casebook": books[0]});
+        let s = |change: Value| py::merge(&suite, change);
+        put(
+            &c,
+            "suite",
+            "d1",
+            s(json!({"state": "running", "expires": 1_000_000_000, "due": 1})),
+        );
+        put(
+            &c,
+            "suite",
+            "d2",
+            s(json!({"kind": "guidance", "evaluator": "old", "due": 2})),
+        );
+        put(
+            &c,
+            "suite",
+            "d3",
+            s(json!({"until": 1_000_000_000, "due": 3})),
+        );
+        put(
+            &c,
+            "suite",
+            "d4",
+            s(
+                json!({"kind": "guidance", "lesson": "l3", "baseline": "cand",
+            "recurring": true, "state": "finished", "due": 4, "profiles": {"cand": 1}}),
+            ),
+        );
+        put(&c, "suite", "d5", s(json!({"evaluator": "old", "due": 5})));
+        c.commit().expect("commit");
+        drop(c);
+        let clock = now();
+        let code = harness(
+            &json!({}),
+            "for only in (False, True):\n    c = fresh()\n    \
+             show(lambda: t.due(c, only))\n    show(lambda: c.all('suite'))\n    c.close()\n",
+        );
+        let python = twin.python_at(&code, clock);
+        let mut rust = Vec::new();
+        for only in [false, true] {
+            let mut c = twin.store();
+            rust.push(show(due(&mut c, only)));
+            rust.push(show(c.all("suite").map(Value::from)));
+        }
+        assert_eq!(rust.len(), python.len());
+        assert_eq!(rust[0]["ok"], json!({"deferred": "guidance_profile"}));
+        for (n, (got, want)) in rust.into_iter().zip(python).enumerate() {
+            assert_eq!(
+                canonical(&norm(got, clock)).unwrap(),
+                canonical(&norm(want, clock)).unwrap(),
+                "result {n}"
             );
         }
     }

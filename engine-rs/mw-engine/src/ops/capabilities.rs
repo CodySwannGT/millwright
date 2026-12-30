@@ -65,7 +65,7 @@ fn int(v: &Value) -> Result<Option<i64>, Error> {
                 Err(Error::new(FALLBACK, "integer outside Rust's exact range"))
             } else {
                 let f = n.as_f64().unwrap_or(f64::NAN);
-                if f.fract() == 0.0 && f.abs() >= 9.223_372_036_854_775_808e18 {
+                if f.fract() == 0.0 && f.abs() >= 9_223_372_036_854_775_808.0 {
                     Err(Error::new(FALLBACK, "integer outside Rust's exact range"))
                 } else {
                     Ok(None)
@@ -84,7 +84,9 @@ fn keys_are(d: &Map<String, Value>, keys: &[&str]) -> bool {
 /// `re.fullmatch("[a-f0-9]{64}", s)`.
 fn hex64(v: &Value) -> bool {
     v.as_str().is_some_and(|s| {
-        s.len() == 64 && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
     })
 }
 
@@ -197,8 +199,7 @@ pub fn validate(source: &Value) -> Result<(), Error> {
             require(raw[..12] == ED25519_SPKI, "invalid_key", "")?;
         }
         Some("read") => {
-            let ok = keys_are(src, &["kind", "ref"])
-                && src["ref"].as_str().is_some_and(read_ref);
+            let ok = keys_are(src, &["kind", "ref"]) && src["ref"].as_str().is_some_and(read_ref);
             require(ok, "invalid_source", "")?;
         }
         Some(k @ ("check" | "integration")) => {
@@ -255,7 +256,7 @@ impl TempDir {
         use std::os::unix::fs::DirBuilderExt;
         let base = std::env::temp_dir();
         loop {
-            let path = base.join(format!("tmp{}", &uid_suffix()));
+            let path = base.join(format!("tmp{}", uid_suffix()));
             match std::fs::DirBuilder::new().mode(0o700).create(&path) {
                 Ok(()) => return Ok(TempDir(path)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
@@ -304,8 +305,18 @@ fn run_captured(program: &str, args: &[&Path], timeout: Duration) -> Option<i32>
             }
         })
     };
-    let out = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
-    let err = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let out = drain(
+        child
+            .stdout
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
+    let err = drain(
+        child
+            .stderr
+            .take()
+            .map(|p| Box::new(p) as Box<dyn Read + Send>),
+    );
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {
@@ -365,7 +376,9 @@ pub fn verify_signature(binding: &Value, data: &Value, signature: &Value) -> Res
 }
 
 pub fn observe(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    let args = a.as_object().ok_or_else(|| Error::raised("AttributeError"))?;
+    let args = a
+        .as_object()
+        .ok_or_else(|| Error::raised("AttributeError"))?;
     let data = args.get("data").unwrap_or(&Value::Null);
     require(
         keys_are(args, &["data", "signature"]) && data.is_object(),
@@ -517,7 +530,9 @@ pub fn gateway(c: &Store, binding: &Value) -> Result<Value, Error> {
     }
     let t = json!(now());
     let before = |x: &Value, y: &Value| -> Result<bool, Error> {
-        Ok(py::cmp(x, y).ok_or_else(|| Error::raised("TypeError"))?.is_le())
+        Ok(py::cmp(x, y)
+            .ok_or_else(|| Error::raised("TypeError"))?
+            .is_le())
     };
     let current = before(&data["observed"], &t)?
         && py::cmp(&t, &data["expires"])
@@ -561,7 +576,11 @@ pub fn gateway(c: &Store, binding: &Value) -> Result<Value, Error> {
 }
 
 pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
-    let reference = key(item(p, "id")?, item(need, "id")?, item(need, "environment")?)?;
+    let reference = key(
+        item(p, "id")?,
+        item(need, "id")?,
+        item(need, "environment")?,
+    )?;
     let binding = c.get("capability", &reference)?;
     let none = json!({"kind": "none"});
     let src = match &binding {
@@ -716,7 +735,8 @@ fn inventory(c: &Store, a: &Map<String, Value>, p: &Value) -> Result<Value, Erro
     for g in &reads {
         let on = item(g, "enabled")?;
         enabled.push(if py::truthy(on) {
-            let later = py::cmp(item(g, "expires")?, &t).ok_or_else(|| Error::raised("TypeError"))?;
+            let later =
+                py::cmp(item(g, "expires")?, &t).ok_or_else(|| Error::raised("TypeError"))?;
             json!(later.is_gt())
         } else {
             on.clone()
@@ -732,19 +752,15 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     if op == "capability.observe" {
         return observe(c, a);
     }
-    let args = a.as_object().ok_or_else(|| Error::raised("AttributeError"))?;
+    let args = a
+        .as_object()
+        .ok_or_else(|| Error::raised("AttributeError"))?;
     let name = safe_value(args.get("project").unwrap_or(&Value::Null))?;
     let p = c.need("project", &name)?;
     if op == "capability.inventory" {
         return inventory(c, args, &p);
     }
-    let allowed = [
-        "project",
-        "id",
-        "environment",
-        "source",
-        "expected",
-    ];
+    let allowed = ["project", "id", "environment", "source", "expected"];
     let known = args.keys().all(|k| allowed.contains(&k.as_str()));
     let expected = match args.get("expected") {
         _ if !known => None,

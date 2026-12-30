@@ -301,6 +301,25 @@ pub fn floordiv(a: i64, b: i64) -> i64 {
     }
 }
 
+/// `x // y` for floats, as CPython's `float_floor_div` (`y` nonzero).
+pub fn float_floordiv(x: f64, y: f64) -> f64 {
+    let m = x % y;
+    let mut div = (x - m) / y;
+    if m != 0.0 && ((y < 0.0) != (m < 0.0)) {
+        div -= 1.0;
+    }
+    if div != 0.0 {
+        let floor = div.floor();
+        if div - floor > 0.5 {
+            floor + 1.0
+        } else {
+            floor
+        }
+    } else {
+        0.0f64.copysign(x / y)
+    }
+}
+
 /// `a % b` for integers (sign of the divisor).
 pub fn modulo(a: i64, b: i64) -> i64 {
     let r = a % b;
