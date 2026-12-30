@@ -1,0 +1,7 @@
+{"op":"learning.scan","schema":1,"args":{},"request":"scan-1"}
+{"op":"learning.scan","schema":1,"args":{},"request":"scan-1"}
+{"op":"learning.scan","schema":1,"args":{"x":1},"request":"scan-1"}
+{"op":"learning.scan","schema":1,"args":{}}
+{"op":"list","schema":1,"args":{"kind":"experiment"}}
+{"op":"list","schema":1,"args":{"kind":"calibration"}}
+{"op":"list","schema":1,"args":{"kind":"choice"}}

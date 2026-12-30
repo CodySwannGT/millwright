@@ -10131,7 +10131,7 @@
    ],
    "files": {},
    "expect": {
-    "pending": "economy_learn.outcome"
+    "raise": "TypeError"
    },
    "after": [
     [
@@ -10769,7 +10769,7 @@
    ],
    "files": {},
    "expect": {
-    "pending": "economy_learn.outcome"
+    "raise": "TypeError"
    },
    "after": [
     [
@@ -13930,7 +13930,7 @@
    ],
    "files": {},
    "expect": {
-    "pending": "economy_learn.outcome"
+    "raise": "TypeError"
    },
    "after": [
     [

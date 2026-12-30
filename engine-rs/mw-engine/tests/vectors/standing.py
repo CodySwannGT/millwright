@@ -9,7 +9,7 @@ from common import CLOCK, Cases
 
 import standing as s
 
-PENDING = ("economy_learn.outcome", "work.queue_consultation")
+PENDING = ("work.queue_consultation",)
 cases = Cases("standing")
 
 

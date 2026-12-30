@@ -4,7 +4,6 @@
 //! `learning.qualify` through `handle`, and `economy_trials.reconcile_parents` calls `reconcile`.
 //!
 //! Keys, signatures and verification use the `openssl` command with the same arguments as Python.
-//! `economy_learn.paired` is not in Rust yet and is `pending`.
 
 use super::delivery_checks::{cmd, gettempdir};
 use super::economy_trials;
@@ -115,7 +114,7 @@ fn strings(args: &[&str]) -> Vec<String> {
 
 /// A fresh name for a private temporary file or folder. Not `uid()`: Python's `tempfile` names
 /// do not advance the engine's ID sequence.
-fn temp_name() -> String {
+pub(crate) fn temp_name() -> String {
     use std::sync::atomic::{AtomicU64, Ordering};
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let nanos = std::time::SystemTime::now()
@@ -267,6 +266,16 @@ pub fn approve(c: &mut Store, a: &Value) -> Result<Value, Error> {
 /// `openssl pkeyutl -sign` through a private temporary file, as `subprocess.check_output(...,
 /// timeout=10)`: CalledProcessError on failure, TimeoutExpired after ten seconds.
 fn sign(key: &Path, message: &[u8]) -> Result<Vec<u8>, Error> {
+    sign_with(key, message, Some(std::time::Duration::from_secs(10)))
+}
+
+/// `sign` with any timeout (`None`: wait as `check_output` without one does). `economy_learn`
+/// signs proposals this way.
+pub(crate) fn sign_with(
+    key: &Path,
+    message: &[u8],
+    timeout: Option<std::time::Duration>,
+) -> Result<Vec<u8>, Error> {
     use std::io::{Read, Write};
     use std::os::unix::fs::OpenOptionsExt;
     use std::process::{Command, Stdio};
@@ -296,11 +305,11 @@ fn sign(key: &Path, message: &[u8]) -> Result<Vec<u8>, Error> {
             let _ = out.read_to_end(&mut b);
             b
         });
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = timeout.map(|t| Instant::now() + t);
         let status = loop {
             match child.try_wait().map_err(|e| py::value::os_error(&e))? {
                 Some(status) => break status,
-                None if Instant::now() >= deadline => {
+                None if deadline.is_some_and(|d| Instant::now() >= d) => {
                     let _ = child.kill();
                     let _ = child.wait();
                     return Err(Error::raised("TimeoutExpired"));
@@ -320,7 +329,7 @@ fn sign(key: &Path, message: &[u8]) -> Result<Vec<u8>, Error> {
 }
 
 /// `base64.b64encode(raw).decode()`.
-fn b64encode(raw: &[u8]) -> String {
+pub(crate) fn b64encode(raw: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity(raw.len().div_ceil(3) * 4);
     for chunk in raw.chunks(3) {
@@ -344,7 +353,7 @@ fn b64encode(raw: &[u8]) -> String {
 /// `base64.b64decode(s, validate=True)`: `binascii.a2b_base64(s, strict_mode=True)`. Python raises
 /// `binascii.Error` (type name `Error`) for any input outside strict base64, ValueError for a
 /// string with non-ASCII characters and TypeError for anything but a string.
-fn b64decode_strict(v: &Value) -> Result<Vec<u8>, Error> {
+pub(crate) fn b64decode_strict(v: &Value) -> Result<Vec<u8>, Error> {
     let Value::String(s) = v else {
         return Err(Error::raised("TypeError"));
     };
@@ -622,7 +631,7 @@ pub fn reconcile(c: &mut Store, record: &Value) -> Result<Value, Error> {
     Ok(record.clone())
 }
 
-// ---- Calls into other modules (`economy_learn` is not in Rust yet).
+// ---- Calls into other modules.
 
 /// `economy._class(ticket)`.
 fn economy_class(_c: &Store, ticket: &Value) -> Result<Value, Error> {
@@ -635,8 +644,8 @@ fn economy_options(_c: &Store, ticket: &Value) -> Result<Value, Error> {
 }
 
 /// `economy_learn.paired(c, rows)`.
-fn learn_paired(_c: &mut Store, _rows: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.paired"))
+fn learn_paired(c: &mut Store, rows: &Value) -> Result<Value, Error> {
+    super::economy_learn::paired(c, rows, &json!(0.05))
 }
 
 /// `qualify(c, a)`: validate a recommendation and run new local trials.

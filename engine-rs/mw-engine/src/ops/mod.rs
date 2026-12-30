@@ -27,6 +27,7 @@ pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy;
 pub mod economy_exchange;
+pub mod economy_learn;
 pub mod economy_replay;
 pub mod economy_report;
 pub mod economy_routes;
@@ -42,6 +43,7 @@ pub mod github_app;
 pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
+pub mod improvement;
 pub mod index_rows;
 pub mod intent;
 pub mod intent_sources;
@@ -116,6 +118,8 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    economy_learn::OWNER,
+    improvement::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

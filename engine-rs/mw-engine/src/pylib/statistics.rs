@@ -1,4 +1,4 @@
-//! `statistics.pstdev` as CPython 3.14 computes it: exact sums over rationals (`_ss`), then the
+//! `statistics.pstdev` and `statistics.stdev` as CPython 3.14 computes them: exact sums over rationals (`_ss`), then the
 //! correctly rounded square root of the mean square deviation (`_float_sqrt_of_frac`). The result
 //! is always a float, as Python's for int and float data.
 //!
@@ -30,6 +30,17 @@ fn exact(n: Num) -> (BigInt, i64) {
 
 /// `statistics.pstdev(values)`: StatisticsError when empty, TypeError for a non-number.
 pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
+    deviation(values, false)
+}
+
+/// `statistics.stdev(values)`: the sample standard deviation, StatisticsError for fewer than two
+/// values.
+pub fn stdev(values: &[Value]) -> Result<Value, Error> {
+    deviation(values, true)
+}
+
+/// The square root of the population (`sample` false) or sample variance.
+fn deviation(values: &[Value], sample: bool) -> Result<Value, Error> {
     let mut parts = Vec::with_capacity(values.len());
     for v in values {
         let n = Num::of(v)?;
@@ -40,7 +51,7 @@ pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
         }
         parts.push(exact(n));
     }
-    if parts.is_empty() {
+    if parts.len() < if sample { 2 } else { 1 } {
         return Err(Error::raised("StatisticsError"));
     }
     // A common denominator 2**d: every value is X / 2**d with an integer X.
@@ -52,9 +63,11 @@ pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
         s1 += x;
     }
     let count = BigInt::from(parts.len());
-    // mss = (n * sum(X**2) - sum(X)**2) / (n**2 * 4**d), exactly.
+    // pstdev: mss = (n * sum(X**2) - sum(X)**2) / (n**2 * 4**d), exactly; stdev divides the
+    // same sum of squared deviations by n - 1 instead of n.
     let num = (&count * s2 - &s1 * &s1).to_biguint().unwrap_or_default();
-    let den = (&count * &count).to_biguint().unwrap_or_default() << ((2 * d) as u64);
+    let divisor = if sample { &count - 1 } else { count.clone() };
+    let den = (&count * &divisor).to_biguint().unwrap_or_default() << ((2 * d) as u64);
     let f = float_sqrt_of_frac(&num, &den)?;
     serde_json::Number::from_f64(f)
         .map(Value::Number)
@@ -154,6 +167,30 @@ mod tests {
         }
         assert_eq!(
             pstdev(&[]).unwrap_err().exception.as_deref(),
+            Some("StatisticsError")
+        );
+        // Recorded with Python 3.14: statistics.stdev(...).
+        let cases: &[(Value, &str)] = &[
+            (
+                json!([1.5, 2.5, 2.5, 2.75, 3.25, 4.75]),
+                "1.0810874155219827",
+            ),
+            (json!([1, 2, 3, 4]), "1.2909944487358056"),
+            (json!([0.1, 0.2, 0.3]), "0.09999999999999999"),
+            (json!([1e-300, 3e-300]), "1.4142135623730952e-300"),
+            (json!([0.5, 0.5]), "0.0"),
+            (
+                json!([-0.25, 0.125, 0.0, 0.3333333333333333]),
+                "0.24384791480665885",
+            ),
+            (json!([1, 2.5, true]), "0.8660254037844386"),
+        ];
+        for (values, want) in cases {
+            let got = stdev(values.as_array().unwrap()).unwrap();
+            assert_eq!(crate::py::repr(&got), *want, "{values}");
+        }
+        assert_eq!(
+            stdev(&[json!(1)]).unwrap_err().exception.as_deref(),
             Some("StatisticsError")
         );
         assert_eq!(

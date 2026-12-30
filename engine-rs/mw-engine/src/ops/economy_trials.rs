@@ -242,24 +242,24 @@ fn work_transition(
     Err(crate::pending("work.transition"))
 }
 
-fn learn_experiment(_c: &mut Store, _args: Value, _batch: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.experiment"))
+fn learn_experiment(c: &mut Store, args: Value, batch: &Value) -> Result<Value, Error> {
+    super::economy_learn::experiment(c, "experiment.evaluate", &args, batch)
 }
 
-fn learn_compare(_c: &mut Store, _op: &str, _args: Value, _batch: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.compare"))
+fn learn_compare(c: &mut Store, op: &str, args: Value, batch: &Value) -> Result<Value, Error> {
+    super::economy_learn::compare(c, op, &args, batch)
 }
 
-fn learn_paired(_c: &mut Store, _rows: &[Value]) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.paired"))
+fn learn_paired(c: &mut Store, rows: &[Value]) -> Result<Value, Error> {
+    super::economy_learn::paired(c, &Value::Array(rows.to_vec()), &json!(0.05))
 }
 
 fn exchange_reconcile(c: &mut Store, row: &Value) -> Result<Value, Error> {
     super::economy_exchange::reconcile(c, row)
 }
 
-fn improvement_reconcile(_c: &mut Store, _row: &Value) -> Result<Value, Error> {
-    Err(crate::pending("improvement.reconcile"))
+fn improvement_reconcile(c: &mut Store, row: &Value) -> Result<Value, Error> {
+    super::improvement::reconcile(c, row)
 }
 
 // ---- The module.

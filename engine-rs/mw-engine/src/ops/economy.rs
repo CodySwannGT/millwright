@@ -4,7 +4,7 @@
 //! takes a spending authorization from a forecast.
 //!
 //! `reproduce` and `diagnostic.*` are delegated to `economy_replay`; the learning, objective and
-//! experiment operations to `economy_learn`, which is not ported yet (`pending`). Like Python,
+//! experiment operations to `economy_learn` (which registers them as its own owner). Like Python,
 //! `reserve` and `settle` read `time.monotonic_ns()` directly and `capacity.import` and
 //! `capacity.measure` time real threads with `perf_counter`: comparison fixtures cannot depend on
 //! those values.
@@ -36,34 +36,9 @@ pub const OWNER: Owner = Owner {
         "diagnostic.followup",
         "diagnostic.capture",
         "reproduce",
-        "learning.publisher",
-        "learning.pin",
-        "learning.approve",
-        "learning.export",
-        "learning.qualify",
-        "learning.register",
-        "learning.run",
-        "objective.set",
-        "objective.record",
-        "objective.result",
-        "experiment.start",
-        "experiment.evaluate",
-        "experiment.expose",
-        "experiment.reverse",
-        "learning.scan",
-        "learning.add",
-        "learning.compare",
-        "learning.drift",
-        "learning.report",
-        "learning.status",
-        "learning.sharing",
-        "learning.identity",
-        "learning.propose",
-        "learning.trust",
-        "learning.receive",
     ],
-    // No path served in Rust reaches `c.call`: `economy_learn`, which does, is still `pending`.
-    // Its calls join this list when it is ported.
+    // The `ECONOMY_LEARN` operations, which `economy.handle` passes on to `economy_learn`, are
+    // registered by `economy_learn`'s own owner, with its calls.
     calls: &[],
     handle,
 };
@@ -2717,7 +2692,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         _ if op == "reproduce" || op.starts_with("diagnostic.") => {
             super::economy_replay::handle(c, op, a)
         }
-        _ => Err(crate::pending("economy_learn.handle")),
+        _ => super::economy_learn::handle(c, op, a),
     }
 }
 
@@ -2815,8 +2790,8 @@ fn inventory_like(value: &Value, names: &[&str]) -> Result<bool, Error> {
 }
 
 /// `maintain(c)`.
-pub fn maintain(_c: &mut Store) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.maintain"))
+pub fn maintain(c: &mut Store) -> Result<Value, Error> {
+    super::economy_learn::maintain(c)
 }
 
 /// `replay_pending(c, t)`: automatic replay only for bounded, approved checkout diagnostics.

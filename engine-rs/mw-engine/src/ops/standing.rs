@@ -521,9 +521,9 @@ pub fn blocked(
     Ok(missing)
 }
 
-/// `economy_learn.outcome`, not in Rust yet.
-fn outcome(_c: &Store, _o: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.outcome"))
+/// `economy_learn.outcome(c, o)`.
+fn outcome(c: &Store, o: &Value) -> Result<Value, Error> {
+    super::economy_learn::outcome(c, o, None, false, None)
 }
 
 pub fn experiment_blocker(
