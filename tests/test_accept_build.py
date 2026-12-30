@@ -513,6 +513,7 @@ class ParallelCases(unittest.TestCase):
         self.assertLessEqual(max(t["end_ns"] for t in pool), last["start_ns"])
         self.assertEqual(timing["exclusive"]["arrived"], True)
         self.assertEqual(timing["exclusive"]["after"], str(marker))
+        self.assertEqual(timing["exclusive"]["modules"], ["test_gamma"])
         self.assertLessEqual(timing["exclusive"]["marker_mtime"], timing["exclusive"]["started_at"])
 
     def test_exclusive_modules_fail_closed_when_the_marker_never_comes(self):

@@ -184,6 +184,7 @@ class Shards(unittest.TestSuite):
                 # Wall-clock times let the release check the order independently: the marker, then
                 # the end of its host work (its own logs), then the first exclusive module.
                 self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),
+                                      modules=sorted(group[0] for _, group in alone),
                                       marker_mtime=Path(after).stat().st_mtime if arrived else None,
                                       started_at=time.time() if arrived else None)
                 if not arrived:
