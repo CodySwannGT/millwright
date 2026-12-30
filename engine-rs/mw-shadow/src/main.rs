@@ -27,15 +27,19 @@ fn copy(src: &Path, dst: &Path) -> bool {
 fn reproducible(ordinal: usize) {
     // SAFETY: this tool is single-threaded; nothing reads the environment concurrently.
     unsafe {
-        std::env::set_var("MW_TEST_CLOCK", (1_767_000_000 + 10 * ordinal).to_string());
-        std::env::set_var("MW_TEST_SEED", format!("shadow-{ordinal}"));
+        std::env::set_var(
+            "MW_SHADOW_CLOCK",
+            (1_767_000_000 + 10 * ordinal).to_string(),
+        );
+        std::env::set_var("MW_SHADOW_SEED", format!("shadow-{ordinal}"));
     }
 }
 
 fn python(root: &Path, home: &Path, q: &Value) -> Option<Value> {
     let mut proc = Command::new("python3")
         .args(["-I", "-B"])
-        .arg(root.join("engine/controller.py"))
+        .arg(root.join("engine-rs/shadow/python_entry.py"))
+        .arg(root.join("engine"))
         .env("MW_HOME", home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -49,82 +53,57 @@ fn python(root: &Path, home: &Path, q: &Value) -> Option<Value> {
     serde_json::from_slice(&out.stdout).ok()
 }
 
-/// A response without the caller's request ID carries a random one; compare everything else.
-fn normal(mut v: Value, q: &Value) -> String {
-    if q.get("request").is_none() {
-        v["request"] = json!("<random>");
-    }
-    canonical(&v).unwrap_or_default()
+/// Responses compare exactly: both sides use the same seeded IDs and clock.
+fn normal(v: Value) -> String {
+    canonical(&v).unwrap_or_else(|_| v.to_string())
 }
 
-/// Receipt IDs in a home: requests sent without an ID get random ones, which twins cannot share.
-fn receipt_ids(db: &Connection) -> Vec<String> {
-    let Ok(mut stmt) = db.prepare("select id from requests") else {
-        return Vec::new();
-    };
-    stmt.query_map([], |r| r.get::<_, String>(0))
-        .map(|rows| rows.flatten().collect())
-        .unwrap_or_default()
-}
-
-fn text(v: ValueRef) -> String {
+fn typed(v: ValueRef) -> Value {
     match v {
-        ValueRef::Null => "null".into(),
-        ValueRef::Integer(i) => i.to_string(),
-        ValueRef::Real(f) => format!("{f:?}"),
-        ValueRef::Text(t) | ValueRef::Blob(t) => String::from_utf8_lossy(t).into_owned(),
+        ValueRef::Null => Value::Null,
+        ValueRef::Integer(i) => json!({"int": i}),
+        ValueRef::Real(f) => json!({"real": f.to_bits().to_string()}),
+        ValueRef::Text(t) => json!({"text": String::from_utf8_lossy(t)}),
+        ValueRef::Blob(b) => json!({"blob": mw_core::sha256_hex(b)}),
     }
 }
 
-/// One digest per row of every state table, keyed by row identity, with random receipt IDs that the
-/// starting home did not hold replaced, so the twins can be compared row by row.
-fn dump(home: &Path, known: &[String]) -> BTreeMap<String, String> {
+/// One digest per row of every state table, keyed by the row's typed identity. Every column keeps
+/// its SQLite type. Any read error or duplicate identity is a failure, never a silent skip.
+fn dump(home: &Path) -> Result<BTreeMap<String, String>, String> {
     let mut out = BTreeMap::new();
-    let Ok(db) =
-        Connection::open_with_flags(home.join("state.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
-    else {
-        out.insert("open".into(), "failed".into());
-        return out;
-    };
-    let randoms: Vec<String> = receipt_ids(&db)
-        .into_iter()
-        .filter_map(|key| key.rsplit('/').next().map(str::to_string))
-        .filter(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()))
-        .filter(|id| !known.iter().any(|k| k.ends_with(id.as_str())))
-        .collect();
-    let scrub = |mut s: String| {
-        for id in &randoms {
-            s = s.replace(id.as_str(), "<random>");
-        }
-        s
-    };
+    let db = Connection::open_with_flags(home.join("state.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|e| format!("open: {e}"))?;
     for (table, key, cols) in [
-        ("records", "kind||'/'||id", "kind,id,data"),
-        ("events", "seq", "seq,kind,id,actor,at,data,prev,hash"),
-        ("requests", "id", "id,fingerprint,response"),
+        ("records", "kind, id", "kind, id, data"),
+        (
+            "events",
+            "seq",
+            "seq, kind, id, actor, at, data, prev, hash",
+        ),
+        ("requests", "id", "id, fingerprint, response"),
     ] {
+        let nkey = key.split(',').count();
         let query = format!("select {key}, {cols} from {table}");
-        let Ok(mut stmt) = db.prepare(&query) else {
-            out.insert(table.into(), "unreadable".into());
-            continue;
-        };
+        let mut stmt = db.prepare(&query).map_err(|e| format!("{table}: {e}"))?;
         let n = stmt.column_count();
-        let rows = stmt.query_map([], |r| {
+        let mut rows = stmt.query([]).map_err(|e| format!("{table}: {e}"))?;
+        while let Some(row) = rows.next().map_err(|e| format!("{table}: {e}"))? {
             let mut parts = Vec::with_capacity(n);
             for i in 0..n {
-                parts.push(text(r.get_ref(i)?));
+                parts.push(typed(row.get_ref(i).map_err(|e| format!("{table}: {e}"))?));
             }
-            Ok(parts)
-        });
-        let Ok(rows) = rows else { continue };
-        for parts in rows.flatten() {
-            let id = scrub(parts[0].clone());
-            let body = scrub(parts[1..].join("\u{1f}"));
-            let digest = mw_core::sha256_hex(body.as_bytes());
-            out.insert(format!("{table}:{id}"), digest);
+            let id = format!("{table}:{}", Value::Array(parts[..nkey].to_vec()));
+            let body = Value::Array(parts[nkey..].to_vec()).to_string();
+            if out
+                .insert(id.clone(), mw_core::sha256_hex(body.as_bytes()))
+                .is_some()
+            {
+                return Err(format!("duplicate row identity in {table}"));
+            }
         }
     }
-    out
+    Ok(out)
 }
 
 fn main() -> ExitCode {
@@ -164,16 +143,19 @@ fn main() -> ExitCode {
         eprintln!("could not copy the home");
         return ExitCode::FAILURE;
     }
-    let known =
-        Connection::open_with_flags(home.join("state.db"), OpenFlags::SQLITE_OPEN_READ_ONLY)
-            .map(|db| receipt_ids(&db))
-            .unwrap_or_default();
     let text = std::fs::read_to_string(&requests).unwrap_or_default();
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
     let mut state_same = true;
     let compare = |differ: &mut Vec<Value>, ordinal: Option<usize>| -> bool {
-        let (py_state, rs_state) = (dump(&py_home, &known), dump(&rs_home, &known));
+        let (py_state, rs_state) = match (dump(&py_home), dump(&rs_home)) {
+            (Ok(p), Ok(r)) => (p, r),
+            (p, r) => {
+                differ.push(json!({"problem": "state unreadable", "after": ordinal,
+                    "python": p.err(), "rust": r.err()}));
+                return false;
+            }
+        };
         if py_state == rs_state {
             return true;
         }
@@ -202,7 +184,7 @@ fn main() -> ExitCode {
         match (expected, actual) {
             (Some(e), Some(a)) => {
                 served += 1;
-                let (e, a) = (normal(e, &q), normal(a, &q));
+                let (e, a) = (normal(e), normal(a));
                 if e == a {
                     same += 1;
                 } else {
@@ -214,11 +196,16 @@ fn main() -> ExitCode {
                     differ.push(d);
                 }
             }
-            (_, None) => {
+            (expected, None) => {
                 python_only += 1;
                 *fell_back.entry(op.clone()).or_default() += 1;
-                // Keep the twins in step: let Python serve the Rust twin too.
-                let _ = python(&root, &rs_home, &q);
+                // Keep the twins in step: Python serves the Rust twin too, and must answer alike.
+                let again = python(&root, &rs_home, &q);
+                if expected.is_none() || expected.map(normal) != again.map(normal) {
+                    differ.push(
+                        json!({"ordinal": ordinal, "op": op, "problem": "fallback response"}),
+                    );
+                }
             }
             (None, Some(_)) => differ
                 .push(json!({"ordinal": ordinal, "op": op, "problem": "python gave no response"})),

@@ -12,5 +12,9 @@ mw-core = { path = "../../crates/mw-core" }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
 
+[features]
+# Reproducible clock and IDs for engine-rs/mw-shadow only. Never enabled in a shipped build.
+shadow = []
+
 [lints.rust]
 unsafe_code = "deny"

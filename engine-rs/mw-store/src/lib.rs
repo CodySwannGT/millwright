@@ -94,9 +94,11 @@ fn sql(e: rusqlite::Error) -> Error {
     Error::new("storage", e.to_string())
 }
 
-/// `core.now`: whole seconds, or MW_TEST_CLOCK for reproducible comparisons with Python.
+/// `core.now`: whole seconds. Shadow builds (feature `shadow`, never shipped) read
+/// MW_SHADOW_CLOCK so comparisons with Python are reproducible.
 pub fn now() -> i64 {
-    if let Some(clock) = std::env::var("MW_TEST_CLOCK")
+    #[cfg(feature = "shadow")]
+    if let Some(clock) = std::env::var("MW_SHADOW_CLOCK")
         .ok()
         .and_then(|v| v.parse().ok())
     {
@@ -110,14 +112,16 @@ pub fn now() -> i64 {
 
 static TEST_IDS: AtomicU64 = AtomicU64::new(0);
 
-/// Restart MW_TEST_SEED IDs, as each Python request process does.
+/// Restart shadow IDs, as each Python request process does.
 pub fn reset_test_ids() {
     TEST_IDS.store(0, Ordering::SeqCst);
 }
 
-/// `core.uid`: `secrets.token_hex(16)`, or the same sequence as Python under MW_TEST_SEED.
+/// `core.uid`: `secrets.token_hex(16)`. Shadow builds read MW_SHADOW_SEED and produce the same
+/// sequence as `engine-rs/shadow/python_entry.py`.
 pub fn uid() -> String {
-    if let Ok(seed) = std::env::var("MW_TEST_SEED") {
+    #[cfg(feature = "shadow")]
+    if let Ok(seed) = std::env::var("MW_SHADOW_SEED") {
         let n = TEST_IDS.fetch_add(1, Ordering::SeqCst) + 1;
         let mut h = mw_core::sha256_hex(format!("{seed}/{n}").as_bytes());
         h.truncate(32);
@@ -605,5 +609,20 @@ mod tests {
         for bad in ["", "-a", ".a", "a..b", "a/b", "é", &"x".repeat(101)] {
             assert!(safe(bad).is_err(), "{bad}");
         }
+    }
+}
+
+#[cfg(all(test, not(feature = "shadow")))]
+mod shipped {
+    #[test]
+    #[allow(unsafe_code)]
+    fn shipped_builds_ignore_the_shadow_clock() {
+        // SAFETY: this test is the only reader of these variables.
+        unsafe {
+            std::env::set_var("MW_SHADOW_CLOCK", "7");
+            std::env::set_var("MW_SHADOW_SEED", "x");
+        }
+        assert_ne!(super::now(), 7);
+        assert_ne!(super::uid(), super::uid());
     }
 }

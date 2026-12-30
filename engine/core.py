@@ -41,20 +41,10 @@ def read_artifact(home, h):
 
 
 def now():
-    # MW_TEST_CLOCK and MW_TEST_SEED make a request reproducible, so the Rust engine can be compared
-    # with this one on twin homes (engine-rs/mw-shadow). Never set them on a factory.
-    clock = os.environ.get("MW_TEST_CLOCK")
-    return int(clock) if clock else int(time.time())
-
-
-_test_ids = [0]
+    return int(time.time())
 
 
 def uid():
-    seed = os.environ.get("MW_TEST_SEED")
-    if seed:
-        _test_ids[0] += 1
-        return hashlib.sha256(f"{seed}/{_test_ids[0]}".encode()).hexdigest()[:32]
     return secrets.token_hex(16)
 
 

@@ -9,5 +9,6 @@ description = "Development tool: runs the same requests through Python and Rust 
 [dependencies]
 mw-core = { path = "../../crates/mw-core" }
 mw-engine = { path = "../mw-engine" }
+mw-store = { path = "../mw-store", features = ["shadow"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }

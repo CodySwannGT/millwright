@@ -79,6 +79,6 @@ identical results.
   of the module: success paths, each `require` failure, missing and wrongly typed arguments,
   replays with the same request ID, conflicting replays and stale revisions.
 - Run `engine-rs/shadow/run.sh <module>`: it creates a fresh home, then compares Python and Rust
-  request by request with a fixed clock and seeded IDs. Every response and stored row must be
+  request by request with a fixed clock and seeded IDs (Python through `shadow/python_entry.py`, Rust through the `shadow` feature of `mw-store`; shipped builds have neither). Every response and stored row must be
   identical, and every request the module owns must have been served by Rust.
 - Then run the module's Python tests against the Rust path once the binary dispatches to Rust.

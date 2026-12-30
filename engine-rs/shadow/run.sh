@@ -18,7 +18,7 @@ for fixture in "$here/$module"/*.jsonl; do
   mkdir -p "$home"; chmod 700 "$home" "$(dirname "$home")"
   # A fresh factory: setup, then one write so the writer fence and record exist.
   for q in '{"op":"setup","schema":1,"args":{}}' '{"op":"health","schema":1,"args":{},"request":"fresh-home"}'; do
-    printf '%s' "$q" | MW_HOME="$home" MW_TEST_CLOCK=1767000000 MW_TEST_SEED=fresh python3 -I -B "$root/engine/controller.py" >/dev/null
+    printf '%s' "$q" | MW_HOME="$home" MW_SHADOW_CLOCK=1767000000 MW_SHADOW_SEED=fresh python3 -I -B "$here/python_entry.py" "$root/engine" >/dev/null
   done
   printf '%s ' "$(basename "$fixture")"
   if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
