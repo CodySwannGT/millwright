@@ -1,0 +1,18 @@
+{"op": "platform.status", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/prefix"}, "request": "ps-1"}
+{"op": "platform.status", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/prefix"}, "request": "ps-1"}
+{"op": "platform.status", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix"}, "request": "ps-1"}
+{"op": "platform.status", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/prefix"}}
+{"op": "platform.status", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix"}}
+{"op": "platform.status", "schema": 1, "args": {"prefix": 5}}
+{"op": "platform.status", "schema": 1, "args": {"prefix": "a\u0000b"}}
+{"op": "platform.status", "schema": 1, "args": {}}
+{"op": "platform.rollback", "schema": 1, "args": {}}
+{"op": "platform.rollback", "schema": 1, "args": {"prefix": null}}
+{"op": "update", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix"}}
+{"op": "update", "schema": 1, "args": {"prefix": 5, "feed": "https://feed.example/stable"}}
+{"op": "update", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix", "feed": ["x"]}}
+{"op": "update", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix", "feed": "x", "channel": 3}}
+{"op": "update", "schema": 1, "args": {"prefix": "/tmp/mw-shadow-ops/open-prefix", "feed": "https://feed.example/stable", "channel": "stable", "stage_only": true}}
+{"op": "provision", "schema": 1, "args": {}}
+{"op": "provision", "schema": 1, "args": {"config": 5}}
+{"op": "provision", "schema": 1, "args": {"config": "/tmp/mw-shadow-ops/config.json", "host": 5}}

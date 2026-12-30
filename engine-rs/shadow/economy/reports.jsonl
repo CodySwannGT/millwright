@@ -1,0 +1,20 @@
+{"op": "cost.list", "schema": 1, "args": {}}
+{"op": "cost.list", "schema": 1, "args": {"ticket": "t-run"}, "request": "cl-1"}
+{"op": "cost.list", "schema": 1, "args": {"ticket": "t-run"}, "request": "cl-1"}
+{"op": "cost.list", "schema": 1, "args": {"ticket": "zzz"}}
+{"op": "cost.list", "schema": 1, "args": {"ticket": ""}}
+{"op": "cost.list", "schema": 1, "args": {"ticket": 0}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "slow"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "slow", "ticket": "t-run"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "slow", "candidate": "fast", "ticket": "t-child"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "slow", "ticket": "t-elsewhere"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "fast"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "nope"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "nope", "baseline": "fast", "candidate": "slow"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "demo", "baseline": "fast", "candidate": "slow", "ticket": "nope"}}
+{"op": "cost.routes", "schema": 1, "args": {"baseline": "fast", "candidate": "slow", "ticket": "t-run"}}
+{"op": "cost.routes", "schema": 1, "args": {"project": "calib", "baseline": "fast", "candidate": "slow"}}
+{"op": "cost.results", "schema": 1, "args": {}}
+{"op": "cost.results", "schema": 1, "args": {"ticket": "nope"}}
+{"op": "cost.results", "schema": 1, "args": {"ticket": ["x"]}}
