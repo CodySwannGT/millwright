@@ -694,14 +694,47 @@ class Status(unittest.TestCase):
         rows = factory_control.observe(self.path, dict(self.c))["checks"]
         row, = [r for r in rows if r["id"] == "backups" and r.get("kind") == "s3"]
         self.assertEqual((row["state"], row["reason"]), ("partial", "retention_blocked"))
-        # The row names the separate read-only check. Status itself never scans local exports.
+        # The saved stop can outlive the fifth file. Status cannot see the current count.
+        self.assertIn("stopped", row["next"])
+        self.assertIn("verified ordinary producer", row["next"])
         self.assertIn("--inspect-retention", row["next"])
+        self.assertIn("four or fewer", row["next"])
+        self.assertNotIn("move one", row["next"])
         self.assertIn("docs/factory-recovery.md#retention-blocked", row["next"])
         self.assertIn("\n### Retention blocked\n", (ROOT / "docs/factory-recovery.md").read_text())
         self.output = "{}"
         rows = factory_control.observe(self.path, dict(self.c))["checks"]
         row, = [r for r in rows if r["id"] == "backups" and r.get("kind") == "s3"]
         self.assertEqual(row["reason"], "offsite_archive_unverified")
+
+    def test_retention_inspection_depends_on_the_approved_producer(self):
+        self.output = '{"reason": "retention_blocked"}'
+        spec = dict(material=1, data_reserve=1, data_device=1, output_inode=1, data_filesystem=1,
+                    scratch_filesystem=2, scratch=dict(directory="/scratch", device=2, inode=2, limit=1, reserve=1))
+        staged = sha(recovery.scripts(spec)["produce.py"])
+        current = sha(recovery.scripts()["produce.py"])
+        for producer in (recovery.ORIGINAL, staged, current):
+            with self.subTest(producer=producer):
+                pins = {"produce.py": producer, "upload.py": sha(recovery.scripts()["upload.py"])}
+                plan = recovery.schedule_plan(self.c, self.receipt, self.entry, self.recipient, pins, None, True)
+                settings = dict(state="ready", approval=sha(encode(plan)), recipient=self.recipient)
+                if producer != recovery.ORIGINAL:
+                    settings["producer"] = producer
+                save(self.path / "recovery.json", settings)
+                with patch.object(recovery.cloud, "remote", wraps=self.remote) as remote:
+                    ok, reason, step = recovery.archive_report(self.path, self.c, self.receipt)
+                self.assertEqual((ok, reason), (False, "retention_blocked"))
+                self.assertEqual("--inspect-retention" in step, producer == current)
+                self.assertIn("docs/factory-recovery.md#retention-blocked", step)
+                self.assertEqual(remote.call_count, 1)
+                self.assertEqual(read(self.path / "recovery.json"), settings)
+        for invalid in ([], dict(settings, pending_change={}), dict(settings, approval="0" * 64)):
+            save(self.path / "recovery.json", invalid)
+            with patch.object(recovery.cloud, "remote") as remote:
+                ok, reason, step = recovery.archive_report(self.path, self.c, self.receipt)
+            self.assertEqual((ok, reason), (False, None))
+            self.assertNotIn("--inspect-retention", step)
+            remote.assert_not_called()
 
     def pending(self):
         digests = [hashlib.sha256(bytes([n])).hexdigest() for n in range(17)]

@@ -175,7 +175,7 @@ READINESS = {
     "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
     "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
     "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
-    "mission.status": "Read current evidence and next actions {project,id?}",
+    "mission.status": "Read current evidence and next actions {project,id?,guardrails?:bool}",
     "mission.portfolio": "Read outstanding human and agent actions across local projects",
     "mission.scan": "Reconcile private, unapproved repair proposals {project}",
 }
@@ -288,6 +288,10 @@ DELIVERY = {
     "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
 }
 
+GUARDRAILS = {
+    "quality.guardrails": "Read project protections, gaps and evidence without changing policy {project}",
+}
+
 QUALITY = {
     "guidance.selection": "Inspect optional lesson selection {project,attempt,offset?}",
     "guidance.audit": "Review project instructions, harness patterns and observed usage {project}",
@@ -390,6 +394,7 @@ HANDLERS = {
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,
+    "guardrails": GUARDRAILS,
     "economy": ECONOMY,
     "ops": OPS,
 }
