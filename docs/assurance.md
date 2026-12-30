@@ -22,7 +22,8 @@ Fields: `tier`, `max_unverified_severity` (none, low, medium, high), `rollback_o
 
 A check runs before release, and the plan records why, when any of these holds:
 
-- The release matches a hard-to-undo class: `migration`, `auth`, `payments`, `secrets`, `customer_sends` or `deletion`. The match covers everything the release ships, including earlier landings that were never released. Globs are lowercase and match lowercased `repo/path`. `*` crosses directories. A schema change since the active release also counts as a migration. Owners can add globs and classes. Built-in globs cannot be removed. Over-matching only makes a check block.
+- The release matches a hard-to-undo class such as `migration`, `auth`, `payments`, `secrets`, `customer_sends` or `deletion`. The match covers everything the release ships, including earlier landings that were never released. Globs are lowercase and match lowercased `repo/path`. `*` crosses directories. A schema change since the active release also counts as a migration. Owners can add globs and classes. Built-in globs cannot be removed. Over-matching only makes a check block.
+- A ticket's `risk` field names a class. Include the class even if the filename gives no hint, for example `payments` for an edit to `lib/view.py`. This includes owner-defined classes and tickets whose earlier edits survive in the same release. Names match as whole words, ignoring case. Spaces, underscores and punctuation, including nonbreaking hyphens, separate words. Built-in names also match singular and plural policy terms. `permissions`, `authentication` and `authorization` count as `auth`. `customer-facing sends` counts as `customer_sends`. Even a negated mention or a phrase split across a sentence boundary can require the check. General risk descriptions have no automatic mapping to these classes. A ticket can add requirements and cannot remove an existing one.
 - The plan has no changed-path information, so the impact is unknown. Release requests of current heads fall in this group.
 - The candidate changes more than one repository. Intermediate landings are never deployed, so a later failure could not be traced to them.
 - The stored approval no longer matches the settings or the placed check's command.
@@ -54,9 +55,11 @@ The budget counts outstanding releases and the age of the oldest outstanding def
 
 Periodic work is a persisted trace that runs one check per step. The scheduler takes at most one step per tick. It handles exposure recovery and gives eligible work first use of the slot. A successful dispatch can still be followed by one due measurement. A pause or an active verification takes priority. A missing dispatch worker does not prevent independent periodic checks. `check.periodic {project, check?}` runs traces to completion. Each step renews a lease with a holder and an expiry immediately before its run. The lease lasts the policy's check timeout, capped at 300 seconds, plus 600 seconds for packaging and readback. Another holder gets `busy` until the lease expires. After a crash, the next holder resumes from the saved state. A check has at most one unfinished trace. The stored revision of a running trace includes the protocol version. On rollback, an older controller supersedes an unfamiliar trace without attributing a failure. The next check runs under the restored controller’s rules. A trace superseded by a project or release change leaves the check due again. The scheduler reads only running traces and projects with outstanding debt.
 
-The first measurement uses the active release's deployed source pins. Landed changes that have yet to ship stay out of the comparison. If the active release passes, the trace checks earlier deferred releases and exposed rollbacks in deployment order. Unresolved incidents come last so a known failure cannot crowd out an unmeasured release. A healthy current release may already contain the fix for a failure users experienced.
+The first measurement uses the active release's deployed source pins. Landed changes that have yet to ship stay out of the comparison. A healthy current release may already contain the fix for a failure users experienced. Even if the active pins are unavailable, a pair of older releases can supply independent evidence. Unavailable pins stay unresolved.
 
-If the active release fails, the trace tests the release the first deferral replaced and uses bisection to narrow the search. Bisection can skip versions and can cross a rollback or a release that ran every check. Only a measured pass verifies a deferred release. Skipped releases retain their debt. Each trace runs at most 12 measurements, including the active release and any predecessor. A healthy batch with work left reports `partial` and leaves the check due immediately. The next trace checks the current release again and continues with outstanding releases.
+On the first active failure, the trace tests the release the first deferral replaced and uses bisection to narrow the search. Bisection can skip versions and can cross a rollback or a release that ran every check. Only a measured pass verifies a deferred release. Skipped releases retain their debt.
+
+On a pass, an unavailable result or a repeat failure on the same active release, the trace works through outstanding releases and exposed rollbacks. It starts in deployment order and rotates past unsuccessful comparisons, putting open incidents last. Each trace runs at most 12 measurements, including the active release and any predecessor. If a failure uses the last measurement, the next sweep gives that failure priority so its predecessor can fit. The saved position only determines the order. Each comparison needs fresh measurements. A healthy batch with work left reports `partial` and leaves the check due immediately.
 
 Attribution requires a measured failure on a deferred release and a pass on its actual `previous` release in the same trace. The controller records an `escape` and opens a deduplicated incident ticket. The following outcomes open an incident without attributing an escape.
 
@@ -64,9 +67,15 @@ Attribution requires a measured failure on a deferred release and a pass on its 
 - `inconclusive` means the evidence could not establish a passing predecessor or finish the historical check. Missing observations remain outstanding.
 - `no_debt` means the failing release had no deferral for this check.
 
-A check with an open escape gets no second escape until the first is cleared. An approved clearance retires the linked debt as `cleared` and preserves the observed failure. Historical rows already marked `verified` by an older controller are left intact. Use [check placement](check-placement.md) to distinguish direct observations from missing evidence.
+Each distinct failing transition on a check gets its own incident and ratchet. A repeat observation of the same release reuses the original incident and evidence. An approved clearance retires only the linked debt as `cleared` and preserves the observed failure. Historical rows already marked `verified` by an older controller are left intact. Use [check placement](check-placement.md) to distinguish direct observations from missing evidence.
 
-Known limitation (#123): a periodic run uses the current check definition on the release's source pins. It does not use the signed release artifact.
+A periodic run uses the current check definition on the release's source pins. It does not test the signed release artifact.
+
+## Upgrades and rollback
+
+Refresh an unapproved preview after changing controller versions. Existing settings remain in force. A change to the assurance implementation also changes the verification plan. Obtain fresh verification before relying on it.
+
+Controllers through 1.40.41 that support deferral can ignore a class named only in a ticket's risk, even with settings saved on a newer controller. Keep sensitive work behind blocking checks on both versions before relying on rollback. On those older versions a manual check can keep reporting `running` after its previous holder's lease expires. Leave the scheduler enabled to take over. It supersedes an unfamiliar trace before starting fresh. Check `check.debt` and the individual measurements before counting any progress.
 
 ## Escape ratchet and calibration
 
