@@ -1,8 +1,8 @@
 //! Port of `engine/delivery_review.py`: independent product-level review. All expected results stay
 //! on the verifier. Helper only: `delivery` calls `resolve`, `evaluate`, `record` and `close`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `work.submit`, `work.transition`,
-//! `delivery_readiness.wrap` and `delivery_readiness.unwrap`.
+//! Calls into modules not in Rust yet are `pending`: `delivery_readiness.wrap` and
+//! `delivery_readiness.unwrap`.
 //!
 //! Application output is parsed as Python's `json.loads(output, object_pairs_hook=unique_keys)`
 //! with `pylib::json` (exact integers, lone surrogates, repeated keys) and compared through
@@ -745,19 +745,25 @@ fn concat(parts: &[&Value]) -> Result<String, Error> {
 }
 
 /// `work.submit(c, args)`.
-fn work_submit(_c: &mut Store, _args: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+fn work_submit(c: &mut Store, args: &Value) -> Result<Value, Error> {
+    super::work::submit(c, args, &super::work::Submit::default())
 }
 
 /// `work.transition(c, ticket, state, reason, release=...)`.
 fn work_transition(
-    _c: &mut Store,
-    _ticket: &Value,
-    _state: &str,
-    _reason: &str,
-    _release: &Value,
+    c: &mut Store,
+    ticket: &Value,
+    state: &str,
+    reason: &str,
+    release: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(
+        c,
+        ticket,
+        state,
+        &json!(reason),
+        json!({"release": release}),
+    )
 }
 
 /// Turn counterexamples into bounded, deduplicated and actionable work.

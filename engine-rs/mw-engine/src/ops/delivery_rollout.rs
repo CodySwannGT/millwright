@@ -1095,8 +1095,9 @@ fn assurance_escape(
     crate::ops::assurance::escape(c, p, &Value::String(check.into()), release, row, trace)
 }
 
-fn work_blockers(_c: &mut Store, _t: &Value, _strict: bool) -> Result<Value, Error> {
-    Err(crate::pending("work.blockers"))
+fn work_blockers(c: &mut Store, t: &Value, admit: bool) -> Result<Value, Error> {
+    let reasons = super::work::blockers(c, t, admit, &json!("local"), false, None)?;
+    Ok(json!(reasons))
 }
 
 fn knowledge_pins(c: &mut Store, t: &Value) -> Result<Value, Error> {

@@ -1,0 +1,13 @@
+{"op": "status", "schema": 1, "args": {"ticket": "T-X"}}
+{"op": "suspend", "schema": 1, "args": {"attempt": "att-z", "fence": "wrong"}}
+{"op": "suspend", "schema": 1, "args": {"attempt": "att-z", "fence": "fence-att-z"}}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-Y", "expected": 2, "reason": "not needed"}, "request": "cancel-y"}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-Y", "expected": 2, "reason": "not needed"}, "request": "cancel-y"}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-Y", "expected": 2, "reason": "other"}, "request": "cancel-y"}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-X", "expected": 2, "reason": "no"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-X", "expected": 2, "changes": {}}}
+{"op": "recover", "schema": 1, "args": {}, "request": "recover-1"}
+{"op": "recover", "schema": 1, "args": {}, "request": "recover-1"}
+{"op": "recover", "schema": 1, "args": {}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-X"}}
+{"op": "history", "schema": 1, "args": {"ticket": "T-Z", "after": 10}}

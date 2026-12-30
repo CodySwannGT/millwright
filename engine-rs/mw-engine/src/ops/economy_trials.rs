@@ -215,31 +215,44 @@ fn remove(name: &str) -> Result<(), Error> {
     super::delivery_checks::remove(name, None)
 }
 
-fn work_current(_c: &mut Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.current"))
+fn work_current(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
+    super::work::current(c, ticket)
 }
 
-fn work_submit(_c: &mut Store, _args: Value, _instrument: &str) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+fn work_submit(c: &mut Store, args: Value, instrument: &str) -> Result<Value, Error> {
+    super::work::submit(
+        c,
+        &args,
+        &super::work::Submit {
+            instrument: json!(instrument),
+            ..Default::default()
+        },
+    )
 }
 
 /// `work.claim(c, args, comparison=True)`.
-fn work_claim(_c: &mut Store, _args: Value) -> Result<Value, Error> {
-    Err(crate::pending("work.claim"))
+fn work_claim(c: &mut Store, args: Value) -> Result<Value, Error> {
+    super::work::claim(c, &args, true)
 }
 
-fn work_finish(_c: &mut Store, _lease: &Value, _state: &str, _note: &str) -> Result<Value, Error> {
-    Err(crate::pending("work.finish"))
+fn work_finish(c: &mut Store, lease: &Value, state: &str, note: &str) -> Result<Value, Error> {
+    super::work::finish(c, lease, state, &json!(note), json!({}))
 }
 
 fn work_transition(
-    _c: &mut Store,
-    _ticket: &Value,
-    _state: &str,
-    _note: &str,
-    _evaluation: &str,
+    c: &mut Store,
+    ticket: &Value,
+    state: &str,
+    note: &str,
+    evaluation: &str,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(
+        c,
+        ticket,
+        state,
+        &json!(note),
+        json!({"evaluation": evaluation}),
+    )
 }
 
 fn learn_experiment(_c: &mut Store, _args: Value, _batch: &Value) -> Result<Value, Error> {

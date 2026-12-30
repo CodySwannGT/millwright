@@ -46,7 +46,7 @@
  "engine/metric_store.py": "fa45e6aeccabf740802544dbeaf3259f6aa52c1e3b19759223143330fefc4c82",
  "engine/metrics.py": "01b135cbf01ef734f16499534cedb0bdfd75beb8e3cf4ee545a5f35eef30c14a",
  "engine/offline.py": "5a3dc7a00f3c453ce843d0765c09240e620bd07680402087f672c0b8b3109e55",
- "engine/operations.py": "00375d1a86953f262fcf0606266fa3d82b4b750e3cead5ea715eb8404dbc9649",
+ "engine/operations.py": "f6af2d0d58b82e42037f8e4aa49710743540156907799fba12963578bec19865",
  "engine/ops.py": "f25e2a8184b59f87d61cbd1b2d109f95387d7861b8df34f84b97b03b2c5a417e",
  "engine/ops_controls.py": "8e4f2585bfdc3d3d3a3b844aea31b2fc2b50985fd8ac593f2d51845995f0a6c8",
  "engine/ops_lisa.py": "e0bde7da6f905e706afb57eb7ad566e9fc39e8a5d208b50acb7ab95bb1d54ac2",
@@ -74,6 +74,12 @@
  "engine/signals.py": "9a8601d297c7fc108af15ecef1e24b48774aefb1bc9e961e78614514df98e08c",
  "engine/standing.py": "929b36b3ec25ff359cf2a8b1e380e2921265613ce2ffb689430bcb850002016f",
  "engine/ticket_investigation.py": "3000d0423955448c79a935dfd905005c161f09890a2f0a93b4c5112911266cb7",
+ "engine/work.py": "c09b2cefd291f8dd3d6606343df1945521007aebd81514be8d8c29040c774edf",
+ "engine/worker_capacity.py": "5cbfb90e2cf57cb31a5fdb8387937946cddc34819ae0f3d7033b8a416755228c",
+ "engine/worker_chunks.py": "6e508c6f06ab6935cb40a847beecc7c4a95d6757b21cdd42d6ed163374264a76",
  "engine/worker_io.py": "950840f156a7e55ebad8327ed836b0299ca8c7888c956590c0698efe166bc017",
- "engine/worker_policy.py": "91d066b00f3f976d7e657ffa3f76f683ad5ef9a00509d0a8016994868bad7222"
+ "engine/worker_policy.py": "91d066b00f3f976d7e657ffa3f76f683ad5ef9a00509d0a8016994868bad7222",
+ "engine/worker_transfer.py": "57392ba10018b604f10b301c1b268da3a8fed771acc31b794592b032ce074fb6",
+ "engine/workspace_recovery.py": "0adb3d7d7141664359f5bcc6abf7be80d5e992bd66a48367d670d12e68af21d9",
+ "engine/workspace_storage.py": "67619c341f2332808e0f205082f9193c2919b332e5572661106a5008c00e83b0"
 }

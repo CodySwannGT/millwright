@@ -30,6 +30,16 @@ fn exact(n: Num) -> (BigInt, i64) {
 
 /// `statistics.pstdev(values)`: StatisticsError when empty, TypeError for a non-number.
 pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
+    spread(values, false)
+}
+
+/// `statistics.stdev(values)`: the sample deviation; StatisticsError below two values.
+pub fn stdev(values: &[Value]) -> Result<Value, Error> {
+    spread(values, true)
+}
+
+/// The square root of `ssd / n` (population) or `ssd / (n - 1)` (sample), correctly rounded.
+fn spread(values: &[Value], sample: bool) -> Result<Value, Error> {
     let mut parts = Vec::with_capacity(values.len());
     for v in values {
         let n = Num::of(v)?;
@@ -40,7 +50,7 @@ pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
         }
         parts.push(exact(n));
     }
-    if parts.is_empty() {
+    if parts.len() < if sample { 2 } else { 1 } {
         return Err(Error::raised("StatisticsError"));
     }
     // A common denominator 2**d: every value is X / 2**d with an integer X.
@@ -52,9 +62,10 @@ pub fn pstdev(values: &[Value]) -> Result<Value, Error> {
         s1 += x;
     }
     let count = BigInt::from(parts.len());
-    // mss = (n * sum(X**2) - sum(X)**2) / (n**2 * 4**d), exactly.
+    // mss = (n * sum(X**2) - sum(X)**2) / (n * m * 4**d) exactly, with m = n, or n - 1 for a sample.
     let num = (&count * s2 - &s1 * &s1).to_biguint().unwrap_or_default();
-    let den = (&count * &count).to_biguint().unwrap_or_default() << ((2 * d) as u64);
+    let m = if sample { &count - 1 } else { count.clone() };
+    let den = (&count * m).to_biguint().unwrap_or_default() << ((2 * d) as u64);
     let f = float_sqrt_of_frac(&num, &den)?;
     serde_json::Number::from_f64(f)
         .map(Value::Number)
@@ -159,6 +170,29 @@ mod tests {
         assert_eq!(
             pstdev(&[json!("a")]).unwrap_err().exception.as_deref(),
             Some("TypeError")
+        );
+    }
+
+    #[test]
+    fn matches_python_stdev() {
+        // Recorded with Python 3.14: statistics.stdev(...) and repr of the result.
+        let cases: &[(Value, &str)] = &[
+            (
+                json!([1.5, 2.5, 2.5, 2.75, 3.25, 4.75]),
+                "1.0810874155219827",
+            ),
+            (json!([1, 2, 3, 4]), "1.2909944487358056"),
+            (json!([0.1, 0.2, 0.3]), "0.09999999999999999"),
+            (json!([0.21, 0.07, 0.125, 0.3]), "0.10061270628835438"),
+            (json!([1e300, -1e300]), "1.4142135623730952e+300"),
+        ];
+        for (values, want) in cases {
+            let got = stdev(values.as_array().unwrap()).unwrap();
+            assert_eq!(crate::py::repr(&got), *want, "{values}");
+        }
+        assert_eq!(
+            stdev(&[json!(5)]).unwrap_err().exception.as_deref(),
+            Some("StatisticsError")
         );
     }
 }

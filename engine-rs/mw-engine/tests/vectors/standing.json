@@ -12744,7 +12744,7 @@
    ],
    "files": {},
    "expect": {
-    "pending": "work.queue_consultation"
+    "raise": "KeyError"
    },
    "after": [
     [

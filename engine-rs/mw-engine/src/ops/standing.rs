@@ -628,18 +628,18 @@ pub fn advisor_available(c: &Store, o: &Value) -> Result<bool, Error> {
     gt(least, &json!(now()))
 }
 
-/// `work.queue_consultation`, not in Rust yet.
+/// `work.queue_consultation(c, a, monitor=..., observation=...)`.
 fn queue_consultation(
-    _c: &Store,
-    _a: &Value,
-    _monitor: &Value,
-    _observation: &Value,
+    c: &mut Store,
+    a: &Value,
+    monitor: &Value,
+    observation: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.queue_consultation"))
+    super::work::queue_consultation(c, a, monitor, observation)
 }
 
 /// A separate, bounded owner grant may queue one advisory attempt per incident.
-pub fn queue_advice(c: &Store, gap: &Value, check: &Value) -> Result<Option<Value>, Error> {
+pub fn queue_advice(c: &mut Store, gap: &Value, check: &Value) -> Result<Option<Value>, Error> {
     let s = c.need("system", "instance")?;
     if !py::truthy(py::at(&s, "autonomous")?)
         || py::truthy(py::at(&s, "paused")?)

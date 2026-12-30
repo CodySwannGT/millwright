@@ -1,0 +1,42 @@
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A"}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-E", "after": 0, "limit": 1}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-E", "after": "<<1:result.next>>", "limit": 200}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A", "after": -1}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A", "limit": 0}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A", "limit": 201}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A", "after": true}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-A", "limit": 2.0}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-none"}}
+{"op": "ticket.timeline", "schema": 1, "args": {}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": 5}}
+{"op": "status", "schema": 1, "args": {"ticket": "T-A"}}
+{"op": "status", "schema": 1, "args": {"ticket": "T-none"}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 1, "hold": true}, "request": "hold-1"}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 1, "hold": true}, "request": "hold-1"}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 1, "hold": false}, "request": "hold-1"}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 1, "hold": false}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 2, "hold": 0}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 3}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "hold": true}}
+{"op": "ticket.hold", "schema": 1, "args": {"ticket": "T-A", "expected": 3.0, "hold": "yes"}}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-B", "expected": 1}}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-B", "expected": 1, "reason": ""}}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-E", "expected": 2, "reason": "no"}}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-B", "expected": 1, "reason": "out of scope"}, "request": "reject-1"}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-B", "expected": 1, "reason": "out of scope"}, "request": "reject-1"}
+{"op": "ticket.reject", "schema": 1, "args": {"ticket": "T-B", "expected": 2, "reason": "again"}}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-C", "expected": 0, "reason": "dup"}}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-C", "expected": 1, "reason": "duplicate work"}, "request": "cancel-1"}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-C", "expected": 1, "reason": "duplicate work"}, "request": "cancel-1"}
+{"op": "ticket.cancel", "schema": 1, "args": {"ticket": "T-C", "expected": 2}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 7, "changes": {}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-E", "expected": 2, "changes": {}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-C", "expected": 2, "changes": {}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"title": "x"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"authorized": "yes"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"authorized": 1}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"max_attempts": 0}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1, "changes": {"max_attempts": 999}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-D", "expected": 1}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "T-R", "expected": 2, "changes": {"scope": ["docs/x"]}}}
+{"op": "ticket.timeline", "schema": 1, "args": {"ticket": "T-B"}}

@@ -7,8 +7,8 @@ use serde_json::{Value, json};
 
 #[test]
 fn standing_matches_python() {
-    common::check("standing", |name, a, c| {
-        let store = || c.expect("a home");
+    common::check_mut("standing", |name, a, mut c| {
+        let store = || &**c.as_ref().expect("a home");
         Ok(match name {
             "numeric" => json!(s::numeric(&a[0])?),
             "validate" => {
@@ -46,7 +46,10 @@ fn standing_matches_python() {
                 Value::Null
             }
             "advisor_available" => json!(s::advisor_available(store(), &a[0])?),
-            "queue_advice" => json!(s::queue_advice(store(), &a[0], &a[1])?),
+            "queue_advice" => {
+                let c = c.as_deref_mut().expect("a home");
+                json!(s::queue_advice(c, &a[0], &a[1])?)
+            }
             "current_advice" => json!(s::current_advice(store(), &a[0])?),
             other => panic!("no Rust call for {other}"),
         })
