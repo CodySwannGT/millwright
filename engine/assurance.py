@@ -230,7 +230,8 @@ def position(release):
 
 def exposed(release):
     """Users saw it, including a release later withdrawn by rollback."""
-    return release["state"] in EXPOSING or (release["state"] == "withdrawn" and bool(release.get("receipt")))
+    return release["state"] in EXPOSING or (
+        release["state"] in ("withdrawing", "withdrawn") and bool(release.get("receipt")))
 
 
 def ran(c, release):
@@ -254,7 +255,7 @@ def ledger(c, p):
         release = releases.get(row["release"])
         status = row["state"]
         if not release or not exposed(release):
-            status = "pending" if release and release["state"] == "installing" else "unexposed"
+            status = "pending" if release and release["state"] in ("installing", "withdrawing") else "unexposed"
         elif status == "escaped" and c.get("escape", row.get("escape", ""), {}).get("state") == "cleared":
             status = "cleared"
         elif status == "outstanding":
@@ -360,7 +361,7 @@ def acceptance_checks(spec):
 
 
 KEYED = ("settings", "deferred", "blocking")
-PENDING = ("installing", "canary", "paused")
+PENDING = ("installing", "canary", "paused", "withdrawing")
 
 
 def keyed(spec):
