@@ -83,7 +83,7 @@ def check_scope(c):
     boundary(c.home)
     require(not (c.home / "mw.sock").exists(), "STOP_CONTROLLER_FIRST")
     require(not any(e.get("state") == "ready" for e in c.all("environment")), "DRAIN_FIRST")
-    require(not any(r.get("state") in ("canary", "active", "installing") for r in c.all("release")),
+    require(not any(r.get("state") in ("canary", "active", "installing") or r.get("restoring") for r in c.all("release")),
             "DRAIN_FIRST")
     for path in c.home.rglob("*"):
         rel = path.relative_to(c.home)

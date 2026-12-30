@@ -270,6 +270,7 @@ DELIVERY = {
     "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
+    "release.cancel_unsent": "release,expected • cancel an unstarted remote canary reservation without a target write",
     "release.list": "project • inspect manifests, receipts and exposure",
     "release.readback": "release • verify signature and actual target",
     "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
