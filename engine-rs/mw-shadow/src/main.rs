@@ -50,7 +50,15 @@ fn python(root: &Path, home: &Path, q: &Value) -> Option<Value> {
         .write_all(q.to_string().as_bytes())
         .ok()?;
     let out = proc.wait_with_output().ok()?;
-    serde_json::from_slice(&out.stdout).ok()
+    // Only a clean exit with one controller response object counts as Python's answer.
+    if !out.status.success() {
+        return None;
+    }
+    let v: Value = serde_json::from_slice(&out.stdout).ok()?;
+    let shaped = v.get("schema") == Some(&json!(1))
+        && v.get("ok").is_some_and(Value::is_boolean)
+        && v.get("reason").is_some_and(Value::is_string);
+    shaped.then_some(v)
 }
 
 /// Responses compare exactly: both sides use the same seeded IDs and clock.
@@ -63,7 +71,8 @@ fn typed(v: ValueRef) -> Value {
         ValueRef::Null => Value::Null,
         ValueRef::Integer(i) => json!({"int": i}),
         ValueRef::Real(f) => json!({"real": f.to_bits().to_string()}),
-        ValueRef::Text(t) => json!({"text": String::from_utf8_lossy(t)}),
+        // Exact bytes: invalid UTF-8 must not compare equal to its replacement characters.
+        ValueRef::Text(t) => json!({"text": mw_core::sha256_hex(t)}),
         ValueRef::Blob(b) => json!({"blob": mw_core::sha256_hex(b)}),
     }
 }
@@ -133,7 +142,7 @@ fn main() -> ExitCode {
         .and_then(|m| mw_engine::ops::OWNERS.iter().find(|o| o.module == m))
         .map(|o| o.ops.to_vec())
         .unwrap_or_default();
-    if get("--owned").is_some() && owned.is_empty() {
+    if flag("--owned") && owned.is_empty() {
         eprintln!("--owned names no registered module");
         return ExitCode::FAILURE;
     }
@@ -146,6 +155,7 @@ fn main() -> ExitCode {
     let text = std::fs::read_to_string(&requests).unwrap_or_default();
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
+    let mut owned_served = 0usize;
     let mut state_same = true;
     let compare = |differ: &mut Vec<Value>, ordinal: Option<usize>| -> bool {
         let (py_state, rs_state) = match (dump(&py_home), dump(&rs_home)) {
@@ -184,6 +194,9 @@ fn main() -> ExitCode {
         match (expected, actual) {
             (Some(e), Some(a)) => {
                 served += 1;
+                if owned.contains(&op.as_str()) {
+                    owned_served += 1;
+                }
                 let (e, a) = (normal(e), normal(a));
                 if e == a {
                     same += 1;
@@ -225,6 +238,9 @@ fn main() -> ExitCode {
         .keys()
         .filter(|op| owned.contains(&op.as_str()))
         .collect();
+    if flag("--owned") && owned_served == 0 {
+        differ.push(json!({"problem": "no request for the owned module was served by Rust"}));
+    }
     if !unserved.is_empty() {
         differ.push(json!({"problem": "owned operations went to Python", "ops": unserved}));
     }
