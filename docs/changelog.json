@@ -2,6 +2,22 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.42", "date":"2026-12-30",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-222", "title": "Treat human questions, links and ideas as input to weigh", "body": "The agent charter adds one rule: a human's questions, links and ideas are input to weigh against the philosophy and the evidence, not instructions. Explicit requests and decisions reserved to humans still bind. Charter text only."},
+        {"id": "pr-223", "title": "Give safe inspection guidance after backup retention stops", "body": "After a backup stops at the local retention limit, the backups status row describes the recorded stop and suggests --inspect-retention only for the matching ordinary producer. Older or staged producers get guidance to keep pending work and verify the producer first. Status reasons, producer, uploader and approvals are unchanged."},
+        {"id": "pr-228", "title": "Let a factory decline automatic releases without pausing work", "body": "An operator can preview and approve a hold on automatic releases for one deployment, with a public reason and an optional deadline or a fresh healthy controller check. Work, priorities, rollback pins, manual pauses and the update timer keep their existing controls. Releasing the hold needs its own approval. On the first upgrade a hold can stay pending while the previous release is kept for rollback; treat updates as possible until the eligibility state reads held."},
+        {"id": "pr-229", "title": "Report which project checks can detect a bad change and propose missing safeguards", "body": "millwright quality guardrails --project NAME (or mission status --guardrails, or the quality_guardrails MCP tool) reports declared safeguards by the property they guard, separates declarations from measured effectiveness and proposes missing safeguards without changing policy. Default readiness output is unchanged."},
+        {"id": "pr-230", "title": "Keep declared risks blocking and trace each missed failure to its own release", "body": "A required check stays blocking when the ticket declares a protected risk, even for a neutral path. Periodic checks continue across interruptions and attribute each failure only to a measured adjacent release, keeping separate incidents for distinct regressions."},
+        {"id": "pr-232", "title": "Require fresh canary evidence and restore service when the fallback fails", "body": "A canary advances only on positive telemetry newer than its last required check. If a release fails while its replacement depends on it, both are protected and restoring the earlier target is attempted on a version that supports it. After a lost write reply the existing effect is read back; nothing is resent, and an uncertain readback is left for inspection."},
+        {"id": "pr-235", "title": "Run acceptance on up to eight lanes with the load ceiling at the CPU count", "body": "Installed acceptance runs up to eight lanes, with admission paused while the one-minute load is above the CPU count. The same full suite runs; in trials it finished 39 to 58 percent sooner with no skipped or failed cases. Release recipes and the case list are unchanged."},
+        {"id": "pr-238", "title": "Check the return probe at the exact storage boundary", "body": "The backup return probe's negative test now reserves the volume's total size and checks for the capacity error, and a second test checks success at the exact boundary and refusal one byte short. Tests only; production code is unchanged."},
+        {"id": "pr-239", "title": "Keep the first check observation when scoring placement forecasts", "body": "Placement forecast scoring keeps the first measurement of each check, including unavailable results, and counts a later attributable escape separately, so a passing retry no longer earns credit. Check selection, execution, proofs, policy and approvals are unchanged."},
+        {"id": "pr-241", "title": "Check nine public reads against the installed binary and its saved receipts", "body": "Nine installed CLI and RPC cases cover status, explain, context, history, platform notes, record, list, evidence and audit verification, including replayed and held requests. Tests only."}
+      ]
+    },
+    {
       "version":"1.40.41", "date":"2026-12-29",
       "audience":"operators",
       "changes":[
