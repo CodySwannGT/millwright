@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod access;
 pub mod assurance;
 pub mod backup_reader;
 pub mod backup_snapshot;
@@ -20,6 +21,7 @@ pub mod commission_history;
 pub mod core;
 pub mod delivery_checks;
 pub mod delivery_environment;
+pub mod delivery_readiness;
 pub mod delivery_review;
 pub mod delivery_rollout;
 pub mod ebs;
@@ -55,6 +57,7 @@ pub mod readiness_operations;
 pub mod report_writer;
 pub mod response_edits;
 pub mod review_protocol;
+pub mod route_study;
 pub mod scopes;
 pub mod standing;
 #[cfg(test)]
@@ -83,6 +86,8 @@ pub const OWNERS: &[Owner] = &[
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,
+    access::OWNER,
+    route_study::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

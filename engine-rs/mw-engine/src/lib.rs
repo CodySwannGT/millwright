@@ -72,10 +72,16 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
     if !ops::served(op) || timer {
         return None;
     }
-    // Restricted callers (workers, inspectors, enrollment) and token checks are still Python's.
-    // `help` is answered before any of that, for every caller.
-    let restricted = q.get("restricted").is_some_and(py::truthy) || q.get("token").is_some();
-    if (restricted && op != "help")
+    // Restricted workers and enrollment tokens are still Python's; inspection tokens
+    // (`access.authorize`) are served here. `help` is answered before any of that, for every caller.
+    let restricted =
+        q.get("restricted").is_some_and(py::truthy) || q.get("token").is_some_and(|t| !t.is_null());
+    // `str(q.get("token", "")).startswith("inspect:")`: only a string can start that way.
+    let inspector = q
+        .get("token")
+        .and_then(Value::as_str)
+        .filter(|t| restricted && t.starts_with("inspect:"));
+    if (restricted && op != "help" && inspector.is_none())
         || matches!(
             op,
             "health" | "tick" | "worker.capacity" | "worker.chunk" | "setup"
@@ -111,8 +117,9 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
     }
     let has_request = q.get("request").is_some();
     let storage_preview = op == "workspace.storage" && a.get("approve").is_none();
-    let snapshot =
-        !has_request && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview);
+    let snapshot = !restricted
+        && !has_request
+        && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview);
     let mut store = match Store::open(home, root, &req, snapshot) {
         Open::Ready(s) => s,
         Open::Python(_) => return None,
@@ -121,7 +128,7 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
     };
     let mut r = base;
     r["instance"] = json!(store.instance);
-    let outcome = serve(&mut store, q, op, &a, &req, has_request, &mut r);
+    let outcome = serve(&mut store, q, op, &a, &req, has_request, inspector, &mut r);
     match outcome {
         Ok(v) => Some(v),
         Err(e) if e.code == FALLBACK => {
@@ -139,6 +146,7 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn serve(
     c: &mut Store,
     q: &Value,
@@ -146,6 +154,7 @@ fn serve(
     a: &Value,
     req: &str,
     has_request: bool,
+    inspector: Option<&str>,
     r: &mut Value,
 ) -> Result<Value, Error> {
     let target = match q.get("target") {
@@ -153,7 +162,19 @@ fn serve(
         Some(t) => t.clone(),
     };
     require(target == json!(c.instance), "wrong_instance", "")?;
-    let key = format!("{}/{}/{}", c.role, c.actor, req);
+    let mut a = a.clone();
+    let grant = match inspector {
+        Some(token) => Some(ops::access::authorize(c, token, op, &mut a)?),
+        None => None,
+    };
+    let a = &a;
+    let key = match inspector {
+        Some(token) => {
+            let hashed = digest(&json!(token)).map_err(|_| Error::raised("ValueError"))?;
+            format!("{}/{}/{}/{}", c.role, c.actor, hashed, req)
+        }
+        None => format!("{}/{}/{}", c.role, c.actor, req),
+    };
     let fp =
         digest(&json!([op, a, c.instance, c.role])).map_err(|_| Error::raised("ValueError"))?;
     if let Some((fingerprint, response)) = c.request_receipt(&key)? {
@@ -169,7 +190,10 @@ fn serve(
     if !c.snapshot {
         c.request_start(&key, &fp)?;
     }
-    let result = call(c, op, a)?;
+    let mut result = call(c, op, a)?;
+    if let (Some(grant), "inspector") = (&grant, c.role.as_str()) {
+        result = ops::access::filter_result(grant, op, result)?;
+    }
     r["instance"] = json!(c.instance);
     r["result"] = result.clone();
     r["revision"] = match &result {
