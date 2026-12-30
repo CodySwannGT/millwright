@@ -1,0 +1,15 @@
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "rubyish", "rule": "rb.suppression"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "rubyish", "rule": "rb.direct-write"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "rubyish", "rule": "py.syntax"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "reactish", "rule": "ui.syntax"}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "reactish", "rule": "ui.syntax", "expected": 1}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "nativeish", "rule": "a.rule"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "nativeish", "rule": "z.rule"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "nativeish", "rule": "zeta"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.silent-exception"}, "request": "same"}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.silent-exception"}, "request": "same"}
+{"op": "quality.packs", "schema": 1, "args": {}, "request": "same"}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.silent-exception"}, "request": 5}
+{"op": "quality.inventory", "schema": 1, "args": {"project": 5}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": null}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": ["demo"]}}

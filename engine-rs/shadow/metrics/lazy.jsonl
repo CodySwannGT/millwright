@@ -1,0 +1,4 @@
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"check.passed","samples":false}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"check.passed","samples":false}}
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.status","schema":1,"args":{"project":"demo"}}

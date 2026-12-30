@@ -1,14 +1,15 @@
 """Run engine/controller.py with a fixed clock and seeded IDs, for comparison with Rust only.
 
-The shipped engine never reads these settings: this entry point patches core.now and core.uid in
-this process before the controller and its handlers import them, then runs the unmodified
-controller as __main__. Usage: python3 -I -B python_entry.py ENGINE_DIR [--script FILE ARGS | -c CODE]
+The shipped engine never reads these settings: this entry point patches core.now, core.uid and
+time.process_time in this process before the controller and its handlers import them, then runs
+the unmodified controller as __main__. Usage: python3 -I -B python_entry.py ENGINE_DIR [--script FILE ARGS | -c CODE]
 Reads MW_SHADOW_CLOCK (seconds) and MW_SHADOW_SEED from the environment.
 """
 import hashlib
 import os
 import runpy
 import sys
+import time
 
 engine = os.path.abspath(sys.argv.pop(1))
 sys.path.insert(0, engine)
@@ -29,6 +30,9 @@ def uid():
 
 
 core.now, core.uid = now, uid
+# CPU time is never reproducible (metric_store's page budget and progress report): both sides read
+# 0.0 in comparisons, as mw_store::process_time does in shadow builds.
+time.process_time = lambda: 0.0
 if sys.argv[1:2] == ["-c"]:
     # Inline code, as python3 -c, with the same clock and IDs: python_entry.py ENGINE -c CODE
     code = sys.argv[2]

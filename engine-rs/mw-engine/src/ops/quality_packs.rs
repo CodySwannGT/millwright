@@ -192,7 +192,7 @@ fn matches(pack: &str, path: &str) -> bool {
 }
 
 /// `shutil.which(name)` on the controller's PATH.
-fn which(name: &str) -> Option<PathBuf> {
+pub fn which(name: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let path = std::env::var("PATH").unwrap_or_else(|_| "/bin:/usr/bin".into());
     path.split(':').find_map(|dir| {

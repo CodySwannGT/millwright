@@ -1,0 +1,15 @@
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"worker.launch_seconds","samples":false}}
+{"op":"metrics.record","schema":1,"args":{"project":"demo","source":"operator","events":[]}}
+{"op":"metrics.status","schema":1,"args":{"project":"demo"}}
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"check.cached","samples":false}}
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"check.cached","samples":false}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"control.detected","group_by":"rule","limit":3,"offset":4}}
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"worker.launch_seconds","group_by":"attempt"}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"worker.assignment_bytes","limit":5,"offset":400}}
+{"op":"metrics.otlp","schema":1,"args":{"project":"demo","metric":"worker.launch_seconds"}}
+{"op":"metrics.record","schema":1,"args":{"project":"demo","source":"operator","events":[{"project":"demo","metric":"worker.tool_seconds","id":"tool-1","at":1766999000,"amount":2.5,"tags":{"worker":"local"}}]}}
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.query","schema":1,"args":{"project":"demo","metric":"worker.tool_seconds"}}
