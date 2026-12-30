@@ -94,3 +94,6 @@ identical results.
   it dispatches to Rust, not into `mw-engine`.
 - **Reference interpreter:** Python 3.14. Record vectors and check standard-library behaviour
   against it (for example, `sum()` compensates ints after a float in 3.14, not in 3.12).
+- **Following Python changes:** `ported.json` pins the SHA-256 of the Python file behind each port
+  (`tools/pin-sources.py`), and `cargo test` fails when one changes. After merging main, port each
+  listed change, prove it with the module's vectors and shadow fixtures, then re-pin that file.

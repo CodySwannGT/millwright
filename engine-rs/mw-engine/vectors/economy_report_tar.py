@@ -3,7 +3,7 @@
 Run from the repository root: python3 -I -B engine-rs/mw-engine/vectors/economy_report_tar.py
 Writes economy_report_tar.json next to this file: each case is an archive (hex), the member path
 measure() looks for, Python's outcome of measure's reading steps, and whether the Rust reader
-leaves the archive to Python (compressed, pax or GNU headers, base-256 numbers).
+leaves the archive to Python (compressed archives).
 """
 import gzip
 import hashlib
@@ -99,11 +99,14 @@ case("contiguous type", patch(build([(PATH, tarfile.REGTYPE, page)]), 156, b"7")
 case("too large", patch(build([(PATH, tarfile.REGTYPE, b"")]), 124, b"04000001000\0"))
 case("non-ascii in mode", patch(plain, 100, b"\xc3\xa9\0"))
 case("garbage after member", plain[:1024 + 512 + 512] + b"junk" * 128)
-case("pax header", build([("a" * 120 + ".html", tarfile.REGTYPE, page)], tarfile.PAX_FORMAT), "a" * 120 + ".html", True)
-case("gnu longname", build([("b" * 120, tarfile.REGTYPE, page)], tarfile.GNU_FORMAT), "b" * 120, True)
+case("pax header", build([("a" * 120 + ".html", tarfile.REGTYPE, page)], tarfile.PAX_FORMAT), "a" * 120 + ".html")
+case("gnu longname", build([("b" * 120, tarfile.REGTYPE, page)], tarfile.GNU_FORMAT), "b" * 120)
+case("pax before target", build([("c" * 120, tarfile.REGTYPE, b"x"), (PATH, tarfile.REGTYPE, page)], tarfile.PAX_FORMAT))
+case("pax non-ascii target", build([("app/\u00e9.html", tarfile.REGTYPE, page)], tarfile.PAX_FORMAT), "app/\u00e9.html")
+case("pax truncated target", build([("d" * 120, tarfile.REGTYPE, page)], tarfile.PAX_FORMAT)[:1536 + 10], "d" * 120)
 case("gzip", gzip.compress(plain, mtime=0), PATH, True)
-case("base-256 size", patch(plain, 124, b"\x80" + b"\0" * 10 + b"\x05"), PATH, True)
-case("plus sign size", patch(plain, 1024 + 124, b"+0000000073\0"), PATH, True)
+case("base-256 size", patch(plain, 124, b"\x80" + b"\0" * 10 + b"\x05"))
+case("plus sign size", patch(plain, 1024 + 124, b"+0000000073\0"))
 
 json.dump(cases, open(os.path.join(HERE, "economy_report_tar.json"), "w"), indent=0)
 print(len(cases))

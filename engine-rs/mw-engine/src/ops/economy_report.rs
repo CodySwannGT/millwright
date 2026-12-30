@@ -3,13 +3,14 @@
 //!
 //! The browser driver `CHECK` is a JavaScript payload run by `node` with the installation's
 //! Playwright; it is kept verbatim. Release artifacts are read as Python's `tarfile` reads an
-//! uncompressed archive. An archive Rust does not read here (compressed, pax or GNU extension
-//! headers, base-256 numbers, unusual octal spellings) hands the request to Python before the
-//! first browser run.
+//! uncompressed archive (plain headers here, pax and GNU headers through `pylib::tarfile`). An
+//! archive whose outcome Rust cannot tell exactly (compressed, or a failure `pylib::tarfile` does
+//! not classify) hands the request to Python before the first browser run.
 
 use super::delivery_checks;
 use crate::py;
 use crate::pylib::json::{self as pyjson, J};
+use crate::pylib::tarfile;
 use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, require, uid};
 use serde_json::{Map, Value, json};
@@ -275,17 +276,6 @@ fn header(buf: &[u8]) -> Header {
 /// `next((x for x in tarfile.open(fileobj=io.BytesIO(data)) if x.name == path and x.isfile()), None)`
 /// for an uncompressed archive.
 fn find(data: &[u8], path: &str) -> Member {
-    let compressed: [&[u8]; 4] = [
-        &[0x1f, 0x8b],
-        b"BZh",
-        &[0xfd, b'7', b'z', b'X', b'Z', 0],
-        &[0x28, 0xb5, 0x2f, 0xfd],
-    ];
-    if compressed.iter().any(|m| data.starts_with(m))
-        || (data.len() >= 4 && data[0] & 0xf0 == 0x50 && data[1..4] == [0x2a, 0x4d, 0x18])
-    {
-        return Member::Unsupported;
-    }
     let (mut offset, mut pos) = (0usize, 0usize);
     let mut first = true;
     loop {
@@ -346,11 +336,88 @@ fn member_data(data: &[u8], offset: usize, size: u64) -> Result<Vec<u8>, Error> 
     Ok(data[offset..end].to_vec())
 }
 
+/// What `measure` reads from a release artifact before running the browser.
+#[derive(Debug, PartialEq, Eq)]
+enum Extract {
+    /// The member's text.
+    Html(String),
+    /// No regular file of that name, or one over 1 MiB: `unavailable_surface`.
+    Unavailable,
+    /// Python raises this exception.
+    Raised(&'static str),
+    /// An archive only Python's `tarfile` reads exactly here.
+    Python,
+}
+
+fn text_of(bytes: Vec<u8>) -> Extract {
+    match String::from_utf8(bytes) {
+        Ok(html) => Extract::Html(html),
+        Err(_) => Extract::Raised("UnicodeDecodeError"),
+    }
+}
+
+/// `tarfile.open(fileobj=io.BytesIO(data))` (mode `r:*`), the first regular member named `path`,
+/// and its text. Uncompressed archives with plain headers are read here; pax and GNU headers go
+/// through `pylib::tarfile` where its outcome is unambiguous; anything else is Python's.
+fn extract(data: &[u8], path: &str) -> Extract {
+    let compressed: [&[u8]; 4] = [
+        &[0x1f, 0x8b],
+        b"BZh",
+        &[0xfd, b'7', b'z', b'X', b'Z', 0],
+        &[0x28, 0xb5, 0x2f, 0xfd],
+    ];
+    if compressed.iter().any(|m| data.starts_with(m))
+        || (data.len() >= 4 && data[0] & 0xf0 == 0x50 && data[1..4] == [0x2a, 0x4d, 0x18])
+    {
+        return Extract::Python;
+    }
+    match find(data, path) {
+        Member::Found { size, .. } if size > 1 << 20 => Extract::Unavailable,
+        Member::Found { offset, size } => match member_data(data, offset, size) {
+            Ok(bytes) => text_of(bytes),
+            Err(_) => Extract::Raised("ReadError"),
+        },
+        Member::Missing => Extract::Unavailable,
+        Member::Raised(name) => Extract::Raised(name),
+        Member::Unsupported => extended(data, path),
+    }
+}
+
+/// `extract` for archives with extension headers, through `pylib::tarfile`. Its `Fail::Tar` while
+/// reading headers does not say whether Python raised `ReadError` or `ValueError`, so such an
+/// archive stays Python's.
+fn extended(data: &[u8], path: &str) -> Extract {
+    let Ok(mut archive) = tarfile::Archive::open(data) else {
+        return Extract::Python;
+    };
+    loop {
+        match archive.next_member() {
+            Ok(Some(m)) if m.name == path.as_bytes() && m.isfile() => {
+                if m.size > 1 << 20 {
+                    return Extract::Unavailable;
+                }
+                if m.issparse() {
+                    return Extract::Python;
+                }
+                // A short member is the one way `read_data` fails: `ReadError`.
+                return match archive.read_data(&m) {
+                    Ok(bytes) => text_of(bytes),
+                    Err(tarfile::Fail::Tar) => Extract::Raised("ReadError"),
+                    Err(_) => Extract::Python,
+                };
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return Extract::Unavailable,
+            Err(_) => return Extract::Python,
+        }
+    }
+}
+
 /// Whether Rust reads the artifact of `r` exactly as Python does (or fails as Python fails).
 fn readable(c: &Store, r: &Value, path: &str) -> bool {
     let artifact = r.get("manifest").and_then(|m| m.get("artifact"));
     match artifact.and_then(Value::as_str).map(|h| c.read_artifact(h)) {
-        Some(Ok(data)) => find(&data, path) != Member::Unsupported,
+        Some(Ok(data)) => extract(&data, path) != Extract::Python,
         _ => true,
     }
 }
@@ -402,20 +469,16 @@ pub fn measure(c: &Store, r: &Value, binding: &Value) -> Result<Value, Error> {
     let manifest = item(r, "manifest")?;
     let data = c.read_artifact(text(item(manifest, "artifact")?)?)?;
     let path = text(item(binding, "path")?)?;
-    let html = match find(&data, path) {
-        Member::Unsupported => {
+    let html = match extract(&data, path) {
+        Extract::Python => {
             return Err(Error::new(
                 FALLBACK,
                 "an archive Python's tarfile must read",
             ));
         }
-        Member::Raised(name) => return Err(Error::raised(name)),
-        Member::Missing => return Err(Error::new("unavailable_surface", "")),
-        Member::Found { offset, size } => {
-            require(size <= 1 << 20, "unavailable_surface", "")?;
-            let bytes = member_data(&data, offset, size)?;
-            String::from_utf8(bytes).map_err(|_| Error::raised("UnicodeDecodeError"))?
-        }
+        Extract::Raised(name) => return Err(Error::raised(name)),
+        Extract::Unavailable => return Err(Error::new("unavailable_surface", "")),
+        Extract::Html(html) => html,
     };
     let probe = json!({
         "html": html,
@@ -1152,7 +1215,8 @@ pub fn report(c: &mut Store, a: &Value) -> Result<Value, Error> {
 #[cfg(test)]
 mod tests {
     //! The archive reader against outcomes recorded from Python 3.14's `tarfile` (the reading
-    //! steps of `measure`), from vectors/economy_report_tar.py.
+    //! steps of `measure`), from vectors/economy_report_tar.py. Only compressed archives are left
+    //! to Python.
     use super::*;
 
     #[test]
@@ -1172,23 +1236,14 @@ mod tests {
                 .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
                 .collect();
             let path = case["path"].as_str().unwrap();
-            let got = match find(&data, path) {
-                Member::Unsupported => {
+            let got = match extract(&data, path) {
+                Extract::Python => {
                     assert!(case["python_only"].as_bool().unwrap(), "{}", case["name"]);
                     continue;
                 }
-                Member::Raised(name) => json!({"raised": name}),
-                Member::Missing => json!({"error": "unavailable_surface"}),
-                Member::Found { size, .. } if size > 1 << 20 => {
-                    json!({"error": "unavailable_surface"})
-                }
-                Member::Found { offset, size } => match member_data(&data, offset, size) {
-                    Err(e) => json!({"raised": e.exception}),
-                    Ok(bytes) => match String::from_utf8(bytes) {
-                        Ok(s) => json!({"ok": mw_core::sha256_hex(s.as_bytes())}),
-                        Err(_) => json!({"raised": "UnicodeDecodeError"}),
-                    },
-                },
+                Extract::Raised(name) => json!({"raised": name}),
+                Extract::Unavailable => json!({"error": "unavailable_surface"}),
+                Extract::Html(s) => json!({"ok": mw_core::sha256_hex(s.as_bytes())}),
             };
             assert!(!case["python_only"].as_bool().unwrap(), "{}", case["name"]);
             assert_eq!(got, case["expect"], "{}", case["name"]);
