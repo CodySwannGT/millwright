@@ -45,6 +45,7 @@
  "engine/operations.py": "00375d1a86953f262fcf0606266fa3d82b4b750e3cead5ea715eb8404dbc9649",
  "engine/ops.py": "f25e2a8184b59f87d61cbd1b2d109f95387d7861b8df34f84b97b03b2c5a417e",
  "engine/ops_controls.py": "8e4f2585bfdc3d3d3a3b844aea31b2fc2b50985fd8ac593f2d51845995f0a6c8",
+ "engine/ops_lisa.py": "e0bde7da6f905e706afb57eb7ad566e9fc39e8a5d208b50acb7ab95bb1d54ac2",
  "engine/ops_lisa_versions.py": "0889fae90a2078cabc777b3b706ed96a695d72b94eb35f61965949bd0854a272",
  "engine/ops_writer.py": "2b0ee47b21087250006e6bfdc2b427c405dc2e196ab1480852af166d6b6a58dc",
  "engine/outcome_evidence.py": "5662c96ccba5515b87cbfd4cdeed03c37dd7591801ffbd1b1cbce301c4676054",

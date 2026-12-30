@@ -1,0 +1,14 @@
+{"op": "project.migrate", "schema": 1, "args": {"apply": "plan-drift"}, "request": "a-1"}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "plan-drift"}, "request": "a-1"}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "proj-wrong1"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "proj-taken"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "tick-wrong"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "ctl-none11"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "held-plan1"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "uncommitted"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "uncommitted"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "ownership1"}}
+{"op": "project.migrate", "schema": 1, "args": {"status": "ownership1", "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "ownership1", "issue_ownership": "shared"}}
+{"op": "list", "schema": 1, "args": {"kind": "legacy"}}
+{"op": "list", "schema": 1, "args": {"kind": "project"}}

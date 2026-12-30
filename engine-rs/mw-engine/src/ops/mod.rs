@@ -54,6 +54,7 @@ pub mod operations;
 #[allow(clippy::module_inception)]
 pub mod ops;
 pub mod ops_controls;
+pub mod ops_lisa;
 pub mod ops_lisa_versions;
 pub mod ops_writer;
 pub mod outcome_evidence;
