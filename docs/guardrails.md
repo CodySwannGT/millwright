@@ -26,10 +26,10 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `covered` | The evidence supports the whole question. |
 | `partial` | Some of it is covered. `why` says what is left. |
 | `missing` | Someone looked and nothing meets the need. |
-| `unknown` | Nobody has looked, the evidence is gone or the answer needs a person. |
+| `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
 | `not_needed` | The need does not apply here. `why` says so. |
 
-`covered` and `partial` need at least one piece of evidence:
+The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, [refresh](quality.md) first. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
 
 | Evidence | Fields | Grade |
 | --- | --- | --- |
@@ -38,7 +38,7 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
 | `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
 
-`seen_working` is true only for `verified` or `observed` evidence. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
+`seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
 
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record a dated `statement`.
 
@@ -52,15 +52,19 @@ The factory adds what it does itself, such as the credential scan on every candi
 millwright guardrail.choose '{"project":"portal","question":"load.capacity","option":"nightly","expected":2,"respondent_kind":"human"}'
 ```
 
-A pick opens one unapproved ticket. It does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted but never put in `next`.
+A pick opens one unapproved ticket. `next` shows `approve` until someone authorizes or cancels it, then `wait`. Recording the pick does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted and stay out of `next` unless the client picks an option.
+
+Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else or the need is covered.
 
 ### Questions are open
 
-Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad. Mark a question `not_needed` instead of leaving it unanswered.
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
 
 ### Answers age
 
-`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out or ranked low meets a new risk such as payments. A cited line that only moves keeps its credit. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out or ranked low meets a new risk such as payments. A cited line that only moves keeps its credit. If the same line appears several times and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+
+A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later run catches one. A check that missed can support at most a `partial` answer.
 
 To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). Otherwise readiness is unaffected.
 
