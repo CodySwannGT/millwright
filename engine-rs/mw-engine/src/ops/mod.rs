@@ -35,15 +35,18 @@ pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
 pub mod metric_ci;
+pub mod metric_outcomes;
 pub mod metric_store;
 pub mod offline;
 pub mod operations;
+pub mod ops_controls;
 pub mod ops_lisa_versions;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod preview;
 pub mod publisher_recovery;
+pub mod quality;
 pub mod quality_assets;
 pub mod quality_git;
 pub mod quality_inventory;
@@ -83,6 +86,8 @@ pub const OWNERS: &[Owner] = &[
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,
+    quality::OWNER,
+    metric_outcomes::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
