@@ -1,0 +1,52 @@
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "balanced", "limits": {"cash": 5}, "prices": {"m-x": {"input": 1, "output": 2, "source": "list", "date": "2026-01-01"}}, "templates": {"bugfix": {"input": 2000, "output": 300}}}, "request": "pol-1"}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "balanced", "limits": {"cash": 5}, "prices": {"m-x": {"input": 1, "output": 2, "source": "list", "date": "2026-01-01"}}, "templates": {"bugfix": {"input": 2000, "output": 300}}}, "request": "pol-1"}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "performance"}, "request": "pol-1"}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "performance"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "performance", "expected": "1"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "performance", "expected": 1.0, "weights": [1, 0.5, 0]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "custom", "expected": true, "reserve_disk": 1024}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "demo", "limits": {"cash": 1.5, "storage": 1099511627776}, "estimator": false}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "demo", "expected": 1, "prices": {"m-y": {"read": 0.1, "source": "s", "date": "d"}}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "nope"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": 5}}
+{"op": "cost.policy", "schema": 1, "args": {"id": ["x"]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": null}}
+{"op": "cost.policy", "schema": 1, "args": {}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "turbo"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": ["x"]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": 3}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "mode": "turbo", "limits": [1]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "reserve_disk": -1}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "reserve_disk": true}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "limits": {"bogus": 1}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "limits": {"cash": -1}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "limits": {"cash": "1"}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "limits": [1]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "limits": null}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": {"a": {"input": 1}}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": {"a": {"input": 1, "output": -2}}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": {"a": ["input", "output"]}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": {"a": "input"}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": {"a": 5}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "templates": []}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": [1, 2]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": [1, 2, "3"]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": [1, 2, -3]}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": "abc"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": ""}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": 5}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": {}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "weights": null}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": {"input": 1}}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": {"input": "1", "source": "s", "date": "d"}}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": []}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": ["input"]}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": "input"}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": "xyz"}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": 5}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": null}}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": []}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m": {"source": "s", "date": "d"}}, "expected": 3}}
+{"op": "record", "schema": 1, "args": {"kind": "allowance", "id": "factory"}}
+{"op": "cost.policy", "schema": 2, "args": {"id": "factory"}}
+{"op": "cost.policy", "schema": 1, "args": [1]}

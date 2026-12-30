@@ -1,0 +1,62 @@
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s1", "usage": {"input": 100, "output": 20, "model": "m-fast"}}, "request": "us-1"}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s1", "usage": {"input": 100, "output": 20, "model": "m-fast"}}, "request": "us-1"}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s1", "usage": {"input": 101, "output": 20, "model": "m-fast"}}, "request": "us-1"}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s1", "usage": {"input": 101, "output": 20, "model": "m-fast"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s1", "usage": {"input": 100.0, "output": 20, "model": "m-fast"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "terminal", "usage": {"input": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "", "usage": {"input": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": 5, "usage": {"input": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v1", "usage": [1]}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v2", "usage": null}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v3", "usage": {"model": 5}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v4", "usage": {"stream": ""}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v5", "usage": {"included_in": null, "replaces": null, "model": null, "input": null}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v6", "usage": {"sequence": "1"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v7", "usage": {"sequence": true}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v8", "usage": {"sequence": -1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v9", "usage": {"includes_read": "yes"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v10", "usage": {"inferred": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v11", "usage": {"input": -1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v12", "usage": {"input": "5"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v13", "usage": {"fee": true}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "v14", "usage": {"replaces": "nope"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s2", "usage": {"replaces": "s1", "input": 90, "output": 20}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s3", "usage": {"replaces": "s1", "input": 80, "output": 20}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s4", "usage": {"included_in": "s-missing", "input": 5}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s5", "usage": {"input": 7, "output": 1, "model": "m-none"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s6", "usage": {"output": 9, "seconds": 1000, "storage": 2000.5}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-link", "source": "l1", "usage": {"included_in": "l2", "input": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-link", "source": "l2", "usage": {"included_in": "l1", "input": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-link", "source": "l3", "usage": {"included_in": "l4", "input": 2, "output": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-link", "source": "l4", "usage": {"included_in": "l5", "input": 2, "output": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-link", "source": "l5", "usage": {"input": 3, "output": 3}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q1", "usage": {"sequence": 1, "input": 10, "output": 1, "stream": "x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q2", "usage": {"sequence": 2, "input": 30, "output": 3, "stream": "x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q0", "usage": {"sequence": 0, "input": 5, "output": 1, "stream": "x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q2b", "usage": {"sequence": 2, "input": 31, "output": 3, "stream": "x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q3", "usage": {"sequence": 1, "input": 50, "output": 4, "stream": "y", "model": "m-x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q4", "usage": {"sequence": 1, "input": 60, "output": 5, "stream": null}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-seq", "source": "q5", "usage": {"sequence": 1, "input": 60, "output": 5, "inferred": true}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cache", "source": "c1", "usage": {"input": 100, "read": 40, "includes_read": true, "output": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cache", "source": "c2", "usage": {"input": 100, "includes_write": true, "output": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cache", "source": "c3", "usage": {"input": 10, "read": 40, "includes_read": true}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cache", "source": "c4", "usage": {"input": 50, "read": 5, "write": 5, "includes_read": true, "includes_write": true, "output": 2}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-money", "source": "m1", "usage": {"cash": 3, "credit": 1, "fee": 0.5, "ci": 0.1, "services": 0.2}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-money", "source": "m2", "usage": {"cash": 0.1, "credit": 4, "quota": 3, "compute": 12.5}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-inferred", "source": "i1", "usage": {"inferred": true, "input": 7, "output": 2, "cash": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-inferred", "source": "i2", "usage": {"input": 1.5, "output": 2.25, "model": "m-x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-codex", "source": "x1", "usage": {"input": 10, "output": 10}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-codex", "source": "x2", "usage": {"input": 10, "output": 10, "model": "m-x"}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-done", "source": "late", "usage": {"input": 10, "output": 10}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-few", "source": "late", "usage": {"input": 11, "output": 12}}}
+{"op": "list", "schema": 1, "args": {"kind": "calibration"}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cal", "source": "late", "usage": {"input": 20000, "output": 4000}}}
+{"op": "list", "schema": 1, "args": {"kind": "calibration"}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-cal", "source": "later", "usage": {"input": 1, "output": 1}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "source": "s9"}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "a-run", "usage": {}}}
+{"op": "cost.usage", "schema": 1, "args": {"source": "s9", "usage": {}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": "nope", "source": "s9"}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": ["x"], "source": "s9", "usage": {}}}
+{"op": "cost.usage", "schema": 1, "args": {"attempt": 5, "source": "s9", "usage": {}}}
+{"op": "list", "schema": 1, "args": {"kind": "receipt"}}

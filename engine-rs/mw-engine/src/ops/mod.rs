@@ -13,6 +13,7 @@ pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod ebs;
+pub mod economy;
 pub mod economy_routes;
 pub mod execution;
 pub mod friction;
@@ -30,6 +31,7 @@ pub mod quality_assets;
 pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_packs;
+pub mod replay_bundle;
 pub mod response_edits;
 pub mod scopes;
 #[cfg(test)]
@@ -51,6 +53,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    economy::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
