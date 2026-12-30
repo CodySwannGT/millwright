@@ -181,4 +181,17 @@ mod tests {
             check(&case, got);
         }
     }
+
+    #[test]
+    fn manifests_are_bounded() {
+        // len(canonical(manifest)) <= 512 KiB, checked before any path.
+        let oid = "a".repeat(40);
+        let big = json!({"app": {format!("{}.jsonl", "x".repeat(600_000)): oid}});
+        assert_eq!(
+            validate(&big, &json!(["app"])).unwrap_err().code,
+            "invalid_asset_manifest"
+        );
+        let fits = json!({"app": {format!("{}.jsonl", "x".repeat(500_000)): oid}});
+        assert!(validate(&fits, &json!(["app"])).is_ok());
+    }
 }

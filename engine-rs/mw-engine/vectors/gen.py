@@ -368,8 +368,11 @@ def outcome_samples_vectors(rng):
     cases = []
 
     def est(statistic, values):
-        cases.append({"fn": "estimate", "args": [statistic, values],
-                      "expect": outcome(os_._estimate, statistic, values)})
+        expect = outcome(os_._estimate, statistic, values)
+        if type(expect.get("ok")) is int and not -(2 ** 63) <= expect["ok"] < 2 ** 64:
+            # Rust holds 64-bit integers; it hands such a request to Python.
+            expect = {"error": FALLBACK, "message": "integer beyond 64 bits"}
+        cases.append({"fn": "estimate", "args": [statistic, values], "expect": expect})
 
     pools = [
         [1, 2], [1, 3], [1, 2, 4], [0.1, 0.2, 0.3], [1, 0.5], [True, 2], [True], [5],
@@ -394,6 +397,20 @@ def outcome_samples_vectors(rng):
     for values in pools:
         for statistic in ["mean", "sum", "min", "max", "p50", "p95", "p99"]:
             est(statistic, values)
+    # Exact means and Shewchuk sums: magnitudes far apart, near overflow and subnormal.
+    for _ in range(500):
+        n = rng.randint(2, 7)
+        scale = rng.choice([1.0, 1e-300, 1e300, 2.0 ** -1060, 1e15, 1e308])
+        values = [rng.choice([-1, 1]) * rng.random() * scale * 2.0 ** rng.randint(-60, 60) for _ in range(n)]
+        values = [v if v not in (float("inf"), float("-inf")) else 1e308 for v in values]
+        if rng.random() < 0.3:
+            values.append(rng.randint(-(2 ** 62), 2 ** 62))
+        est("mean", values)
+        est("sum", values)
+    for _ in range(100):
+        values = [rng.randint(-(2 ** 63), 2 ** 63 - 1) for _ in range(rng.randint(1, 5))]
+        est("mean", values)
+        est("sum", values)
     est("p10", [1])
     est(["mean"], [1])
     est(None, [1])

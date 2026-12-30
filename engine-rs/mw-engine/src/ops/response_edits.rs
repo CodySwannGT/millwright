@@ -240,4 +240,30 @@ mod tests {
             check(&case, got);
         }
     }
+
+    #[test]
+    fn offers_and_replies_are_bounded() {
+        let dir = std::env::temp_dir().join(format!("mw-response-bounds-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("app")).unwrap();
+        let paths = json!({"app": dir.join("app").to_str().unwrap()});
+        // At most 128 KiB of offered files.
+        let big = "x".repeat(140_000);
+        std::fs::write(dir.join("app/a.py"), &big).unwrap();
+        let prior = json!({"app/a.py": [sha256_hex(big.as_bytes())]});
+        let e = offer(&json!(["app/*"]), &paths, &prior).unwrap_err();
+        assert_eq!(e.code, "response_scope_too_large");
+        // At most 256 Ki characters per edited file, checked after each edit.
+        std::fs::write(dir.join("app/a.py"), "x = 1").unwrap();
+        let offered = json!({"files": {"app/a.py": "x = 1"}});
+        let edit = json!({"edits": [{"path": "app/a.py", "before": "x = 1", "after": "y".repeat(300_000)}]});
+        let raw = json!({"result": edit.to_string()}).to_string();
+        let e = apply("claude", &raw, &offered, &paths).unwrap_err();
+        assert_eq!(e.code, "response_scope_too_large");
+        assert_eq!(
+            std::fs::read_to_string(dir.join("app/a.py")).unwrap(),
+            "x = 1"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
