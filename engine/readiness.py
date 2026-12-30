@@ -249,7 +249,7 @@ def report(c, p, selected=None, observations=None, only=None):
                 elif need["kind"] == "guardrail":
                     import guardrails
                     covered = covered or guardrails.coverage(c, p)
-                    cache[key] = [guardrails.mission(covered, need["id"])]
+                    cache[key] = guardrails.mission(covered, need["id"])
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:

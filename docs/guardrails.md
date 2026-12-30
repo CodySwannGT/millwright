@@ -29,7 +29,7 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
 | `not_needed` | The need does not apply here. `why` says so. |
 
-The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, [refresh](quality.md) first. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
+The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
 
 | Evidence | Fields | Grade |
 | --- | --- | --- |
@@ -54,19 +54,19 @@ millwright guardrail.choose '{"project":"portal","question":"load.capacity","opt
 
 A pick opens one unapproved ticket. `next` shows `approve` until someone authorizes or cancels it, then `wait`. Recording the pick does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted and stay out of `next` unless the client picks an option.
 
-Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else or the need is covered.
+Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else, the need is covered or the project takes on a new risk that bears on it.
 
 ### Questions are open
 
-Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
 
 ### Answers age
 
-`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out or ranked low meets a new risk such as payments. A cited line that only moves keeps its credit. If the same line appears several times and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
 
-A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later run catches one. A check that missed can support at most a `partial` answer.
+A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming the case does not clear it. A check that missed can support at most a `partial` answer.
 
-To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). Otherwise readiness is unaffected.
+To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). An area can show one row for a person and one for an agent. Otherwise readiness is unaffected.
 
 ## Inspect the measured evidence
 

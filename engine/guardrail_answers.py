@@ -83,9 +83,31 @@ def _blobs(p, pins, repo, paths):
         start += len(oid + b" blob " + str(size).encode() + b"\n")
         body = data[start:start + size]
         if b"\0" not in body:
-            found[repo, path] = [line.strip() for line in body.splitlines()]
+            found[repo, path] = _rows(body)
         start += size + 1
     return found
+
+
+def _rows(body):
+    """Pair each line with a digest of the line and the less-indented lines that enclose it.
+
+    The same command in another job is a different line. Moving or reindenting a block is not.
+    """
+    rows, above = [], []
+    for raw in body.splitlines():
+        line = raw.strip()
+        if not line:
+            rows.append((line, ""))
+            continue
+        wide = raw.expandtabs()
+        indent = len(wide) - len(wide.lstrip())
+        while above and above[-1][0] >= indent:
+            above.pop()
+        mark = digest((above[-1][1] if above else "").encode() + b"\n" + line)
+        rows.append((line, mark))
+        if re.search(rb"\w", line) and not line.startswith((b"#", b"//")):
+            above.append((indent, mark))
+    return rows
 
 
 def _registered(p):
@@ -99,30 +121,40 @@ def _registered(p):
 
 
 def _survivors(c, p):
-    """Checks whose latest conclusive control missed its planted fault, on any revision.
+    """Checks with a planted fault that no later measurement has caught, on any revision.
 
     A later commit ends the credit for a pass. It does not repair a check that missed.
+    Each case answers for itself, so one case passing cannot excuse another.
     """
     import assurance
     import delivery_cases
 
-    pending = {name: spec["cases"] for name, spec in assurance.local_checks(p["policy"]).items() if spec.get("cases")}
-    missed = set()
-    for row in c.db.execute("select id from records where kind='check_baseline' and json_extract(data, '$.project')=? "
-                            "order by rowid desc limit 24", (p["id"],)).fetchall():
+    pending = {name: set(spec["cases"]) for name, spec in assurance.local_checks(p["policy"]).items()
+               if spec.get("cases")}
+    required, outcomes = dict(pending), defaultdict(dict)
+    for row in c.db.execute("""SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
+                               AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%')
+                               ORDER BY rowid DESC LIMIT 24""", (p["id"],)).fetchall():
         if not pending:
             break
         baseline = c.need("check_baseline", row[0])
-        for name, cases in list(pending.items()):
+        for name in list(pending):
+            test = delivery_cases.single(baseline, name)
+            if not test or test.get("cached"):
+                continue
             try:
-                seen = {r["mutation"] for r in delivery_cases.observe(baseline, dict(check=name, cases=cases))}
+                cases = sorted(required[name] | set(test.get("expected", [])))
+                seen = delivery_cases.observe(baseline, dict(check=name, cases=cases))
             except (Error, KeyError, TypeError, ValueError):
                 continue
-            if "survived" in seen:
-                missed.add(name)
-            if seen & {"survived", "detected"}:
+            for item in seen:
+                if item["mutation"] in ("survived", "detected"):
+                    outcomes[name].setdefault(item["case"], item["mutation"])
+            if required[name] <= outcomes[name].keys():
                 pending.pop(name)
-    return missed
+    # A renamed case has yet to prove anything. Until it does, the miss under the old name stands.
+    return {name for name, found in outcomes.items()
+            if "survived" in (found.values() if name in pending else map(found.get, required[name]))}
 
 
 def _private(path):
@@ -140,8 +172,8 @@ def _evidence(c, p, pins, items):
         kind = item["kind"]
         if kind == "source":
             path = _text(item["path"], 400, "invalid_evidence")
-            require(isinstance(item["repo"], str) and item["repo"] in p["mirrors"] and type(item["line"]) is int and item["line"] > 0
-                    and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
+            require(isinstance(item["repo"], str) and item["repo"] in p["mirrors"]
+                    and type(item["line"]) is int and item["line"] > 0 and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
                     "invalid_evidence")
             require(not _private(path)
                     and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
@@ -167,11 +199,11 @@ def _evidence(c, p, pins, items):
         if item["kind"] == "source":
             rows = lines.get((item["repo"], item["path"]), [])
             require(item["line"] <= len(rows), "evidence_missing", item["path"])
-            line = rows[item["line"] - 1]
+            line, mark = rows[item["line"] - 1]
             # Braces and separators repeat everywhere and cannot show that a control is present.
             require(len(re.findall(rb"\w", line)) >= 3, "weak_evidence", item["path"])
             require(not delivery_checks.SECRET.search(line), "private_file")
-            item = dict(item, text=digest(line), copies=rows.count(line))
+            item = dict(item, mark=mark, copies=sum(row[1] == mark for row in rows))
         elif item["kind"] == "check":
             require(item["id"] in _registered(p), "evidence_missing", item["id"])
             # A miss the author already knew about is part of the answer, not news.
@@ -184,10 +216,10 @@ def _observe(item, pins, lines, registered, controls, missed):
     """Return what the same citation supports now."""
     kind = item["kind"]
     status, grade = "holds", "declared"
-    public = {k: v for k, v in item.items() if k not in ("text", "copies", "missed")}
+    public = {k: v for k, v in item.items() if k not in ("mark", "copies", "missed")}
     if kind == "source":
         found, unreadable = lines
-        matches = found.get((item["repo"], item["path"]), {}).get(item["text"], [])
+        matches = found.get((item["repo"], item["path"]), {}).get(item["mark"], [])
         if item["repo"] in unreadable:
             status = "unavailable"
         # Losing one of several identical lines could mean losing the one that was cited.
@@ -271,6 +303,11 @@ def _tools(records):
     return tools
 
 
+def _exposed(area, risks, since):
+    """Whether the project took on a risk that bears on this area after the given time."""
+    return any(area in RISKS[risk] for risk in set(risks) - set(since))
+
+
 def _settle(record, items, factory, leads, risks, current):
     """Reduce the recorded answer to what the evidence still supports."""
     state = record["state"] if record else "unknown"
@@ -295,14 +332,16 @@ def _settle(record, items, factory, leads, risks, current):
     if record and not recheck and current:
         if set(_signals(leads)) - set(record["signals"]):
             recheck = "new_signal"
-        elif ((state == "not_needed" or record["importance"] == "low")
-              and any(record["area"] in RISKS[risk] for risk in set(risks) - set(record["risks"]))):
+        choice = record.get("choice", {})
+        declined = choice.get("option") == "none"
+        if (not recheck and (declined or state == "not_needed" or record["importance"] == "low")
+                and _exposed(record["area"], risks, choice["risks"] if declined else record["risks"])):
             recheck = "new_risk"
     return state, recheck or reason, recheck
 
 
 def _step(record, state, recheck, ticket):
-    """At most one next step per question. A quiet gap stays visible without asking for work."""
+    """The next step for one question. A quiet gap stays visible without asking for work."""
     if recheck:
         return "recheck"
     if not record:
@@ -352,12 +391,16 @@ def view(c, p, index, records, verified, risks):
             step = _step(record, state, recheck, ticket)
             if step == "recheck" and not recheck:
                 reason = "work_finished"
+            todo = [step] if step else []
+            # An open ticket needs an answer from a person even after the gap changed.
+            if step != "approve" and _open(c, choice or {}) and not ticket.get("authorized"):
+                todo.append("approve")
             evidence = [*items, *own]
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
             question = dict(
                 id=name, ask=record.get("ask") if record and name not in QUESTIONS else QUESTIONS[name]["ask"],
-                state=state, reason=reason, next=step, evidence=evidence, leads=leads,
+                state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
                 seen_working=any(r["status"] == "holds" and r["grade"] in GRADES[:2] for r in proof),
                 revision=record["rev"] if record else 0)
             if record:
@@ -367,7 +410,7 @@ def view(c, p, index, records, verified, risks):
             else:
                 question["examples"] = QUESTIONS[name]["examples"]
             questions.append(question)
-            if step:
+            for step in todo:
                 steps.append(dict(do=step, area=area, question=name, why=reason if record else "not_examined",
                                   importance=record["importance"] if record else "medium",
                                   owner=OWNERS.get(step, "agent"), examined=bool(record),
@@ -399,18 +442,19 @@ def _next(index, steps, risks):
             result.append({k: v for k, v in row.items() if k != "question"} | dict(questions=[row["question"]]))
     result += looks.values()
     if index not in ("current", "partial"):
-        result.append(dict(do="refresh", area=None, questions=[], why="index_" + index, importance="high", owner="agent"))
+        result.append(dict(do="refresh", area=None, questions=[], why="index_" + index, importance="high",
+                           owner="agent"))
     order = list(AREAS)
     return sorted(result, key=lambda r: (STEPS.index(r["do"]), IMPORTANCE.index(r["importance"]),
                                          r["area"] not in exposed, order.index(r["area"]) if r["area"] else -1))
 
 
 def _places(rows):
-    """Index each distinct line once, however many citations point into the file."""
+    """Index a file once, however many citations point into it."""
     places = defaultdict(list)
-    for no, line in enumerate(rows, 1):
-        places[line].append(no)
-    return {digest(line): found for line, found in places.items()}
+    for no, (_, mark) in enumerate(rows, 1):
+        places[mark].append(no)
+    return places
 
 
 def _options(items):
@@ -430,17 +474,19 @@ def _open(c, choice):
     return bool(ticket) and ticket["state"] not in (*CLOSED, "completed")
 
 
-def _replacing(c, p, name):
-    return any(r["project"] == p["id"] and r.get("replaces") == name for r in c.all(KIND))
+def _replacing(c, p, name, besides=None):
+    return any(r["project"] == p["id"] and r.get("replaces") == name and r["question"] != besides
+               for r in c.all(KIND))
 
 
-def _decision(c, state, *records):
+def _decision(c, area, state, risks, *records):
     """Keep what the client decided. Looking again must not reopen it or start the same work twice."""
     choices = [r["choice"] for r in records if r and r.get("choice")]
     live = {choice["ticket"]: choice for choice in choices if _open(c, choice)}
     require(len(live) < 2, "choice_in_progress")
-    declined = [choice for choice in choices if choice["option"] == "none"]
-    # Once a need is covered, losing that cover later is a new gap.
+    declined = [choice for choice in choices
+                if choice["option"] == "none" and not _exposed(area, risks, choice["risks"])]
+    # Once a need is covered, losing that cover later is a new gap. So is one that now carries a new risk.
     return next(iter(live.values()), None) or (declined[0] if declined and state != "covered" else None)
 
 
@@ -468,11 +514,13 @@ def assess(c, p, a, context):
         starter = a["replaces"] if "replaces" in a else (prior or {}).get("replaces")
         require(starter is None or isinstance(starter, str) and QUESTIONS.get(starter, {}).get("area") == area,
                 "invalid_replacement")
+        require(starter is None or not _replacing(c, p, starter, name), "question_replaced")
         require(prior or sum(r["project"] == p["id"] and r["question"] not in QUESTIONS for r in c.all(KIND)) < CUSTOM,
                 "question_limit")
     index, records, risks = context
     # Without a current scan, the next refresh would look like news and a new tool would go unnoticed.
-    require(index in ("current", "partial"), "index_not_current", "Refresh the project, then record the answer.")
+    require(index in ("current", "partial"), "index_not_current",
+            "Run ontology.index for this project, then record the answer. Use project.refresh to fetch newer source.")
     pins = _pins(p)
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
@@ -492,14 +540,17 @@ def assess(c, p, a, context):
         options = a.get("options", (prior or {}).get("options"))
         if options:
             data["options"] = options
-    fresh = starter and starter != (prior or {}).get("replaces")
-    choice = _decision(c, state, prior, c.get(KIND, key(p["id"], starter)) if fresh else None)
+    before = (prior or {}).get("replaces")
+    old, new = (c.get(KIND, key(p["id"], q)) if q and starter != before else None for q in (before, starter))
+    # A starting question that comes back takes its own decision with it.
+    own = None if old and old.get("choice") == (prior or {}).get("choice") else prior
+    choice = _decision(c, area, state, risks, own, new)
     if choice:
         data["choice"] = choice
     return c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
 
 
-def choose(c, p, a):
+def choose(c, p, a, risks):
     """Record the client's pick. It opens unapproved work and changes nothing else."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
                                                             "respondent_kind"}
@@ -511,7 +562,8 @@ def choose(c, p, a):
     require(record["state"] in ("missing", "partial"), "no_open_gap")
     prior = record.get("choice", {})
     require(not _open(c, prior), "choice_in_progress", prior.get("ticket", ""))
-    choice = dict(option=a["option"], at=now(), respondent_kind=a.get("respondent_kind", "unknown"))
+    choice = dict(option=a["option"], at=now(), respondent_kind=a.get("respondent_kind", "unknown"),
+                  risks=sorted({*record["risks"], *risks}))
     if "why" in a:
         choice["why"] = _text(a["why"], 600, "invalid_choice")
     if a["option"] != "none":

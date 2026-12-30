@@ -249,21 +249,33 @@ def coverage(c, p):
 
 
 def mission(view, area):
-    """Let a project that chooses to depend on an area see it in readiness."""
+    """Let a project that chooses to depend on an area see it in readiness.
+
+    People and agents each get their own row, so neither one's work hides the other's.
+    """
     from readiness_operations import result
 
     areas, steps = view
     row = areas[area]
-    owners = {step["owner"] for step in steps if step["area"] == area} - {"none"}
-    owner = "agent" if "agent" in owners else "human" if owners else "none"
-    waiting = {step["do"] for step in steps if step["area"] == area and step["owner"] == "human"} == {"approve"}
     verdict = dict(covered="ready", not_needed="ready", partial="partial", missing="blocked", unknown="unknown")
-    step = dict(agent="Follow the next steps for this area in quality.guardrails and record what you find.",
-                human="Approve or cancel the ticket opened for the chosen option." if waiting else
-                "Answer the open question or pick an option shown in quality.guardrails.",
-                none="Look again when the evidence or the project changes.")[owner]
-    return result(verdict[row["state"]], "guardrail_" + row["state"], owner, step, counts=row["counts"],
-                  seen_working=sum(q["seen_working"] for q in row["questions"]))
+    evidence = dict(answer=row["state"], counts=row["counts"],
+                    seen_working=sum(q["seen_working"] for q in row["questions"]))
+    todo = {owner: {step["do"] for step in steps if step["area"] == area and step["owner"] == owner}
+            for owner in ("human", "agent")}
+    rows = []
+    if todo["human"]:
+        asks = []
+        if "approve" in todo["human"]:
+            asks.append("Approve or cancel the ticket opened for the chosen option.")
+        if todo["human"] - {"approve"}:
+            asks.append("Answer the open question or pick an option shown in quality.guardrails.")
+        rows.append(result(verdict[row["state"]], "guardrail_decision", "human", " ".join(asks), **evidence))
+    if todo["agent"]:
+        rows.append(result(verdict[row["state"]], "guardrail_evidence", "agent",
+                           "Follow the next steps for this area in quality.guardrails and record what you find.",
+                           **evidence))
+    return rows or [result(verdict[row["state"]], "guardrail_" + row["state"], "none",
+                           "Look again when the evidence or the project changes.", **evidence)]
 
 
 def report(c, p):
@@ -287,7 +299,8 @@ def handle(c, op, a):
         require(set(a) == {"project"}, "invalid_scope")
         return report(c, c.need("project", safe(a["project"])))
     p = c.need("project", safe(a.get("project")))
-    if op == "guardrail.choose":
-        return answers.choose(c, p, a)
     state, records, _, hints = _context(c, p)
-    return answers.assess(c, p, a, (state, records, _risks(records, hints)))
+    risks = _risks(records, hints)
+    if op == "guardrail.choose":
+        return answers.choose(c, p, a, risks)
+    return answers.assess(c, p, a, (state, records, risks))

@@ -223,6 +223,8 @@ class Answers(Case):
         self.assertEqual((found["importance"], found["replaces"], found["next"]), ("low", "behavior.surprises", None))
         with self.code("question_replaced"):
             self.answer("behavior.surprises", "missing")
+        with self.code("question_replaced"):
+            self.answer("behavior.other", "missing", ask="Does it cope?", replaces="behavior.surprises")
         self.answer("behavior.ledger", "missing", replaces=None)
         self.assertEqual(self.question("behavior.surprises")["state"], "unknown")
 
@@ -238,6 +240,17 @@ class Answers(Case):
         self.commit(**{"scan.yml": "attack:\n  run: npm run check\nlint:\n  run: npm run check\n"})
         self.answer(evidence=[self.cite()])
         self.commit(**{"scan.yml": "lint:\n  run: npm run check\n"})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
+    def test_the_same_command_in_another_job_is_not_the_cited_one(self):
+        self.start()
+        attack, lint = "attack:\n  steps:\n    - run: npm run check\n", "lint:\n  steps:\n    - run: npm run check\n"
+        self.commit(**{"scan.yml": attack})
+        self.answer(evidence=[self.cite(line=3)])
+        self.commit(**{"scan.yml": "# A note\n" + lint + "\n" + attack.replace("  ", "    ")})
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["evidence"][0]["line"]), ("covered", 8))
+        self.commit(**{"scan.yml": lint})
         self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
 
     def test_a_statement_is_not_proof_because_the_factory_has_some_cover(self):
@@ -262,8 +275,15 @@ class Answers(Case):
 
     def test_an_answer_needs_a_current_scan(self):
         self.start()
-        with patch.object(guardrail_inventory, "parser", lambda: "other"), self.code("index_not_current"):
+        with patch.object(guardrail_inventory, "parser", lambda: "other"):
+            self.assertEqual(self.view()["next"][0]["do"], "refresh")
+            with self.code("index_not_current"):
+                self.answer(state="missing")
+            # The upgrade path: no fetch and no upstream needed.
+            self.c.call("ontology.index", dict(project="p"))
             self.answer(state="missing")
+            self.assertEqual(self.steps("refresh"), [])
+            self.assertEqual(self.question("security.attack")["reason"], "recorded")
 
     def test_a_recorded_question_keeps_its_own_importance_in_the_next_steps(self):
         self.start()
@@ -313,13 +333,14 @@ class PlantedFaults(Case):
         super().setUp()
         self.start()
 
-    def baseline(self, outcome):
+    def baseline(self, *outcomes, cases=("right",)):
         p = self.project()
         self.c.put("check_baseline", core.uid(), dict(
             project="p", verifier=self.c.instance, pins=answers._pins(p), policy=core.digest(p["policy"]),
             revision=p["rev"], execution=execution.resolve(self.c, p),
-            tests=[dict(rule="content", state="passed", expected=["right"], case_results=dict(right="passed"),
-                        passed_cases=["right"], controls=[dict(case="right", outcome=outcome, hits=1)],
+            tests=[dict(rule="content", state="passed", expected=list(cases),
+                        case_results={case: "passed" for case in cases}, passed_cases=list(cases),
+                        controls=[dict(case=case, outcome=o, hits=1) for case, o in zip(cases, outcomes, strict=True)],
                         log_ref=self.c.blob(b"log"), elapsed=1)]))
 
     def view(self):
@@ -348,6 +369,30 @@ class PlantedFaults(Case):
         self.assertEqual(self.state(), ("partial", "missed_fault", "recheck", False))
         self.baseline("detected")
         self.assertEqual(self.state(), ("covered", "recorded", None, True))
+
+    def cases(self, *names):
+        p = self.project()
+        self.c.call("project.policy", dict(project="p", expected=p["rev"], policy=dict(
+            checks=[dict(test_assurance.CONTENT, cases=list(names))])))
+
+    def test_one_case_passing_cannot_excuse_another(self):
+        self.cases("a", "b")
+        self.cited("covered")
+        self.baseline("detected", "survived", cases=("a", "b"))
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.baseline("detected", "runtime_error", cases=("a", "b"))
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases("a", "renamed")
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.baseline("detected", "detected", cases=("a", "renamed"))
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+
+    def test_inconclusive_runs_do_not_push_a_miss_out_of_sight(self):
+        self.cited("covered")
+        self.baseline("survived")
+        for _ in range(30):
+            self.baseline("runtime_error")
+        self.assertEqual(self.state()[1], "missed_fault")
 
     def test_a_known_miss_moves_on_to_an_offer(self):
         self.baseline("survived")
@@ -484,6 +529,36 @@ class Offers(Case):
         self.answer(state="missing", options=OPTIONS)
         self.assertEqual(self.question("security.attack")["next"], "choose")
 
+    def test_a_decline_is_asked_again_when_the_project_takes_on_a_new_risk(self):
+        self.answer("shipping.undo", "missing", options=OPTIONS)
+        self.choose("none", "shipping.undo")
+        self.assertEqual(self.question("shipping.undo")["next"], None)
+        self.c.call("mission.set", dict(project="p", id="checkout", title="Collect payments reliably",
+                                        needs=[dict(kind="delivery")]))
+        found = self.question("shipping.undo")
+        self.assertEqual((found["reason"], found["next"]), ("new_risk", "recheck"))
+        self.answer("shipping.undo", "missing", options=OPTIONS)
+        self.assertEqual(self.question("shipping.undo")["next"], "choose")
+        self.choose("none", "shipping.undo")
+        self.assertEqual(self.question("shipping.undo")["next"], None)
+
+    def test_an_open_ticket_still_needs_an_answer_after_the_gap_changes(self):
+        for state, extra in (("covered", dict(evidence=[self.said()])), ("not_needed", {}), ("unknown", {})):
+            question = "security." + state.replace("_", "-")
+            self.answer(question, "missing", ask="Is this covered?", options=OPTIONS)
+            self.choose("agent", question)
+            self.answer(question, state, **extra)
+            self.assertIn(question, self.steps("approve"), state)
+        self.assertIn("security.unknown", self.steps("look"))
+
+    def test_a_question_that_comes_back_takes_its_ticket_with_it(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        self.answer("security.staging", "missing", ask="Is staging probed?", replaces="security.attack")
+        self.assertEqual(self.steps("approve"), ["security.staging"])
+        self.answer("security.staging", "missing", replaces=None)
+        self.assertEqual(self.steps("approve"), ["security.attack"])
+
     def test_work_replaced_elsewhere_can_be_picked_again(self):
         self.answer(state="missing", options=OPTIONS)
         self.choose("agent")
@@ -538,6 +613,31 @@ class Readiness(Case):
                                             needs=[dict(kind="guardrail", id="gitleaks")]))
 
 
+    def test_people_and_agents_each_see_their_own_work(self):
+        self.start()
+        self.c.call("mission.set", dict(project="p", id="safe", title="Keep attackers out",
+                                        needs=[dict(kind="guardrail", id="security")]))
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        status = self.c.call("mission.status", dict(project="p", id="safe"))
+        self.assertEqual([[r["reason"] for r in status[who] if r["kind"] == "guardrail"] for who in ("human", "agent")],
+                         [["guardrail_decision"], ["guardrail_evidence"]])
+
+    def test_work_that_returns_to_an_agent_opens_a_ticket(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer("access.accessible", "partial", evidence=[self.cite()], options=OPTIONS)
+        self.c.call("mission.set", dict(project="p", id="safe", title="Usable by everyone",
+                                        needs=[dict(kind="guardrail", id="access")]))
+        def opened():
+            self.c.call("mission.scan", dict(project="p"))
+            return [t for t in self.c.all("ticket") if "guardrail" in t["title"]]
+        self.assertEqual(opened(), [])
+        self.commit(**{"scan.yml": "nothing here\n"})
+        ticket, = opened()
+        self.assertIs(ticket["authorized"], False)
+        self.assertEqual(len(opened()), 1)
+
     def test_one_report_reads_the_answers_once(self):
         self.start()
         self.c.call("mission.set", dict(project="p", id="all", title="Everything",
@@ -567,7 +667,7 @@ class Interfaces(unittest.TestCase):
             ("tools/call", dict(name="quality_guardrails")),
             ("tools/call", dict(name="mission_status", arguments=dict(project="garden", id="safe"))),
         ])
-        self.assertIn("guardrail_partial", json.dumps(reply[4]["result"]["structuredContent"]))
+        self.assertIn("guardrail_evidence", json.dumps(reply[4]["result"]["structuredContent"]))
         self.assertEqual(reply[3]["result"]["structuredContent"], view)
         found, = [q for q in view["areas"]["security"]["questions"] if q["id"] == "security.attack"]
         self.assertEqual(found["state"], "covered")
