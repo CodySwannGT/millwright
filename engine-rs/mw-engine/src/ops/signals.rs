@@ -1,8 +1,7 @@
 //! Port of `engine/signals.py`: narrow provider transports, tracker reconciliation and durable
 //! signal disposition.
 //!
-//! Calls into code that is not in Rust yet are `pending`: `ops.secret` (every credentialed
-//! provider request and every signed envelope), `work.submit` (a new incident ticket),
+//! Calls into code that is not in Rust yet are `pending`: `work.submit` (a new incident ticket),
 //! `publication.check_pull_request` and `delivery.guard` (pull requests through a GitHub App), and
 //! the GitHub App transport inside `github_app.api`. Operations reached through `c.call`
 //! (`ticket.submit`, `decision.answer`, `ontology.search`, `release.rollback`) run through
@@ -12,7 +11,15 @@
 //! `send` likewise hands the request to Python before it commits the effect reservation whenever
 //! the provider request could not be made here (`http_ready`).
 //!
-//! `http` follows `urllib.request` with no proxy and no redirects (see `transport`).
+//! `http` follows `urllib.request` with no proxy and no redirects over `ureq` and rustls, as
+//! `ops.rs` does for the credential broker (PORTING.md "HTTPS client"). Known differences, which
+//! show only once the request is under way and so cannot go to Python: a credential with Latin-1 letters or control
+//! characters other than tab (Python sends it in the Authorization header, the HTTP crate refuses
+//! it: unavailable without a request), a response body Python parses into values Rust
+//! cannot hold (NaN, integers past 64 bits, lone surrogates, UTF-16 or UTF-32: unavailable), a
+//! `Retry-After` past 2^62 seconds (held at 2^62), and one with trailing spaces (the HTTP parser
+//! trims them, so seconds are read where Python waits 60). A URL the two clients would read differently
+//! (an unusual port, host or path character) goes to Python before any request (`http_ready`).
 
 use super::Owner;
 use super::embedded_context::casefold;
@@ -680,27 +687,26 @@ pub fn save_route(c: &mut Store, route: &Value, expected: &Value) -> Result<Valu
 
 // ---- Provider requests -----------------------------------------------------------------------
 
-/// `ops.secret(c, ref, action, project)`: not in Rust yet.
-fn secret(
-    _c: &mut Store,
-    _reference: &Value,
-    _action: &str,
-    _project: &Value,
-) -> Result<String, Error> {
-    Err(crate::pending("ops.secret"))
+/// `ops.secret(c, ref, action, project)`.
+fn secret(c: &mut Store, reference: &Value, action: &str, project: &Value) -> Result<String, Error> {
+    super::ops::secret(c, reference, &json!(action), project, &Value::Null, false)
 }
 
-/// Whether `http` can make this route's request here; `send` asks before it commits its
-/// reservation, so a request that cannot be made in Rust goes to Python first.
-fn http_ready(r: &Value) -> Result<bool, Error> {
+/// Whether `http` can make this route's request for `path` here; `send` asks before it commits
+/// its reservation, so a request that cannot be made in Rust goes to Python first.
+fn http_ready(r: &Value, path: &str) -> Result<(), Error> {
+    if !(py::truthy(at(r, "enabled")?) && py::truthy(at(r, "origin")?)) {
+        // `http` refuses the route before any request.
+        return Ok(());
+    }
     if py::truthy(get(r, "github_app")?) {
-        // `github_app.api` has no HTTPS transport yet.
-        return Ok(false);
+        return Err(crate::pending("github_app.api HTTPS transport"));
     }
-    if get(r, "auth")? == "public" {
-        return Ok(transport::READY);
+    let url = format!("{}{}", py::str(at(r, "origin")?), path);
+    match transport::prepare(&url) {
+        Err(e) if e.code == FALLBACK => Err(e),
+        _ => Ok(()),
     }
-    Ok(false)
 }
 
 pub fn http(
@@ -1684,9 +1690,7 @@ pub fn send(
         None,
     )?;
     // The provider request must be possible here before the reservation becomes durable.
-    if !http_ready(r)? {
-        return Err(crate::pending("signals.http transport"));
-    }
+    http_ready(r, &path)?;
     c.checkpoint()?;
     // The reservation yields the writer. Another operator can answer or revise
     // an individual question before this controller hands it to the transport.
@@ -3061,6 +3065,11 @@ pub fn relay(c: &mut Store, r: &Value) -> Result<Value, Error> {
     let mut cursor = py::get(&previous, "cursor", &json!(0))?.clone();
     let chatting = py::within(at(r, "actions")?, &json!("chat"))?;
     needs(if chatting { CHAT_CALLS } else { INGEST_CALLS })?;
+    if !chatting {
+        // One event's incident ticket comes from `work.submit`, after an earlier event of the same
+        // page may have rolled a release back.
+        return Err(crate::pending("work.submit"));
+    }
     let mut quarantined: Vec<Value> = Vec::new();
     let outcome = relay_events(c, r, &rid, chatting, &mut cursor, &mut quarantined);
     match outcome {
@@ -3409,13 +3418,15 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     ingest(c, &r, at(&e, "id")?, at(&e, "payload")?, at(&e, "at")?)
 }
 
-/// `urllib.request` with no proxy and no redirects: not in Rust yet.
+/// `urllib.request` as `http` uses it: no proxy, no redirects, a 5 second socket timeout, and
+/// at most 4 MiB of response.
 pub mod transport {
-    use super::Failed;
-    use serde_json::Value;
-
-    /// Whether this build makes provider requests itself.
-    pub const READY: bool = false;
+    use super::{Failed, int_text};
+    use crate::py;
+    use mw_store::{Error, FALLBACK, now};
+    use serde_json::{Value, json};
+    use std::io::Read;
+    use std::time::Duration;
 
     #[derive(Debug, Clone, PartialEq)]
     pub struct Request {
@@ -3426,8 +3437,433 @@ pub mod transport {
         pub data: Option<Vec<u8>>,
     }
 
-    pub fn send(_request: &Request) -> Result<Value, Failed> {
-        Err(crate::pending("signals.http transport").into())
+    const LIMIT: u64 = 4 << 20;
+
+    fn failure(code: &str) -> Failed {
+        Error::new(code, "").into()
+    }
+
+    /// The URL ureq is given, and the `Host` header urllib sends, for a URL urllib would request;
+    /// `unavailable` where urllib raises a ValueError (InvalidURL, UnicodeEncodeError) before it
+    /// connects, and FALLBACK for a URL the two clients do not read alike.
+    pub fn prepare(url: &str) -> Result<(String, String), Error> {
+        // http.client refuses control characters and spaces, and sends the request line as ASCII.
+        if url.chars().any(|ch| ch <= ' ' || ch == '\x7f' || !ch.is_ascii()) {
+            return Err(Error::new("unavailable", ""));
+        }
+        let different = || Error::new(FALLBACK, "a URL urllib and ureq read differently");
+        let (scheme, rest) = url.split_once("://").ok_or_else(different)?;
+        let scheme = scheme.to_ascii_lowercase();
+        if !matches!(scheme.as_str(), "http" | "https") {
+            return Err(different());
+        }
+        let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let netloc = &rest[..end];
+        let (host, port) = netloc.split_once(':').unwrap_or((netloc, ""));
+        let simple_host = !host.is_empty()
+            && host
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-');
+        let simple_port = port.is_empty()
+            || (port.len() <= 5
+                && port.bytes().all(|b| b.is_ascii_digit())
+                && port.parse::<u32>().is_ok_and(|p| p <= 65535));
+        if !simple_host || !simple_port || (netloc.ends_with(':')) {
+            return Err(different());
+        }
+        let target = format!("{scheme}://{netloc}{}", &rest[end..]);
+        ureq::http::Uri::try_from(target.as_str()).map_err(|_| different())?;
+        Ok((target, netloc.to_string()))
+    }
+
+    /// `urllib.request.build_opener(NoRedirect, ProxyHandler({})).open(request, timeout=5)` and
+    /// the reading and decoding `http` does.
+    pub fn send(request: &Request) -> Result<Value, Failed> {
+        let (url, host) = prepare(&request.url)?;
+        let mut headers = Vec::new();
+        for (name, value) in &request.headers {
+            // http.client encodes header values as Latin-1 and refuses a bare CR or LF.
+            if value.chars().any(|ch| u32::from(ch) > 0xff) {
+                return Err(failure("unavailable"));
+            }
+            let bytes: Vec<u8> = value.chars().map(|ch| u32::from(ch) as u8).collect();
+            // Python sends other control characters as they are; the HTTP crate refuses them.
+            let Ok(header) = ureq::http::HeaderValue::from_bytes(&bytes) else {
+                return Err(failure("unavailable"));
+            };
+            headers.push((name.clone(), header));
+        }
+        let mut roots = Vec::new();
+        for cert in rustls_native_certs::load_native_certs().certs {
+            roots.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
+        }
+        let tls = ureq::tls::TlsConfig::builder()
+            .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(roots)))
+            .build();
+        let five = Some(Duration::from_secs(5));
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .tls_config(tls)
+            .proxy(None)
+            .max_redirects(0)
+            .max_redirects_will_error(false)
+            .http_status_as_error(false)
+            .user_agent("Python-urllib/3.14")
+            .accept("")
+            .accept_encoding("identity")
+            .timeout_resolve(five)
+            .timeout_connect(five)
+            .timeout_send_request(five)
+            .timeout_send_body(five)
+            .timeout_recv_response(five)
+            .timeout_recv_body(five)
+            .build()
+            .into();
+        let mut builder = ureq::http::Request::builder()
+            .method(request.method.as_str())
+            .uri(url.as_str());
+        for (name, value) in headers {
+            builder = builder.header(name.as_str(), value);
+        }
+        builder = builder.header("Host", host.as_str()).header("Connection", "close");
+        let sent = match &request.data {
+            Some(data) => builder
+                .body(data.clone())
+                .map_err(|_| failure("unavailable"))
+                .map(|r| agent.run(r)),
+            None => builder
+                .body(())
+                .map_err(|_| failure("unavailable"))
+                .map(|r| agent.run(r)),
+        }?;
+        let Ok(mut response) = sent else {
+            return Err(failure("unavailable"));
+        };
+        let status = response.status().as_u16();
+        if !(200..300).contains(&status) {
+            // http.client reads header values as Latin-1.
+            let header = |name: &str| -> Option<String> {
+                response
+                    .headers()
+                    .get(name)
+                    .map(|v| v.as_bytes().iter().map(|&b| char::from(b)).collect())
+            };
+            if matches!(status, 301 | 302 | 303 | 307 | 308) {
+                if let Some(location) = header("location").or_else(|| header("uri")) {
+                    match super::super::ops::redirect_allowed(&location) {
+                        Ok(true) => return Err(failure("REDIRECT_DENIED")),
+                        Ok(false) => {}
+                        Err(_) => return Err(failure("unavailable")),
+                    }
+                }
+            }
+            let mut failed = failure(&format!("http_{status}"));
+            if status == 429 {
+                failed.retry = retry_after(&header("retry-after").unwrap_or_default(), now())
+                    .map_err(Failed::from)?;
+            }
+            return Err(failed);
+        }
+        let mut raw = Vec::new();
+        let read = response
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .reader()
+            .take(LIMIT + 1)
+            .read_to_end(&mut raw);
+        if read.is_err() {
+            return Err(failure("unavailable"));
+        }
+        if raw.len() as u64 > LIMIT {
+            return Err(failure("oversize"));
+        }
+        let data = if raw.is_empty() {
+            json!({})
+        } else {
+            // A body Python parses into values Rust cannot hold (NaN, integers past 64 bits, lone
+            // surrogates, UTF-16) arrives after the request was made: it reads as unavailable.
+            py::json::loads(&raw).map_err(|_| failure("unavailable"))?
+        };
+        if let Value::Object(m) = &data {
+            let errors = m.get("errors").is_some_and(py::truthy);
+            if errors || m.get("ok") == Some(&Value::Bool(false)) {
+                return Err(failure("provider_error"));
+            }
+        }
+        Ok(data)
+    }
+
+    /// The `retry` a 429 carries: `max(1, delay)` from `Retry-After` seconds or an HTTP date,
+    /// and 60 where Python's parsing raises ValueError, TypeError, OverflowError or OSError.
+    /// Seconds beyond 2^62 are held at 2^62 (Python keeps the exact integer).
+    pub fn retry_after(retry: &str, now: i64) -> Result<i64, Error> {
+        const CAP: i64 = 1 << 62;
+        let delay = if !retry.is_empty() && retry.bytes().all(|b| b.is_ascii_digit()) {
+            retry.parse::<i64>().unwrap_or(CAP).min(CAP)
+        } else {
+            match http_date(retry)? {
+                Some(seconds) => seconds - now,
+                None => 60,
+            }
+        };
+        Ok(delay.max(1))
+    }
+
+    const MONTHS: [&str; 24] = [
+        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+        "january", "february", "march", "april", "may", "june", "july", "august", "september",
+        "october", "november", "december",
+    ];
+    const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+    const ZONES: [(&str, i64); 14] = [
+        ("UT", 0),
+        ("UTC", 0),
+        ("GMT", 0),
+        ("Z", 0),
+        ("AST", -400),
+        ("ADT", -300),
+        ("EST", -500),
+        ("EDT", -400),
+        ("CST", -600),
+        ("CDT", -500),
+        ("MST", -700),
+        ("MDT", -600),
+        ("PST", -800),
+        ("PDT", -700),
+    ];
+
+    /// `int(s)`: Ok(None) for ValueError, Err(()) past 64 bits (Python's later OverflowError).
+    fn int(s: &str) -> Result<Option<i64>, ()> {
+        match int_text(s) {
+            Ok(n) => Ok(Some(n)),
+            Err(e) if e.code == FALLBACK => Err(()),
+            Err(_) => Ok(None),
+        }
+    }
+
+    /// The last character of `s`, or Python's IndexError for an empty string.
+    fn last(s: &str) -> Result<char, Error> {
+        s.chars().next_back().ok_or_else(|| Error::raised("IndexError"))
+    }
+
+    fn drop_last(s: &str) -> String {
+        let mut chars = s.chars();
+        chars.next_back();
+        chars.as_str().to_string()
+    }
+
+    /// `email.utils._parsedate_tz(data)`: the date fields and UTC offset (None for a naive date).
+    /// Ok(None) where Python returns None, and also where an integer is past 64 bits (Python then
+    /// raises OverflowError, which `http` catches as it catches None's ValueError).
+    #[allow(clippy::type_complexity)]
+    fn parsedate_tz(data: &str) -> Result<Option<([i64; 6], Option<i64>)>, Error> {
+        if data.is_empty() {
+            return Ok(None);
+        }
+        let mut data: Vec<String> = py::split(data).into_iter().map(String::from).collect();
+        if data.is_empty() {
+            return Ok(None);
+        }
+        let first = crate::pylib::text::lower(&data[0]);
+        if data[0].ends_with(',') || DAYS.contains(&first.as_str()) {
+            data.remove(0);
+        } else if let Some(i) = data[0].rfind(',') {
+            data[0] = data[0][i + 1..].to_string();
+        }
+        if data.len() == 3 {
+            let stuff: Vec<String> = data[0].split('-').map(String::from).collect();
+            if stuff.len() == 3 {
+                data = stuff.into_iter().chain(data[1..].iter().cloned()).collect();
+            }
+        }
+        if data.len() == 4 {
+            let s = data[3].clone();
+            let i = s.find('+').or_else(|| s.find('-'));
+            match i.filter(|&i| i > 0) {
+                Some(i) => {
+                    data.truncate(3);
+                    data.push(s[..i].to_string());
+                    data.push(s[i..].to_string());
+                }
+                None => data.push(String::new()),
+            }
+        }
+        if data.len() < 5 {
+            return Ok(None);
+        }
+        data.truncate(5);
+        let [mut dd, mm, mut yy, mut tm, mut tz]: [String; 5] =
+            data.try_into().expect("five fields");
+        if dd.is_empty() || mm.is_empty() || yy.is_empty() {
+            return Ok(None);
+        }
+        let mut mm = crate::pylib::text::lower(&mm);
+        if !MONTHS.contains(&mm.as_str()) {
+            let lowered = crate::pylib::text::lower(&dd);
+            dd = mm;
+            mm = lowered;
+            if !MONTHS.contains(&mm.as_str()) {
+                return Ok(None);
+            }
+        }
+        let mut month = MONTHS.iter().position(|m| *m == mm).expect("month") as i64 + 1;
+        if month > 12 {
+            month -= 12;
+        }
+        if last(&dd)? == ',' {
+            dd = drop_last(&dd);
+        }
+        if yy.find(':').is_some_and(|i| i > 0) {
+            std::mem::swap(&mut yy, &mut tm);
+        }
+        if last(&yy)? == ',' {
+            yy = drop_last(&yy);
+            if yy.is_empty() {
+                return Ok(None);
+            }
+        }
+        // str.isdigit for a Latin-1 header value: ASCII digits and superscripts one to three.
+        let first = yy.chars().next().ok_or_else(|| Error::raised("IndexError"))?;
+        if !(first.is_ascii_digit() || matches!(first, '\u{b2}' | '\u{b3}' | '\u{b9}')) {
+            std::mem::swap(&mut yy, &mut tz);
+        }
+        if last(&tm)? == ',' {
+            tm = drop_last(&tm);
+        }
+        let mut parts: Vec<String> = tm.split(':').map(String::from).collect();
+        if parts.len() == 1 && parts[0].contains('.') {
+            parts = parts[0].split('.').map(String::from).collect();
+            if !(2..=3).contains(&parts.len()) {
+                return Ok(None);
+            }
+        } else if !(2..=3).contains(&parts.len()) {
+            return Ok(None);
+        }
+        if parts.len() == 2 {
+            parts.push("0".into());
+        }
+        let mut fields = [0i64; 6];
+        for (slot, text) in [(0, &yy), (2, &dd), (3, &parts[0]), (4, &parts[1]), (5, &parts[2])] {
+            match int(text) {
+                Ok(Some(n)) => fields[slot] = n,
+                Ok(None) | Err(()) => return Ok(None),
+            }
+        }
+        fields[1] = month;
+        if fields[0] < 100 {
+            fields[0] += if fields[0] > 68 { 1900 } else { 2000 };
+        }
+        let tz = tz.to_ascii_uppercase();
+        let mut offset = None;
+        if let Some((_, o)) = ZONES.iter().find(|(name, _)| *name == tz) {
+            offset = Some(*o);
+        } else {
+            match int(&tz) {
+                Ok(Some(n)) => {
+                    offset = Some(n);
+                    if n == 0 && tz.starts_with('-') {
+                        offset = None;
+                    }
+                }
+                Ok(None) => {}
+                Err(()) => return Ok(None),
+            }
+        }
+        if let Some(o) = offset.filter(|o| *o != 0) {
+            let (sign, o) = if o < 0 { (-1, -o) } else { (1, o) };
+            offset = Some(sign * ((o / 100) * 3600 + (o % 100) * 60));
+        }
+        Ok(Some((fields, offset)))
+    }
+
+    fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+        let y = if m <= 2 { y - 1 } else { y };
+        let era = y.div_euclid(400);
+        let yoe = y.rem_euclid(400);
+        let mp = (m + 9) % 12;
+        let doy = (153 * mp + 2) / 5 + d - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        era * 146_097 + doe - 719_468
+    }
+
+    fn valid(f: &[i64; 6]) -> bool {
+        let leap = f[0] % 4 == 0 && (f[0] % 100 != 0 || f[0] % 400 == 0);
+        let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        (1..=9999).contains(&f[0])
+            && (1..=12).contains(&f[1])
+            && f[2] >= 1
+            && f[2] <= days[(f[1] - 1) as usize]
+            && (0..24).contains(&f[3])
+            && (0..60).contains(&f[4])
+            && (0..60).contains(&f[5])
+    }
+
+    fn utc_seconds(f: &[i64; 6]) -> i64 {
+        days_from_civil(f[0], f[1], f[2]) * 86_400 + f[3] * 3600 + f[4] * 60 + f[5]
+    }
+
+    /// `local(u)` of CPython's datetime module for Unix seconds: the local wall clock at `u`,
+    /// read as if it were UTC; None where localtime fails or leaves years 1 to 9999.
+    fn local(u: i64) -> Option<i64> {
+        let t = libc::time_t::try_from(u).ok()?;
+        // SAFETY: `tm` is plain data that localtime_r fills; both pointers are valid for the call.
+        let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+        if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
+            return None;
+        }
+        let f = [
+            i64::from(tm.tm_year) + 1900,
+            i64::from(tm.tm_mon) + 1,
+            i64::from(tm.tm_mday),
+            i64::from(tm.tm_hour),
+            i64::from(tm.tm_min),
+            i64::from(tm.tm_sec),
+        ];
+        (1..=9999).contains(&f[0]).then(|| utc_seconds(&f))
+    }
+
+    /// `local_to_seconds` of CPython's datetime module with fold 0, in Unix seconds.
+    fn local_to_seconds(f: &[i64; 6]) -> Option<i64> {
+        const FOLD: i64 = 24 * 3600;
+        let t = utc_seconds(f);
+        let a = local(t)? - t;
+        let u1 = t - a;
+        let t1 = local(u1)?;
+        let b;
+        if t1 == t {
+            let u2 = u1 - FOLD;
+            b = local(u2)? - u2;
+            if a == b {
+                return Some(u1);
+            }
+        } else {
+            b = t1 - u1;
+        }
+        let u2 = t - b;
+        let t2 = local(u2)?;
+        if t2 == t {
+            return Some(u2);
+        }
+        if t1 == t {
+            return Some(u1);
+        }
+        Some(u1.max(u2))
+    }
+
+    /// `int(email.utils.parsedate_to_datetime(data).timestamp())`, or None where that raises an
+    /// exception `http` catches. Err carries one it does not (IndexError).
+    pub fn http_date(data: &str) -> Result<Option<i64>, Error> {
+        let Some((f, offset)) = parsedate_tz(data)? else {
+            return Ok(None);
+        };
+        if !valid(&f) {
+            return Ok(None);
+        }
+        Ok(match offset {
+            None => local_to_seconds(&f),
+            Some(o) if o.abs() < 86_400 => Some(utc_seconds(&f) - o),
+            Some(_) => None,
+        })
     }
 }
 
@@ -3768,6 +4204,168 @@ mod tests {
                 Ok(json!([path, body]))
             },
         );
+    }
+
+    #[test]
+    fn http_dates_match_python() {
+        let dates = json!([
+            "Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 +0230", "21 Oct 2015 07:28:00 -0000",
+            "21 Oct 2015 07:28:00", "Wednesday, 21-Oct-15 07:28:00 GMT", "Wed Oct 21 07:28:00 2015",
+            "Wed,21 Oct 2015 07:28 EST", "21 October 99 7.28.5 PDT", "21 oct 2015 07:28:00 +2400",
+            "21 Oct 2015 07:28:00 +2359", "31 Feb 2015 07:28:00 GMT", "21 Oct 2015 24:00:00 GMT",
+            "21 Oct 0 07:28:00 GMT", "21 Oct 68 07:28:00 GMT", "21 Oct 69 07:28:00 UT",
+            "21 Oct 10000 07:28:00 GMT", "1 Jan 1 00:00:00 +0100", "31 Dec 9999 23:59:59 -0100",
+            "Oct 21 2015 07:28:00 GMT", "2015 Oct 21 07:28:00", "21 Oct 07:28:00 2015 GMT",
+            "21 Oct 2015, 07:28:00, GMT", "21, Oct, 2015, 07:28:00", "21 Oct \u{b2}015 07:28:00",
+            "21 Oct 2015 07:28:00+0100", "21 Oct 2015 07:28:00-0100", "21 Oct 2015 07:28", "21 Oct 2015 7",
+            "21 Oct 2015 1.2.3.4", "21 Oct 2015 07:28:00 99999999999999999999",
+            "99999999999999999999 Oct 2015 07:28:00", "21 Oct 2_015 07:28:00 +01_00", "", "   ", "soon",
+            "Wed,", "a b c d e", "x,21 Oct 2015 07:28:00 GMT", "21-Oct-2015 07:28:00 GMT",
+            "21 Oct 2015 07:28:00 bogus", "21 Oct 2015 07:28:00 -5", "21 Oct , 07:28:00 GMT",
+            "21 Oct 2015 :28:00 GMT", "08 Mar 2026 02:30:00", "01 Nov 2026 01:30:00",
+            "21 Oct 2015 07:28:00 \u{e9}", "mon 21 oct 2015 07:28:00 z"
+        ]);
+        compare(
+            dates,
+            "parsed(x)\nimport email.utils\ndef parsed(x):\n    try:\n        return int(email.utils.parsedate_to_datetime(x).timestamp())\n    except (ValueError, TypeError, OverflowError, OSError):\n        return None",
+            |x| transport::http_date(x.as_str().expect("date")).map(|v| json!(v)),
+        );
+    }
+
+    #[test]
+    fn http_matches_python_on_a_loopback_provider() {
+        use crate::ops::twin::{Scratch, Twin};
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let twin = Twin::new();
+        let scratch = Scratch::new("signals-provider");
+        let log = scratch.0.join("requests.jsonl");
+        let mut server = Command::new("python3")
+            .args(["-I", "-B"])
+            .arg(root().join("engine-rs/shadow/signals/provider.py"))
+            .arg(&log)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("provider");
+        let mut port = String::new();
+        BufReader::new(server.stdout.take().expect("stdout"))
+            .read_line(&mut port)
+            .expect("port");
+        let origin = format!("http://127.0.0.1:{}", port.trim());
+        let seeded = twin.python(
+            "import os\nc = Context(home, 'seed')\nkeys = home / 'keys'\nkeys.mkdir(mode=0o700, exist_ok=True)\n\
+             for name, value in (('k1', 'tok-123'), ('k2', 'caf\\u00e9'), ('k3', 'a\\x01b'), ('k4', 'snow\\u2603')):\n\
+             \x20   p = keys / name\n    p.write_text(value)\n    os.chmod(p, 0o600)\n\
+             for g, f in (('g1', 'k1'), ('g2', 'k2'), ('g3', 'k3'), ('g4', 'k4')):\n\
+             \x20   c.put('grant', g, dict(enabled=True, expires=4102444800, project='demo', action='integration:p1', actors=['owner'], file=f))\n\
+             c.put('grant', 'g5', dict(enabled=True, expires=4102444800, project='demo', action='integration:other', actors=['owner'], file='k1'))\n\
+             c.unlock()\nc.close()\nprint('{}')\n",
+        );
+        assert_eq!(seeded, vec![json!({})]);
+        let route = |extra: Value| {
+            py::merge(
+                &json!({"id": "p1", "enabled": true, "origin": origin, "provider": "generic",
+                        "credential": "g1", "project": "demo"}),
+                extra,
+            )
+        };
+        let mut cases: Vec<(Value, String, Value, Value)> = Vec::new();
+        for case in [
+            "ok", "empty", "list", "errors", "errors_empty", "ok_false", "ok_zero", "created",
+            "no_content", "accepted_text", "not_found", "server", "rate_seconds", "rate_zero",
+            "rate_date", "rate_garbage", "rate_none", "rate_huge", "redirect", "redirect_relative",
+            "redirect_mailto", "redirect_none", "redirect_bad", "redirect_uri", "not_modified",
+            "multiple", "oversize", "limit", "bad_json", "bom", "latin", "truncated", "string",
+        ] {
+            cases.push((route(json!({})), format!("/c/{case}"), Value::Null, Value::Null));
+        }
+        let body = json!({"text": "hi \u{e9}", "n": [1, 2.5, null]});
+        cases.extend([
+            (route(json!({})), "/c/created".into(), body.clone(), json!("idem-1")),
+            (route(json!({"auth": "basic"})), "/c/ok?x=1&y=%20".into(), Value::Null, Value::Null),
+            (route(json!({"auth": "raw"})), "/c/ok".into(), body.clone(), Value::Null),
+            (route(json!({"provider": "telegram", "credential": "g2"})), "/bot/getMe".into(), Value::Null, Value::Null),
+            (route(json!({"credential": "g4"})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({"credential": "g5"})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({"credential": "missing"})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({"provider": "telegram"})), "/bot/getMe".into(), Value::Null, Value::Null),
+            (route(json!({"enabled": false})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({})), "c/ok".into(), Value::Null, Value::Null),
+            (route(json!({})), "/c/ok#fragment".into(), Value::Null, Value::Null),
+            (route(json!({})), "/c/ok/\u{e9}".into(), Value::Null, Value::Null),
+            (route(json!({})), "/c/ok/a b".into(), Value::Null, Value::Null),
+            (route(json!({"origin": format!("HTTP://127.0.0.1:{}", port.trim())})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({"origin": "http://127.0.0.1:1"})), "/c/ok".into(), Value::Null, Value::Null),
+            (route(json!({"auth": "public", "provider": "github", "origin": "https://api.github.com",
+                          "target": "o/r"})), "/repos/o/r/pulls".into(), Value::Null, Value::Null),
+        ]);
+        let read_log = |from: usize| -> (usize, Vec<Value>) {
+            let text = std::fs::read_to_string(&log).unwrap_or_default();
+            let lines: Vec<Value> = text
+                .lines()
+                .map(|l| serde_json::from_str(l).expect("log"))
+                .collect();
+            (lines.len(), lines[from..].to_vec())
+        };
+        let mut seen = 0;
+        for (n, (r, path, body, key)) in cases.iter().enumerate() {
+            let args = json!([r, path, body, key]).to_string();
+            let script = format!(
+                "import json, signals\nr, path, body, key = json.loads({args:?})\n\
+                 c = Context(home, 'h-{n}')\n\
+                 try:\n    out = {{'ok': signals.http(c, r, path, body, key)}}\n\
+                 except Error as e:\n    out = {{'error': e.code, 'message': str(e), 'retry': getattr(e, 'retry', None)}}\n\
+                 except Exception as e:\n    out = {{'exception': type(e).__name__}}\n\
+                 c.db.rollback()\nc.close()\nprint(canonical(out))\n"
+            );
+            let expected = twin.python(&script).remove(0);
+            let (count, python_requests) = read_log(seen);
+            seen = count;
+            let got = {
+                let mut store = twin.store();
+                let body = (!body.is_null()).then_some(body);
+                let got = http(&mut store, r, path, body, key.as_str(), None);
+                store.rollback();
+                got
+            };
+            let got = match got {
+                Ok(v) => json!({"ok": v}),
+                Err(Failed { error, retry }) => match error.exception {
+                    Some(name) => json!({"exception": name}),
+                    None => json!({"error": error.code, "message": error.text(),
+                                   "retry": if retry == 0 { Value::Null } else { json!(retry) }}),
+                },
+            };
+            let (count, rust_requests) = read_log(seen);
+            seen = count;
+            assert_eq!(
+                mw_core::canonical(&got).expect("canonical"),
+                mw_core::canonical(&expected).expect("canonical"),
+                "case {n} {path}"
+            );
+            assert_eq!(rust_requests, python_requests, "requests of case {n} {path}");
+        }
+        // Documented differences: Python sends a credential with Latin-1 letters or control
+        // characters in the Authorization header; the HTTP crate refuses it, so Rust reports the
+        // provider unavailable without a request.
+        for credential in ["g2", "g3"] {
+            let r = route(json!({"credential": credential}));
+            let mut store = twin.store();
+            let got = http(&mut store, &r, "/c/ok", None, None, None);
+            store.rollback();
+            drop(store);
+            assert_eq!(got.expect_err("refused").error.code, "unavailable");
+            assert_eq!(read_log(seen).1, Vec::<Value>::new());
+        }
+        // The HTTP parser trims a header value's trailing whitespace; Python keeps it, so its
+        // `"120 ".isdecimal()` fails and the delay is 60.
+        let mut store = twin.store();
+        let got = http(&mut store, &route(json!({})), "/c/rate_spaces", None, None, None);
+        store.rollback();
+        assert_eq!(got.expect_err("rate limited").retry, 120);
+        drop(server.stdin.take());
+        let _ = server.wait();
     }
 
     #[test]

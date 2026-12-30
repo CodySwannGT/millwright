@@ -27,7 +27,7 @@ serde = "=1.0.230"
 toml = { version = "=0.8.23", features = ["preserve_order"] }
 # Streaming SHA-256 of kit files and archives up to gigabytes (`hashlib.file_digest`; execution_firecracker, ops).
 sha2 = "=0.10.9"
-# The credential broker's GET (`urllib.request` in ops.py) over rustls with the platform's roots
+# The credential broker's GET (`urllib.request` in ops.py) and provider requests (signals.py) over rustls with the platform's roots
 # (PORTING.md "HTTPS client").
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 rustls-native-certs = "=0.8.5"

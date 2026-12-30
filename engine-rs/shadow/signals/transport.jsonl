@@ -1,0 +1,49 @@
+{"op": "integrations.test", "schema": 1, "args": {"id": "ghw"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "ghl"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "ghe"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "gho"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "lin"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "jira"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "jira-scope"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "jira-expired"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "slack"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "teams"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "tg"}}
+{"op": "integrations.status", "schema": 1, "args": {}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i1", "body": {"title": "Bug", "body": "It broke"}}, "request": "send-1"}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i1", "body": {"title": "Bug", "body": "It broke"}}, "request": "send-1"}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i1", "body": {"title": "Bug", "body": "It broke"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i1", "body": {"title": "Bug", "body": "Changed"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i2", "body": {"title": "please-429"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i2", "body": {"title": "please-429"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i3", "body": {"title": "please-401"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i4", "body": {"title": "please-500"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i4", "body": {"title": "please-500"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i5", "body": {"title": "please-empty"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i6", "body": {"title": "please-bad"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "issue", "key": "i7", "body": {"title": "please-redirect"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "check", "key": "c1", "body": {"sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "conclusion": "success"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "review", "key": "r1", "body": {"number": "4", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "body": "Looks fine"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "pr", "key": "p1", "body": {"title": "T", "head": "h", "base": "main", "body": "B"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "deployment", "key": "d1", "body": {"environment": "staging", "sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "ghw", "action": "actions", "key": "a1", "body": {"workflow": "ci.yml", "ref": "main", "inputs": {"x": "1"}}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "lin", "action": "issue", "key": "l1", "body": {"title": "Linear bug"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "jira", "action": "issue", "key": "j1", "body": {"title": "Jira bug", "body": "Details"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "jira-scope", "action": "issue", "key": "j2", "body": {"title": "Scoped"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "slack", "action": "notify", "key": "s1", "body": {"text": "Hello", "thread": "171.1"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "teams", "action": "notify", "key": "t1", "body": {"text": "Hello", "thread": "th1"}}}
+{"op": "integrations.send", "schema": 1, "args": {"route": "tg", "action": "notify", "key": "g1", "body": {"text": "Hello"}}}
+{"op": "chat.notify", "schema": 1, "args": {"route": "slack", "question": "q1"}}
+{"op": "chat.notify", "schema": 1, "args": {"route": "slack", "question": "q1"}}
+{"op": "chat.notify", "schema": 1, "args": {"route": "slack", "question": "q2"}}
+{"op": "chat.notify", "schema": 1, "args": {"route": "teams", "question": "q1"}}
+{"op": "chat.notify", "schema": 1, "args": {"route": "tg", "question": "q1"}}
+{"op": "effects.reconcile", "schema": 1, "args": {"effect": "<<12:result.id>>"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "ghw", "from_route": "ghold"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "ghw", "from_route": "ghold", "approve": "wrong"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "ghw", "from_route": "ghold", "approve": "<<41:result.plan_sha256>>"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "ghw", "from_route": "ghold", "approve": "<<41:result.plan_sha256>>"}}
+{"op": "integrations.status", "schema": 1, "args": {}}
+{"op": "list", "schema": 1, "args": {"kind": "effect"}}
+{"op": "list", "schema": 1, "args": {"kind": "ticket"}}
+{"op": "list", "schema": 1, "args": {"kind": "source"}}
