@@ -1,0 +1,34 @@
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "local", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "owner", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "-bad", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": 5, "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "ttl": 0, "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "ttl": 3601, "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "ttl": "60", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "slots": 0, "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "slots": 129, "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-a", "slots": [1], "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-live", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-old", "ttl": true, "slots": 2.5, "roles": ["ci", "gpu"], "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-z"}}
+{"op": "invite", "schema": 1, "args": {"id": "w-z", "output": 5}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/absent-code", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-open", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-unknown", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-used", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-expired", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-stale", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-fresh", "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-fresh"}}
+{"op": "join", "schema": 1, "args": {"file": 7, "output": "/tmp/mw-shadow-ops/absent/cred"}}
+{"op": "join", "schema": 1, "args": {}}
+{"op": "worker.revoke", "schema": 1, "args": {"id": "w-live"}, "request": "rv-1"}
+{"op": "worker.revoke", "schema": 1, "args": {"id": "w-live"}, "request": "rv-1"}
+{"op": "worker.revoke", "schema": 1, "args": {"id": "w-old"}, "request": "rv-1"}
+{"op": "worker.revoke", "schema": 1, "args": {"id": "w-old"}}
+{"op": "worker.revoke", "schema": 1, "args": {"id": "w-ghost"}}
+{"op": "worker.revoke", "schema": 1, "args": {}}
+{"op": "invite", "schema": 1, "args": {"id": "w-live", "output": "/tmp/mw-shadow-ops/absent/code"}}
+{"op": "join", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/code-stale", "output": "/tmp/mw-shadow-ops/absent/cred"}}
