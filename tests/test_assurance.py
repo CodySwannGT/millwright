@@ -343,6 +343,53 @@ class Placement(Case):
                     self.assertIn(name, spec["assurance"]["classes"])
                     self.assertIn("hard_to_undo", spec["assurance"]["reasons"]["load"])
 
+    def test_declared_risk_classes_block_on_neutral_paths(self):
+        self.adopt()
+        self.configure(dict(classes=dict(exports=["*/reports/*"]), **PERIODIC))
+        for risk in (*assurance.CLASSES, "exports"):
+            with self.subTest(risk=risk):
+                spec = self.plan(t=self.ticket(risk=risk))
+                self.assertEqual(spec["assurance"]["classes"], [risk])
+                self.assertIn("hard_to_undo", spec["assurance"]["reasons"]["load"])
+                self.assertEqual(self.placed(spec), (["content", "load"], []))
+        spec = self.plan(["lib/checkout.py"], t=self.ticket(risk="AUTH, customer sends / customer-sends"))
+        self.assertEqual(spec["assurance"]["classes"], ["auth", "customer_sends", "payments"])
+        for label in ("routine", "authoring", "exportsettings"):
+            self.assertEqual(self.placed(self.plan(t=self.ticket(risk=label)))[1], ["load"])
+
+    def test_explicit_policy_terms_refer_to_the_same_classes_as_file_matches(self):
+        self.adopt()
+        self.configure(dict(classes=dict(data_export=["*/reports/*"]), **PERIODIC))
+        labels = {"migrations": "migration", "permissions": "auth", "authentication": "auth",
+                  "authorization": "auth", "payment": "payments", "secret": "secrets",
+                  "customer-facing sends": "customer_sends", "deletions": "deletion",
+                  "customer\u2011facing sends": "customer_sends", "DATA\u2010EXPORT": "data_export",
+                  "risk: customer\u2014facing sends": "customer_sends"}
+        for risk, name in labels.items():
+            with self.subTest(risk=risk):
+                spec = self.plan(t=self.ticket(risk=risk))
+                self.assertEqual(spec["assurance"]["classes"], [name])
+                self.assertEqual(self.placed(spec)[1], [])
+        for label in ("data exporter", "metadata-export", "customers facing sends", "authoring"):
+            self.assertEqual(self.placed(self.plan(t=self.ticket(risk=label)))[1], ["load"])
+
+    def test_surviving_companion_risk_can_only_tighten_the_check_plan(self):
+        self.adopt()
+        self.configure()
+        t = self.ticket()
+        companion = self.ticket(risk="deletion")
+        candidate = self.candidate(t, ["view.py"])
+        spec = delivery.resolved_plan(self.c, self.project(), t, candidate)
+        self.assertEqual(self.placed(spec)[1], ["load"])
+        spec["companions"] = {companion["id"]: {}}
+        assurance.widen(self.c, self.project(), t, candidate, spec, {"material": ["src/other.py"]})
+        self.assertEqual(self.placed(spec), (["content", "load"], []))
+        self.assertEqual(spec["assurance"]["classes"], ["deletion"])
+        self.assertIn("hard_to_undo", spec["assurance"]["reasons"]["load"])
+        spec["companions"] = {}
+        assurance.widen(self.c, self.project(), t, candidate, spec, {"material": []})
+        self.assertEqual(self.placed(spec)[1], [])
+
     def test_owner_classes_and_schema_changes_block(self):
         self.adopt()
         self.configure(dict(classes=dict(exports=["*/export/*"]), **PERIODIC))
@@ -502,7 +549,7 @@ class Periodic(Case):
         rows = {r["release"]: r["status"] for r in self.c.call("check.debt", dict(project="p"))["records"]}
         self.assertEqual(rows, {r1["id"]: "outstanding", r2["id"]: "verified", r3["id"]: "escaped"})
         self.assertNotIn(r1["id"], {r["release"] for r in trace["runs"]})
-        # Until configure clears it, the same check cannot open a second escape or incident.
+        # Measuring the same transition again must reuse the original escape and incident.
         tickets = len(self.c.all("ticket"))
         again, = self.run_periodic(check="load")
         self.assertEqual(again["escape"]["id"], escape["id"])
@@ -677,6 +724,119 @@ class Periodic(Case):
         self.assertEqual(statuses[bad["id"]], "cleared")
         self.assertEqual(self.run_periodic(), [])
         self.assertFalse(assurance.owes(self.c, "p"))
+
+    def series(self, pattern):
+        baseline = self.release(delivery.heads(self.project()), deferred=())
+        return [baseline] + [
+            self.release(self.commit(notes=str(i), load="slow" if kind == "F" else "fast"),
+                         paths=[f"lib/view{i}.py"]) for i, kind in enumerate(pattern, 1)]
+
+    def test_a_failing_predecessor_cannot_hide_a_separate_repaired_regression(self):
+        base, first, neighbor, repaired, second, active = self.series("FFPFP")
+        one, = self.run_periodic()
+        blocked, = self.run_periodic()
+        two, = self.run_periodic()
+        self.assertEqual(one["responsible"], first["id"])
+        self.assertEqual(blocked["outcome"], "baseline_failing")
+        self.assertNotIn("responsible", blocked)
+        self.assertEqual(two["outcome"], "escape")
+        self.assertEqual(two["responsible"], second["id"])
+        self.assertEqual([r["release"] for r in two["runs"]], [active["id"], repaired["id"], second["id"]])
+        self.assertEqual(two["escape"]["trace"], two["id"])
+        self.assertEqual(two["escape"]["runs"], two["runs"])
+        self.assertNotEqual(one["escape"]["incident"], two["escape"]["incident"])
+        debt = self.c.call("check.debt", dict(project="p"))
+        self.assertEqual({r["release"]: r["status"] for r in debt["records"]}, {
+            first["id"]: "escaped", neighbor["id"]: "outstanding", repaired["id"]: "verified",
+            second["id"]: "escaped", active["id"]: "verified"})
+        self.assertTrue(assurance.calibration(self.c, "p")["below_floor"])
+        self.assertEqual(len(assurance.ratchets(self.c, "p")), 2)
+        self.configure(clear=[one["escape"]["id"]])
+        self.assertEqual([e["release"] for e in assurance.escapes(self.c, "p", "open")], [second["id"]])
+        self.assertIn("open_escape", self.plan()["assurance"]["reasons"]["load"])
+
+    def test_a_second_failure_of_one_check_has_its_own_incident_and_original_trace(self):
+        _, first, repaired, second, _ = self.series("FPFP")
+        one, = self.run_periodic()
+        two, = self.run_periodic()
+        self.assertEqual(two["responsible"], second["id"])
+        self.assertEqual(two["escape"]["release"], second["id"])
+        self.assertEqual(two["escape"]["trace"], two["id"])
+        self.assertEqual(one["escape"]["release"], first["id"])
+        self.assertEqual(two["runs"][-2]["release"], repaired["id"])
+        self.assertNotEqual(one["escape"]["incident"], two["escape"]["incident"])
+        self.run_periodic()
+        self.assertEqual(len(assurance.escapes(self.c, "p")), 2)
+        for original in (one, two):
+            self.assertEqual(self.c.need("escape", original["escape"]["id"]), original["escape"])
+
+    def test_a_failing_active_release_cannot_keep_repeating_the_same_bisection(self):
+        rows = self.series("FFPF")
+        traces = [self.run_periodic()[0] for _ in range(6)]
+        self.assertTrue(all(t["runs"][0]["release"] == rows[-1]["id"] for t in traces))
+        self.assertTrue(all(t["outcome"] != "passed" and len(t["runs"]) <= assurance.MAX_RUNS for t in traces))
+        self.assertEqual({r["release"] for t in traces for r in t["runs"]}, {r["id"] for r in rows})
+        self.assertEqual({e["release"] for e in assurance.escapes(self.c, "p")}, {rows[1]["id"], rows[4]["id"]})
+
+    def test_a_failure_at_the_run_limit_gets_room_for_its_actual_predecessor(self):
+        self.release(delivery.heads(self.project()), deferred=())
+        missing = self.release(self.commit(notes="missing"))
+        prior = self.release(self.commit(notes="required"), deferred=())
+        failed = self.release(self.commit(load="slow"))
+        active = self.release(self.commit(load="fast"))
+        measure = assurance.measure
+
+        def unavailable(c, p, rid, check):
+            if rid == missing["id"]:
+                return dict(release=rid, state="unavailable", at=core.now())
+            return measure(c, p, rid, check)
+
+        with patch.object(assurance, "MAX_RUNS", 3), patch.object(assurance, "measure", unavailable):
+            first, = self.run_periodic()
+            self.assertEqual((first["outcome"], len(first["runs"])), ("inconclusive", 3))
+            self.assertNotIn("escape", first)
+            second, = self.run_periodic()
+        self.assertEqual([x["release"] for x in second["runs"]], [active["id"], failed["id"], prior["id"]])
+        self.assertEqual(second["escape"]["release"], failed["id"])
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["outstanding"], 2)
+
+    def test_unavailable_active_and_older_pins_cannot_starve_an_independent_pair(self):
+        _, old1, old2, good, failed, active = self.series("PPPFP")
+        missing = {r["id"] for r in (active, old1, old2)}
+        measure = assurance.measure
+
+        def unavailable(c, p, rid, check):
+            if rid in missing:
+                return dict(release=rid, state="unavailable", at=core.now())
+            return measure(c, p, rid, check)
+
+        with patch.object(assurance, "MAX_RUNS", 3), patch.object(assurance, "measure", unavailable):
+            first, = self.run_periodic()
+            self.assertEqual([x["state"] for x in first["runs"]], ["unavailable"] * 3)
+            self.assertNotIn("escape", first)
+            second, = self.run_periodic()
+        self.assertEqual([x["release"] for x in second["runs"]], [active["id"], good["id"], failed["id"]])
+        self.assertEqual(second["escape"]["release"], failed["id"])
+        rows = self.c.call("check.debt", dict(project="p"))["records"]
+        self.assertEqual({r["release"] for r in rows if r["status"] == "outstanding"}, missing)
+
+    def test_interrupted_sweep_keeps_the_active_failure_and_cannot_be_misread_as_a_pass(self):
+        _, first, _, _, active = self.series("FFPF")
+        initial, = self.run_periodic()
+        self.assertEqual(initial["responsible"], first["id"])
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        assurance.step(self.c, trace["id"], "h")
+        self.c.commit()
+        saved = self.c.need("assurance_trace", trace["id"])
+        self.assertEqual(saved["phase"], "history")
+        self.assertEqual(saved["runs"][0]["release"], active["id"])
+        self.assertEqual(saved["runs"][0]["state"], "failed")
+        self.assertEqual(saved["revision"], dict(project=self.project()["rev"], format=3))
+        self.assertEqual(self.c.call("check.debt", dict(project="p"))["trace"]["revision"], self.project()["rev"])
+        assurance.release(self.c, trace["id"], "h")
+        done, = self.run_periodic()
+        self.assertEqual((done["id"], done["outcome"]), (trace["id"], "baseline_failing"))
+        self.assertEqual(len(assurance.escapes(self.c, "p")), 1)
 
     def test_eligible_work_goes_first_even_between_partial_traces(self):
         import work
@@ -933,6 +1093,40 @@ class Periodic(Case):
         trace = self.c.need("assurance_trace", trace["id"])
         self.assertEqual((trace["state"], trace["outcome"], trace["responsible"]), ("finished", "escape", r3["id"]))
         self.assertEqual(len(self.c.all("assurance_trace")), 1)
+
+    def test_manual_resume_acquires_an_expired_lease_without_repeating_saved_work(self):
+        base, _, _, bad, active = self.bisect()
+        trace = assurance.start(self.c, self.project(), "load", "previous")
+        saved = assurance.step(self.c, trace["id"], "previous")
+        self.assertEqual(saved["phase"], "baseline")
+        self.c.commit()
+        with self.code("busy"):
+            self.run_periodic()
+        self.c.put("assurance_trace", trace["id"], dict(saved, lease=dict(holder="previous", expires=core.now())))
+        self.c.commit()
+        done, = self.run_periodic()
+        self.assertEqual((done["state"], done["id"], done["responsible"]), ("finished", trace["id"], bad["id"]))
+        runs = [run["release"] for run in done["runs"]]
+        self.assertEqual(runs[:2], [active["id"], base["id"]])
+        self.assertEqual(runs.count(active["id"]), 1)
+        self.assertEqual(len(self.c.all("assurance_trace")), 1)
+
+    def test_a_manual_run_losing_its_lease_does_not_take_over_again(self):
+        self.bisect()
+        trace = assurance.start(self.c, self.project(), "load", "h")
+        other = dict(holder="other", expires=core.now() - 1)
+
+        def transferred(c, p, rid, check):
+            self.assertEqual(measured.call_count, 1)
+            current = c.need("assurance_trace", trace["id"])
+            c.put("assurance_trace", trace["id"], dict(current, lease=other))
+            return dict(release=rid, state="failed", at=core.now())
+
+        with patch.object(assurance, "measure", side_effect=transferred) as measured:
+            result = assurance.complete(self.c, trace["id"], "h")
+        self.assertEqual(measured.call_count, 1)
+        self.assertEqual((result["state"], result["runs"], result["lease"]), ("running", [], other))
+        self.assertFalse(self.c.all("escape"))
 
     def test_legacy_trace_upgrades_before_an_old_controller_can_misread_history(self):
         self.release(delivery.heads(self.project()), deferred=())

@@ -361,11 +361,43 @@ class Producer(unittest.TestCase):
                       data_device=stat.st_dev, output_inode=stat.st_ino)
         for valid in (True, False):
             if not valid:
-                policy["data_reserve"] = fs.f_frsize * fs.f_bavail
+                # Free space can increase between the two probes. Reserve the entire volume.
+                policy["data_reserve"] = fs.f_frsize * fs.f_blocks
             result = subprocess.run([*args, json.dumps(policy)], env=dict(self.env, INTERRUPT="initial"),
                                     capture_output=True, cwd=self.root, timeout=10)
             self.assertEqual(result.returncode == 0, valid, result.stderr)
             self.assertEqual(result.stdout, b"ready\n" if valid else b"")
+            if not valid:
+                self.assertEqual(result.stderr, b"insufficient backup capacity\n")
+        self.assertFalse((self.root / "count").exists())
+        self.assertFalse(self.controller("list", kind="backup"))
+
+    def test_return_probe_reserves_the_tar_down_to_the_last_byte(self):
+        # Keep the real directory checks and pin the free-space reading in the producer process.
+        probe = """import os, runpy, sys, types
+statvfs = os.statvfs
+def fixed(path):
+    return types.SimpleNamespace(f_fsid=statvfs(path).f_fsid, f_frsize=4096, f_bavail=16384)
+os.statvfs = fixed
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+        instance = self.controller("status")["instance"]["uuid"]
+        args = [sys.executable, "-IB", "-c", probe, ROOT / "scripts/aws_backup.py", self.public, instance, "--probe"]
+        stat = self.backups.stat()
+        tar = 4 << 20
+        material = 2 << 20
+        encrypted = (51 * tar + 49) // 50 + (16 << 20)
+        remaining = (64 << 20) - material - encrypted - tar
+        for reserve, ready in ((remaining, True), (remaining + 1, False)):
+            policy = dict(scratch=dict(directory="/not-mounted", limit=tar), material=material,
+                          data_reserve=reserve, data_filesystem=os.statvfs(self.backups).f_fsid,
+                          data_device=stat.st_dev, output_inode=stat.st_ino)
+            result = subprocess.run([*args, json.dumps(policy)], env=dict(self.env, INTERRUPT="initial"),
+                                    capture_output=True, cwd=self.root, timeout=10)
+            self.assertEqual(result.returncode, 0 if ready else 1, result.stderr)
+            self.assertEqual(result.stdout, b"ready\n" if ready else b"")
+            self.assertEqual(result.stderr, b"" if ready else b"insufficient backup capacity\n")
         self.assertFalse((self.root / "count").exists())
         self.assertFalse(self.controller("list", kind="backup"))
 

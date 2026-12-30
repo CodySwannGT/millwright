@@ -196,6 +196,98 @@ class Rollout(bed.Case):
         self.assertEqual([e["release"] for e in self.c.all("escape")], [next_release["id"]])
         self.assertEqual(self.c.need("deployment", "p")["active"], r["id"])
 
+    def next_canary(self):
+        self.start()
+        first = self.base
+        r = self.deploy()
+        self.post(r)
+        self.base = self.signal(r)
+        return first, self.deploy(nextfile="stable")
+
+    def test_positive_active_signal_and_stale_operator_rollback_do_not_affect_canary(self):
+        _, r = self.next_canary()
+        self.assertEqual(self.signal(self.base, "good")["state"], "active")
+        with self.code("stale_release"):
+            self.c.call("release.rollback", dict(release=self.base["id"]))
+        self.assertEqual(self.c.need("deployment", "p")["pending"], r["id"])
+        self.post(r)
+        self.assertEqual(self.signal(r)["state"], "active")
+        self.assertFalse(self.c.all("incident"))
+
+    def test_active_regression_during_unlocked_check_withdraws_both_once(self):
+        first, r = self.next_canary()
+
+        def race(*args, **kw):
+            self.c.lock()
+            try:
+                self.assertEqual(self.signal(self.base, "bad", healthy=False)["state"], "withdrawn")
+            finally:
+                self.c.unlock()
+            return bed.container(*args, **kw)
+
+        with patch.object(checks, "test_command", side_effect=race):
+            self.assertEqual(self.post(r)["state"], "superseded")
+        self.assertEqual(self.c.need("deployment", "p")["active"], first["id"])
+        self.assertIsNone(self.c.need("deployment", "p")["pending"])
+        self.assertEqual(len(self.c.all("incident")), 2)
+        for ref in (self.base, r):
+            saved = self.c.need("release", ref["id"])
+            self.assertEqual(saved["state"], "withdrawn")
+            self.assertEqual(self.c.need("incident", ref["id"])["restored"], first["id"])
+            self.assertEqual(self.c.need("ticket", ref["manifest"]["ticket"])["state"], "suspended")
+        before = self.c.need("deployment", "p")
+        self.assertEqual(self.signal(self.base, "bad", healthy=False)["state"], "withdrawn")
+        with self.code("stale_release"):
+            self.signal(r)
+        self.assertEqual(self.c.need("deployment", "p"), before)
+        self.assertFalse(self.c.all("escape"))
+
+    def test_failed_restore_serves_neither_release_and_keeps_original_deadline(self):
+        import delivery_gateway
+        import ops_retirement
+
+        first, r = self.next_canary()
+        def fail(*args):
+            raise core.Error("target_mismatch")
+        with patch.object(delivery, "production", fail), self.code("target_mismatch"):
+            self.signal(self.base, "bad", errors=3)
+        self.c.db.rollback()
+        self.c.lock()
+        for ref in (self.base, r):
+            record = self.c.need("release", ref["id"])
+            self.assertEqual(record["state"], "withdrawing")
+            self.assertTrue(assurance.exposed(record))
+        with self.code("pending_release"):
+            self.configure(SETTINGS)
+        with patch.object(ops_retirement, "boundary"), self.code("DRAIN_FIRST"):
+            ops_retirement.check_scope(self.c)
+        self.assertFalse(self.c.all("incident"))
+        with self.code("not_serving"):
+            delivery_gateway.select(self.c, dict(subject="pilot", project="p", enabled=True, expires=core.now()+60))
+        with self.code("pending_release"):
+            self.c.call("release.run", dict(candidate=r["manifest"]["candidate"]))
+        with self.code("pending_release"):
+            self.c.call("release.reconcile", dict(release=r["id"]))
+        with self.code("stale_release"):
+            self.signal(r)
+        saved = self.c.need("release", r["id"])
+        with patch("time.time", return_value=saved["restoring"]["start"]+7):
+            self.c.call("tick", {})
+        self.assertEqual(self.c.need("deployment", "p")["active"], first["id"])
+        self.assertFalse(self.c.need("release", r["id"])["restoration"]["met"])
+
+    def test_failed_initial_target_cannot_count_as_restored_service(self):
+        self.start()
+        r = self.deploy()
+        self.c.call("release.observe", dict(release=self.base["id"], event="slow", p95=1001))
+        for ref in (self.base, r):
+            restoration = self.c.need("release", ref["id"])["restoration"]
+            self.assertFalse(restoration["available"])
+            self.assertFalse(restoration["met"])
+        d = self.c.need("deployment", "p")
+        self.assertIsNone(d["active"])
+        self.assertIsNone(d["pending"])
+
     def test_stable_cohorts_exclude_nonpilots_and_above_limit_pilots(self):
         import delivery_gateway
         def bucket(subject):

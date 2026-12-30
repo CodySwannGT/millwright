@@ -175,7 +175,7 @@ READINESS = {
     "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
     "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
     "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
-    "mission.status": "Read current evidence and next actions {project,id?}",
+    "mission.status": "Read current evidence and next actions {project,id?,guardrails?:bool}",
     "mission.portfolio": "Read outstanding human and agent actions across local projects",
     "mission.scan": "Reconcile private, unapproved repair proposals {project}",
 }
@@ -270,6 +270,7 @@ DELIVERY = {
     "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
+    "release.cancel_unsent": "release,expected • cancel an unstarted remote canary reservation without a target write",
     "release.list": "project • inspect manifests, receipts and exposure",
     "release.readback": "release • verify signature and actual target",
     "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
@@ -285,6 +286,10 @@ DELIVERY = {
     "notes.draft": "project[,audience,format] • prepare unsent copy",
     **DELIVERY_ENVIRONMENT,
     "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
+}
+
+GUARDRAILS = {
+    "quality.guardrails": "Read project protections, gaps and evidence without changing policy {project}",
 }
 
 QUALITY = {
@@ -389,6 +394,7 @@ HANDLERS = {
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,
+    "guardrails": GUARDRAILS,
     "economy": ECONOMY,
     "ops": OPS,
 }
