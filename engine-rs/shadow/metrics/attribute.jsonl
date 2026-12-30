@@ -1,0 +1,3 @@
+{"op":"metrics.scan","schema":1,"args":{}}
+{"op":"metrics.status","schema":1,"args":{}}
+{"op":"metrics.catalog","schema":1,"args":{}}

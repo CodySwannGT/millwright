@@ -1,0 +1,79 @@
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "check.passed"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "ci.job_seconds"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "cost.cash_usd"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<0:result.samples.0.ref>>"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<1:result.samples.0.ref>>"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<2:result.samples.0.ref>>"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<2:result.samples.0.ref>>"}, "request": "ex-1"}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<2:result.samples.0.ref>>"}, "request": "ex-1"}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "<<1:result.samples.0.ref>>"}, "request": "ex-1"}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "XYZ"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": 5}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.explain", "schema": 1, "args": {"ref": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "other", "ref": "<<0:result.samples.0.ref>>"}}
+{"op": "metrics.explain", "schema": 1, "args": {"project": "demo", "ref": "0000000000000000000000000000000000000000000000000000000000000000", "extra": 1}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1766990000, "split": 1766990615, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "check.seconds", "since": 1766990000, "split": 1766990950, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "cost.cash_usd", "since": 1766990000, "split": 1766990000, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1766990000, "split": "x", "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1766990000, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1766990000, "split": true, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"metric": "factory.slots", "since": 1766990000, "split": 1766990450, "until": 1767000000}}
+{"op": "metrics.compare", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1766990000, "split": 1766990615, "until": 1767000000, "group_by": "ticket"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "check.seconds"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "cost.equivalent_usd"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "worker.assignment_bytes"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"metric": "host.load"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"metric": "factory.slots"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "cost.cash_usd", "since": 1766990000, "until": 1767000000}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "intervention.minutes"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "check.seconds", "group_by": "rule"}}
+{"op": "metrics.otlp", "schema": 1, "args": {"project": "demo", "metric": "ci.job_seconds", "until": 1766990000}}
+{"op": "metrics.catalog", "schema": 1, "args": {}}
+{"op": "metrics.catalog", "schema": 1, "args": {}, "request": "cat-1"}
+{"op": "metrics.catalog", "schema": 1, "args": {}, "request": "cat-1"}
+{"op": "metrics.catalog", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.catalog", "schema": 1, "args": {"project": "bad id"}}
+{"op": "metrics.catalog", "schema": 1, "args": {"project": 7}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": "factory.slots", "extra": 1}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": "bad metric"}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": null}}
+{"op": "metrics.query", "schema": 1, "args": {}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": "no.such"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "factory.slots"}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": "attempt.started"}}
+{"op": "metrics.query", "schema": 1, "args": {"metric": "factory.slots", "scope": "client"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "scope": "peers"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": "1"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": -1}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "since": 1767000000, "until": 1767000000}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "until": 1767099999}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "until": true}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "limit": 0}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "limit": 101}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "limit": 1.0}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "offset": -1}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "offset": 10001}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "offset": 10000}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "samples": "yes"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": []}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": {"0": "x", "1": "x", "2": "x", "3": "x", "4": "x", "5": "x", "6": "x", "7": "x", "8": "x", "9": "x", "10": "x"}}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": {"ticket": "bad value"}}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": {"bad key": "x"}}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": {"ticket": 5}}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "filters": {"ticket": "t1"}}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "group_by": "bad group"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "group_by": 5}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "group_by": "missing_tag"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "group_by": "origin", "scope": "client"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "version": "old"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "demo", "metric": "attempt.started", "version": "<<0:result.definition>>"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": "nope", "metric": "attempt.started"}}
+{"op": "metrics.query", "schema": 1, "args": {"project": ["demo"], "metric": "attempt.started"}}
+{"op": "metrics.status", "schema": 1, "args": {"project": "nope"}}
+{"op": "metrics.status", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "metrics.scan", "schema": 1, "args": {"anything": 1}}
+{"op": "metrics.scan", "schema": 1, "args": {}, "request": "scan-1"}
+{"op": "metrics.scan", "schema": 1, "args": {}, "request": "scan-1"}
