@@ -187,6 +187,10 @@ def main():
                     )
         # Keep launcher-only settings and credentials out of the suite's environment.
         env.update(MW_ACCEPT_JOBS=str(count), MW_ACCEPT_MAX_LOAD=str(ceiling))
+        # A release that overlaps acceptance with other host work names the marker that work writes when done.
+        for name in ("MW_ACCEPT_EXCLUSIVE_AFTER", "MW_ACCEPT_EXCLUSIVE_PATIENCE"):
+            if os.environ.get(name):
+                env[name] = os.environ[name]
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
         if selection:

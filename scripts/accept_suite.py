@@ -19,6 +19,8 @@ import unittest
 import warnings
 
 JOBS = "MW_ACCEPT_JOBS"
+AFTER = "MW_ACCEPT_EXCLUSIVE_AFTER"  # a path written when concurrent host work has finished
+PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it before running anyway, recorded
 
 
 def inventory(test):
@@ -78,6 +80,7 @@ class Shards(unittest.TestSuite):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
         self.limit, self.peak = limit, 0
+        self.exclusive = None
         self.timings = [None] * len(groups)
 
     def run(self, result, debug=False):
@@ -142,17 +145,28 @@ class Shards(unittest.TestSuite):
 
             # A shared executor can be busy even on a quiet host. Keep module fixtures
             # intact and use the same child, deadlines and result checks in both phases.
-            parallel = []
+            parallel, alone = [], []
             for index, group in enumerate(self.groups):
-                module, _, _ = group
-                if module in exclusive:
-                    collect(shard((index, group), time.monotonic_ns() - origin))
-                else:
-                    parallel.append((index, group))
+                (alone if group[0] in exclusive else parallel).append((index, group))
+            # A release may start acceptance while other host work (the Linux check) is still running.
+            # Then the exclusive modules run last, alone, once that work has written its marker.
+            after = self.env.get(AFTER)
+            if not after:
+                for item in alone:
+                    collect(shard(item, time.monotonic_ns() - origin))
             with ThreadPoolExecutor(max_workers=self.jobs) as pool:
                 tasks = [pool.submit(shard, item, time.monotonic_ns() - origin) for item in parallel]
                 for job in as_completed(tasks):
                     collect(job.result())
+            if after and alone:
+                patience = float(self.env.get(PATIENCE, "1800"))
+                begun = time.monotonic()
+                while not Path(after).exists() and time.monotonic() - begun < patience:
+                    time.sleep(2)
+                self.exclusive = dict(after=after, arrived=Path(after).exists(),
+                                      waited_s=round(time.monotonic() - begun, 1))
+                for item in alone:
+                    collect(shard(item, time.monotonic_ns() - origin))
             if trace:
                 # One trace in the parent's module order, whatever order the shards finished in.
                 with open(trace, "ab") as out:
@@ -261,6 +275,8 @@ class Runner(unittest.TextTestRunner):
         result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
         if sharded:
             result.execution["modules"] = test.timings
+            if test.exclusive is not None:
+                result.execution["exclusive"] = test.exclusive
         if result.wasSuccessful():
             passed = sorted(names[id(case)] for case in result.passed)
             skipped = sorted(names[id(case)] for case, _ in result.skipped)
