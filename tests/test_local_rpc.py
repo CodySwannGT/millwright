@@ -172,6 +172,69 @@ class PublicReadContract(unittest.TestCase):
         self.assertEqual(filtered, [row for row in history if row["id"] == ticket])
         self.read("history", tail=1, ticket=ticket, reason="invalid_tail")
 
+    def test_record_snapshot_and_explicit_replay_have_different_lifetimes(self):
+        work = self.ticket()
+        args = dict(kind="ticket", id=work["id"])
+        # A concurrent writer must neither block these owner reads nor expose its uncommitted edits.
+        with contextlib.closing(sqlite3.connect(self.f.home / "state.db")) as db:
+            db.execute("begin immediate")
+            edit = db.execute("update records set data=? where kind='ticket' and id=?",
+                              (self.canonical(dict(work, title="draft")), work["id"]))
+            self.assertEqual(edit.rowcount, 1)
+            self.assertEqual(self.read("record", cli=True, **args)["result"], work)
+            self.assertEqual(self.read("list", kind="ticket", cli=True)["result"], [work])
+            db.rollback()
+        first = self.read("record", request="saved", **args)
+        self.assertEqual(first["result"], work)
+        self.f("ticket.hold", ticket=work["id"], hold=True, expected=work["rev"])
+        self.read("record", request="saved", target="different", reason="wrong_instance", **args)
+        self.assertEqual(self.read("record", request="saved", cli=True, **args), first)
+        fresh = self.read("record", **args)
+        self.assertIs(fresh["result"]["hold"], True)
+        self.assertGreater(fresh["revision"], work["rev"])
+        self.read("record", kind="ticket", id="other", request="saved", reason="request_conflict")
+        self.read("record", kind="ticket", id="other", reason="missing")
+
+    def test_list_preserves_creation_order_and_projects_named_like_probes(self):
+        self.assertEqual(self.read("list", kind="project")["result"], [])
+        first = self.f("project.create", id="zulu")
+        saved = self.read("list", kind="project", request="projects")
+        second = self.f("project.create", id="probe-0123456789")
+        self.assertEqual(saved["result"], [first])
+        self.assertEqual(self.read("list", kind="project", request="projects"), saved)
+        self.assertEqual(self.read("list", kind="project", cli=True)["result"], [first, second])
+        self.assertEqual(self.read("list", kind="project", workloads=True)["result"], [first, second])
+
+    def test_evidence_checks_all_bytes_before_limiting_decoded_text(self):
+        text = "a" * 99997 + "€😀"
+        data = b"\xff" + text.encode() + b"!"
+        digest = hashlib.sha256(data).hexdigest()
+        artifact = self.f.home / "artifacts" / digest
+        artifact.parent.mkdir(exist_ok=True)
+        self.read("evidence", hash="invalid", reason="digest")
+        self.read("evidence", hash=digest, reason="missing_artifact")
+        artifact.write_bytes(data)
+        saved = self.read("evidence", hash=digest, request="text", cli=True)
+        self.assertEqual(saved["result"], dict(hash=digest, text="\ufffd" + text))
+        artifact.write_bytes(data[:-1] + b"?")
+        self.read("evidence", hash=digest, cli=True, reason="artifact_corrupt")
+        self.assertEqual(self.read("evidence", hash=digest, request="text", cli=True), saved)
+
+    def test_audit_checks_the_whole_journal_and_reports_its_latest_head(self):
+        work = self.ticket()
+        before = self.read("audit.verify", request="check")
+        self.f("ticket.hold", ticket=work["id"], hold=True, expected=work["rev"])
+        events = self.ledger()[1]
+        current = self.read("audit.verify", cli=True)["result"]
+        self.assertEqual(current, dict(count=len(events), head=events[-1][-1]))
+        self.assertGreater(current["count"], before["result"]["count"])
+        self.assertEqual(self.read("audit.verify", request="check"), before)
+        # Corrupt one earlier entry in this disposable home, leaving the last event intact.
+        with contextlib.closing(sqlite3.connect(self.f.home / "state.db")) as db:
+            db.execute("update events set data='{}' where seq=?", (events[0][0],))
+            db.commit()
+        self.read("audit.verify", reason="audit_corrupt")
+
     def test_notes_describe_the_installed_binary(self):
         notes = self.read("platform.notes", cli=True)["result"]
         version = subprocess.check_output([BIN, "--version"], text=True, timeout=60,
