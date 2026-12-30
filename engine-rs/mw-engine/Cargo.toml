@@ -12,7 +12,12 @@ mw-store = { path = "../mw-store" }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
 # zlib streams for packed source indexes (index_rows.py uses Python's zlib).
 miniz_oxide = "=0.8.9"
+# Direct SQL as Python's `c.db.execute` (friction, execution, outcome_evidence); unit tests also
+# build disposable homes with the schema.
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+# O_NOFOLLOW and flock for `execution.owner_slot` (ops/execution.rs).
+libc = "=0.2.192"
 
 [dev-dependencies]
-# Unit tests build disposable homes with the schema before a Store can open them.
-rusqlite = { version = "=0.44.0", features = ["bundled"] }
+# Tests that compare with Python use the reproducible clock of shadow builds.
+mw-store = { path = "../mw-store", features = ["shadow"] }

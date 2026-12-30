@@ -13,9 +13,15 @@ pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod ebs;
+pub mod economy_routes;
+pub mod execution;
+pub mod friction;
+pub mod github_app;
 pub mod index_rows;
+pub mod metric_ci;
 pub mod offline;
 pub mod operations;
+pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod publisher_recovery;
 pub mod quality_assets;
@@ -34,7 +40,13 @@ pub struct Owner {
 }
 
 /// Every ported owner. One line per module.
-pub const OWNERS: &[Owner] = &[core::OWNER, operations::OWNER];
+pub const OWNERS: &[Owner] = &[
+    core::OWNER,
+    operations::OWNER,
+    execution::OWNER,
+    friction::OWNER,
+    github_app::OWNER,
+];
 
 pub fn handler(op: &str) -> Option<Handler> {
     OWNERS

@@ -1,0 +1,33 @@
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}}, "request": "cf-1"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}}, "request": "cf-1"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"], "max_seconds": 120}}, "request": "cf-1"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0}}
+{"op": "execution.configure", "schema": 1, "args": {"settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 1, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": "0", "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0.0, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": true, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "extra": 1}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": []}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": []}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker", "docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"requires": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"max_seconds": 301}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"max_memory_mib": 5}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"], "requires": ["fresh_vm", "offline"], "max_seconds": 1, "max_memory_mib": 3072}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "0000000000000000000000000000000000000000000000000000000000000000"}, "request": "cf-bad"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "0000000000000000000000000000000000000000000000000000000000000000"}, "request": "cf-bad"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": null}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"], "requires": ["offline"]}}, "request": "cf-2"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "<<0:result.approve>>"}, "request": "cf-ok"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "<<0:result.approve>>"}, "request": "cf-ok"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "1111111111111111111111111111111111111111111111111111111111111111"}, "request": "cf-ok"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "<<0:result.approve>>"}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 1, "settings": {"providers": ["docker"], "requires": ["offline"], "max_seconds": 60}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 1, "settings": {"providers": ["docker"], "requires": ["offline"], "max_seconds": 60}, "approve": "<<28:result.approve>>"}, "request": "cf-3"}
+{"op": "execution.plan", "schema": 1, "args": {"project": "badexec"}}
+{"op": "execution.plan", "schema": 1, "args": {"project": "badtimeout"}}
+{"op": "record", "schema": 1, "args": {"kind": "execution", "id": "local"}}

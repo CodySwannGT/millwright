@@ -2,7 +2,7 @@
 
 The shipped engine never reads these settings: this entry point patches core.now and core.uid in
 this process before the controller and its handlers import them, then runs the unmodified
-controller as __main__. Usage: python3 -I -B python_entry.py ENGINE_DIR [controller args]
+controller as __main__. Usage: python3 -I -B python_entry.py ENGINE_DIR [--script FILE ARGS | -c CODE]
 Reads MW_SHADOW_CLOCK (seconds) and MW_SHADOW_SEED from the environment.
 """
 import hashlib
@@ -14,13 +14,13 @@ engine = os.path.abspath(sys.argv.pop(1))
 sys.path.insert(0, engine)
 import core  # noqa: E402
 
-clock = int(os.environ["MW_SHADOW_CLOCK"])
 seed = os.environ["MW_SHADOW_SEED"]
 count = [0]
 
 
 def now():
-    return clock
+    # Read on each call, so a seed script may move the clock between steps.
+    return int(os.environ["MW_SHADOW_CLOCK"])
 
 
 def uid():
@@ -29,5 +29,15 @@ def uid():
 
 
 core.now, core.uid = now, uid
-sys.argv[0] = os.path.join(engine, "controller.py")
+if sys.argv[1:2] == ["-c"]:
+    # Inline code, as python3 -c, with the same clock and IDs: python_entry.py ENGINE -c CODE
+    code = sys.argv[2]
+    sys.argv = ["-c"] + sys.argv[3:]
+    exec(compile(code, "<string>", "exec"), {"__name__": "__main__"})
+    sys.exit(0)
+if sys.argv[1:2] == ["--script"]:
+    # A fixture seed script, run with the same clock and IDs: python_entry.py ENGINE --script FILE ARGS
+    sys.argv = sys.argv[2:]
+else:
+    sys.argv[0] = os.path.join(engine, "controller.py")
 runpy.run_path(sys.argv[0], run_name="__main__")
