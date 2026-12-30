@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod assurance;
 pub mod backup_reader;
 pub mod backup_snapshot;
 pub mod backup_storage;
@@ -39,13 +40,16 @@ pub mod ops_lisa_versions;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
+pub mod preview;
 pub mod publisher_recovery;
 pub mod quality_assets;
 pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_packs;
 pub mod readiness_operations;
+pub mod report_writer;
 pub mod response_edits;
+pub mod review_protocol;
 pub mod scopes;
 pub mod standing;
 #[cfg(test)]
@@ -71,6 +75,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    assurance::OWNER,
     capabilities::OWNER,
 ];
 

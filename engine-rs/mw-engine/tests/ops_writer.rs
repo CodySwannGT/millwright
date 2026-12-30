@@ -431,7 +431,7 @@ fn fence_matches_python() {
         }
         setup(&tmp, &case["mutations"]);
         if case["held"] == json!(true) {
-            c.hold_writer_lock(File::open(tmp.join("fence")).unwrap());
+            c.hold_writer_lock(File::open(tmp.join("fence")).unwrap(), tmp.join("fence"));
         }
         let got = common::outcome(w::fence(&mut c).map(|()| Value::Null));
         let seen = observe(&c, &tmp);

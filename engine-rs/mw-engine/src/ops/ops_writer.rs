@@ -361,7 +361,7 @@ pub fn fence(c: &mut Store) -> Result<(), Error> {
     if lock.metadata().map_err(os)?.is_dir() {
         return Err(Error::raised("IsADirectoryError"));
     }
-    c.hold_writer_lock(lock);
+    c.hold_writer_lock(lock, path.to_path_buf());
     let lock = c.writer_lock().expect("held above");
     flock_shared(lock)?;
     let mut held = Vec::new();

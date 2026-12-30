@@ -1,0 +1,10 @@
+{"op":"record","schema":1,"args":{"kind":"note","id":"older"}}
+{"op":"assurance.configure","schema":1,"args":{"project":"demo","expected":0,"settings":{"tier":"prototype","placement":{"e2e":{"mode":"periodic","severity":"low"}}},"approve":"<<0:result.approve>>"}}
+{"op":"assurance.configure","schema":1,"args":{"project":"demo","expected":0,"settings":{"tier":"prototype","placement":{"e2e":{"mode":"periodic","severity":"low"}}}}}
+{"op":"assurance.configure","schema":1,"args":{"project":"demo","expected":0,"settings":{"tier":"prototype","placement":{"e2e":{"mode":"periodic","severity":"low"}}},"approve":"<<2:result.approve>>"},"request":"sup-ok"}
+{"op":"assurance.plan","schema":1,"args":{"project":"demo"}}
+{"op":"check.debt","schema":1,"args":{"project":"demo"}}
+{"op":"assurance.configure","schema":1,"args":{"project":"demo","expected":1,"settings":{"tier":"regulated"},"clear":["esc0","esc1"]},"request":"reg-preview"}
+{"op":"assurance.configure","schema":1,"args":{"project":"demo","expected":1,"settings":{"tier":"regulated"},"clear":["esc0","esc1"],"approve":"<<6:result.approve>>"}}
+{"op":"assurance.plan","schema":1,"args":{"project":"demo"}}
+{"op":"check.debt","schema":1,"args":{"project":"demo"}}
