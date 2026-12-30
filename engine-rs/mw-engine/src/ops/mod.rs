@@ -14,6 +14,7 @@ pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod delivery_checks;
+pub mod delivery_inputs;
 pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy_routes;
@@ -21,6 +22,8 @@ pub mod embedded;
 pub mod embedded_context;
 pub mod enroll_inventory;
 pub mod execution;
+pub mod execution_docker;
+pub mod execution_firecracker;
 pub mod friction;
 pub mod github_app;
 pub mod guidance_facts;
@@ -29,6 +32,9 @@ pub mod index_rows;
 pub mod metric_ci;
 pub mod offline;
 pub mod operations;
+// `engine/ops.py`: the module keeps Python's name.
+#[allow(clippy::module_inception)]
+pub mod ops;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod publisher_recovery;
@@ -59,6 +65,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    ops::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

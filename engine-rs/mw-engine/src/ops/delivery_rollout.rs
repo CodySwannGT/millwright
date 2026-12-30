@@ -964,12 +964,13 @@ fn delivery_serving_policy(_policy: &Value) -> Result<Value, Error> {
 }
 
 fn ops_secret(
-    _c: &mut Store,
-    _credential: &Value,
-    _purpose: &str,
-    _project: &Value,
+    c: &mut Store,
+    credential: &Value,
+    purpose: &str,
+    project: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("ops.secret"))
+    super::ops::secret(c, credential, &json!(purpose), project, &Value::Null, false)
+        .map(Value::String)
 }
 
 fn assurance_stored(_c: &mut Store, _p: &Value) -> Result<Value, Error> {

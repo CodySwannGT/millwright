@@ -1,0 +1,7 @@
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity-absent", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity-open", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": 7, "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore.checked", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity-open", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "snapshot_audit": {"count": 2, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "restore.checked", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity-open", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
