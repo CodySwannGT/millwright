@@ -3,7 +3,9 @@
 
 pub mod json;
 pub mod path;
+pub mod random;
 pub mod re;
+pub mod tarfile;
 pub mod tables;
 pub mod text;
 pub mod toml;

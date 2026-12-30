@@ -8,12 +8,14 @@
 use crate::Handler;
 
 pub mod bitwarden;
+pub mod capabilities;
 pub mod checkpoint_context;
 pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod ebs;
 pub mod economy_routes;
+pub mod economy_trials;
 pub mod execution;
 pub mod friction;
 pub mod github_app;
@@ -21,6 +23,7 @@ pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
 pub mod metric_ci;
+pub mod metric_store;
 pub mod offline;
 pub mod operations;
 pub mod outcome_evidence;
@@ -34,6 +37,7 @@ pub mod response_edits;
 pub mod scopes;
 #[cfg(test)]
 pub mod testkit;
+pub mod worker_io;
 pub mod worker_policy;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
@@ -51,6 +55,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    capabilities::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
