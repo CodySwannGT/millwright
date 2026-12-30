@@ -146,7 +146,8 @@ pub fn safe(s: &str) -> Result<(), Error> {
     require(ok, "invalid_id", "")
 }
 
-fn current_uid() -> u32 {
+/// `os.getuid()`.
+pub fn current_uid() -> u32 {
     // SAFETY: getuid has no preconditions and cannot fail.
     #[allow(unsafe_code)]
     unsafe {
@@ -302,6 +303,29 @@ impl Store {
     pub fn need(&self, kind: &str, id: &str) -> Result<Value, Error> {
         self.get(kind, id)?
             .ok_or_else(|| Error::new("missing", format!("{kind} {id} not found")))
+    }
+
+    /// `Context.get(kind, id)` with any JSON `id`, bound as Python's sqlite3 binds it: `None` never
+    /// matches, a list or dict raises ProgrammingError, and a number (which SQLite may compare as
+    /// text) goes to Python.
+    pub fn get_id(&self, kind: &str, id: &Value) -> Result<Option<Value>, Error> {
+        match id {
+            Value::String(s) => self.get(kind, s),
+            Value::Null => Ok(None),
+            Value::Array(_) | Value::Object(_) => Err(Error::raised("ProgrammingError")),
+            _ => Err(Error::new(FALLBACK, "numeric record id")),
+        }
+    }
+
+    /// `Context.need(kind, id)` with any JSON `id` (see `get_id`).
+    pub fn need_id(&self, kind: &str, id: &Value) -> Result<Value, Error> {
+        let shown = match id {
+            Value::String(s) => s.clone(),
+            Value::Null => "None".into(),
+            other => other.to_string(),
+        };
+        self.get_id(kind, id)?
+            .ok_or_else(|| Error::new("missing", format!("{kind} {shown} not found")))
     }
 
     pub fn all(&self, kind: &str) -> Result<Vec<Value>, Error> {

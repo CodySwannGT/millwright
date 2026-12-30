@@ -19,6 +19,10 @@ miniz_oxide = "=0.8.9"
 rusqlite = { version = "=0.44.0", features = ["bundled"] }
 # O_NOFOLLOW and flock for `execution.owner_slot` (ops/execution.rs).
 libc = "=0.2.192"
+# Python `re` subset without look-around (delivery_checks, enroll_inventory); TOML with Python dict order (delivery_checks).
+regex = "=1.13.1"
+serde = "=1.0.230"
+toml = { version = "=0.8.23", features = ["preserve_order"] }
 
 [dev-dependencies]
 # Tests that compare with Python use the reproducible clock of shadow builds.
