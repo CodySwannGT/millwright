@@ -24,6 +24,8 @@ libc = "=0.2.192"
 # Python `re` subset without look-around (delivery_checks, enroll_inventory); TOML with Python dict order (delivery_checks).
 regex = "=1.13.1"
 serde = "=1.0.230"
+# Exact sums of squares for `statistics.pstdev` (pylib/statistics.rs, economy_replay).
+num-bigint = "=0.5.1"
 toml = { version = "=0.8.23", features = ["preserve_order"] }
 # Streaming SHA-256 of kit files and archives up to gigabytes (`hashlib.file_digest`; execution_firecracker, ops).
 sha2 = "=0.10.9"

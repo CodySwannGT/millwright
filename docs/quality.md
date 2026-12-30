@@ -22,8 +22,11 @@ millwright quality inventory --path /absolute/repository --ref HEAD
 millwright project adopt '{"id":"portal","repos":{"app":"/absolute/repository"},"policy":{"quality":{"packs":["react"],"protected":["ui.fixture-import"]}}}'
 millwright record --kind quality_intake --id portal
 millwright quality inventory --project portal
+millwright quality guardrails --project portal
 millwright quality scan --project portal
 ```
+
+Use the [guardrail report](guardrails.md) to distinguish local declarations from checks that have demonstrated a failure on a controlled input.
 
 Adoption, refresh and indexing attach pinned file hashes, source locations, rule declarations, thresholds, exceptions, overrides, plugins, hooks and design-system leads to the project. Agents see a summary in their work context. The optional path inspection reads local Git objects only. It excludes links, binary content and known private paths. Uncommitted content needs separate inspection. Discovery is static and conservative. Counts include repeated declarations. Dynamic values, tooling defaults, installed hooks, external presets, job wiring and other gaps require independent proof. The [Lisa operation](ops.md#lisa-migration) checks retained inventory hashes before and after ownership transfer. Unknown configurations need review. The synthetic wrapper proofs do not qualify a real migration.
 

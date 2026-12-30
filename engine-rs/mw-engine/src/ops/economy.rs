@@ -3,8 +3,8 @@
 //! The estimate is descriptive. Reservation uses limits imposed on all enclosing scopes and never
 //! takes a spending authorization from a forecast.
 //!
-//! `reproduce`, `diagnostic.*` and the learning, objective and experiment operations are delegated
-//! to `economy_replay` and `economy_learn`, which are not ported yet (`pending`). Like Python,
+//! `reproduce` and `diagnostic.*` are delegated to `economy_replay`; the learning, objective and
+//! experiment operations to `economy_learn`, which is not ported yet (`pending`). Like Python,
 //! `reserve` and `settle` read `time.monotonic_ns()` directly and `capacity.import` and
 //! `capacity.measure` time real threads with `perf_counter`: comparison fixtures cannot depend on
 //! those values.
@@ -62,8 +62,8 @@ pub const OWNER: Owner = Owner {
         "learning.trust",
         "learning.receive",
     ],
-    // No path served in Rust reaches `c.call`: `economy_replay` and `economy_learn`, which do, are
-    // still `pending`. Their calls join this list when they are ported.
+    // No path served in Rust reaches `c.call`: `economy_learn`, which does, is still `pending`.
+    // Its calls join this list when it is ported.
     calls: &[],
     handle,
 };
@@ -2688,7 +2688,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         }
         _ if op.starts_with("capacity.") => capacity(c, op, a),
         _ if op == "reproduce" || op.starts_with("diagnostic.") => {
-            Err(crate::pending("economy_replay.handle"))
+            super::economy_replay::handle(c, op, a)
         }
         _ => Err(crate::pending("economy_learn.handle")),
     }

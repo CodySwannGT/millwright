@@ -1,9 +1,9 @@
 //! Port of `engine/ops.py`: private control-plane operations. No inherited project commands run
 //! here. Storage-sensitive: the same records, events, receipts, files and file modes as Python.
 //!
-//! Calls into modules not in Rust yet are `pending`: `ops_lisa.handle` (`project.migrate`,
-//! `migration.callback`), `ops_health.monitor` (`schedule.record`, `health*`) and
-//! `ops_retirement.plan` (`offboard`).
+//! Calls into modules not in Rust yet are `pending`: `ops_health.monitor` (`schedule.record`,
+//! `health*`) and `ops_retirement.plan` (`offboard`). `project.migrate` and `migration.callback`
+//! go to `ops_lisa`, whose own pending calls are listed there.
 //!
 //! `backup` and `backup.staged` check their arguments, destinations or scratch plan and the writer
 //! record here; `restore` and `restore.checked` check the audit boundary, the fresh instance and
@@ -80,7 +80,9 @@ pub const OWNER: Owner = Owner {
         "migration.callback",
     ],
     // Python's `offboard` and `restore` call `audit.verify` only after the archive machinery that
-    // is still pending here, so the Rust handler never calls another operation.
+    // is still pending here. `project.migrate` reaches `project.adopt` through `crate::call`, which
+    // hands the request to Python, before any effect, while `knowledge` is not in Rust; listing it
+    // here would keep every operation of this owner with Python.
     calls: &[],
     handle,
 };
@@ -1536,7 +1538,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
     require(c.role == "owner", "DENIED", "")?;
     match op {
-        "project.migrate" | "migration.callback" => Err(crate::pending("ops_lisa.handle")),
+        "project.migrate" | "migration.callback" => super::ops_lisa::handle(c, op, a),
         "invite" | "worker.revoke" => enroll(c, op, a),
         _ if op.starts_with("credential.") => credential(c, op, a),
         "schedule.record" | "health" | "health.configure" | "health.refresh" => {

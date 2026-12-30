@@ -1,0 +1,27 @@
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "cap-1"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "cap-1"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 5, "size": 17, "queries": 17}, "request": "rp-2"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 0, "queries": 17}, "request": "rp-3"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 2.5}, "request": "rp-4"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r 1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "rp-5"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r2", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "rp-6"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": "r1", "revision": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "count": 3, "size": 17, "queries": 17}, "request": "rp-7"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "nope", "release": "r1", "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "rp-8"}
+{"op": "diagnostic.capture", "schema": 1, "args": {"ticket": "t1", "release": 7, "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "count": 3, "size": 17, "queries": 17}, "request": "rp-9"}
+{"op": "diagnostic.followup", "schema": 1, "args": {"bundle": "b1"}, "request": "rp-10"}
+{"op": "diagnostic.followup", "schema": 1, "args": {"bundle": "b4"}, "request": "rp-11"}
+{"op": "diagnostic.followup", "schema": 1, "args": {"bundle": "nope"}, "request": "rp-12"}
+{"op": "diagnostic.export", "schema": 1, "args": {"bundle": "b1"}, "request": "rp-13"}
+{"op": "diagnostic.export", "schema": 1, "args": {"bundle": "b1", "output": "/nonexistent-mw/out.json"}, "request": "rp-14"}
+{"op": "diagnostic.export", "schema": 1, "args": {"bundle": "b2", "output": "/nonexistent-mw/out.json"}, "request": "rp-15"}
+{"op": "diagnostic.export", "schema": 1, "args": {"bundle": "nope", "output": "/x"}, "request": "rp-16"}
+{"op": "diagnostic.replay", "schema": 1, "args": {}, "request": "rp-17"}
+{"op": "diagnostic.replay", "schema": 1, "args": {"file": "relative.json", "sha256": "x"}, "request": "rp-18"}
+{"op": "reproduce", "schema": 1, "args": {"bundle": "b1"}, "request": "rp-19"}
+{"op": "reproduce", "schema": 1, "args": {"bundle": "b4"}, "request": "rp-20"}
+{"op": "reproduce", "schema": 1, "args": {"bundle": "b1", "extra": 1}, "request": "rp-21"}
+{"op": "reproduce", "schema": 1, "args": {"bundle": "nope"}, "request": "rp-22"}
+{"op": "reproduce", "schema": 1, "args": {"diagnostic": "nope", "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "candidate": "cccccccccccccccccccccccccccccccccccccccc"}, "request": "rp-23"}
+{"op": "reproduce", "schema": 1, "args": {"diagnostic": "d1", "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "candidate": "dddddddddddddddddddddddddddddddddddddddd"}, "request": "rp-24"}
+{"op": "reproduce", "schema": 1, "args": {"diagnostic": "d1", "base": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "candidate": "cccccccccccccccccccccccccccccccccccccccc"}, "request": "rp-25"}
+{"op": "reproduce", "schema": 1, "args": {"diagnostic": "d1", "base": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "candidate": "cccccccccccccccccccccccccccccccccccccccc", "repo": "other"}, "request": "rp-26"}
