@@ -1,0 +1,695 @@
+"""Recorded answers about what covers each need. Offline, in process, synthetic projects."""
+import json
+from pathlib import Path
+import sys
+import unittest
+from unittest.mock import patch
+
+from helper import Factory, ROOT
+from test_control import git, repo
+import test_assurance
+import test_quality_mcp
+
+sys.path.insert(0, str(ROOT / "engine"))
+try:
+    import core
+    import delivery_baseline
+    import execution
+    import guardrail_answers as answers
+    import guardrail_inventory
+    from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
+finally:
+    sys.path.pop(0)
+
+DAY = 86400
+WORKFLOW = "steps:\n  - run: zap-baseline.py -t https://staging.example.com\n  - run: echo done\n"
+OPTIONS = [
+    dict(id="agent", title="Have an agent probe a staging copy", tradeoffs="Cheap. Finds common holes only.",
+         spending="none"),
+    dict(id="vendor", title="Hire a testing firm", tradeoffs="Thorough. Slow to schedule.", spending="required"),
+]
+
+
+class Case(test_assurance.Case):
+    def start(self, **policy):
+        self.adopt(**policy)
+
+    def view(self):
+        return self.c.call("quality.guardrails", dict(project="p"))
+
+    def question(self, name, view=None):
+        area = (view or self.view())["areas"][name.partition(".")[0]]
+        return next(q for q in area["questions"] if q["id"] == name)
+
+    def head(self):
+        return git(self.project()["mirrors"]["src"], "rev-parse", "main")
+
+    def cite(self, line=2, path="scan.yml"):
+        return dict(kind="source", repo="src", path=path, line=line, revision=self.head())
+
+    def said(self, **changes):
+        return {**dict(kind="statement", **{"from": "client"}, note="A firm tests the site each spring",
+                       at=core.now() - DAY, until=core.now() + 300 * DAY), **changes}
+
+    def ran(self, **changes):
+        return {**dict(kind="run", ref="https://ci.example.com/runs/7", at=core.now() - DAY,
+                       until=core.now() + 30 * DAY, caught="planted"), **changes}
+
+    def answer(self, question="security.attack", state="covered", **extra):
+        prior = self.c.get("guardrail_answer", answers.key("p", question), {})
+        return self.c.call("guardrail.assess", dict(dict(
+            project="p", question=question, state=state, why="Synthetic reason", expected=prior.get("rev", 0)), **extra))
+
+    def choose(self, option, question="security.attack", **extra):
+        record = self.c.need("guardrail_answer", answers.key("p", question))
+        return self.c.call("guardrail.choose", dict(dict(
+            project="p", question=question, option=option, expected=record["rev"]), **extra))
+
+    def steps(self, do, view=None):
+        return [q for row in (view or self.view())["next"] if row["do"] == do for q in row["questions"]]
+
+
+class Vocabulary(unittest.TestCase):
+    def test_every_pointer_names_a_real_question_and_questions_read_as_questions(self):
+        self.assertLessEqual(set(LEADS) | set(CONTROLS.values()) | set(RULES.values()), set(QUESTIONS))
+        self.assertLessEqual(set().union(*RISKS.values()), set(AREAS))
+        for name, item in QUESTIONS.items():
+            self.assertTrue(item["ask"].endswith("?"), name)
+            self.assertTrue(item["examples"], name)
+
+    def test_risk_hints_match_the_scanner(self):
+        self.assertEqual(set(RISKS), set(guardrail_inventory._HINTS))
+
+
+class Answers(Case):
+    def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
+        self.start()
+        view = self.view()
+        self.assertEqual(set(view["areas"]), set(AREAS))
+        self.assertEqual(self.question("security.attack", view)["state"], "unknown")
+        self.assertNotIn("missing", json.dumps([a["counts"] for a in view["areas"].values()]))
+        looks = [row for row in view["next"] if row["do"] == "look"]
+        self.assertEqual(len(looks), len({row["area"] for row in looks}))
+        self.assertIn("behavior.proof", self.steps("look", view))
+
+    def test_a_tool_nobody_listed_can_cover_a_need_and_a_listed_name_cannot(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW,
+                       "package.json": json.dumps(dict(scripts=dict(secrets="gitleaks detect", load="k6 run x.js")))})
+        before = self.view()
+        for name in ("load.capacity", "security.attack"):
+            self.assertEqual(self.question(name, before)["state"], "unknown")
+        self.assertEqual(self.question("load.capacity", before)["leads"], [dict(property="performance", tools=["k6"])])
+        self.answer(evidence=[self.cite()])
+        after = self.question("security.attack")
+        self.assertEqual((after["state"], after["seen_working"], after["evidence"][0]["grade"]),
+                         ("covered", False, "declared"))
+        self.assertNotIn("zap-baseline", json.dumps(self.c.all("guardrail_answer")))
+
+    def test_the_credit_follows_the_cited_line(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer(evidence=[self.cite()])
+        self.commit(**{"scan.yml": "# Moved down by an unrelated edit\n" + WORKFLOW})
+        moved = self.question("security.attack")
+        self.assertEqual((moved["state"], moved["evidence"][0]["line"], moved["next"]), ("covered", 3, None))
+        self.commit(**{"scan.yml": WORKFLOW.replace("  - run: zap", "  # - run: zap")})
+        gone = self.question("security.attack")
+        self.assertEqual((gone["state"], gone["recorded"], gone["reason"], gone["next"]),
+                         ("unknown", "covered", "evidence_gone", "recheck"))
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.assertEqual(self.question("security.attack")["state"], "covered")
+        self.commit(**{"scan.yml": "nothing here\n"})
+        self.answer(evidence=[self.said()])
+        self.assertEqual(self.question("security.attack")["state"], "covered")
+
+    def test_losing_some_of_the_evidence_leaves_a_partial_answer(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer(evidence=[self.cite(), self.ran()])
+        self.assertTrue(self.question("security.attack")["seen_working"])
+        self.commit(**{"scan.yml": "nothing here\n"})
+        left = self.question("security.attack")
+        self.assertEqual((left["state"], left["reason"], left["next"]), ("partial", "evidence_gone", "recheck"))
+
+    def test_an_answer_from_a_person_is_dated_and_expires(self):
+        self.start()
+        self.answer(evidence=[self.said()], respondent_kind="human")
+        held = self.question("security.attack")
+        self.assertEqual((held["state"], held["seen_working"], held["evidence"][0]["grade"]), ("covered", False, "stated"))
+        later = core.now() + 301 * DAY
+        with patch.object(answers, "now", lambda: later):
+            old = self.question("security.attack")
+        self.assertEqual((old["state"], old["reason"], old["next"]), ("unknown", "evidence_expired", "recheck"))
+
+    def test_a_run_that_caught_nothing_does_not_count_as_seen_working(self):
+        self.start()
+        self.answer(evidence=[self.ran(caught="nothing")])
+        self.assertFalse(self.question("security.attack")["seen_working"])
+        self.answer(evidence=[self.ran(caught="real")])
+        self.assertTrue(self.question("security.attack")["seen_working"])
+
+    def test_evidence_must_hold_when_it_is_recorded(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW, "secrets.yml": "mode: sample\n", "brace.txt": "}\n", ".env": "MODE=sample\n",
+                       "key.txt": "token = AK" + "IA" + "B" * 16 + "\n"})
+        cases = [
+            ("evidence_required", []),
+            ("evidence_missing", [self.cite(line=40)]),
+            ("evidence_missing", [self.cite(path="absent.yml")]),
+            ("weak_evidence", [self.cite(line=1, path="brace.txt")]),
+            ("private_file", [self.cite(line=1, path=".env")]),
+            ("private_file", [self.cite(line=1, path="key.txt")]),
+            ("private_file", [self.cite(line=1, path="secrets.yml")]),
+            ("invalid_evidence", [dict(self.cite(), kind=["source"])]),
+            ("invalid_evidence", [dict(self.cite(), repo=["src"])]),
+            ("invalid_evidence", [self.cite(path="../outside")]),
+            ("stale_source", [dict(self.cite(), revision="0" * 40)]),
+            ("evidence_missing", [dict(kind="check", id="never-registered")]),
+            ("invalid_evidence_dates", [self.said(until=core.now() - 1)]),
+            ("invalid_evidence_dates", [self.said(until=core.now() + 900 * DAY)]),
+            ("invalid_evidence_dates", [self.ran(at=core.now() + DAY)]),
+            ("invalid_evidence", [self.ran(ref="https://user@ci.example.com/7?key=1")]),
+            ("invalid_evidence", [self.said(note="AK" + "IA" + "C" * 16)]),
+            ("duplicate_evidence", [self.cite(), self.cite()]),
+        ]
+        for code, evidence in cases:
+            with self.subTest(code=code, evidence=evidence), self.code(code):
+                self.answer(evidence=evidence)
+        self.assertEqual(self.c.all("guardrail_answer"), [])
+
+    def test_a_link_is_never_evidence(self):
+        self.start()
+        (self.src / "scan.yml").symlink_to("text")
+        self.commit()
+        with self.code("evidence_missing"):
+            self.answer(evidence=[self.cite(line=1)])
+
+    def test_a_registered_check_is_declared_until_the_factory_sees_it_catch_something(self):
+        self.start()
+        self.answer("behavior.pieces", evidence=[dict(kind="check", id="content")])
+        found = self.question("behavior.pieces")
+        self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
+        p = self.project()
+        self.c.call("project.policy", dict(project="p", expected=p["rev"], policy=dict(checks=[test_assurance.LOAD])))
+        self.assertEqual(self.question("behavior.pieces")["reason"], "evidence_gone")
+
+    def test_questions_can_be_added_split_and_ruled_out(self):
+        self.start()
+        self.answer("behavior.proof", "not_needed", why="A brochure site has no rule worth proving")
+        with self.code("question_text_required"):
+            self.answer("behavior.ledger", "missing")
+        with self.code("invalid_replacement"):
+            self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="code.types")
+        with self.code("invalid_replacement"):
+            self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces=["behavior.proof"])
+        with self.code("unknown_area"):
+            self.answer("vibes.good", "missing", ask="Is it nice?")
+        with self.code("fixed_question"):
+            self.answer("behavior.pieces", "missing", ask="Is it nice?")
+        self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="behavior.surprises")
+        view = self.view()
+        ids = [q["id"] for q in view["areas"]["behavior"]["questions"]]
+        self.assertIn("behavior.ledger", ids)
+        self.assertNotIn("behavior.surprises", ids)
+        self.assertEqual(self.question("behavior.proof", view)["next"], None)
+
+    def test_a_later_look_keeps_what_it_does_not_mention(self):
+        self.start()
+        self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="behavior.surprises",
+                    importance="low")
+        self.answer("behavior.ledger", "partial", evidence=[self.said()])
+        found = self.question("behavior.ledger")
+        self.assertEqual((found["importance"], found["replaces"], found["next"]), ("low", "behavior.surprises", None))
+        with self.code("question_replaced"):
+            self.answer("behavior.surprises", "missing")
+        with self.code("question_replaced"):
+            self.answer("behavior.other", "missing", ask="Does it cope?", replaces="behavior.surprises")
+        self.answer("behavior.ledger", "missing", replaces=None)
+        self.assertEqual(self.question("behavior.surprises")["state"], "unknown")
+
+    def test_lost_evidence_reopens_a_need_that_was_ruled_out(self):
+        self.start()
+        self.answer("load.speed", "not_needed", evidence=[self.said()])
+        with patch.object(answers, "now", lambda: core.now() + 301 * DAY):
+            found = self.question("load.speed")
+        self.assertEqual((found["state"], found["reason"], found["next"]), ("unknown", "evidence_expired", "recheck"))
+
+    def test_removing_one_of_two_identical_lines_needs_another_look(self):
+        self.start()
+        self.commit(**{"scan.yml": "attack:\n  run: npm run check\nlint:\n  run: npm run check\n"})
+        self.answer(evidence=[self.cite()])
+        self.commit(**{"scan.yml": "lint:\n  run: npm run check\n"})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
+    def test_the_same_command_in_another_job_is_not_the_cited_one(self):
+        self.start()
+        attack, lint = "attack:\n  steps:\n    - run: npm run check\n", "lint:\n  steps:\n    - run: npm run check\n"
+        self.commit(**{"scan.yml": attack})
+        self.answer(evidence=[self.cite(line=3)])
+        self.commit(**{"scan.yml": "# A note\n" + lint + "\n" + attack.replace("  ", "    ")})
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["evidence"][0]["line"]), ("covered", 8))
+        self.commit(**{"scan.yml": lint})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
+    def test_a_setting_under_another_heading_is_not_the_cited_one(self):
+        self.start()
+        self.commit(**{"tool.toml": "[tests]\nstrict = true\n"})
+        self.answer(evidence=[self.cite(path="tool.toml")])
+        self.commit(**{"tool.toml": "[docs]\nstrict = true\n\n[tests]\nstrict = true\n"})
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["evidence"][0]["line"]), ("covered", 5))
+        self.commit(**{"tool.toml": "[docs]\nstrict = true\n"})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
+    def test_a_statement_is_not_proof_because_the_factory_has_some_cover(self):
+        self.start()
+        self.answer("secrets.new", evidence=[self.said()])
+        found = self.question("secrets.new")
+        self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
+
+    def test_a_damaged_file_spoils_only_its_own_evidence(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW, "other.yml": "steps:\n  - run: another check\n"})
+        self.answer(evidence=[self.cite()])
+        self.answer("load.speed", evidence=[self.said()])
+        self.answer("load.capacity", evidence=[self.cite(path="other.yml")])
+        mirror = Path(self.project()["mirrors"]["src"])
+        blob = git(mirror, "rev-parse", "main:scan.yml")
+        stored = mirror / git(mirror, "rev-parse", "--git-path", f"objects/{blob[:2]}/{blob[2:]}")
+        stored.chmod(0o600)
+        stored.unlink()
+        view = self.view()
+        self.assertEqual(self.question("security.attack", view)["reason"], "evidence_unavailable")
+        for question in ("load.speed", "load.capacity"):
+            self.assertEqual(self.question(question, view)["state"], "covered")
+
+    def test_an_answer_needs_a_current_scan(self):
+        self.start()
+        with patch.object(guardrail_inventory, "parser", lambda: "other"):
+            self.assertEqual(self.view()["next"][0]["do"], "refresh")
+            with self.code("index_not_current"):
+                self.answer(state="missing")
+            # The upgrade path: no fetch and no upstream needed.
+            self.c.call("ontology.index", dict(project="p"))
+            self.answer(state="missing")
+            self.assertEqual(self.steps("refresh"), [])
+            self.assertEqual(self.question("security.attack")["reason"], "recorded")
+
+    def test_a_recorded_question_keeps_its_own_importance_in_the_next_steps(self):
+        self.start()
+        self.answer("load.speed", "unknown", importance="high")
+        looks = [r for r in self.view()["next"] if r["do"] == "look" and r["area"] == "load"]
+        self.assertEqual([(r["questions"], r["importance"]) for r in looks],
+                         [(["load.speed"], "high"), (["load.capacity"], "medium")])
+
+    def test_new_exposure_reopens_what_was_ruled_out(self):
+        self.start()
+        self.answer("behavior.proof", "not_needed")
+        self.answer("load.speed", "not_needed")
+        self.c.call("mission.set", dict(project="p", id="checkout", title="Collect payments reliably",
+                                        needs=[dict(kind="delivery")]))
+        view = self.view()
+        self.assertEqual(self.steps("recheck", view), ["behavior.proof"])
+        self.assertEqual(self.question("behavior.proof", view)["reason"], "new_risk")
+        self.answer("behavior.proof", "not_needed")
+        self.assertEqual(self.steps("recheck"), [])
+
+    def test_a_new_kind_of_tool_reopens_a_gap(self):
+        self.start()
+        self.answer("load.capacity", "missing")
+        self.assertEqual(self.steps("offer"), ["load.capacity"])
+        self.commit(**{"package.json": json.dumps(dict(scripts=dict(load="k6 run x.js")))})
+        found = self.question("load.capacity")
+        self.assertEqual((found["state"], found["reason"], found["next"]), ("missing", "new_signal", "recheck"))
+
+    def test_only_an_owner_may_answer(self):
+        self.start()
+        self.c.role = "worker"
+        for op in ("guardrail.assess", "guardrail.choose"):
+            with self.code("denied"):
+                self.c.call(op, dict(project="p", question="security.attack", state="missing", why="No"))
+
+    def test_a_stale_writer_cannot_replace_a_newer_answer(self):
+        self.start()
+        self.answer(state="missing")
+        with self.code("stale_revision"):
+            self.answer(state="not_needed", expected=0)
+
+
+class PlantedFaults(Case):
+    """A synthetic baseline record. The real matching and control reading code decides the result."""
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def baseline(self, *outcomes, cases=("right",)):
+        p = self.project()
+        self.c.put("check_baseline", core.uid(), dict(
+            project="p", verifier=self.c.instance, pins=answers._pins(p), policy=core.digest(p["policy"]),
+            revision=p["rev"], execution=execution.resolve(self.c, p),
+            tests=[dict(rule="content", state="passed", expected=list(cases),
+                        case_results={case: "passed" for case in cases}, passed_cases=list(cases),
+                        controls=[dict(case=case, outcome=o, hits=1) for case, o in zip(cases, outcomes, strict=True)],
+                        log_ref=self.c.blob(b"log"), elapsed=1)]))
+
+    def view(self):
+        with patch.object(delivery_baseline, "checked", lambda *a: None):
+            return super().view()
+
+    def cited(self, state, **extra):
+        self.answer("behavior.pieces", state, evidence=[dict(kind="check", id="content")], **extra)
+
+    def state(self):
+        found = self.question("behavior.pieces")
+        return found["state"], found["reason"], found["next"], found["seen_working"]
+
+    def test_a_catch_is_seen_working_until_the_source_moves_on(self):
+        self.baseline("detected")
+        self.cited("covered")
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+        self.commit(other="unrelated")
+        self.assertEqual(self.state(), ("covered", "recorded", None, False))
+
+    def test_a_miss_outlives_unrelated_commits_until_a_later_catch(self):
+        self.cited("covered")
+        self.baseline("survived")
+        self.assertEqual(self.state(), ("partial", "missed_fault", "recheck", False))
+        self.commit(other="unrelated")
+        self.assertEqual(self.state(), ("partial", "missed_fault", "recheck", False))
+        self.baseline("detected")
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+
+    def cases(self, *names):
+        p = self.project()
+        self.c.call("project.policy", dict(project="p", expected=p["rev"], policy=dict(
+            checks=[dict(test_assurance.CONTENT, cases=list(names))])))
+
+    def test_one_case_passing_cannot_excuse_another(self):
+        self.cases("a", "b")
+        self.cited("covered")
+        self.baseline("detected", "survived", cases=("a", "b"))
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.baseline("detected", "runtime_error", cases=("a", "b"))
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases("a", "renamed")
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases()
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases("a", "renamed")
+        self.baseline("detected", "detected", cases=("a", "renamed"))
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+        # A case that has never run is unproven. It does not bring back a miss that was already fixed.
+        self.cases("a", "renamed", "added")
+        self.assertEqual(self.state()[:3], ("covered", "recorded", None))
+
+    def test_inconclusive_runs_do_not_push_a_miss_out_of_sight(self):
+        self.cited("covered")
+        self.baseline("survived")
+        for _ in range(30):
+            self.baseline("runtime_error")
+        self.assertEqual(self.state()[1], "missed_fault")
+
+    def test_a_known_miss_moves_on_to_an_offer(self):
+        self.baseline("survived")
+        self.cited("partial", options=OPTIONS)
+        self.assertEqual(self.state()[:3], ("partial", "recorded", "choose"))
+        self.choose("agent", "behavior.pieces")
+        self.assertEqual(self.state()[2], "approve")
+
+
+class ConfiguredRules(Case):
+    def test_a_rule_with_nothing_to_inspect_is_not_seen_working(self):
+        self.c.call("project.adopt", dict(id="p", repos={"src": str(self.src)},
+                                          policy=dict(static_only=True, quality=dict(packs=["python"]))))
+        self.answer("security.code", evidence=[dict(kind="check", id="py.sql-value")])
+        found = self.question("security.code")
+        self.assertEqual((found["seen_working"], found["evidence"][0]["grade"]), (False, "declared"))
+
+    def test_rule_names_with_slashes_can_be_cited(self):
+        policy = dict(quality=dict(native=dict(lint=dict(cases={"react-hooks/rules-of-hooks": {}}))))
+        self.start()
+        found, = answers._evidence(self.c, dict(self.project(), policy=policy), {},
+                                   [dict(kind="check", id="react-hooks/rules-of-hooks")])
+        self.assertFalse(found["missed"])
+
+
+class FactoryCredit(Case):
+    def test_the_credential_scan_counts_without_setup_but_never_as_full_cover(self):
+        self.start()
+        found = self.question("secrets.new")
+        self.assertEqual((found["state"], found["reason"], found["seen_working"]), ("partial", "factory_only", True))
+        self.assertEqual(found["evidence"][0]["id"], "credential_scan")
+        self.assertEqual(self.question("secrets.history")["state"], "unknown")
+
+    def test_a_scan_that_misses_its_planted_problem_gets_no_credit(self):
+        self.start()
+        with patch.object(answers.delivery_checks, "scan", lambda files, policy: dict(findings=[])):
+            self.assertEqual(self.question("secrets.new")["state"], "unknown")
+
+    def test_only_the_current_reviewer_and_a_recent_finding_prove_the_review(self):
+        self.start()
+        import code_review
+        def proof(provider="codex", age=0):
+            row = self.c.put("code_review", core.uid(), dict(project="p", data=dict(
+                verdict="changes_requested", provider=provider)))
+            with patch.object(code_review, "policy", lambda policy: True), \
+                    patch.object(code_review, "binding", lambda c, p: dict(environment="codex")), \
+                    patch.object(answers, "now", lambda: core.now() + age):
+                found = self.question("review.independent")["seen_working"]
+            self.c.db.execute("delete from records where kind='code_review' and id=?", (row["id"],))
+            return found
+        self.assertTrue(proof())
+        self.assertFalse(proof(provider="earlier"))
+        self.assertFalse(proof(age=answers.YEAR + DAY))
+
+    def test_a_ruled_out_need_stays_ruled_out(self):
+        self.start()
+        self.answer("secrets.new", "not_needed")
+        self.assertEqual(self.question("secrets.new")["state"], "not_needed")
+
+
+class Offers(Case):
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def tickets(self):
+        return self.c.all("ticket")
+
+    def test_a_pick_opens_one_unapproved_ticket_and_changes_nothing_else(self):
+        policy, status = self.project()["policy"], self.c.call("mission.status", dict(project="p"))
+        self.answer(state="missing", importance="high", options=OPTIONS)
+        self.assertEqual(self.steps("choose"), ["security.attack"])
+        revision = self.c.need("guardrail_answer", answers.key("p", "security.attack"))["rev"]
+        picked = self.choose("vendor", respondent_kind="human")
+        ticket, = self.tickets()
+        self.assertIs(ticket["authorized"], False)
+        self.assertEqual(ticket["id"], picked["choice"]["ticket"])
+        self.assertIn("needs spending", ticket["instructions"])
+        with self.code("stale_revision"):
+            self.choose("vendor", expected=revision)
+        with self.code("choice_in_progress"):
+            self.choose("agent")
+        self.assertEqual(len(self.tickets()), 1)
+        self.assertEqual(self.steps("approve"), ["security.attack"])
+        self.c.put("ticket", ticket["id"], dict(ticket, authorized=True))
+        self.assertEqual((self.steps("approve"), self.steps("wait")), ([], ["security.attack"]))
+        self.assertEqual(self.project()["policy"], policy)
+        self.assertEqual(self.c.call("mission.status", dict(project="p")), status)
+
+    def test_declining_is_quiet_and_survives_another_look(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("none", why="Not this year")
+        self.answer(state="missing")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["next"], found["choice"]["option"]), ("missing", None, "none"))
+        self.assertEqual(self.tickets(), [])
+
+    def test_finished_work_asks_for_another_look_and_cancelled_work_offers_again(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        ticket, = self.tickets()
+        self.c.put("ticket", ticket["id"], dict(ticket, state="completed"))
+        done = self.question("security.attack")
+        self.assertEqual((done["state"], done["next"], done["reason"]), ("missing", "recheck", "work_finished"))
+        self.answer(state="missing")
+        self.assertEqual(self.steps("choose"), ["security.attack"])
+        self.choose("agent")
+        second = next(t for t in self.tickets() if t["id"] != ticket["id"])
+        self.c.put("ticket", second["id"], dict(second, state="cancelled"))
+        self.assertEqual(self.steps("choose"), ["security.attack"])
+
+    def test_looking_again_never_starts_the_same_work_twice(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        reworded = [dict(OPTIONS[0], tradeoffs="Cheap and quick."), OPTIONS[1]]
+        for state, extra in (("missing", dict(options=reworded)), ("unknown", {}), ("missing", dict(options=reworded))):
+            self.answer(state=state, **extra)
+        with self.code("choice_in_progress"):
+            self.choose("agent")
+        self.answer("security.staging", "missing", ask="Is staging probed?", replaces="security.attack", options=OPTIONS)
+        self.assertEqual(self.steps("approve"), ["security.staging"])
+        for question in ("security.staging", "security.attack"):
+            with self.assertRaises(core.Error):
+                self.choose("agent", question)
+        self.assertEqual(len(self.tickets()), 1)
+
+    def test_a_decline_lasts_until_the_need_is_covered(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("none")
+        self.answer(state="unknown")
+        self.answer(state="missing", options=OPTIONS)
+        self.assertEqual(self.question("security.attack")["next"], None)
+        self.answer(evidence=[self.said()])
+        self.answer(state="missing", options=OPTIONS)
+        self.assertEqual(self.question("security.attack")["next"], "choose")
+
+    def test_a_decline_is_asked_again_when_the_project_takes_on_a_new_risk(self):
+        self.answer("shipping.undo", "missing", options=OPTIONS)
+        self.choose("none", "shipping.undo")
+        self.assertEqual(self.question("shipping.undo")["next"], None)
+        self.c.call("mission.set", dict(project="p", id="checkout", title="Collect payments reliably",
+                                        needs=[dict(kind="delivery")]))
+        found = self.question("shipping.undo")
+        self.assertEqual((found["reason"], found["next"]), ("new_risk", "recheck"))
+        self.answer("shipping.undo", "missing", options=OPTIONS)
+        self.assertEqual(self.question("shipping.undo")["next"], "choose")
+        self.choose("none", "shipping.undo")
+        self.assertEqual(self.question("shipping.undo")["next"], None)
+
+    def test_an_open_ticket_still_needs_an_answer_after_the_gap_changes(self):
+        for state, extra in (("covered", dict(evidence=[self.said()])), ("not_needed", {}), ("unknown", {})):
+            question = "security." + state.replace("_", "-")
+            self.answer(question, "missing", ask="Is this covered?", options=OPTIONS)
+            self.choose("agent", question)
+            self.answer(question, state, **extra)
+            self.assertIn(question, self.steps("approve"), state)
+        self.assertIn("security.unknown", self.steps("look"))
+
+    def test_a_question_that_comes_back_takes_its_ticket_with_it(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        self.answer("security.staging", "missing", ask="Is staging probed?", replaces="security.attack")
+        self.assertEqual(self.steps("approve"), ["security.staging"])
+        self.answer("security.staging", "missing", replaces=None)
+        self.assertEqual(self.steps("approve"), ["security.attack"])
+
+    def test_work_replaced_elsewhere_can_be_picked_again(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        ticket, = self.tickets()
+        self.c.put("ticket", ticket["id"], dict(ticket, state="superseded"))
+        self.assertEqual(self.steps("choose"), ["security.attack"])
+
+    def test_a_pick_for_a_small_gap_still_asks_for_approval(self):
+        self.answer(state="missing", importance="low", options=OPTIONS)
+        self.choose("agent")
+        self.assertEqual(self.steps("approve"), ["security.attack"])
+
+    def test_a_small_gap_is_counted_without_asking_for_work(self):
+        self.answer(state="missing", importance="low")
+        view = self.view()
+        self.assertEqual(view["areas"]["security"]["counts"]["missing"], 1)
+        self.assertEqual(self.question("security.attack", view)["next"], None)
+
+    def test_a_question_for_the_client_waits_for_a_person(self):
+        self.answer(state="unknown", ask_client="Does anyone test the live site for ways in?")
+        row, = [r for r in self.view()["next"] if r["do"] == "ask"]
+        self.assertEqual((row["questions"], row["owner"]), (["security.attack"], "human"))
+
+    def test_options_need_a_gap_and_a_known_pick(self):
+        with self.code("options_need_a_gap"):
+            self.answer(state="unknown", options=OPTIONS)
+        with self.code("invalid_options"):
+            self.answer(state="missing", options=[dict(OPTIONS[0], id="none")])
+        self.answer(state="missing", options=OPTIONS)
+        with self.code("unknown_option"):
+            self.choose("other")
+        self.assertEqual(self.tickets(), [])
+
+
+class Readiness(Case):
+    def test_a_mission_depends_on_an_area_only_when_asked(self):
+        self.start()
+        self.c.call("mission.set", dict(project="p", id="safe", title="Keep attackers out",
+                                        needs=[dict(kind="guardrail", id="access")]))
+        def check():
+            return self.c.call("mission.status", dict(project="p", id="safe"))["missions"][0]["checks"][0]
+        self.assertEqual((check()["state"], check()["owner"]), ("unknown", "agent"))
+        self.answer("access.accessible", "missing", options=OPTIONS)
+        self.assertEqual((check()["state"], check()["owner"]), ("blocked", "human"))
+        self.choose("agent", "access.accessible")
+        self.assertEqual((check()["owner"], check()["next"]),
+                         ("human", "Approve or cancel the ticket opened for the chosen option."))
+        self.answer("access.accessible", "covered", evidence=[self.said()])
+        self.assertEqual(check()["state"], "ready")
+        with self.code("invalid_need"):
+            self.c.call("mission.set", dict(project="p", id="other", title="Other",
+                                            needs=[dict(kind="guardrail", id="gitleaks")]))
+
+
+    def test_people_and_agents_each_see_their_own_work(self):
+        self.start()
+        self.c.call("mission.set", dict(project="p", id="safe", title="Keep attackers out",
+                                        needs=[dict(kind="guardrail", id="security")]))
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        status = self.c.call("mission.status", dict(project="p", id="safe"))
+        self.assertEqual([[r["reason"] for r in status[who] if r["kind"] == "guardrail"] for who in ("human", "agent")],
+                         [["guardrail_decision"], ["guardrail_evidence"]])
+
+    def test_work_that_returns_to_an_agent_opens_a_ticket(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer("access.accessible", "partial", evidence=[self.cite()], options=OPTIONS)
+        self.c.call("mission.set", dict(project="p", id="safe", title="Usable by everyone",
+                                        needs=[dict(kind="guardrail", id="access")]))
+        def opened():
+            self.c.call("mission.scan", dict(project="p"))
+            return [t for t in self.c.all("ticket") if "guardrail" in t["title"]]
+        self.assertEqual(opened(), [])
+        self.commit(**{"scan.yml": "nothing here\n"})
+        ticket, = opened()
+        self.assertIs(ticket["authorized"], False)
+        self.assertEqual(len(opened()), 1)
+
+    def test_one_report_reads_the_answers_once(self):
+        self.start()
+        self.c.call("mission.set", dict(project="p", id="all", title="Everything",
+                                        needs=[dict(kind="guardrail", id=area) for area in AREAS]))
+        with patch.object(answers, "view", wraps=answers.view) as view:
+            self.c.call("mission.status", dict(project="p", id="all"))
+        self.assertEqual(view.call_count, 1)
+
+
+class Interfaces(unittest.TestCase):
+    def test_the_command_and_read_only_tool_agree(self):
+        f = Factory()
+        self.addCleanup(f.close)
+        app = f.home / "sample"
+        repo(app, {"scan.yml": WORKFLOW})
+        f("project.adopt", id="garden", repos={"app": str(app)}, policy=dict(static_only=True))
+        answer = dict(project="garden", question="security.attack", state="covered", why="A scanner probes staging",
+                       evidence=[dict(kind="source", repo="app", path="scan.yml", line=2,
+                                      revision=git(app, "rev-parse", "HEAD"))])
+        first = f.rpc(dict(op="guardrail.assess", request="answer-1", args=answer), expected=True)
+        self.assertEqual(f.rpc(dict(op="guardrail.assess", request="answer-1", args=answer), expected=True), first)
+        view = f("quality.guardrails", project="garden")
+        f("mission.set", project="garden", id="safe", title="Keep attackers out",
+          needs=[dict(kind="guardrail", id="security")])
+        view["next"] = f("quality.guardrails", project="garden")["next"]
+        reply = test_quality_mcp.QualityTools().exchange(f, [
+            ("tools/call", dict(name="quality_guardrails")),
+            ("tools/call", dict(name="mission_status", arguments=dict(project="garden", id="safe"))),
+        ])
+        self.assertIn("guardrail_evidence", json.dumps(reply[4]["result"]["structuredContent"]))
+        self.assertEqual(reply[3]["result"]["structuredContent"], view)
+        found, = [q for q in view["areas"]["security"]["questions"] if q["id"] == "security.attack"]
+        self.assertEqual(found["state"], "covered")
+
+
+if __name__ == "__main__":
+    unittest.main()
