@@ -2,8 +2,8 @@
 //! here. Storage-sensitive: the same records, events, receipts, files and file modes as Python.
 //!
 //! Calls into modules not in Rust yet are `pending`: `ops_lisa.handle` (`project.migrate`,
-//! `migration.callback`), `ops_health.monitor` (`schedule.record`, `health*`) and
-//! `ops_retirement.plan` (`offboard`).
+//! `migration.callback`). `ops_health.monitor` serves `schedule.record` and `health*`, and
+//! `ops_retirement.plan` checks an `offboard` request before its export falls back.
 //!
 //! `backup` and `backup.staged` check their arguments, destinations or scratch plan and the writer
 //! record here; `restore` and `restore.checked` check the audit boundary, the fresh instance and
@@ -1360,7 +1360,10 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
             .iter()
             .any(|r| r.get("state").is_some_and(|s| s == "active"));
         require(!active, "DRAIN_FIRST", "")?;
-        return Err(crate::pending("ops_retirement.plan"));
+        super::ops_retirement::plan(c, a)?;
+        // `ops_writer.exclusive(c._writer_lock)` and the export are Python's (see the header);
+        // nothing outside the database has changed so far.
+        return Err(crate::pending("ops.seal_snapshot"));
     }
     if staged {
         super::backup_storage::check_plan(&c.home, py::item(a, "scratch")?)?;
@@ -1540,7 +1543,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         "invite" | "worker.revoke" => enroll(c, op, a),
         _ if op.starts_with("credential.") => credential(c, op, a),
         "schedule.record" | "health" | "health.configure" | "health.refresh" => {
-            Err(crate::pending("ops_health.monitor"))
+            super::ops_health::monitor(c, op, a)
         }
         "backup.receipt" => backup_receipt(c, a),
         "backup" | "offboard" | "backup.staged" => {

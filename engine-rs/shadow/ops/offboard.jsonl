@@ -1,0 +1,9 @@
+{"op": "health.configure", "schema": 1, "args": {"disk_floor": 0}, "request": "cfg"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": -1}, "request": "off-1"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": "soon"}, "request": "off-2"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1.5}, "request": "off-3"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 9223372036854775808}, "request": "off-4"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": true}, "request": "off-5"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1767000100}, "request": "off-6"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1767000100}, "request": "off-6"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1767000200}, "request": "off-6"}

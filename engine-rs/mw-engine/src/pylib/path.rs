@@ -60,7 +60,11 @@ pub fn normpath(p: &str) -> String {
 /// `os.path.realpath(p)` (`strict=False`, as `Path.resolve()`): Python 3.14's walk, which ignores
 /// every OSError (a missing or unreadable part is kept as written) and stops at a symlink loop.
 pub fn realpath(filename: &str) -> String {
-    let mut rest: Vec<Option<String>> = filename.split('/').rev().map(|s| Some(s.to_string())).collect();
+    let mut rest: Vec<Option<String>> = filename
+        .split('/')
+        .rev()
+        .map(|s| Some(s.to_string()))
+        .collect();
     let mut part_count = rest.len();
     let mut path = if filename.starts_with('/') {
         "/".to_string()
@@ -69,7 +73,8 @@ pub fn realpath(filename: &str) -> String {
             .map(|d| d.to_string_lossy().into_owned())
             .unwrap_or_else(|_| "/".into())
     };
-    let mut seen: std::collections::HashMap<String, Option<String>> = std::collections::HashMap::new();
+    let mut seen: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
     while part_count > 0 {
         let Some(name) = rest.pop() else { break };
         let Some(name) = name else {
@@ -127,7 +132,11 @@ pub fn realpath(filename: &str) -> String {
         seen.insert(newpath.clone(), None);
         rest.push(Some(newpath));
         rest.push(None);
-        let parts: Vec<Option<String>> = target.split('/').rev().map(|s| Some(s.to_string())).collect();
+        let parts: Vec<Option<String>> = target
+            .split('/')
+            .rev()
+            .map(|s| Some(s.to_string()))
+            .collect();
         part_count += parts.len();
         rest.extend(parts);
     }

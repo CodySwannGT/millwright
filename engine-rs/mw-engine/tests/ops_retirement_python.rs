@@ -204,7 +204,11 @@ fn listing(dir: &Path, manifest: &str) -> Vec<String> {
         };
         for entry in read.map(Result::unwrap) {
             let path = entry.path();
-            let rel = path.strip_prefix(base).unwrap().to_string_lossy().into_owned();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
             let kind = entry.file_type().unwrap();
             if kind.is_dir() {
                 out.push(format!("{rel}/"));
@@ -226,7 +230,12 @@ fn listing(dir: &Path, manifest: &str) -> Vec<String> {
 fn build(dir: &Path, scenario: &str, script: &Path) -> (Vec<String>, String) {
     std::fs::create_dir_all(dir).unwrap();
     let (out, code) = python(
-        &["--script", script.to_str().unwrap(), dir.to_str().unwrap(), scenario],
+        &[
+            "--script",
+            script.to_str().unwrap(),
+            dir.to_str().unwrap(),
+            scenario,
+        ],
         None,
     );
     assert_eq!(code, 0, "builder failed for {scenario}");
@@ -248,7 +257,12 @@ fn command(scratch: &Path, script: &Path, scenario: &str) {
     let runs = if scenario == "twice" { 2 } else { 1 };
     for run in 0..runs {
         let mut argv = vec!["--script".to_string()];
-        argv.push(root().join("engine/ops_retirement.py").display().to_string());
+        argv.push(
+            root()
+                .join("engine/ops_retirement.py")
+                .display()
+                .to_string(),
+        );
         argv.extend(py_args.iter().cloned());
         let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
         let (py_out, py_code) = python(&argv, None);
@@ -316,6 +330,9 @@ fn helper(home: &Path, expr: &str, rust: impl FnOnce(&mut Store) -> Result<Value
     store.rollback();
     drop(store);
     assert_eq!(actual, expected, "{expr}");
+    if std::env::var("MW_RETIREMENT_SHOW").is_ok() {
+        eprintln!("{expr}: {actual}");
+    }
     actual
 }
 
@@ -396,23 +413,33 @@ fn helpers(scratch: &Path) {
     std::fs::remove_file(home.join("mw.sock")).unwrap();
 
     // seal: the sidecar and pinned policy each twin writes are compared, then removed.
+    let art = b"sealed artifact";
+    std::fs::write(home.join("artifacts").join(mw_core::sha256_hex(art)), art).unwrap();
+    std::fs::create_dir_all(home.join("repos/r1")).unwrap();
+    std::fs::write(home.join("repos/r1/HEAD"), b"ref").unwrap();
     let fences = dir.join(".mw-fences");
     std::fs::create_dir_all(&fences).unwrap();
     let out = dir.join("out");
     std::fs::create_dir_all(&out).unwrap();
-    for (retain, exported) in [
-        (json!(null), json!({})),
-        (json!(1_767_000_100), json!({})),
-        (json!(1_767_000_100), json!("export")),
+    // Inside the request's transaction SQLite refuses the checkpoint; `unlocked` commits first.
+    for (retain, exported, unlocked) in [
+        (json!(null), json!("full"), false),
+        (json!(1_767_000_100), json!("full"), false),
+        (json!(1_767_000_100), json!("full"), true),
+        (json!(1_767_000_100), json!({}), true),
+        (json!(1_767_000_100), json!("export"), true),
     ] {
-        let rec = json!({"id": "b1", "output": out.join("b.tar").to_str().unwrap(), "sha256": "ab"});
+        let unlock = if unlocked { "c.unlock()\n" } else { "" };
+        let rec =
+            json!({"id": "b1", "output": out.join("b.tar").to_str().unwrap(), "sha256": "ab"});
         let auth = json!({"path": fences.join("writer").to_str().unwrap(), "token": "old"});
-        let policy = json!({"id": "0123456789abcdef0123456789abcdef", "retain_until": retain, "issued": 1});
+        let policy =
+            json!({"id": "0123456789abcdef0123456789abcdef", "retain_until": retain, "issued": 1});
         // Python's `exported` covers every backed-up file, read from the tree it seals.
-        let exported_expr = if exported.is_object() {
+        let exported_expr = if exported == json!("full") {
             "{str(p.relative_to(c.home)): r.sha(p) for p in c.home.rglob('*') if p.relative_to(c.home).parts[0] in r.BACKUP_DIRS and p.is_file()}"
         } else {
-            "'export'"
+            &format!("json.loads({:?})", exported.to_string())
         };
         let mut seen = Vec::new();
         for side in ["python", "rust"] {
@@ -420,7 +447,7 @@ fn helpers(scratch: &Path) {
                 let script = format!(
                     "{PRELUDE}\nc = Context(Path(os.environ['MW_HOME']).resolve(), 'retire')\n\
                      rec, auth, policy = json.loads({:?}), json.loads({:?}), json.loads({:?})\n\
-                     exported = {exported_expr}\nshow(lambda: r.seal(c, rec, auth, policy, exported))\nc.db.rollback()\nc.close()\n",
+                     exported = {exported_expr}\n{unlock}show(lambda: r.seal(c, rec, auth, policy, exported))\nc.db.rollback()\nc.close()\n",
                     rec.to_string(),
                     auth.to_string(),
                     policy.to_string()
@@ -429,10 +456,13 @@ fn helpers(scratch: &Path) {
                 assert_eq!(code, 0);
                 serde_json::from_str::<Value>(o.trim()).unwrap()
             } else {
-                let Open::Ready(mut store) = Store::open(&home, &root(), "retire", false) else {
+                let Open::Ready(store) = Store::open(&home, &root(), "retire", false) else {
                     panic!("store");
                 };
-                let exported = if exported.is_object() {
+                if unlocked {
+                    store.unlock().unwrap();
+                }
+                let exported = if exported == json!("full") {
                     let mut m = serde_json::Map::new();
                     for top in retirement::BACKUP_DIRS {
                         let d = home.join(top);
@@ -460,7 +490,13 @@ fn helpers(scratch: &Path) {
             }
             seen.push((result, files));
         }
-        assert_eq!(seen[0], seen[1], "seal with retain_until {retain} and {exported}");
+        assert_eq!(
+            seen[0], seen[1],
+            "seal with retain_until {retain} and {exported}"
+        );
+        if std::env::var("MW_RETIREMENT_SHOW").is_ok() {
+            eprintln!("seal {retain} {exported}: {:?}", seen[1]);
+        }
     }
 
     // custody: the receipt each writes is compared, then removed.
@@ -486,11 +522,19 @@ fn helpers(scratch: &Path) {
         let py_file = std::fs::read_to_string(&receipt).ok();
         let _ = std::fs::remove_file(&receipt);
         let actual = outcome(
-            retirement::custody(&auth, &meta, &json!("archive-sha"), &json!({"token": "new"}))
-                .map(|()| Value::Null),
+            retirement::custody(
+                &auth,
+                &meta,
+                &json!("archive-sha"),
+                &json!({"token": "new"}),
+            )
+            .map(|()| Value::Null),
         );
         let rs_file = std::fs::read_to_string(&receipt).ok();
         let _ = std::fs::remove_file(&receipt);
+        if std::env::var("MW_RETIREMENT_SHOW").is_ok() {
+            eprintln!("custody {meta}: {actual} {rs_file:?}");
+        }
         assert_eq!((actual, rs_file), (expected, py_file), "custody {meta}");
     }
 }

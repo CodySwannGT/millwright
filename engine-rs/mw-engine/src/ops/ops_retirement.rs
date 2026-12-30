@@ -14,7 +14,8 @@
 //!   with argparse's exit status 2 but not its usage message on standard error.
 
 use super::ops_health::{
-    DIRECTORY, fstat, python_home, is_dir_mode, is_reg_mode, last_os, open_at, read_fd, scan, stat_at,
+    DIRECTORY, fstat, is_dir_mode, is_reg_mode, last_os, open_at, python_home, read_fd, scan,
+    stat_at,
 };
 use super::ops_writer::{pathlib_str, private, write};
 use crate::py;
@@ -27,6 +28,11 @@ use std::fs;
 use std::os::fd::{AsRawFd, RawFd};
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
+
+/// A directory entry's name: Python's decoded code points and the bytes on disk.
+type Name = (Vec<u32>, Vec<u8>);
+/// What `rglob` calls for each path: the path and its parts relative to the root.
+type Visit<'a> = &'a mut dyn FnMut(&Path, &[Vec<u8>]) -> Result<(), Error>;
 
 const FILE: libc::c_int = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 
@@ -70,7 +76,11 @@ fn decode(name: &[u8]) -> Vec<u32> {
                 let text = std::str::from_utf8(&rest[..good]).unwrap_or_default();
                 out.extend(text.chars().map(u32::from));
                 let bad = e.error_len().unwrap_or(rest.len() - good);
-                out.extend(rest[good..good + bad].iter().map(|b| 0xDC00 + u32::from(*b)));
+                out.extend(
+                    rest[good..good + bad]
+                        .iter()
+                        .map(|b| 0xDC00 + u32::from(*b)),
+                );
                 rest = &rest[good + bad..];
             }
         }
@@ -187,11 +197,7 @@ fn same(a: &libc::stat, b: &libc::stat) -> bool {
 /// `sha(path)`: the SHA-256 of a regular, singly linked file.
 pub fn sha(path: &Path) -> Result<String, Error> {
     let s = lstat(path)?;
-    require(
-        is_reg_mode(s.st_mode) && s.st_nlink == 1,
-        "UNSAFE_FILE",
-        "",
-    )?;
+    require(is_reg_mode(s.st_mode) && s.st_nlink == 1, "UNSAFE_FILE", "")?;
     Ok(sha256_hex(&fs::read(path).map_err(os)?))
 }
 
@@ -217,7 +223,11 @@ fn split(s: &str) -> (String, Vec<String>) {
 
 fn join_parts(root: &str, tail: &[String]) -> String {
     let joined = format!("{root}{}", tail.join("/"));
-    if joined.is_empty() { ".".into() } else { joined }
+    if joined.is_empty() {
+        ".".into()
+    } else {
+        joined
+    }
 }
 
 /// `Path(a).is_relative_to(b)`: `b == a or b in a.parents`.
@@ -361,8 +371,8 @@ pub fn inventory(
 }
 
 /// `os.listdir(fd)` as (code points, bytes), sorted as Python sorts the decoded names.
-fn listdir(fd: RawFd) -> Result<Vec<(Vec<u32>, Vec<u8>)>, Error> {
-    let mut names: Vec<(Vec<u32>, Vec<u8>)> = scan(fd)?
+fn listdir(fd: RawFd) -> Result<Vec<Name>, Error> {
+    let mut names: Vec<Name> = scan(fd)?
         .into_iter()
         .map(|(n, _)| (decode(&n), n))
         .collect();
@@ -457,18 +467,15 @@ fn entries(dir: &Path) -> Vec<(Vec<u8>, bool)> {
 
 /// Call `f(path, relative parts)` for each path `root.rglob("*")` yields, in order, stopping at
 /// the first error.
-fn rglob(
-    root: &Path,
-    f: &mut dyn FnMut(&Path, &[Vec<u8>]) -> Result<(), Error>,
-) -> Result<(), Error> {
-    let children = |dir: &Path, rel: &[Vec<u8>], f: &mut dyn FnMut(&Path, &[Vec<u8>]) -> Result<(), Error>| {
+fn rglob(root: &Path, f: Visit) -> Result<(), Error> {
+    fn children(dir: &Path, rel: &[Vec<u8>], f: Visit) -> Result<(), Error> {
         for (name, _) in entries(dir) {
             let mut parts = rel.to_vec();
             parts.push(name.clone());
             f(&dir.join(OsStr::from_bytes(&name)), &parts)?;
         }
-        Ok::<(), Error>(())
-    };
+        Ok(())
+    }
     children(root, &[], f)?;
     let mut stack: Vec<(PathBuf, Vec<Vec<u8>>)> = vec![(root.to_path_buf(), Vec::new())];
     while let Some((dir, rel)) = stack.pop() {
@@ -495,7 +502,11 @@ pub fn check_scope(c: &Store) -> Result<(), Error> {
     let home_path = python_home(c);
     let home = utf8(&home_path)?.to_string();
     boundary(&home, &c.root)?;
-    require(!exists(&home_path.join("mw.sock")), "STOP_CONTROLLER_FIRST", "")?;
+    require(
+        !exists(&home_path.join("mw.sock")),
+        "STOP_CONTROLLER_FIRST",
+        "",
+    )?;
     let mut ready = false;
     for e in c.all("environment")? {
         if py::eq(py::get(&e, "state", &Value::Null)?, &json!("ready")) {
@@ -516,7 +527,9 @@ pub fn check_scope(c: &Store) -> Result<(), Error> {
         }
     }
     require(!live, "DRAIN_FIRST", "")?;
-    let telemetry = c.get("telemetry", "scheduler")?.unwrap_or_else(|| json!({}));
+    let telemetry = c
+        .get("telemetry", "scheduler")?
+        .unwrap_or_else(|| json!({}));
     let grants = c.all("grant")?;
     rglob(&home_path, &mut |path, rel| {
         require(!is_symlink(path), "UNSAFE_ENTRY", "")?;
@@ -538,7 +551,9 @@ pub fn check_scope(c: &Store) -> Result<(), Error> {
             require(py::eq(&json!(sha(path)?), expected), "UNOWNED_MATERIAL", "")?;
         }
         if BACKUP_DIRS.iter().any(|d| d.as_bytes() == top)
-            || RETAINED_NAMES.iter().any(|n| n.as_bytes() == whole.as_slice())
+            || RETAINED_NAMES
+                .iter()
+                .any(|n| n.as_bytes() == whole.as_slice())
         {
             return Ok(());
         }
@@ -661,7 +676,8 @@ pub fn seal(
 fn retirement_key(key: &Value) -> Result<bool, Error> {
     match key {
         Value::String(k) => Ok(k.chars().count() == 32
-            && k.chars().all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))),
+            && k.chars()
+                .all(|c| c.is_ascii_digit() || ('a'..='f').contains(&c))),
         _ => Err(Error::raised("TypeError")),
     }
 }
@@ -722,7 +738,8 @@ pub fn run(args: &Args, package: &Path) -> Result<Value, Error> {
     let manifest = PathBuf::from(format!("{export}.retirement.json"));
     let manifest_data = fs::read(&manifest).map_err(os)?;
     require(
-        sha256_hex(&manifest_data) == args.manifest_sha256 && sha(&manifest)? == args.manifest_sha256,
+        sha256_hex(&manifest_data) == args.manifest_sha256
+            && sha(&manifest)? == args.manifest_sha256,
         "MANIFEST_DRIFT",
         "",
     )?;
@@ -751,7 +768,8 @@ pub fn run(args: &Args, package: &Path) -> Result<Value, Error> {
     let ok = resolved(&auth)?
         && name(&parent(&auth)) == ".mw-fences"
         && !is_relative_to(&auth, &home)
-        && private(Path::new(&with_name(&auth, &format!("{key}.policy"))?))? == args.manifest_sha256;
+        && private(Path::new(&with_name(&auth, &format!("{key}.policy"))?))?
+            == args.manifest_sha256;
     require(ok, "POLICY_MISMATCH", "")?;
     let retain = py::item(&m, "retain_until")?;
     let ok = !retain.is_null() && {
@@ -818,8 +836,10 @@ fn dispose(home: &str, m: &Value, args: &Args, output: &Path, ack: &Value) -> Re
     let holding_path = Path::new(&holding);
     if exists(output) {
         let proof = loads(private(output)?.as_bytes())?;
-        let ok = py::eq(py::get(&proof, "manifest", &Value::Null)?, &json!(args.manifest_sha256))
-            && !exists(home_path)
+        let ok = py::eq(
+            py::get(&proof, "manifest", &Value::Null)?,
+            &json!(args.manifest_sha256),
+        ) && !exists(home_path)
             && !exists(holding_path);
         require(ok, "REUSE_DETECTED", "")?;
         return Ok(proof);
@@ -830,7 +850,11 @@ fn dispose(home: &str, m: &Value, args: &Args, output: &Path, ack: &Value) -> Re
     }
     let tree = py::item(m, "tree")?;
     for file in ["migration.age", "release.pem"] {
-        let retained = py::get(tree, &digest_str(&text(&format!("keys/{file}"))), &Value::Null)?;
+        let retained = py::get(
+            tree,
+            &digest_str(&text(&format!("keys/{file}"))),
+            &Value::Null,
+        )?;
         if py::truthy(retained) {
             let escrow = args.escrow.as_deref().filter(|e| !e.is_empty());
             require(escrow.is_some(), "KEY_CUSTODY_REQUIRED", "")?;
@@ -854,7 +878,11 @@ fn dispose(home: &str, m: &Value, args: &Args, output: &Path, ack: &Value) -> Re
     let parent_fd = open_at(None, parent(home).as_bytes(), DIRECTORY)?;
     let selected_name = name(utf8(selected)?);
     let root = open_at(Some(parent_fd.0), selected_name.as_bytes(), DIRECTORY)?;
-    require(py::eq(&identity(&fstat(root.0)?), root_id), "HOME_REPLACED", "")?;
+    require(
+        py::eq(&identity(&fstat(root.0)?), root_id),
+        "HOME_REPLACED",
+        "",
+    )?;
     let observed = inventory(root.0, false, None)?;
     let same_tree = py::eq(&Value::Object(observed.clone()), tree);
     let ok = same_tree
@@ -897,7 +925,10 @@ fn dispose(home: &str, m: &Value, args: &Args, output: &Path, ack: &Value) -> Re
         }
     }
     require(
-        py::eq(&identity(&stat_at(parent_fd.0, name(&holding).as_bytes())?), root_id),
+        py::eq(
+            &identity(&stat_at(parent_fd.0, name(&holding).as_bytes())?),
+            root_id,
+        ),
         "HOME_REPLACED",
         "",
     )?;
@@ -1040,7 +1071,8 @@ fn parse(argv: &[String]) -> Parsed {
                 let optional = next.starts_with('-')
                     && next != "-"
                     && !negative_number(next)
-                    && !(next.contains(' ') && option(next.split('=').next().unwrap_or("")).is_none());
+                    && !(next.contains(' ')
+                        && option(next.split('=').next().unwrap_or("")).is_none());
                 if optional {
                     return Parsed::Usage;
                 }
@@ -1051,7 +1083,12 @@ fn parse(argv: &[String]) -> Parsed {
         values.insert(name.to_string(), json!(value));
     }
     let get = |k: &str| values.get(k).and_then(Value::as_str).map(str::to_string);
-    match (get("home"), get("instance"), get("export"), get("manifest-sha256")) {
+    match (
+        get("home"),
+        get("instance"),
+        get("export"),
+        get("manifest-sha256"),
+    ) {
         (Some(home), Some(instance), Some(export), Some(manifest_sha256)) => Parsed::Args(Args {
             home,
             instance,
@@ -1079,7 +1116,10 @@ pub fn main(argv: &[String], package: &Path) -> Result<(String, i32), Error> {
     };
     match run(&args, package) {
         Ok(v) => Ok((
-            format!("{}\n", canonical(&v).map_err(|_| Error::raised("ValueError"))?),
+            format!(
+                "{}\n",
+                canonical(&v).map_err(|_| Error::raised("ValueError"))?
+            ),
             0,
         )),
         Err(e) if e.code == FALLBACK => Err(e),
@@ -1099,7 +1139,10 @@ pub fn main(argv: &[String], package: &Path) -> Result<(String, i32), Error> {
             };
             let held = json!({"status": "held", "reason": reason});
             Ok((
-                format!("{}\n", canonical(&held).map_err(|_| Error::raised("ValueError"))?),
+                format!(
+                    "{}\n",
+                    canonical(&held).map_err(|_| Error::raised("ValueError"))?
+                ),
                 1,
             ))
         }
@@ -1137,7 +1180,10 @@ mod tests {
         assert_eq!(parent("/a/b/c/"), "/a/b");
         assert_eq!(parent("/"), "/");
         assert_eq!(name("/a/.mw-fences/x"), "x");
-        assert_eq!(with_name("/a/b/old", "new.policy").unwrap(), "/a/b/new.policy");
+        assert_eq!(
+            with_name("/a/b/old", "new.policy").unwrap(),
+            "/a/b/new.policy"
+        );
         assert!(with_name("/", "x").is_err());
         assert!(negative_number("-5") && negative_number("-.5") && !negative_number("-x"));
     }

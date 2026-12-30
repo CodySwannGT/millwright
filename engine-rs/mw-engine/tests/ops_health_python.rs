@@ -197,11 +197,7 @@ impl Twins {
     }
 
     /// Run `body` (Python statements setting `out`) and `rust` on the twins; compare.
-    fn step(
-        &mut self,
-        body: &str,
-        rust: impl FnOnce(&mut Store) -> Result<Value, Error>,
-    ) -> Value {
+    fn step(&mut self, body: &str, rust: impl FnOnce(&mut Store) -> Result<Value, Error>) -> Value {
         self.step += 1;
         let request = format!("h-{}", self.step);
         let indented: String = body.lines().map(|l| format!("    {l}\n")).collect();
@@ -213,7 +209,8 @@ impl Twins {
              except Exception as e:\n    c.db.rollback()\n    out = dict(raised=type(e).__name__)\n\
              print(canonical(out))\nc.close()\n"
         );
-        let mut expected: Value = serde_json::from_str(&python(&self.py, &["-c", &script])).unwrap();
+        let mut expected: Value =
+            serde_json::from_str(&python(&self.py, &["-c", &script])).unwrap();
         let Open::Ready(mut store) = Store::open(&self.rs, &root(), &request, false) else {
             panic!("could not open the Rust twin");
         };
@@ -350,9 +347,10 @@ fn ops_health_matches_python() {
         json!({"max_cache_age": false}),
     ] {
         let text = a.to_string();
-        t.step(&format!("out = ops_health.limits(c, json.loads({text:?}))"), |c| {
-            Ok(Value::Object(health::limits(c, &a)?))
-        });
+        t.step(
+            &format!("out = ops_health.limits(c, json.loads({text:?}))"),
+            |c| Ok(Value::Object(health::limits(c, &a)?)),
+        );
     }
 
     // health.configure: unknown settings, stale and odd revisions, then a stored policy.
@@ -461,9 +459,10 @@ fn ops_health_matches_python() {
             |c| publish(c, "health", &a),
         );
     }
-    t.step("out = ops_health.monitor(c, 'health.refresh', {'max_idle': 5})", |c| {
-        publish(c, "health.refresh", &json!({"max_idle": 5}))
-    });
+    t.step(
+        "out = ops_health.monitor(c, 'health.refresh', {'max_idle': 5})",
+        |c| publish(c, "health.refresh", &json!({"max_idle": 5})),
+    );
     t.step("out = ops_health.monitor(c, 'health.refresh', {})", |c| {
         publish(c, "health.refresh", &json!({}))
     });
@@ -491,19 +490,24 @@ fn ops_health_matches_python() {
             std::fs::write(dir.join(name), text).unwrap();
         }
         t.step(
-            &format!("out = ops_health.monitor(c, 'health', dict(heartbeat=str(c.home / {name:?})))"),
+            &format!(
+                "out = ops_health.monitor(c, 'health', dict(heartbeat=str(c.home / {name:?})))"
+            ),
             |c| {
                 let path = c.home.join(name).to_str().unwrap().to_string();
                 publish(c, "health", &json!({"heartbeat": path}))
             },
         );
     }
-    t.step("out = ops_health.monitor(c, 'health', dict(heartbeat=5))", |c| {
-        publish(c, "health", &json!({"heartbeat": 5}))
-    });
+    t.step(
+        "out = ops_health.monitor(c, 'health', dict(heartbeat=5))",
+        |c| publish(c, "health", &json!({"heartbeat": 5})),
+    );
 
-    // A host sample is due again: Rust stops before writing the ring.
-    let before = std::fs::read(t.rs.join("logs/scheduler.jsonl")).unwrap();
+    // A host sample is due again. The sample reads live load, so only Rust runs: it records the
+    // sample with the ring; the transaction is then rolled back and the ring restored.
+    let ring = t.rs.join("logs/scheduler.jsonl");
+    let before = std::fs::read(&ring).unwrap();
     let Open::Ready(mut c) = Store::open(&t.rs, &root(), "h-host", false) else {
         panic!("could not open the Rust twin");
     };
@@ -511,19 +515,27 @@ fn ops_health_matches_python() {
     telemetry["sampled"] = json!(NOW - 300);
     let data = telemetry.as_object().unwrap().clone();
     c.put("telemetry", "scheduler", &data, None).unwrap();
-    for (stage, extra) in [("expected", json!({"due": NOW})), ("started", json!({})), ("success", json!({}))] {
+    for (stage, extra) in [
+        ("expected", json!({"due": NOW})),
+        ("started", json!({})),
+        ("success", json!({})),
+    ] {
         let mut a = json!({"id": "job-host", "stage": stage});
-        a.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        a.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
         let got = outcome(health::monitor(&mut c, "schedule.record", &a));
-        if stage == "success" {
-            assert_eq!(got, json!({"fallback": "not ported yet: metric_events.host_sample"}));
-        } else {
-            assert!(got.get("ok").is_some(), "{got}");
-        }
+        assert!(got.get("ok").is_some(), "{got}");
     }
+    let telemetry = c.need("telemetry", "scheduler").unwrap();
+    assert_eq!(telemetry["sampled"], json!(NOW));
+    assert!(telemetry["host"].is_object(), "{telemetry}");
+    let after = std::fs::read(&ring).unwrap();
+    assert!(after.len() > before.len());
+    assert_eq!(telemetry["sha256"], json!(mw_core::sha256_hex(&after)));
     c.rollback();
     drop(c);
-    assert_eq!(std::fs::read(t.rs.join("logs/scheduler.jsonl")).unwrap(), before);
+    std::fs::write(&ring, &before).unwrap();
 
     // A changed backup and a changed scheduler ring.
     t.step(
@@ -542,7 +554,9 @@ fn ops_health_matches_python() {
         bytes.extend_from_slice(b"{}\n");
         std::fs::write(&ring, bytes).unwrap();
     }
-    t.step("out = ops_health.monitor(c, 'health', {})", |c| publish(c, "health", &json!({})));
+    t.step("out = ops_health.monitor(c, 'health', {})", |c| {
+        publish(c, "health", &json!({}))
+    });
     // The changed ring is left alone, and its sample skipped.
     t.step(
         "out = [ops_health.schedule(c, dict(id='job-2', stage=s, due=1767000000)) for s in ('expected', 'started', 'success')]",
@@ -592,5 +606,4 @@ fn ops_health_matches_python() {
          out = ops_health.monitor(c, 'health', dict(max_cache_age=0))",
         |c| publish(c, "health", &json!({"max_cache_age": 0})),
     );
-
 }

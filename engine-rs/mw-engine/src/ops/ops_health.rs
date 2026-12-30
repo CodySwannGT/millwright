@@ -4,10 +4,10 @@
 //! `admission_held`, `unchanged` and `limits`, and `worker_chunks` and `worker_capacity` call
 //! `pressure`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `ops.pending_publications` (every
-//! `investigate`) and `metric_events.host_sample` (a scheduler sample that captures host load,
-//! checked before the telemetry file is written). `sample` reads the clock once, before writing
-//! the file, where Python reads it just after; the fixed comparison clock cannot tell them apart.
+//! `ops.pending_publications` (every `investigate`, so `health.refresh`) stays `pending`: the `ops`
+//! port leaves it with the export and restore paths it serves. `sample` takes the host sample
+//! before writing the telemetry file, where Python takes it just after, so a sample that falls
+//! back to Python leaves no file behind; the fixed comparison clock cannot tell them apart.
 //! Directory walks use descriptors (`openat`, `fdopendir`, `fstatat`) as Python's `dir_fd` calls.
 
 // libc's stat and statvfs field types differ between macOS and Linux.
@@ -176,7 +176,9 @@ pub fn emergency_report(op: &str, free: u64) -> Option<Value> {
         return None;
     }
     if op == "tick" {
-        return Some(json!({"state": "held", "reason": "storage_pressure", "journal_available": false}));
+        return Some(
+            json!({"state": "held", "reason": "storage_pressure", "journal_available": false}),
+        );
     }
     Some(json!({
         "alerts": [["low_disk"], ["journal_unavailable"]], "time": now(), "free": free,
@@ -445,7 +447,12 @@ pub fn pressure(
                 &json!({"expected": py::item(&state, "rev")?, "reason": "storage"}),
             )?;
             let data = json!({"pause_rev": py::item(&state, "rev")?, "causes": alerts});
-            hold = c.put("health_hold", "storage", data.as_object().unwrap_or(&Map::new()), None)?;
+            hold = c.put(
+                "health_hold",
+                "storage",
+                data.as_object().unwrap_or(&Map::new()),
+                None,
+            )?;
         } else if alerts.is_empty() && py::truthy(py::get(&hold, "pause_rev", &Value::Null)?) {
             // Never clear an operator hold placed during pressure, even if already paused.
             if py::truthy(py::item(&state, "paused")?)
@@ -454,7 +461,12 @@ pub fn pressure(
                 state = crate::call(c, "resume", &json!({"expected": py::item(&state, "rev")?}))?;
             }
             let data = json!({"pause_rev": null, "causes": []});
-            hold = c.put("health_hold", "storage", data.as_object().unwrap_or(&Map::new()), None)?;
+            hold = c.put(
+                "health_hold",
+                "storage",
+                data.as_object().unwrap_or(&Map::new()),
+                None,
+            )?;
         }
     }
     let paused = py::item(&state, "paused")?.clone();
@@ -486,7 +498,10 @@ pub fn admission_held(c: &mut Store) -> Result<bool, Error> {
 /// Only defer a service poll that immediately follows its own complete, unblocked idle cycle.
 pub fn unchanged(c: &Store) -> Result<bool, Error> {
     // `c.poll` is `None` outside a service poll.
-    let poll = c.poll.clone().ok_or_else(|| Error::raised("AttributeError"))?;
+    let poll = c
+        .poll
+        .clone()
+        .ok_or_else(|| Error::raised("AttributeError"))?;
     let until = py::get(&poll, "until", &Value::Null)?.clone();
     let event: Option<(String, String, String, String)> = {
         let mut stmt = c
@@ -569,7 +584,8 @@ fn sample_inner(c: &mut Store, policy: &Map<String, Value>, job: &Value) -> Resu
     sample.push(b'\n');
     let previous = c.get("telemetry", "scheduler")?;
     let mut data: Vec<u8> = Vec::new();
-    let present = ring.exists() || fs::symlink_metadata(&ring).is_ok_and(|m| m.file_type().is_symlink());
+    let present =
+        ring.exists() || fs::symlink_metadata(&ring).is_ok_and(|m| m.file_type().is_symlink());
     if present {
         let st = fs::symlink_metadata(&ring).map_err(os)?;
         let ok = st.file_type().is_file()
@@ -605,7 +621,7 @@ fn sample_inner(c: &mut Store, policy: &Map<String, Value>, job: &Value) -> Resu
         .ok_or_else(|| Error::new(FALLBACK, "sampled is not a 64-bit integer"))?;
     let capture = stamp - sampled_i >= HOST_INTERVAL || sampled_i > stamp;
     let host = if capture {
-        host_sample(&home)?
+        super::metric_events::host_sample(&home)?
     } else {
         Value::Null
     };
@@ -634,7 +650,9 @@ pub fn schedule(c: &mut Store, a: &Value) -> Result<Value, Error> {
         _ => return Err(Error::new("INVALID_ID", "")),
     };
     py::hashable(&stage)?;
-    let stages = ["expected", "started", "progress", "success", "failed", "empty"];
+    let stages = [
+        "expected", "started", "progress", "success", "failed", "empty",
+    ];
     let is = |x: &str| stage.as_str() == Some(x);
     require(stages.iter().any(|x| is(x)), "INVALID_STAGE", "")?;
     let terminal = TERMINAL.iter().any(|x| is(x));
@@ -656,17 +674,14 @@ pub fn schedule(c: &mut Store, a: &Value) -> Result<Value, Error> {
         _ => None,
     };
     let valid = match (int(&due), int(&t)) {
-        (Some(Some(d)), Some(t)) if d >= 0 => match t {
-            Some(t) => {
-                let after = match &rec {
-                    Some(r) => py::le(py::item(r, "time")?, &json!(t))?,
-                    None => true,
-                };
-                after && 0 <= t && t <= now() + 60
-            }
-            // An integer beyond 64 bits is outside the allowed clock skew.
-            None => false,
-        },
+        (Some(Some(d)), Some(Some(t))) if d >= 0 => {
+            let after = match &rec {
+                Some(r) => py::le(py::item(r, "time")?, &json!(t))?,
+                None => true,
+            };
+            after && 0 <= t && t <= now() + 60
+        }
+        // Not an integer, or one beyond 64 bits (outside the allowed range or clock skew).
         _ => false,
     };
     require(valid, "INVALID_TIME", "")?;
@@ -716,7 +731,8 @@ pub fn online(c: &Store) -> bool {
         let _guard = Fd(fd);
         let flags = libc::fcntl(fd, libc::F_GETFL);
         libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK);
-        let len = (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len()) as libc::socklen_t;
+        let len =
+            (std::mem::offset_of!(libc::sockaddr_un, sun_path) + bytes.len()) as libc::socklen_t;
         if libc::connect(fd, &addr as *const _ as *const libc::sockaddr, len) == 0 {
             return true;
         }
@@ -886,7 +902,8 @@ pub fn instruments(
         py::hashable(key)?;
         retired.push((kind.as_str().unwrap_or_default().to_string(), key.clone()));
     }
-    let is_retired = |kind: &str, id: &Value| retired.iter().any(|(k, i)| k == kind && py::eq(i, id));
+    let is_retired =
+        |kind: &str, id: &Value| retired.iter().any(|(k, i)| k == kind && py::eq(i, id));
     let mut verify: Vec<(String, Value)> = Vec::new();
     // Per row: the output names or digests, each with its error (`None` for a digest to check).
     let mut outputs: Vec<Vec<(String, Option<&'static str>)>> = Vec::new();
@@ -903,16 +920,20 @@ pub fn instruments(
         } else {
             let none = json!([]);
             match py::get(row, "evidence", &none)? {
-                Value::Array(items) => items.iter().map(|h| ("evidence".to_string(), h.clone())).collect(),
+                Value::Array(items) => items
+                    .iter()
+                    .map(|h| ("evidence".to_string(), h.clone()))
+                    .collect(),
                 _ => vec![("evidence".to_string(), Value::Null)],
             }
         };
         let mut found: Vec<(String, Option<&'static str>)> = Vec::new();
-        let mut set = |key: String, value: Option<&'static str>| {
-            match found.iter_mut().find(|(k, _)| *k == key) {
-                Some(slot) => slot.1 = value,
-                None => found.push((key, value)),
-            }
+        let mut set = |key: String, value: Option<&'static str>| match found
+            .iter_mut()
+            .find(|(k, _)| *k == key)
+        {
+            Some(slot) => slot.1 = value,
+            None => found.push((key, value)),
         };
         for (name, h) in refs {
             if !hex_digest(&h) {
@@ -960,7 +981,10 @@ pub fn instruments(
         }
         if *kind == "proof"
             && py::eq(py::item(row, "state")?, &s("running"))
-            && py::lt(&json!(600), &py::sub(&json!(stamp), py::item(row, "updated")?)?)?
+            && py::lt(
+                &json!(600),
+                &py::sub(&json!(stamp), py::item(row, "updated")?)?,
+            )?
         {
             alerts.push(json!(["missing_verdict", id]));
         }
@@ -1076,7 +1100,10 @@ pub fn investigate_with(
             None => alerts.push(json!(["missing_scheduler_proof"])),
             Some(l) => {
                 if in_terminal(py::item(l, "stage")?)
-                    && py::lt(py::item(l, "time")?, &json!(stamp - int(policy, "max_idle")))?
+                    && py::lt(
+                        py::item(l, "time")?,
+                        &json!(stamp - int(policy, "max_idle")),
+                    )?
                 {
                     alerts.push(json!(["stale_scheduler_proof"]));
                 }
@@ -1108,7 +1135,10 @@ pub fn investigate_with(
                 return Ok(false);
             }
             let bytes = fs::read(&ring).map_err(os)?;
-            Ok(py::eq(&s(&sha256_hex(&bytes)), py::item(&telemetry, "sha256")?))
+            Ok(py::eq(
+                &s(&sha256_hex(&bytes)),
+                py::item(&telemetry, "sha256")?,
+            ))
         })();
         let valid = match valid {
             Ok(v) => v,
@@ -1117,7 +1147,10 @@ pub fn investigate_with(
         };
         if !valid {
             alerts.push(json!(["missing_or_changed_telemetry"]));
-        } else if py::lt(&json!(int(policy, "log_bytes")), py::item(&telemetry, "bytes")?)? {
+        } else if py::lt(
+            &json!(int(policy, "log_bytes")),
+            py::item(&telemetry, "bytes")?,
+        )? {
             alerts.push(json!(["log_rotation_due"]));
         }
     }
@@ -1163,7 +1196,8 @@ pub fn investigate_with(
     }
     for r in c.all("attempt")? {
         if py::eq(py::get(&r, "state", &Value::Null)?, &s("active")) {
-            let worker = py::context_get(c, "worker", py::item(&r, "worker")?)?.unwrap_or(json!({}));
+            let worker =
+                py::context_get(c, "worker", py::item(&r, "worker")?)?.unwrap_or(json!({}));
             let orphan = py::lt(py::get(&r, "expires", &json!(0))?, &json!(stamp))?
                 || !py::truthy(py::get(&worker, "enabled", &Value::Null)?)
                 || !py::eq(
@@ -1189,7 +1223,10 @@ pub fn investigate_with(
                 || (py::eq(py::item(&suite, "state")?, &s("running"))
                     && py::le(py::item(&suite, "expires")?, &json!(stamp))?))
         {
-            alerts.push(json!(["qualification_interrupted", py::item(&record, "id")?]));
+            alerts.push(json!([
+                "qualification_interrupted",
+                py::item(&record, "id")?
+            ]));
         }
     }
     for publication in publications(c)? {
@@ -1353,7 +1390,9 @@ pub fn monitor_with(
     report.insert("load".into(), loadavg()?);
     if py::truthy(py::get(a, "heartbeat", &Value::Null)?) {
         let path = match py::item(a, "heartbeat")? {
-            Value::String(p) => PathBuf::from(super::ops_writer::pathlib_str(py::path_arg(p)?.to_str().unwrap_or_default())),
+            Value::String(p) => PathBuf::from(super::ops_writer::pathlib_str(
+                py::path_arg(p)?.to_str().unwrap_or_default(),
+            )),
             _ => return Err(Error::raised("TypeError")),
         };
         let count = report
@@ -1392,11 +1431,6 @@ fn pending_publications(_c: &Store) -> Result<Vec<Value>, Error> {
     Err(crate::pending("ops.pending_publications"))
 }
 
-/// `metric_events.host_sample(home)`.
-fn host_sample(_home: &Path) -> Result<Value, Error> {
-    Err(crate::pending("metric_events.host_sample"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1407,10 +1441,15 @@ mod tests {
         assert_eq!(emergency_report("health", 262_144), None);
         assert_eq!(
             emergency_report("tick", 1),
-            Some(json!({"state": "held", "reason": "storage_pressure", "journal_available": false}))
+            Some(
+                json!({"state": "held", "reason": "storage_pressure", "journal_available": false})
+            )
         );
         let r = emergency_report("health", 1000).unwrap();
         assert_eq!(r["alerts"], json!([["low_disk"], ["journal_unavailable"]]));
-        assert_eq!(r["storage"], json!({"paused": true, "automatic": true, "free": 1000}));
+        assert_eq!(
+            r["storage"],
+            json!({"paused": true, "automatic": true, "free": 1000})
+        );
     }
 }
