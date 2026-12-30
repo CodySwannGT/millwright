@@ -5,9 +5,11 @@ import json
 import sqlite3
 from contextlib import closing
 import subprocess
+import sys
 import unittest
+from unittest import mock
 
-from helper import BIN, Factory
+from helper import BIN, ROOT, Factory
 from test_control import git, patch, repo
 
 MISSIONS = [dict(id="onboard", title="Onboard agents", needs=[dict(kind="embedded")])]
@@ -141,6 +143,52 @@ class Inventory(unittest.TestCase):
         self.assertTrue(proof["passed"])
         self.assertEqual([r["matched"] for r in proof["review"]["criteria"]], [True, True])
         self.assertEqual(self.check()["state"], "ready")
+
+    def test_lost_install_reply_recovers_by_readback_after_monitoring_ends(self):
+        self.enterContext(mock.patch.object(sys, "path", [str(ROOT / "engine"), *sys.path]))
+        import core
+        import delivery
+
+        f = self.f
+        ticket = self.refresh_ticket()
+        landed = f("run", ticket=ticket, until="land")
+        attempt = f("record", kind="attempt", id=landed["attempt"])
+        original = delivery.production
+        writes, reads = [], []
+
+        def lose_reply(c, release, install=False):
+            receipt = original(c, release, install)
+            if install:
+                writes.append((release["id"], receipt))
+                raise core.Error("deployment_uncertain")
+            return receipt
+
+        with closing(core.Context(f.home, core.uid())) as c, mock.patch.object(delivery, "production", lose_reply):
+            with self.assertRaises(core.Error) as error:
+                c.call("run", {"ticket": ticket, "continue": attempt["fence"]})
+            self.assertEqual(error.exception.code, "deployment_uncertain")
+        (rid, expected), = writes
+        stopped = f("record", kind="ticket", id=ticket)
+        self.assertEqual((stopped["state"], stopped["cause"]), ("suspended", "deployment_uncertain"))
+        self.assertEqual(f("record", kind="release", id=rid)["state"], "installing")
+        f("mission.retire", project="factory", id="onboard", expected=1)
+        held = f("ticket.hold", ticket=ticket, expected=stopped["rev"], hold=True)
+        self.assertEqual(f.fail("release.reconcile", release=rid), "stale_candidate")
+        f("ticket.hold", ticket=ticket, expected=held["rev"], hold=False)
+
+        def observe(c, release, install=False):
+            self.assertFalse(install)
+            reads.append(release["id"])
+            return original(c, release)
+
+        with closing(core.Context(f.home, core.uid())) as c, mock.patch.object(delivery, "production", observe):
+            active = c.call("release.reconcile", {"release": rid})
+            c.commit()
+        self.assertEqual(reads, [rid])
+        self.assertEqual((active["state"], active["receipt"]), ("active", expected))
+        self.assertEqual(f("status", ticket=ticket)["state"], "completed")
+        self.assertEqual(len(f("list", kind="attempt")), 1)
+        self.assertEqual(len(f("list", kind="release")), 1)
 
     def test_retiring_monitoring_blocks_a_verified_but_unlanded_proposal(self):
         f = self.f

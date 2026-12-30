@@ -164,6 +164,24 @@ def upgrade_request(check):
     return fields
 
 
+def _pending_readback(c, p, t, cand, proof):
+    """Recognize the same pending install when its original reply was lost."""
+    if (t.get("cause") != "deployment_uncertain" or t.get("attempt")
+            or t.get("last_attempt") != cand["attempt"]):
+        return False
+    deployment = c.get("deployment", p["id"], {})
+    rid = deployment.get("pending")
+    if not rid:
+        return False
+    release = c.get("release", rid, {})
+    manifest = release.get("manifest", {})
+    return (release.get("state") == "installing" and "staging" in release["stages"]
+            and not release.get("install_refusal") and release["project"] == p["id"]
+            and digest(manifest) == rid and deployment["sequence"] == manifest.get("deployment")
+            and manifest.get("ticket") == t["id"] and manifest.get("candidate") == cand["id"]
+            and manifest.get("pins") == cand["pins"] and manifest.get("run") == proof["run"])
+
+
 def _landed_refresh(c, p, t):
     """Recognize only the verified change whose landing advanced the mirror.
 
@@ -175,7 +193,7 @@ def _landed_refresh(c, p, t):
     import ticket_refinement
 
     cid = t.get("candidate")
-    if not cid or t["state"] not in ("integrating", "staging", "integrated", "observing"):
+    if not cid or t["state"] not in ("integrating", "staging", "integrated", "observing", "suspended"):
         return False
     pr = c.get("pr", cid)
     if not pr or pr["state"] not in ("landing", "landed") or not pr.get("verified_run"):
@@ -194,6 +212,8 @@ def _landed_refresh(c, p, t):
     if t["state"] != "integrating" and pr["state"] != "landed":
         return False
     if t["state"] in ("integrating", "staging") and cand["attempt"] != t.get("attempt"):
+        return False
+    if t["state"] == "suspended" and not _pending_readback(c, p, t, cand, proof):
         return False
     try:
         current = delivery.heads(p)

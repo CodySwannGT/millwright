@@ -51,6 +51,8 @@ The unpaused scheduler revisits enrolled projects. An explicit `mission scan` al
 
 If you retire the last monitoring need before the approved commit reaches the mirror, Millwright stops the proposal. Once that commit reaches the mirror, the same ticket can finish its verified change even if monitoring ends. To stop delivery, hold the ticket. Recovery checks the original candidate, verification run and Git revisions. If delivery was deferred, Millwright checks the approved files again in the combined change. Editing a protected local rule requires separate review.
 
+If an install reply is lost, use `release.reconcile` for the pending release. The controller reads the target and verifies the receipt against the original attempt. Leave the ticket suspended if the outcome is uncertain.
+
 A controller from before this feature cannot enforce the new binding. Keep proposed refreshes unapproved while an older controller can take over. After a downgrade, check the current preview, file checks and authorization again on a supporting controller.
 
 After a platform change, the mission can recheck the fixed guidance paths while the saved index remains stale. This requires complete mirrors on the same indexed revisions. A change to the mirror heads requires the usual index refresh. While the comparison is unavailable, the need remains unknown and the factory leaves existing proposals alone. A read cannot change the index, adopt a project, write to a checkout, merge a change or confirm that an agent used the instructions.
