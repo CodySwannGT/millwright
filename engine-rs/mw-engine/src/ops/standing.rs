@@ -253,6 +253,8 @@ pub fn check_event(
 /// `rows(c, o, since)`: the stored measurements, parsed (Python returns a generator over a query
 /// that has already run).
 pub fn rows(c: &Store, o: &Value, since: Option<&Value>) -> Result<Vec<Value>, Error> {
+    // `since is not None`: an explicit null is no bound.
+    let since = since.filter(|v| !v.is_null());
     // Use the time index for recent sample IDs. Join back to the same subject's earlier
     // eligibility and first exposure, even if they predate the recent interval.
     let mut sql = String::from(

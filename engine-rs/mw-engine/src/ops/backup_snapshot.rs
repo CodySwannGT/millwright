@@ -68,13 +68,12 @@ pub fn temporary_file(home: &Path) -> Result<File, Error> {
             .open(home)
         {
             Ok(f) => return Ok(f),
-            Err(e) if matches!(e.raw_os_error(), Some(libc::EISDIR | libc::EOPNOTSUPP)) => {}
-            Err(e) => return Err(os(e)),
+            // Any OSError falls back to a named file, as tempfile does.
+            Err(_) => {}
         }
     }
     let (file, name) = super::ops_writer::named_temporary(home, "tmp")?;
     fs::remove_file(&name).map_err(os)?;
-    let _ = (OpenOptions::new, 0); // keep imports used on every platform
     Ok(file)
 }
 
@@ -84,6 +83,8 @@ pub struct FrozenTar {
     pub home: PathBuf,
     pub parts: Vec<File>,
     pub size: u64,
+    /// `drain` closed the parts, which Python keeps in its list.
+    drained: bool,
 }
 
 impl FrozenTar {
@@ -95,6 +96,7 @@ impl FrozenTar {
             home: home.to_path_buf(),
             parts: Vec::new(),
             size: 0,
+            drained: false,
         }
     }
 }
@@ -128,10 +130,14 @@ impl Frozen for FrozenTar {
     }
 
     fn drain(&mut self, target: &mut dyn Write) -> Result<(), Error> {
+        if self.drained && !self.parts.is_empty() {
+            // drain_file on a closed part: "seek of closed file".
+            return Err(Error::raised("ValueError"));
+        }
+        self.drained = true;
         let mut sent = 0u64;
-        for mut part in std::mem::take(&mut self.parts) {
-            sent += drain_file(&mut part, target)?;
-            drop(part);
+        for part in &mut self.parts {
+            sent += drain_file(part, target)?;
         }
         require(sent == self.size, "INCOMPLETE_SNAPSHOT", "")
     }
@@ -348,7 +354,8 @@ pub fn relocate_projects(
             let refs = root.join("refs");
             match fs::DirBuilder::new().mode(0o700).create(&refs) {
                 Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && refs.is_dir() => {}
+                // `exist_ok=True` forgives any error once the directory is there.
+                Err(_) if refs.is_dir() => {}
                 Err(e) => return Err(os(e)),
             }
         }

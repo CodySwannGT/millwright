@@ -8,7 +8,7 @@ use mw_store::{Error, require};
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 use std::fs::File;
-use std::io::{Seek, SeekFrom, Write};
+use std::io::Write;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
@@ -453,6 +453,5 @@ pub fn stage<T>(
         Err(e) => return Err(e),
     };
     let mut snapshot = Snapshot::new(stream, plan, &path)?;
-    snapshot.stream.seek(SeekFrom::Start(0)).map_err(os)?;
     body(&mut snapshot)
 }
