@@ -877,6 +877,168 @@ fn bits_from(a: &[u64], from: u32, count: u32) -> u64 {
     (0..count).fold(0u64, |acc, j| acc | (u64::from(bit(a, from + j)) << j))
 }
 
+// Subscripts, membership and comparisons that raise as Python does (KeyError, TypeError,
+// AttributeError), for code that reads stored values without validating their shape first.
+
+/// `d[key]` with a string key: KeyError when missing, TypeError when `d` is not a dict.
+pub fn at<'a>(d: &'a Value, key: &str) -> Result<&'a Value, mw_store::Error> {
+    match d {
+        Value::Object(m) => m
+            .get(key)
+            .ok_or_else(|| mw_store::Error::raised("KeyError")),
+        _ => Err(mw_store::Error::raised("TypeError")),
+    }
+}
+
+/// `d.get(key)`: `None` when missing, AttributeError when `d` is not a dict.
+pub fn get_opt<'a>(d: &'a Value, key: &str) -> Result<Option<&'a Value>, mw_store::Error> {
+    match d {
+        Value::Object(m) => Ok(m.get(key)),
+        _ => Err(mw_store::Error::raised("AttributeError")),
+    }
+}
+
+/// `d.get(key, default)` with AttributeError when `d` is not a dict.
+pub fn get_default<'a>(
+    d: &'a Value,
+    key: &str,
+    default: &'a Value,
+) -> Result<&'a Value, mw_store::Error> {
+    Ok(get_opt(d, key)?.unwrap_or(default))
+}
+
+/// `hash(x)` succeeds: lists and dicts are unhashable.
+pub fn hashable(v: &Value) -> Result<(), mw_store::Error> {
+    match v {
+        Value::Array(_) | Value::Object(_) => Err(mw_store::Error::raised("TypeError")),
+        _ => Ok(()),
+    }
+}
+
+/// `list(x)` for iteration: list items, dict keys, string characters; TypeError otherwise.
+pub fn iterate(v: &Value) -> Result<Vec<Value>, mw_store::Error> {
+    match v {
+        Value::Array(a) => Ok(a.clone()),
+        Value::Object(m) => Ok(m.keys().map(|k| Value::String(k.clone())).collect()),
+        Value::String(s) => Ok(s.chars().map(|c| Value::String(c.to_string())).collect()),
+        _ => Err(mw_store::Error::raised("TypeError")),
+    }
+}
+
+/// `item in container`, raising TypeError where Python does (an unhashable key for a dict, a
+/// non-string in a string, or a container that is neither).
+pub fn within(container: &Value, item: &Value) -> Result<bool, mw_store::Error> {
+    match container {
+        Value::Object(m) => {
+            hashable(item)?;
+            Ok(item.as_str().is_some_and(|k| m.contains_key(k)))
+        }
+        Value::Array(a) => Ok(a.iter().any(|x| eq(x, item))),
+        Value::String(s) => match item {
+            Value::String(sub) => Ok(s.contains(sub.as_str())),
+            _ => Err(mw_store::Error::raised("TypeError")),
+        },
+        _ => Err(mw_store::Error::raised("TypeError")),
+    }
+}
+
+/// `a < b` (and friends through `ordering`), raising TypeError for values Python cannot order.
+pub fn ordering(a: &Value, b: &Value) -> Result<Ordering, mw_store::Error> {
+    cmp(a, b).ok_or_else(|| mw_store::Error::raised("TypeError"))
+}
+
+/// `a < b`.
+pub fn lt(a: &Value, b: &Value) -> Result<bool, mw_store::Error> {
+    Ok(ordering(a, b)? == Ordering::Less)
+}
+
+/// `a <= b`.
+pub fn le(a: &Value, b: &Value) -> Result<bool, mw_store::Error> {
+    Ok(ordering(a, b)? != Ordering::Greater)
+}
+
+/// The Python `OSError` subclass for an I/O error, by errno, as `Error::raised` expects.
+pub fn os_error(e: &std::io::Error) -> mw_store::Error {
+    let name = match e.raw_os_error() {
+        Some(libc::EEXIST) => "FileExistsError",
+        Some(libc::ENOENT) => "FileNotFoundError",
+        Some(libc::EACCES | libc::EPERM) => "PermissionError",
+        Some(libc::EISDIR) => "IsADirectoryError",
+        Some(libc::ENOTDIR) => "NotADirectoryError",
+        Some(libc::EAGAIN | libc::EALREADY | libc::EINPROGRESS) => "BlockingIOError",
+        Some(libc::EINTR) => "InterruptedError",
+        Some(libc::ECHILD) => "ChildProcessError",
+        Some(libc::EPIPE | libc::ESHUTDOWN) => "BrokenPipeError",
+        Some(libc::ECONNABORTED) => "ConnectionAbortedError",
+        Some(libc::ECONNREFUSED) => "ConnectionRefusedError",
+        Some(libc::ECONNRESET) => "ConnectionResetError",
+        Some(libc::ESRCH) => "ProcessLookupError",
+        Some(libc::ETIMEDOUT) => "TimeoutError",
+        _ => "OSError",
+    };
+    mw_store::Error::raised(name)
+}
+
+/// A path built from a Python string: os functions raise ValueError for an embedded NUL.
+pub fn path_arg(s: &str) -> Result<&std::path::Path, mw_store::Error> {
+    if s.contains('\0') {
+        return Err(mw_store::Error::raised("ValueError"));
+    }
+    Ok(std::path::Path::new(s))
+}
+
+/// A value bound as an sqlite3 parameter: str, int, float, bool and None bind; integers beyond
+/// 64 bits overflow and containers are refused, as Python's sqlite3 does.
+pub fn sql_param(v: &Value) -> Result<rusqlite::types::Value, mw_store::Error> {
+    use rusqlite::types::Value as Sql;
+    Ok(match v {
+        Value::Null => Sql::Null,
+        Value::Bool(b) => Sql::Integer(i64::from(*b)),
+        Value::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => Sql::Integer(i),
+            (None, Some(_)) => return Err(mw_store::Error::raised("OverflowError")),
+            _ => Sql::Real(n.as_f64().unwrap_or(0.0)),
+        },
+        Value::String(s) => Sql::Text(s.clone()),
+        _ => return Err(mw_store::Error::raised("ProgrammingError")),
+    })
+}
+
+/// `c.get(kind, id)` for an id of any JSON type: sqlite3 binds it and SQLite compares it with the
+/// TEXT column as Python's Context does (so `5` finds the record `"5"`, `None` finds nothing).
+pub fn context_get(
+    c: &mw_store::Store,
+    kind: &str,
+    id: &Value,
+) -> Result<Option<Value>, mw_store::Error> {
+    if let Value::String(s) = id {
+        return c.get(kind, s);
+    }
+    let key = sql_param(id)?;
+    let row: Option<String> = match c.db().query_row(
+        "select data from records where kind=? and id=?",
+        rusqlite::params![kind, key],
+        |r| r.get(0),
+    ) {
+        Ok(s) => Some(s),
+        Err(rusqlite::Error::QueryReturnedNoRows) => None,
+        Err(e) => return Err(sql_error(e)),
+    };
+    row.map(|s| mw_store::stored(&s)).transpose()
+}
+
+/// A failed sqlite3 call, as the Python exception the engine would raise.
+pub fn sql_error(e: rusqlite::Error) -> mw_store::Error {
+    match e {
+        rusqlite::Error::SqliteFailure(f, _)
+            if f.code == rusqlite::ErrorCode::ConstraintViolation =>
+        {
+            mw_store::Error::raised("IntegrityError")
+        }
+        _ => mw_store::Error::raised("OperationalError"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

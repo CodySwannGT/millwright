@@ -7,6 +7,9 @@
 
 use crate::Handler;
 
+pub mod backup_reader;
+pub mod backup_snapshot;
+pub mod backup_storage;
 pub mod bitwarden;
 pub mod capabilities;
 pub mod check_placement;
@@ -32,6 +35,8 @@ pub mod metric_ci;
 pub mod metric_store;
 pub mod offline;
 pub mod operations;
+pub mod ops_lisa_versions;
+pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod publisher_recovery;
@@ -39,10 +44,13 @@ pub mod quality_assets;
 pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_packs;
+pub mod readiness_operations;
 pub mod response_edits;
 pub mod scopes;
+pub mod standing;
 #[cfg(test)]
 pub mod testkit;
+pub mod ticket_investigation;
 #[cfg(test)]
 pub mod twin;
 pub mod worker_io;
