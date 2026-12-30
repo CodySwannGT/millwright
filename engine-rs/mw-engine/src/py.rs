@@ -4,6 +4,11 @@
 //! instead of re-deriving Python behavior in each module: truthiness, ordering, `str()`,
 //! `json.dumps`, `round`, floor division and character slicing differ from Rust's defaults.
 
+pub mod fnmatch;
+pub mod json;
+pub mod text;
+pub mod value;
+
 use mw_core::python_float;
 use serde_json::{Map, Number, Value, json};
 use std::cmp::Ordering;
