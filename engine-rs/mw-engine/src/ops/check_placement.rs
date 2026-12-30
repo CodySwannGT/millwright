@@ -378,6 +378,9 @@ pub fn measured(c: &Store, observation: Option<&Value>) -> Result<(&'static str,
             _ => Err(Error::raised("AttributeError")),
         }
     };
+    if !observation.is_object() {
+        return Ok(("unavailable", Value::Null));
+    }
     if py::truthy(&get(observation, "cached")?) {
         return Ok(("cached", Value::Null));
     }
@@ -390,6 +393,9 @@ pub fn measured(c: &Store, observation: Option<&Value>) -> Result<(&'static str,
     }
     let state = get(observation, "state")?;
     let evidence = observation.get("evidence").unwrap_or(observation);
+    if !evidence.is_object() {
+        return Ok(("unavailable", Value::Null));
+    }
     let mut seconds = get(evidence, "elapsed")?;
     if !bounded(&seconds, 86400) {
         seconds = Value::Null;
@@ -400,21 +406,100 @@ pub fn measured(c: &Store, observation: Option<&Value>) -> Result<(&'static str,
     // through the u64 branch.
     let positive_int = |v: &Value| v.as_i64().map_or_else(|| v.is_u64(), |i| i > 0);
     if state == json!("passed")
-        && py::eq(&rc, &json!(0))
-        && (observed.is_i64() || observed.is_u64())
+        && rc.as_u64() == Some(0)
         && positive_int(&observed)
         && py::eq(&get(evidence, "missing")?, &json!([]))
     {
         return Ok(("passed", seconds));
     }
     if state == json!("failed")
-        && (rc.is_i64() || rc.is_u64())
         && positive_int(&rc)
         && ![125, 126, 127].iter().any(|n| rc == json!(n))
     {
         return Ok(("failed", seconds));
     }
     Ok(("unavailable", Value::Null))
+}
+
+/// Preserve order even when the first matching check is incomplete.
+/// None means no observation. An empty object is an unavailable observation.
+fn first(runs: &Value, rule: &str, identity: &[(&str, &Value)]) -> Option<Value> {
+    let Some(runs) = runs.as_array() else {
+        return Some(json!({}));
+    };
+    for test in runs {
+        let name = py::get_or(test, "rule", &Value::Null);
+        if !test.is_object() || !py::truthy(name) {
+            return Some(json!({}));
+        }
+        if name == rule {
+            if identity
+                .iter()
+                .any(|(key, value)| !py::eq(py::get_or(test, key, &Value::Null), value))
+            {
+                return Some(json!({}));
+            }
+            return Some(test.clone());
+        }
+    }
+    None
+}
+
+fn matches(
+    c: &Store,
+    row: &Value,
+    trial: &Value,
+    proof: &Value,
+    release: &Value,
+) -> Result<bool, Error> {
+    let field = |value: &Value, key: &str, expected: &Value| {
+        py::eq(py::get_or(value, key, &Value::Null), expected)
+    };
+    if !field(trial, "state", &json!("matched"))
+        || !field(trial, "scope", py::item(row, "scope")?)
+        || !field(trial, "project", py::item(row, "project")?)
+        || !field(trial, "id", py::item(row, "candidate")?)
+        || !field(proof, "id", py::item(trial, "run")?)
+        || !field(proof, "run", py::item(trial, "run")?)
+        || !field(proof, "key", py::item(row, "key")?)
+        || !field(proof, "verifier", &json!(c.instance))
+    {
+        return Ok(false);
+    }
+    for k in ["candidate", "ticket", "project"] {
+        if !field(proof, k, py::item(row, k)?) {
+            return Ok(false);
+        }
+    }
+    if !py::truthy(py::get_or(proof, "tests", &Value::Null)) && !py::truthy(release) {
+        return Ok(true);
+    }
+    let manifest = py::get_or(proof, "manifest", &Value::Null);
+    let identity = ["candidate", "project", "ticket", "pins"];
+    if !manifest.is_object() {
+        return Ok(false);
+    }
+    for k in identity {
+        if !field(manifest, k, py::item(row, k)?) {
+            return Ok(false);
+        }
+    }
+    if py::truthy(release) {
+        let signed = py::item(release, "manifest")?;
+        if proof.get("passed") != Some(&Value::Bool(true))
+            || !field(signed, "run", py::item(trial, "run")?)
+            || !field(signed, "verifier", &json!(c.instance))
+            || !py::truthy(py::get_or(manifest, "artifact", &Value::Null))
+        {
+            return Ok(false);
+        }
+        for k in identity.into_iter().chain(["artifact"]) {
+            if !field(signed, k, py::item(manifest, k)?) {
+                return Ok(false);
+            }
+        }
+    }
+    Ok(true)
 }
 
 pub fn observation(
@@ -427,13 +512,19 @@ pub fn observation(
 ) -> Result<Option<Value>, Error> {
     let rule_v = json!(rule);
     let live = py::item(py::item(py::item(row, "checks")?, rule)?, "live")?;
-    if py::eq(live, &json!("blocking")) {
-        for t in list(py::get_or(proof, "tests", &json!([])))? {
-            if py::eq(py::item(t, "rule")?, &rule_v) {
-                return Ok(Some(t.clone()));
+    if live == "blocking" {
+        let test = first(py::get_or(proof, "tests", &json!([])), rule, &[]);
+        if let Some(item) = test.as_ref().filter(|it| py::truthy(it)) {
+            let log = py::get_or(item, "log_ref", &Value::Null);
+            if !proof
+                .get("evidence")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|h| py::eq(h, log)))
+            {
+                return Ok(Some(json!({})));
             }
         }
-        return Ok(None);
+        return Ok(test);
     }
     if !py::truthy(release) || !py::truthy(py::item(proof, "passed")?) {
         return Ok(None);
@@ -441,17 +532,24 @@ pub fn observation(
     let release_id = py::item(release, "id")?;
     if py::eq(live, &json!("post_deploy")) {
         let result = c.get_id("post_deploy", release_id)?.unwrap_or(json!({}));
-        let artifact = py::item(py::item(proof, "manifest")?, "artifact")?;
-        if py::eq(py::get_or(&result, "artifact", &Value::Null), artifact) {
-            for t in list(py::item(&result, "runs")?)? {
-                if py::eq(py::item(t, "rule")?, &rule_v)
-                    && py::eq(py::item(t, "release")?, release_id)
-                {
-                    return Ok(Some(t.clone()));
-                }
-            }
+        if !py::truthy(&result) {
+            return Ok(None);
         }
-        return Ok(None);
+        let artifact = py::item(py::item(proof, "manifest")?, "artifact")?;
+        // Python's `or` chain reads row["project"] only after the release matches.
+        let field =
+            |key: &str, value: &Value| py::eq(py::get_or(&result, key, &Value::Null), value);
+        if !field("id", release_id)
+            || !field("project", py::item(row, "project")?)
+            || !field("artifact", artifact)
+        {
+            return Ok(Some(json!({})));
+        }
+        return Ok(first(
+            py::get_or(&result, "runs", &Value::Null),
+            rule,
+            &[("release", release_id), ("artifact", artifact)],
+        ));
     }
     // Only a direct observation of these pins using this original check is comparable.
     for trace in traces {
@@ -469,13 +567,12 @@ pub fn observation(
             continue;
         }
         for test in list(py::item(trace, "runs")?)? {
-            if py::eq(py::item(test, "release")?, release_id)
-                && py::eq(
+            if py::eq(py::item(test, "release")?, release_id) {
+                let same = py::eq(
                     py::get_or(test, "pins", &Value::Null),
                     py::item(row, "pins")?,
-                )
-            {
-                return Ok(Some(test.clone()));
+                );
+                return Ok(Some(if same { test.clone() } else { json!({}) }));
             }
         }
     }
@@ -540,7 +637,7 @@ pub(crate) fn evaluate(
     if run.is_array() || run.is_object() {
         return Err(Error::raised("TypeError"));
     }
-    let release = releases.get(&run)?.cloned().unwrap_or(Value::Null);
+    let mut release = releases.get(&run)?.cloned().unwrap_or(Value::Null);
     let mut reason = None;
     if py::eq(
         py::get_or(&trial, "state", &Value::Null),
@@ -551,17 +648,17 @@ pub(crate) fn evaluate(
         reason = Some("unobserved");
     } else {
         let p = proof.as_ref().expect("proof");
-        let state = py::item(p, "state")?;
-        if py::eq(state, &json!("interrupted")) || py::eq(state, &json!("unavailable")) {
-            reason = Some("unavailable");
-        } else if !py::eq(py::item(&trial, "scope")?, py::item(row, "scope")?)
-            || !py::eq(py::item(p, "candidate")?, py::item(row, "candidate")?)
-            || !py::eq(py::item(p, "key")?, py::item(row, "key")?)
-            || !py::eq(py::item(p, "verifier")?, &json!(c.instance))
-            || !py::eq(py::item(p, "project")?, py::item(row, "project")?)
-        {
+        if !matches(c, row, &trial, p, &release)? {
             reason = Some("superseded");
+        } else {
+            let state = py::item(p, "state")?;
+            if state == "interrupted" || state == "unavailable" {
+                reason = Some("unavailable");
+            }
         }
+    }
+    if reason.is_some() {
+        release = Value::Null;
     }
     let choices = py::item(row, "choices")?
         .as_object()
@@ -920,6 +1017,205 @@ mod tests {
         json!({"mode": mode, "risk": risk, "uncertainty": uncertainty, "seconds": seconds})
     }
 
+    /// Score three decisions for each trial. Never lose the first unsuccessful sample on retry.
+    #[test]
+    fn observations_match_the_reviewed_reader() {
+        let twin = Twin::new();
+        let c = twin.store();
+        let log = c.blob(b"controlled measurement").expect("log");
+        let mut cases = vec![];
+        let choices = json!({"block":{}, "post":{}, "period":{}});
+        let checks = json!({"block":{"live":"blocking"},
+             "post":{"live":"post_deploy"}, "period":{"live":"periodic"}});
+        let effective = json!({"block":"blocking", "post":"post_deploy", "period":"periodic"});
+        for (n, key) in [
+            "healthy",
+            "retry",
+            "later_failed",
+            "first_wrong_pins",
+            "moved_ticket",
+            "wrong_run",
+            "wrong_trial",
+            "manifest_pins",
+            "wrong_attestation_run",
+            "unretained_log",
+            "post_artifact",
+            "wrong_post_project",
+            "post_prior",
+            "evidence_rc",
+            "expired_trial",
+            "other_deployment",
+            "empty_report",
+            "cached",
+            "incomplete",
+            "late_only",
+            "no_tests",
+            "rc_float",
+            "no_evidence",
+            "prior_partial",
+            "zero_rc",
+            "tests_not_list",
+            "post_runs_not_list",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let candidate = format!("C{n}");
+            let release = format!("L{n}");
+            let run = format!("R{n}");
+            let tags = json!({"repo":"abc"});
+            let mut trial = json!({"project":"p1","state":"matched", "scope":"s",
+                "run":run});
+            let row = json!({"project":"p1","candidate":candidate, "ticket":"T", "key":"K",
+                 "tier":"fast","scope":"s","choices":choices,"checks":checks,"effective":effective,
+                 "pins":tags,"project_revision":5});
+            let mut block = json!({"rule":"block","state":"passed","rc":0,"observed":1,
+                 "missing":[],"elapsed":4,"log_ref":log});
+            let mut post = block.clone();
+            post["rule"] = json!("post");
+            post["release"] = json!(release);
+            post["artifact"] = json!("a");
+            let mut periodic = block.clone();
+            periodic["rule"] = json!("period");
+            periodic["release"] = json!(release);
+            periodic["pins"] = tags.clone();
+            let mut prior = json!({"rule":"period","release":release,"state":"unavailable"});
+            let manifest = json!({"project":"p1","candidate":candidate,"ticket":"T",
+                 "pins":tags,"artifact":"a","run":run,"verifier":c.instance});
+            let mut live = json!({"id":release, "project":"p1","manifest":manifest});
+            let mut proof = json!({"candidate":candidate,"project":"p1","ticket":"T","id":run,
+                 "run":run,"state":"passed","key":"K","verifier":c.instance, "passed":true,
+                 "manifest":manifest,"evidence":[log]});
+            let mut postrow = json!({"id":release,"project":"p1","artifact":"a","runs":[post]});
+            let mut steps = vec![periodic.clone()];
+            match *key {
+                "retry" => steps.insert(0, prior),
+                "later_failed" => {
+                    steps[0]["state"] = json!("failed");
+                    steps[0]["rc"] = json!(1);
+                    steps.insert(0, prior);
+                }
+                "first_wrong_pins" => {
+                    prior["pins"] = json!({"repo":"other"});
+                    steps.insert(0, prior);
+                }
+                "other_deployment" => {
+                    prior["release"] = json!("another");
+                    steps.insert(0, prior);
+                }
+                "moved_ticket" => proof["ticket"] = json!("T2"),
+                "wrong_run" => proof["run"] = json!("Rother"),
+                "wrong_trial" => trial["project"] = json!("p2"),
+                "expired_trial" => trial["state"] = json!("superseded"),
+                "manifest_pins" => proof["manifest"]["pins"] = json!({}),
+                "wrong_attestation_run" => live["manifest"]["run"] = json!("other"),
+                "unretained_log" => proof["evidence"] = json!([]),
+                "post_artifact" => postrow["runs"][0]["artifact"] = json!("other"),
+                "wrong_post_project" => postrow["project"] = json!("p2"),
+                "post_prior" => {
+                    let mut other = post.clone();
+                    other["release"] = json!("unrelated");
+                    postrow["runs"] = json!([other, post]);
+                }
+                "evidence_rc" => block["rc"] = json!(false),
+                "empty_report" => block["observed"] = json!(0),
+                "cached" => block["cached"] = json!(true),
+                "incomplete" => postrow["runs"][0]["missing"] = json!(["test"]),
+                "late_only" => steps.clear(),
+                "rc_float" => block["rc"] = json!(0.0),
+                "no_evidence" => block["evidence"] = json!(null),
+                "prior_partial" => postrow["runs"] = json!([{}, post]),
+                "post_runs_not_list" => postrow["runs"] = json!("x"),
+                "zero_rc" => {
+                    block["state"] = json!("failed");
+                    block["rc"] = json!(0);
+                }
+                _ => (),
+            }
+            proof["tests"] = match *key {
+                "no_tests" => json!([]),
+                "tests_not_list" => block.clone(),
+                _ => json!([block]),
+            };
+            put(&c, "prediction_trial", &candidate, trial);
+            put(&c, "verification", &run, proof);
+            put(&c, "post_deploy", &release, postrow);
+            let traces = json!([{"check":"period","revision":5,"state":"done","runs":steps}]);
+            cases.push(json!([key, row, run, live, traces]));
+        }
+        c.commit().expect("commit");
+        drop(c);
+        let code = format!(
+            "import check_placement, json\n\
+             def result(c,row,run,live,traces):\n    return list(check_placement.evaluate(c,row,{{run:live}},traces,{{(live['id'],'period'):'E'}}))\n\
+             for key,row,run,live,traces in json.loads(r'''{}'''):\n    show(result,Context(home, 'r'),row,run,live,traces)",
+            serde_json::to_string(&cases).expect("cases")
+        );
+        let python = twin.python(&code);
+        assert_eq!(python.len(), cases.len());
+        let c = twin.store();
+        let mut differences = vec![];
+        let expected = [
+            "PPP", "PUP", "PUP", "PUP", "SSS", "SSS", "SSS", "SSS", "SSS", "UPP", "PPU", "PPU",
+            "PPU", "UPP", "SSS", "PPP", "UPP", "CPP", "PPU", "PNP", "NPP", "UPP", "UPP", "PPU",
+            "UPP", "UPP", "PPU",
+        ];
+        assert_eq!(expected.len(), cases.len());
+        for ((case, want), states) in cases.iter().zip(python).zip(expected) {
+            let mut rel = Keyed::default();
+            let mut esc = Keyed::default();
+            rel.insert(case[2].clone(), case[3].clone())
+                .expect("release");
+            esc.insert(json!([case[3]["id"], "period"]), json!("E"))
+                .expect("escape");
+            let traces = case[4].as_array().expect("traces");
+            let got = show(evaluate(&c, &case[1], &rel, traces, &esc).map(Value::Array));
+            let results = want["ok"]
+                .as_array()
+                .expect("Python evaluated every forecast");
+            assert_eq!(results.len(), 3);
+            let code = |item: &Value| match item["state"].as_str().expect("state") {
+                "passed" => 'P',
+                "unavailable" => 'U',
+                "superseded" => 'S',
+                "cached" => 'C',
+                "unobserved" => 'N',
+                _ => '?',
+            };
+            assert_eq!(
+                results.iter().map(code).collect::<String>(),
+                states,
+                "{}",
+                case[0]
+            );
+            assert_eq!(results[1]["check"], "period");
+            assert_eq!(
+                results[1]["escape"],
+                if states == "SSS" {
+                    Value::Null
+                } else {
+                    json!("E")
+                }
+            );
+            assert!(
+                results
+                    .iter()
+                    .all(|item| item["release"].is_null() == (states == "SSS"))
+            );
+            if got != want {
+                let summary = |v: &Value| {
+                    v["ok"].as_array().map(|rows| {
+                        rows.iter()
+                            .map(|r| json!([r["state"], r["escape"]]))
+                            .collect::<Vec<_>>()
+                    })
+                };
+                differences.push(json!([case[0], summary(&want), summary(&got)]));
+            }
+        }
+        assert!(differences.is_empty(), "{}", json!(differences));
+    }
+
     /// A project with sealed forecasts in every evaluation state, compared with Python.
     #[test]
     fn calibration_matches_python() {
@@ -951,7 +1247,7 @@ mod tests {
                 "check_prediction",
                 cid,
                 json!({
-                    "project": "p1", "candidate": cid, "scope": format!("S-{cid}"), "key": "K1",
+                    "project": "p1", "candidate": cid, "ticket":"T", "scope": format!("S-{cid}"), "key": "K1",
                     "project_revision": 3, "pins": {"repo": "abc"}, "tier": tier, "checks": checks,
                     "choices": choices, "effective": effective,
                 }),
@@ -978,13 +1274,14 @@ mod tests {
                 extra,
             )
         };
+        let artifact = json!({"run":"run1","verifier":instance,"ticket":"T","candidate":"cand1","project":"p1","pins":{"repo":"abc"},"artifact":"art1"});
         put(
             &c,
             "verification",
             "run1",
             json!({
                 "state": "passed", "passed": true, "candidate": "cand1", "key": "K1", "verifier": instance,
-                "project": "p1", "manifest": {"artifact": "art1"},
+                "project": "p1", "ticket":"T", "run":"run1","manifest":artifact, "evidence":[log],
                 "tests": [test("unit", "passed", json!(0), json!({"evidence": {"observed": 3, "missing": [], "elapsed": 12.5}}))],
             }),
         );
@@ -992,7 +1289,7 @@ mod tests {
             &c,
             "verification",
             "run4",
-            json!({"state": "interrupted", "passed": false}),
+            json!({"state":"interrupted","passed":false,"key":"K1","project":"p1","run":"run4","verifier":instance,"ticket":"T","candidate":"cand4"}),
         );
         put(
             &c,
@@ -1000,7 +1297,7 @@ mod tests {
             "run5",
             json!({
                 "state": "passed", "passed": true, "candidate": "cand5", "key": "other", "verifier": instance,
-                "project": "p1", "manifest": {"artifact": "art5"}, "tests": [],
+                "project":"p1","ticket":"T","run":"run5","manifest":{"artifact":"art5"}, "tests": [],
             }),
         );
         put(
@@ -1009,7 +1306,7 @@ mod tests {
             "run6",
             json!({
                 "state": "failed", "passed": false, "candidate": "cand6", "key": "K1", "verifier": instance,
-                "project": "p1", "manifest": {"artifact": "art6"},
+                "project": "p1","run":"run6","ticket":"T","evidence":[log],"manifest":{"project":"p1","ticket":"T","candidate":"cand6","pins":{"repo":"abc"},"artifact": "art6"},
                 "tests": [test("unit", "failed", json!(126), json!({"elapsed": 3}))],
             }),
         );
@@ -1017,7 +1314,7 @@ mod tests {
             &c,
             "release",
             "rel1",
-            json!({"project": "p1", "manifest": {"run": "run1"}}),
+            json!({"project": "p1", "manifest": artifact}),
         );
         put(
             &c,
@@ -1029,8 +1326,8 @@ mod tests {
             &c,
             "post_deploy",
             "rel1",
-            json!({"artifact": "art1", "runs": [
-                test("lint", "failed", json!(1), json!({"release": "rel1", "evidence": {"elapsed": 4}})),
+            json!({"artifact": "art1","project":"p1", "runs": [
+                test("lint", "failed", json!(1), json!({"release": "rel1", "artifact":"art1","evidence": {"elapsed": 4}})),
             ]}),
         );
         put(
@@ -1048,7 +1345,7 @@ mod tests {
             "t1",
             json!({"project": "p1", "check": "e2e", "revision": 3,
             "state": "done", "started": 5, "runs": [
-                test("e2e", "passed", json!(0.0), json!({"release": "rel1", "pins": {"repo": "abc"},
+                test("e2e", "passed", json!(0), json!({"release": "rel1", "pins": {"repo": "abc"},
                      "observed": 2, "missing": [], "elapsed": 7})),
             ]}),
         );

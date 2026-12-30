@@ -400,6 +400,29 @@ pub fn complete(c: &Store, release: &Value) -> Result<bool, Error> {
     ))
 }
 
+/// Whole-second timestamps cannot order a check and sample in the same second.
+pub fn after_checks(c: &Store, release: &Value, sample: &Value) -> Result<(), Error> {
+    let result = c
+        .get_id("post_deploy", py::item(release, "id")?)?
+        .unwrap_or(json!({}));
+    let runs = py::get(&result, "runs", &json!([]))?.clone();
+    // `[release["exposed_at"], *(test["finished"] for test in runs)]`, then `max`.
+    let mut values = vec![py::item(release, "exposed_at")?.clone()];
+    for test in list(&runs)? {
+        values.push(py::item(test, "finished")?.clone());
+    }
+    let mut last = values[0].clone();
+    for item in &values[1..] {
+        if compare(item, &last)? == Ordering::Greater {
+            last = item.clone();
+        }
+    }
+    let at = get(sample, "at")?;
+    let fresh = (at.is_i64() || at.is_u64())
+        && compare(py::item(sample, "at")?, &last)? == Ordering::Greater;
+    require(fresh, "stale_telemetry", "")
+}
+
 /// Python's `except (Error, ValueError, OSError, KeyError, TypeError)` around the check run.
 fn check_failure(e: &Error) -> bool {
     py::is_error(e)
@@ -451,7 +474,7 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                     &["target_unhealthy", "observer_unavailable"],
                 ) =>
         {
-            delivery_rollback(c, &r, &exc.code)?;
+            delivery_rollback(c, &r, &exc.code, false)?;
             let data = py::merge(&row, json!({"state": "superseded", "reason": exc.code}));
             return put(c, "post_deploy", &rid_text, data, None);
         }
@@ -615,7 +638,7 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
             assurance_escape(c, &p, rule_key, &r, &row, &saved)?;
         }
     }
-    delivery_rollback(c, &r, &format!("post-deploy {state}: {rule_key}"))?;
+    delivery_rollback(c, &r, &format!("post-deploy {state}: {rule_key}"), false)?;
     Ok(saved)
 }
 
@@ -754,11 +777,7 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
     Ok(())
 }
 
-/// Start the clock before a target operation. An interruption must not reset it.
-pub fn begin_restore(c: &mut Store, r: &Value, reason: &str) -> Result<Value, Error> {
-    if py::truthy(get(r, "restoring")?) {
-        return Ok(r.clone());
-    }
+pub fn progress(r: &Value, reason: &str, spec: &Value) -> Result<Value, Error> {
     let mut start = json!(now());
     let flag = get(r, "flag")?;
     if py::truthy(flag) {
@@ -767,11 +786,16 @@ pub fn begin_restore(c: &mut Store, r: &Value, reason: &str) -> Result<Value, Er
             start = expires.clone();
         }
     }
-    let objective = py::item(
-        py::item(py::item(r, "manifest")?, "rollout")?,
-        "rollback_objective_seconds",
-    )?;
-    let progress = json!({"start": start, "reason": reason, "objective_seconds": objective});
+    let objective = py::item(spec, "rollback_objective_seconds")?;
+    Ok(json!({"start": start, "reason": reason, "objective_seconds": objective}))
+}
+
+/// Start the clock before a target operation. An interruption must not reset it.
+pub fn begin_restore(c: &mut Store, r: &Value, reason: &str) -> Result<Value, Error> {
+    if py::truthy(get(r, "restoring")?) {
+        return Ok(r.clone());
+    }
+    let clock = progress(r, reason, py::item(py::item(r, "manifest")?, "rollout")?)?;
     let state = py::item(r, "state")?;
     let state = if is(state, "canary") {
         json!("paused")
@@ -783,7 +807,7 @@ pub fn begin_restore(c: &mut Store, r: &Value, reason: &str) -> Result<Value, Er
         c,
         "release",
         &id,
-        py::merge(r, json!({"state": state, "restoring": progress})),
+        py::merge(r, json!({"state": state, "restoring": clock})),
         Some(rev(r)?),
     )?;
     c.checkpoint()?;
@@ -819,6 +843,49 @@ pub fn restored(r: &Value) -> Result<Value, Error> {
     );
     r.insert("restoration".into(), restoration);
     Ok(Value::Object(r))
+}
+
+/// Do not widen exposure after losing the verified fallback.
+pub fn check_predecessor(c: &mut Store, release: &Value) -> Result<(), Error> {
+    let old = c.need_id(
+        "release",
+        py::item(py::item(release, "manifest")?, "previous")?,
+    )?;
+    // Python's `and` chain: each operand is read only when the previous one held.
+    let usable = is(py::item(&old, "state")?, "active")
+        && !py::truthy(get(&old, "restoring")?)
+        && py::eq(py::item(&old, "project")?, py::item(release, "project")?);
+    require(usable, "rollback_target_unavailable", "")?;
+    let receipt = match delivery_production(c, &old) {
+        Ok(receipt) => receipt,
+        Err(exc) if py::is_error(&exc) && exc.code == "target_unhealthy" => {
+            return Err(Error::new("predecessor_unhealthy", ""));
+        }
+        Err(exc) => return Err(exc),
+    };
+    require(
+        py::eq(&receipt, py::item(&old, "receipt")?),
+        "rollback_target_unavailable",
+        "",
+    )
+}
+
+/// A signed failure can arrive before the canary is even sent.
+pub fn before_install(c: &mut Store, release: &Value) -> Result<(), Error> {
+    match check_predecessor(c, release) {
+        Err(exc) if py::is_error(&exc) => {
+            if exc.code == "predecessor_unhealthy" {
+                let prior = c.need_id(
+                    "release",
+                    py::item(py::item(release, "manifest")?, "previous")?,
+                )?;
+                delivery_rollback(c, &prior, "unhealthy predecessor on readback", true)?;
+            }
+            // The worker must suspend this ticket even if recovery succeeded.
+            Err(exc)
+        }
+        other => other,
+    }
 }
 
 /// Recover an acknowledged external effect by readback alone, even on a fresh controller.
@@ -896,6 +963,10 @@ pub fn activate_remote(
             && py::eq(py::item(payload, "release")?, rid)
             && py::eq(py::item(&t, "release")?, rid);
         require(fresh, "stale_release", "")?;
+        after_checks(c, &r, py::item(&event, "sample")?)?;
+        if !reconcile {
+            check_predecessor(c, &r)?;
+        }
         let target = py::item(py::item(&p, "policy")?, "remote_target")?.clone();
         let receipt = delivery_remote(c, &r, &target, !reconcile, &record, &mut || {
             uncertain = true
@@ -922,12 +993,17 @@ pub fn activate_remote(
                 let mut retry = dict(&r)?.clone();
                 retry.shift_remove("activating");
                 let saved = put(c, "release", &id, Value::Object(retry), Some(rev(&r)?))?;
+                if exc.code == "predecessor_unhealthy" {
+                    let prior = c.need_id("release", py::item(&m, "previous")?)?;
+                    delivery_rollback(c, &prior, "unhealthy predecessor on readback", true)?;
+                    return c.need("release", &id);
+                }
                 if exc.code == "target_unhealthy" {
-                    return delivery_rollback(c, &saved, "unhealthy target");
+                    return delivery_rollback(c, &saved, "unhealthy target", false);
                 }
                 let expires = py::item(py::item(&saved, "flag")?, "expires")?;
                 if compare(expires, &json!(now()))? != Ordering::Greater {
-                    return delivery_rollback(c, &saved, "expired canary");
+                    return delivery_rollback(c, &saved, "expired canary", false);
                 }
                 c.checkpoint()?;
             }
@@ -944,9 +1020,24 @@ pub fn activate_remote(
         .shift_remove("activating")
         .ok_or_else(|| Error::raised("KeyError"))?;
     let mut activated = Value::Object(activated);
-    let production = delivery_production(c, &activated)?;
-    activated["receipt"] = production;
     let record_id = id_of(&record)?;
+    match delivery_production(c, &activated) {
+        Ok(production) => activated["receipt"] = production,
+        Err(exc) if py::is_error(&exc) && exc.code == "target_unhealthy" => {
+            put(
+                c,
+                "promotion",
+                &record_id,
+                py::merge(&record, json!({"state": "confirmed", "receipt": receipt})),
+                Some(rev(&record)?),
+            )?;
+            let mut pending = dict(&r)?.clone();
+            pending.shift_remove("activating");
+            let saved = put(c, "release", &id, Value::Object(pending), Some(rev(&r)?))?;
+            return delivery_rollback(c, &saved, "unhealthy promoted target", false);
+        }
+        Err(exc) => return Err(exc),
+    }
     put(
         c,
         "promotion",
@@ -1044,7 +1135,12 @@ fn delivery_production(_c: &mut Store, _release: &Value) -> Result<Value, Error>
     Err(crate::pending("delivery.production"))
 }
 
-fn delivery_rollback(_c: &mut Store, _release: &Value, _reason: &str) -> Result<Value, Error> {
+fn delivery_rollback(
+    _c: &mut Store,
+    _release: &Value,
+    _reason: &str,
+    _regression: bool,
+) -> Result<Value, Error> {
     Err(crate::pending("delivery.rollback"))
 }
 
@@ -1067,7 +1163,7 @@ fn delivery_remote(
     _target: &Value,
     _send: bool,
     _promotion: &Value,
-    _before_promotion: &mut dyn FnMut(),
+    _before_write: &mut dyn FnMut(),
 ) -> Result<Value, Error> {
     Err(crate::pending("delivery.remote"))
 }
@@ -1491,6 +1587,129 @@ mod tests {
             }
             assert_eq!(got.len(), want.len());
             break;
+        }
+    }
+
+    /// The freshness rule for promotion samples, the restore clock and the predecessor checks
+    /// that refuse before any target read, against Python on the same home.
+    #[test]
+    fn predecessor_and_freshness_match_python() {
+        let twin = Twin::new();
+        let c = twin.store();
+        store_put(
+            &c,
+            "post_deploy",
+            "e1",
+            json!({"runs": [{"finished": 150}, {"finished": 120}]}),
+        );
+        store_put(
+            &c,
+            "post_deploy",
+            "e2",
+            json!({"runs": [{"finished": 150}, {"rule": "x"}]}),
+        );
+        store_put(&c, "post_deploy", "e3", json!({"runs": []}));
+        let old = |state: &str, project: &str, extra: Value| {
+            let mut r = json!({"project": project, "state": state, "receipt": "R",
+                               "manifest": {"artifact": "A"}});
+            for (k, v) in extra.as_object().expect("extra") {
+                r[k] = v.clone();
+            }
+            r
+        };
+        store_put(&c, "release", "p-retired", old("retired", "p1", json!({})));
+        store_put(
+            &c,
+            "release",
+            "p-restoring",
+            old("active", "p1", json!({"restoring": {"start": 1}})),
+        );
+        store_put(&c, "release", "p-other", old("active", "p2", json!({})));
+        store_put(
+            &c,
+            "release",
+            "p-empty",
+            old("active", "p1", json!({"restoring": {}})),
+        );
+        c.commit().expect("commit");
+        drop(c);
+
+        let fresh = json!([
+            [{"id": "e1", "exposed_at": 100}, {"at": 151}],
+            [{"id": "e1", "exposed_at": 100}, {"at": 150}],
+            [{"id": "e1", "exposed_at": 200}, {"at": 199}],
+            [{"id": "e1", "exposed_at": 200}, {"at": 201}],
+            [{"id": "e1", "exposed_at": 100}, {"at": 151.0}],
+            [{"id": "e1", "exposed_at": 100}, {"at": true}],
+            [{"id": "e1", "exposed_at": 100}, {"at": "151"}],
+            [{"id": "e1", "exposed_at": 100}, {}],
+            [{"id": "e1", "exposed_at": 100}, []],
+            [{"id": "e1"}, {"at": 151}],
+            [{"id": "e2", "exposed_at": 100}, {"at": 151}],
+            [{"id": "e3", "exposed_at": 100.5}, {"at": 101}],
+            [{"id": "e3", "exposed_at": 100.5}, {"at": 100}],
+            [{"id": "none", "exposed_at": 100}, {"at": 101}],
+            [{"id": "e3", "exposed_at": "100"}, {"at": 101}],
+        ]);
+        let clocks = json!([
+            [{"flag": {"expires": 5}}, {"rollback_objective_seconds": 60}],
+            [{"flag": {"expires": 5.5}}, {"rollback_objective_seconds": 60.0}],
+            [{"flag": {"expires": 5}}, {}],
+            // An empty flag starts the clock now (real time in a twin); only the error is compared.
+            [{"flag": {}}, {}],
+        ]);
+        let predecessors = json!([
+            {"project": "p1", "manifest": {"previous": "p-retired"}},
+            {"project": "p1", "manifest": {"previous": "p-restoring"}},
+            {"project": "p1", "manifest": {"previous": "p-other"}},
+            {"project": "p3", "manifest": {"previous": "p-empty"}},
+            {"project": "p1", "manifest": {"previous": "p-missing"}},
+            {"project": "p1", "manifest": {}},
+            {"manifest": {"previous": "p-other"}},
+        ]);
+        let code = format!(
+            "import json, delivery_rollout as d\n\
+             for r, sample in json.loads({fresh:?}):\n    show(d.after_checks, Context(home, 'r'), r, sample)\n\
+             for r, spec in json.loads({clocks:?}):\n    show(d.progress, r, 'target down', spec)\n\
+             for r in json.loads({predecessors:?}):\n    show(d.check_predecessor, Context(home, 'r'), r)\n    \
+             show(d.before_install, Context(home, 'r'), r)\n",
+            fresh = fresh.to_string(),
+            clocks = clocks.to_string(),
+            predecessors = predecessors.to_string(),
+        );
+        let want = twin.python(&code);
+        let mut want = want.iter();
+        let mut next = || want.next().expect("python result").clone();
+        let mut fresh_seen = vec![];
+        for case in fresh.as_array().expect("fresh") {
+            let c = twin.store();
+            let got = show(after_checks(&c, &case[0], &case[1]).map(|_| Value::Null));
+            let w = next();
+            fresh_seen.push(w["ok"].is_null() && w.get("ok").is_some());
+            same(got, &w, &case.to_string());
+        }
+        assert!(fresh_seen.iter().any(|ok| *ok) && fresh_seen.iter().any(|ok| !ok));
+        for case in clocks.as_array().expect("clocks") {
+            same(
+                show(progress(&case[0], "target down", &case[1])),
+                &next(),
+                &case.to_string(),
+            );
+        }
+        for r in predecessors.as_array().expect("predecessors") {
+            let mut c = twin.store();
+            same(
+                show(check_predecessor(&mut c, r).map(|_| Value::Null)),
+                &next(),
+                &r.to_string(),
+            );
+            drop(c);
+            let mut c = twin.store();
+            same(
+                show(before_install(&mut c, r).map(|_| Value::Null)),
+                &next(),
+                &r.to_string(),
+            );
         }
     }
 }

@@ -1,0 +1,22 @@
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-bad"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "rc-unsupported"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-drain"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-collide"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-mixed"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-drift"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-noproj"}, "request": "rc-1"}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-noproj"}, "request": "rc-1"}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "rc-noproj"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-proj"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-fence"}}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "rc-fence"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-active"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "rc-active"}}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "rc-active"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-reversing"}}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "rc-early"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "rc-served"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "rc-served"}}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "rc-rolled"}}
+{"op": "project.migrate", "schema": 1, "args": {"status": "rc-active", "summary": true}}
+{"op": "list", "schema": 1, "args": {"kind": "migration"}}

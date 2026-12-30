@@ -162,8 +162,10 @@ def index(c, p):
     import quality_git
     import quality_inventory
     import readiness_inventory
+    import guardrail_inventory
 
     readiness = readiness_inventory.start(c.root)
+    readiness["guardrails"] = {}
     rows, gaps, clients = [], [], []
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
@@ -171,6 +173,8 @@ def index(c, p):
                                                      preserved=p.get("preserved_assets", {}).get(name))
         reports[name] = quality_git.inspect_snapshot(rev, files, skipped)
         readiness_inventory.inspect(readiness, c.root, name, path, rev, files, skipped)
+        native = p["policy"].get("quality", {}).get("native", {})
+        readiness["guardrails"][name] = guardrail_inventory.capture(files, reports[name], name, native)
         sources[name] = rev
         # Store locations and content identities separately from observations.
         inventory[name] = {}
@@ -221,6 +225,7 @@ def index(c, p):
     import quality
 
     quality.ingest(c, p, sources, reports=reports)
+    readiness["guardrail_changes"] = guardrail_inventory.changes(c, p["id"], readiness["guardrails"])
     data = c.blob(canonical(rows).encode())
     return c.put(
         "index",

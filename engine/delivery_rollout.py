@@ -157,6 +157,13 @@ def complete(c, release):
             and [item["rule"] for item in result["runs"] if item["state"] == "passed"] == spec["post_deploy"])
 
 
+def after_checks(c, release, sample):
+    """Whole-second timestamps cannot order a check and sample in the same second."""
+    runs = c.get("post_deploy", release["id"], {}).get("runs", [])
+    last = max([release["exposed_at"], *(test["finished"] for test in runs)])
+    require(type(sample.get("at")) is int and sample["at"] > last, "stale_telemetry")
+
+
 def run(c, a):
     """One protected check per step. Always execute the actual signed archive with the original isolation."""
     import assurance
@@ -279,16 +286,20 @@ def schedule(c):
         return
 
 
+def progress(r, reason, spec):
+    start = now()
+    if r.get("flag"):
+        start = min(start, r["flag"]["expires"])
+    return dict(start=start, reason=reason, objective_seconds=spec["rollback_objective_seconds"])
+
+
 def begin_restore(c, r, reason):
     """Start the clock before a target operation. An interruption must not reset it."""
     if r.get("restoring"):
         return r
-    start = now()
-    if r.get("flag"):
-        start = min(start, r["flag"]["expires"])
-    progress = dict(start=start, reason=reason, objective_seconds=r["manifest"]["rollout"]["rollback_objective_seconds"])
+    clock = progress(r, reason, r["manifest"]["rollout"])
     state = "paused" if r["state"] == "canary" else r["state"]
-    saved = c.put("release", r["id"], dict(r, state=state, restoring=progress), r["rev"])
+    saved = c.put("release", r["id"], dict(r, state=state, restoring=clock), r["rev"])
     c.commit()
     require(c.need("release", r["id"])["rev"] == saved["rev"], "stale_release")
     return saved
@@ -304,6 +315,36 @@ def restored(r):
     r["restoration"] = dict(progress, confirmed=end, seconds=seconds,
                             met=0 <= seconds <= progress["objective_seconds"])
     return r
+
+
+def check_predecessor(c, release):
+    """Do not widen exposure after losing the verified fallback."""
+    import delivery
+
+    old = c.need("release", release["manifest"]["previous"])
+    require(old["state"] == "active" and not old.get("restoring") and old["project"] == release["project"],
+            "rollback_target_unavailable")
+    try:
+        receipt = delivery.production(c, old)
+    except Error as exc:
+        if exc.code == "target_unhealthy":
+            raise Error("predecessor_unhealthy") from exc
+        raise
+    require(receipt == old["receipt"], "rollback_target_unavailable")
+
+
+def before_install(c, release):
+    """A signed failure can arrive before the canary is even sent."""
+    import delivery
+
+    try:
+        check_predecessor(c, release)
+    except Error as exc:
+        if exc.code == "predecessor_unhealthy":
+            prior = c.need("release", release["manifest"]["previous"])
+            delivery.rollback(c, prior, "unhealthy predecessor on readback", regression=True)
+        # The worker must suspend this ticket even if recovery succeeded.
+        raise
 
 
 def activate_remote(c, r, *, observation=None, reconcile=False):
@@ -340,13 +381,20 @@ def activate_remote(c, r, *, observation=None, reconcile=False):
         event = c.need("observation", record["payload"]["observation"])
         require(event["release"] == r["id"] and event["sample"]["healthy"] is True
                 and record["payload"]["release"] == r["id"] and t["release"] == r["id"], "stale_release")
+        after_checks(c, r, event["sample"])
+        if not reconcile:
+            check_predecessor(c, r)
         receipt = delivery.remote(c, r, p["policy"]["remote_target"], send=not reconcile, promotion=record,
-                                  before_promotion=sending)
+                                  before_write=sending)
     except Error as exc:
         if not uncertain and c.need("release", r["id"])["rev"] == r["rev"]:
             c.put("promotion", record["id"], dict(record, state="not_sent", reason=exc.code), record["rev"])
             retry = {k: v for k, v in r.items() if k != "activating"}
             saved = c.put("release", r["id"], retry, r["rev"])
+            if exc.code == "predecessor_unhealthy":
+                prior = c.need("release", m["previous"])
+                delivery.rollback(c, prior, "unhealthy predecessor on readback", regression=True)
+                return c.need("release", r["id"])
             if exc.code == "target_unhealthy":
                 return delivery.rollback(c, saved, "unhealthy target")
             if saved["flag"]["expires"] <= now():
@@ -355,6 +403,14 @@ def activate_remote(c, r, *, observation=None, reconcile=False):
         raise
     activated = dict(r, state="active", exposure=100, reason="healthy cohort")
     del activated["activating"]
-    activated["receipt"] = delivery.production(c, activated)
+    try:
+        activated["receipt"] = delivery.production(c, activated)
+    except Error as exc:
+        if exc.code != "target_unhealthy":
+            raise
+        c.put("promotion", record["id"], dict(record, state="confirmed", receipt=receipt), record["rev"])
+        pending = {k: v for k, v in r.items() if k != "activating"}
+        saved = c.put("release", r["id"], pending, r["rev"])
+        return delivery.rollback(c, saved, "unhealthy promoted target")
     c.put("promotion", record["id"], dict(record, state="confirmed", receipt=receipt))
     return delivery.activate(c, activated)
