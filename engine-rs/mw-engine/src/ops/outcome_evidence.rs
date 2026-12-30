@@ -904,4 +904,59 @@ mod tests {
             r#"{"deferred":0,"caught":true,"unsafe":false,"deferred_defective":0,"wrong_hold":1}"#
         );
     }
+
+    struct Mock {
+        kind: &'static str,
+        body: Value,
+    }
+
+    impl Event for Mock {
+        fn kind(&self) -> &str {
+            self.kind
+        }
+        fn id(&self) -> Value {
+            json!("ev-1")
+        }
+        fn body(&self) -> &Value {
+            &self.body
+        }
+        fn fact(
+            &self,
+            metric: &str,
+            amount: Value,
+            at: Value,
+            key: Option<Value>,
+            tags: Vec<(String, Value)>,
+        ) -> Result<Value, Error> {
+            let tags: Vec<Value> = tags.into_iter().map(|(k, v)| json!([k, v])).collect();
+            Ok(json!({"metric": metric, "amount": amount, "at": at, "key": key, "tags": tags}))
+        }
+    }
+
+    /// `outcome_evidence.facts(event)` in Python 3.14 with an event whose `fact` records its
+    /// arguments (keyword tags in order).
+    #[test]
+    fn facts_match_python() {
+        let delivery = json!({"proof": h('1', 64), "producer": "peerA", "release": "r1",
+            "verify": {"tree": h('b', 40)}, "actor": "agent", "cause": "rollback",
+            "state": "reversed", "recovery": true, "human": null, "at": 5});
+        let decision = json!({"proof": h('2', 64), "producer": "peerB", "study": "s1",
+            "design": "agent", "case": h('a', 64), "truth": "valid", "baseline": "block",
+            "candidate": "investigate", "at": 6});
+        for (kind, body, want) in [
+            (
+                "observed_delivery",
+                delivery,
+                r#"[{"metric":"release.verified","amount":0,"at":5,"key":null,"tags":[["proof","1111111111111111111111111111111111111111111111111111111111111111"],["provider","peerA"],["release","r1"],["tree","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],["actor","agent"],["cause","rollback"]]},{"metric":"release.recovered","amount":1,"at":5,"key":null,"tags":[["proof","1111111111111111111111111111111111111111111111111111111111111111"],["provider","peerA"],["release","r1"],["tree","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],["actor","agent"],["cause","rollback"]]},{"metric":"release.human_assisted","amount":null,"at":5,"key":null,"tags":[["proof","1111111111111111111111111111111111111111111111111111111111111111"],["provider","peerA"],["release","r1"],["tree","bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],["actor","agent"],["cause","rollback"]]}]"#,
+            ),
+            (
+                "observed_decision",
+                decision,
+                r#"[{"metric":"decision.deferred","amount":0,"at":6,"key":["ev-1","baseline"],"tags":[["role","baseline"],["state",null],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.caught","amount":null,"at":6,"key":["ev-1","baseline"],"tags":[["role","baseline"],["state","outside_cohort"],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.unsafe","amount":null,"at":6,"key":["ev-1","baseline"],"tags":[["role","baseline"],["state","outside_cohort"],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.wrong_hold","amount":1,"at":6,"key":["ev-1","baseline"],"tags":[["role","baseline"],["state",null],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.deferred","amount":1,"at":6,"key":["ev-1","candidate"],"tags":[["role","candidate"],["state",null],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.caught","amount":null,"at":6,"key":["ev-1","candidate"],"tags":[["role","candidate"],["state","outside_cohort"],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.unsafe","amount":null,"at":6,"key":["ev-1","candidate"],"tags":[["role","candidate"],["state","outside_cohort"],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]},{"metric":"decision.wrong_hold","amount":0,"at":6,"key":["ev-1","candidate"],"tags":[["role","candidate"],["state",null],["proof","2222222222222222222222222222222222222222222222222222222222222222"],["provider","peerB"],["trial","s1"],["method","agent"],["case","aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],["cohort","5e84ce830d49ae14a5cbb86eb6149be3fc06f233cbc0716c7d1215deb6b79098"]]}]"#,
+            ),
+        ] {
+            let got = facts(&Mock { kind, body }).unwrap();
+            assert_eq!(serde_json::to_string(&got).unwrap(), want, "{kind}");
+        }
+    }
 }
