@@ -82,3 +82,13 @@ identical results.
   request by request with a fixed clock and seeded IDs (Python through `shadow/python_entry.py`, Rust through the `shadow` feature of `mw-store`; shipped builds have neither). Every response and stored row must be
   identical, and every request the module owns must have been served by Rust.
 - Then run the module's Python tests against the Rust path once the binary dispatches to Rust.
+
+## Decisions recorded while porting
+- **HTTPS client:** where Python uses `urllib`/`http.client` with the system trust store, Rust uses
+  `ureq` with rustls and the platform's native certificates (`rustls-native-certs`), so no OpenSSL
+  linking and the same roots as Python on each host. Keep request construction (method, path,
+  headers, body bytes, timeouts) identical to Python's.
+- **Regular expressions:** `pylib::re` (fancy-regex) reproduces Python patterns, including
+  look-around. Prefer it over ad hoc matching.
+- **Laptop helpers run by the CLI** (`engine/ops_tunnel.py`) move into the `millwright` binary when
+  it dispatches to Rust, not into `mw-engine`.
