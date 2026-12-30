@@ -299,59 +299,6 @@ impl Twins {
         );
     }
 
-    /// A step Rust must hand to Python (a call into a module not ported yet). Python runs it on
-    /// both twins (wall-clock `masked` keys aside, the results must agree) and rolls back, so the
-    /// twins stay level for the steps that follow.
-    fn fallback(
-        &mut self,
-        expr: &str,
-        masked: &[&str],
-        rust: impl FnOnce(&mut Store) -> Result<Value, Error>,
-    ) {
-        self.step += 1;
-        let request = format!("h-{}", self.step);
-        let Open::Ready(mut store) = Store::open(&self.rs, &self.root, &request, false) else {
-            panic!("could not open the Rust twin");
-        };
-        mw_store::reset_test_ids();
-        let result = rust(&mut store);
-        store.rollback();
-        drop(store);
-        match result {
-            Err(e) if e.code == FALLBACK => {
-                eprintln!("step {}: fell back: {}", self.step, e.message)
-            }
-            other => panic!(
-                "step {} should fall back: {:?}",
-                self.step,
-                other.map_err(|e| e.code)
-            ),
-        }
-        let script = format!(
-            "{PRELUDE}\nc = Context(Path(os.environ['MW_HOME']).resolve(), {request:?})\n\
-             try:\n    out = dict(ok=({expr}))\n\
-             except Error as e:\n    out = dict(error=e.code, message=str(e))\n\
-             except Exception as e:\n    out = dict(raised=type(e).__name__)\n\
-             c.db.rollback()\nprint(canonical(out))\nc.close()\n"
-        );
-        let py: Value =
-            serde_json::from_str(&python(&self.root, &self.py, "helpers", &script)).unwrap();
-        let rs: Value =
-            serde_json::from_str(&python(&self.root, &self.rs, "helpers", &script)).unwrap();
-        eprintln!(
-            "step {}: Python {}",
-            self.step,
-            mw_core::canonical(&py).unwrap()
-        );
-        assert_eq!(mask(py, masked), mask(rs, masked));
-        assert_eq!(
-            records(&self.rs, masked),
-            records(&self.py, masked),
-            "step {} records",
-            self.step
-        );
-    }
-
     /// A step whose result holds wall-clock measurements: `masked` keys are compared by type only,
     /// and stored records (not the hash-chained events) are compared the same way.
     fn masked(
