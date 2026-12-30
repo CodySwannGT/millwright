@@ -31,6 +31,7 @@ pub mod embedded;
 pub mod embedded_context;
 pub mod enroll_inventory;
 pub mod execution;
+pub mod feedback;
 pub mod friction;
 pub mod github_app;
 pub mod guidance_facts;
@@ -84,6 +85,7 @@ pub const OWNERS: &[Owner] = &[
     friction::OWNER,
     github_app::OWNER,
     economy::OWNER,
+    feedback::OWNER,
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,

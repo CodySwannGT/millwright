@@ -77,7 +77,7 @@ const MODES: &[(&str, [f64; 3])] = &[
     ("adaptive", [1.0, 0.15, 0.15]),
     ("custom", [1.0, 0.1, 0.1]),
 ];
-const KINDS: [&str; 4] = ["input", "output", "read", "write"];
+pub const KINDS: [&str; 4] = ["input", "output", "read", "write"];
 const LIMIT_KEYS: [&str; 6] = [
     "cash",
     "seconds",
@@ -1175,13 +1175,16 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
 }
 
 /// `feedback.prediction(c, t)`.
-fn feedback_prediction(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("feedback.prediction"))
+fn feedback_prediction(c: &Store, t: &Value) -> Result<Value, Error> {
+    super::feedback::prediction(c, t)
 }
 
 /// `feedback.external(c, tickets)`.
-fn feedback_external(_c: &Store, _tickets: &[Value]) -> Result<Value, Error> {
-    Err(crate::pending("feedback.external"))
+fn feedback_external(c: &Store, tickets: &[Value]) -> Result<Value, Error> {
+    for t in tickets {
+        py::value::hashable(t)?;
+    }
+    super::feedback::external(c, tickets)
 }
 
 /// `int(x)` for a number: truncation toward zero.
