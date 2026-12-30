@@ -390,12 +390,12 @@ fn parent(path: &Path) -> PathBuf {
 
 /// `ops.secret(c, ref, action, project)`.
 fn ops_secret(
-    _c: &mut Store,
-    _ref: &Value,
-    _action: &str,
-    _project: &Value,
+    c: &mut Store,
+    reference: &Value,
+    action: &str,
+    project: &Value,
 ) -> Result<String, Error> {
-    Err(crate::pending("ops.secret"))
+    super::ops::secret(c, reference, &json!(action), project, &Value::Null, false)
 }
 
 /// urllib's `build_opener(NoRedirect, ProxyHandler({})).open(req, timeout=12)`.
