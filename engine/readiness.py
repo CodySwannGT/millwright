@@ -10,7 +10,7 @@ from operations import READINESS as OPS
 
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
+NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement", "guardrail"}
 
 
 def validate(a):
@@ -49,6 +49,10 @@ def validate(a):
             if kind == "capability" and "expect" in item:
                 require(item["expect"] in ("required", "restricted"), "invalid_need")
                 keys.add("expect")
+        if kind == "guardrail":
+            from guardrail_questions import AREAS
+
+            require(item["id"] in AREAS, "invalid_need")
         if kind == "measurement":
             import metrics
             import metric_events
@@ -218,6 +222,7 @@ def report(c, p, selected=None, observations=None, only=None):
     import readiness_outcomes
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
+    covered = None
     declared = definitions(c, p)
     env = dict(kind="environment")
     if only is None:
@@ -241,6 +246,10 @@ def report(c, p, selected=None, observations=None, only=None):
                         and (need["id"], need["environment"]) in restricted):
                     cache[key] = [row("blocked", "conflicting_expectations", "human",
                                       "Resolve conflicting mission requirements. Keep the restriction in force.")]
+                elif need["kind"] == "guardrail":
+                    import guardrails
+                    covered = covered or guardrails.coverage(c, p)
+                    cache[key] = guardrails.mission(covered, need["id"])
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:
