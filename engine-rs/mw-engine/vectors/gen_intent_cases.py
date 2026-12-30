@@ -8,6 +8,7 @@ id, which Rust hands to Python, is not recorded.
 """
 
 import copy
+import json
 import sys
 from pathlib import Path
 
@@ -139,6 +140,82 @@ def intent_vectors():
     ]
     for policy in checks_only:
         with_ctx(cases, intent.validate, ["demo", policy], rows=rows)
+    # Cases that reach intent_sources or code_review: marked `needs`, compared once those modules are
+    # in this tree (until then Rust hands them to Python and the test skips them).
+    first = len(cases)
+    good = {"scope": "Storage engine", "audience": ["owner"],
+            "fields": {"engine": {"label": "Engine?", "type": "string",
+                                  "sources": [{"repo": "app", "path": "db/x.toml", "before": "engine=\"",
+                                               "after": "\""}]},
+                       "port": {"label": "Port?", "type": "integer"},
+                       "flag": {"label": "Flag", "type": "boolean",
+                                "sources": [{"repo": "app", "path": "cfg.json", "pointer": "/flag"}]}}}
+    full_rows = rows + [
+        ["project", "third", {"id": "third", "policy": {"intent": {"cache": good}}}],
+        ["decision", "storage", {"id": "storage", "project": "demo", "scope": "Storage engine"}],
+        ["decision", "net", {"id": "net", "project": "other", "scope": "Net"}],
+        ["question", "q5", {"id": "q5", "project": "demo", "rule": "queue", "state": "pending",
+                            "audience": ["owner"], "scope": "Storage engine", "fields": ["engine"]}],
+        ["question", "q6", {"id": "q6", "project": "demo", "rule": "queue2", "state": "pending",
+                            "audience": ["owner"], "scope": "Storage engine", "fields": ["nope"]}],
+        ["question", "q7", {"id": "q7", "project": "demo", "rule": "queue3", "state": "pending",
+                            "discovery": "d", "audience": [], "scope": "", "fields": []}],
+    ]
+    full = [
+        {"intent": {"storage": good}},
+        {"intent": {"cache": good}},
+        {"intent": {"net": dict(good, scope="Net")}},
+        {"intent": {"storage": dict(good, scope="Other")}},
+        {"intent": {"queue": good}},
+        {"intent": {"queue2": good}},
+        {"intent": {"queue3": good}},
+        {"intent": {"fresh": good, "storage": good}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": "A", "type": "float"}})}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": " ", "type": "string"}})}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": "A", "type": "string", "extra": 1}})}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": "A", "type": "string",
+                                                      "sources": [{"repo": "app", "path": "../x", "pointer": "/a"}]}})}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": "A", "type": "string",
+                                                      "sources": [{"repo": "app", "path": "x", "pointer": "a"}]}})}},
+        {"intent": {"fresh": dict(good, fields={"a": {"label": "A", "type": "string",
+                                                      "sources": [{"repo": "app", "path": "x", "before": "", "after": ""}]}})}},
+        {"intent": {"fresh": dict(good, fields={f"f{i}": {"label": "A", "type": "string",
+                                                          "sources": [{"repo": "app", "path": "x", "pointer": "/a"}] * 16}
+                                                for i in range(9)})}},
+        {"code_review": {}},
+        {"code_review": {"bogus": 1}},
+        {"code_review": None},
+    ]
+    for policy in full:
+        with_ctx(cases, intent.validate, ["demo", policy], rows=full_rows)
+    decisions = [None, {}, {"scope": "Other"}, {"scope": "Storage engine"},
+                 {"scope": "Storage engine", "answer": {"engine": "pg", "port": 5, "flag": True}},
+                 {"scope": "Storage engine", "answer": {"engine": " ", "port": 2 ** 63, "flag": 1}},
+                 {"scope": "Storage engine", "answer": {"engine": "pg", "port": True, "flag": False},
+                  "labels": {"engine": "Old?", "flag": "Flag"}},
+                 {"scope": "Storage engine", "answer": {"engine": "x\n", "port": -5}, "labels": {}}]
+    for d in decisions:
+        case("known", intent.known, good, d)
+
+    def save(c, key, obj):
+        # The stored question and its event, without the wall-clock `updated` stamp.
+        q = dict(intent.save(c, key, obj))
+        q.pop("updated")
+        body = c.db.execute("select kind,id,data from events order by rowid desc limit 1").fetchone()
+        data = json.loads(body[2])
+        event = dict(data["body"])
+        event.pop("updated")
+        return [q, [body[0], body[1], sorted(data), event]]
+
+    with_ctx(cases, save, ["q1", {"id": "q1", "project": "demo", "rule": "storage", "state": "pending"}],
+             rows=rows)
+    with_ctx(cases, save, ["q1", {"id": "q1", "project": "demo", "rule": "storage", "state": "pending", "rev": 1}],
+             rows=rows)
+    with_ctx(cases, save, ["q9", {"id": "q9", "project": "demo", "rule": "storage", "state": "pending"}], rows=rows)
+    with_ctx(cases, save, ["q1", {"id": "q1", "rev": 5}], rows=rows)
+    for item in cases[first:]:
+        if item["fn"] in ("validate", "known"):
+            item["needs"] = ["intent_sources", "code_review"]
     write("intent", cases)
 
 

@@ -790,6 +790,7 @@ mod tests {
     /// outside this branch, against the Python reference.
     #[test]
     fn helpers_match_python() {
+        let mut skipped = 0;
         for case in vectors("intent") {
             let a = &case["args"];
             let got = match case["fn"].as_str().unwrap() {
@@ -809,9 +810,41 @@ mod tests {
                     let (_home, c) = case_store(&case);
                     validate(&c, &a[0], &a[1]).map(|()| Value::Null)
                 }
+                "known" => known(&a[0], &a[1]),
+                "save" => {
+                    let (_home, c) = case_store(&case);
+                    save(&c, a[0].as_str().unwrap(), &a[1]).map(|q| {
+                        let mut q = q;
+                        q.as_object_mut().unwrap().shift_remove("updated");
+                        let (kind, id, data): (String, String, String) = c
+                            .db()
+                            .query_row(
+                                "select kind,id,data from events order by rowid desc limit 1",
+                                [],
+                                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                            )
+                            .unwrap();
+                        let data: Value = serde_json::from_str(&data).unwrap();
+                        let mut keys: Vec<&String> = data.as_object().unwrap().keys().collect();
+                        keys.sort();
+                        let mut event = data["body"].clone();
+                        event.as_object_mut().unwrap().shift_remove("updated");
+                        json!([q, [kind, id, keys, event]])
+                    })
+                }
                 other => panic!("{other}"),
             };
+            // Cases that reach a module this tree does not have yet go back to Python.
+            if case.get("needs").is_some()
+                && got.as_ref().is_err_and(|e| e.code == mw_store::FALLBACK)
+            {
+                skipped += 1;
+                continue;
+            }
             check(&case, got);
+        }
+        if skipped > 0 {
+            eprintln!("{skipped} intent vectors wait for intent_sources or code_review");
         }
     }
 }
