@@ -167,6 +167,7 @@ class InstalledScheduling(unittest.TestCase):
         actual = result["execution"]
         self.assertEqual(actual["jobs"], min(8, os.cpu_count() or 1))
         self.assertEqual(actual["ceiling"], result["preflight"]["ceiling"])
+        self.assertEqual(actual["ceiling"], float(os.cpu_count() or 1))
         self.assertTrue(1 <= actual["peak"] <= min(2, actual["jobs"]))
         if actual["sharded"]:
             self.assertEqual([q["module"] for q in result["module_timing"]], ["test_alpha", "test_beta"])
