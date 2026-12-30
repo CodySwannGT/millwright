@@ -10,7 +10,7 @@ from common import Cases  # noqa: E402
 
 import ticket_investigation as ti  # noqa: E402
 
-PENDING = ("scopes.within", "knowledge.governing")
+PENDING = ("knowledge.governing",)
 cases = Cases("ticket_investigation")
 
 CALLS = {

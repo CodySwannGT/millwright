@@ -584,8 +584,8 @@ pub fn minimize(job: &Value, run_id: &Value, attempt: &Value, sha: &Value) -> Re
 }
 
 /// `ci_timing.unassigned(job)`.
-fn unassigned(_job: &Value) -> Result<bool, Error> {
-    Err(crate::pending("ci_timing.unassigned"))
+fn unassigned(job: &Value) -> Result<bool, Error> {
+    super::ci_timing::unassigned(job)
 }
 
 pub fn timing_proof(prior_hash: &Value, row: &Value) -> Result<String, Error> {
@@ -652,13 +652,8 @@ fn first_truthy<'a>(j: &'a Value, keys: &[&str]) -> Result<&'a Value, Error> {
 }
 
 /// `ci_timing.carried(attempt, created, start, end)`.
-fn carried(
-    _attempt: &Value,
-    _created: &Value,
-    _start: &Value,
-    _end: &Value,
-) -> Result<bool, Error> {
-    Err(crate::pending("ci_timing.carried"))
+fn carried(attempt: &Value, created: &Value, start: &Value, end: &Value) -> Result<bool, Error> {
+    super::ci_timing::carried(attempt, created, start, end)
 }
 
 pub fn attempt_facts(
@@ -1212,37 +1207,27 @@ mod tests {
     }
 
     #[test]
-    fn minimize_checks_scope_before_the_unported_reader() {
-        // Python's reduction continues into ci_timing.unassigned, which is not in Rust yet.
+    fn minimize_matches_python() {
         for case in vectors()["minimize"].as_array().unwrap() {
             let a = &case[0];
             let got = minimize(&a[0], &a[1], &a[2], &a[3]);
-            if case[1].get("ok").is_some() {
-                assert!(unported(&got), "{got:?}");
-            } else {
-                same(&outcome(got), &case[1], "minimize");
-            }
+            same(&outcome(got), &case[1], "minimize");
         }
     }
 
     #[test]
-    fn attempt_facts_match_until_a_timed_job() {
+    fn attempt_facts_match_python() {
         let mut served = 0;
         for case in vectors()["attempt_facts"].as_array().unwrap() {
             let a = &case[0];
             let jobs = a[5].as_array().unwrap();
             let got = attempt_facts(&a[0], &a[1], &a[2], &a[3], &a[4], jobs, Some(&a[6]))
                 .map(Value::from);
-            // A job that is not skipped reaches ci_timing.carried, which is not in Rust yet.
-            if unported(&got) {
-                assert!(jobs.iter().any(|j| j["conclusion"] != "skipped"));
-                assert!(case[1].get("ok").is_some());
-            } else {
-                served += 1;
-                same(&outcome(got), &case[1], "attempt_facts");
-            }
+            assert!(!unported(&got), "{got:?}");
+            served += 1;
+            same(&outcome(got), &case[1], "attempt_facts");
         }
-        assert!(served >= 5);
+        assert_eq!(served, vectors()["attempt_facts"].as_array().unwrap().len());
         let jobs = [json!({"id": 1})];
         let none = Value::Null;
         assert!(

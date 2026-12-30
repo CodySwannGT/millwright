@@ -396,6 +396,51 @@ impl Twins {
         );
     }
 
+    /// A step whose result holds wall-clock measurements, compared as `masked` does and then
+    /// rolled back on both twins, so the twins stay level for the steps that follow.
+    fn masked_rollback(
+        &mut self,
+        expr: &str,
+        masked: &[&str],
+        rust: impl FnOnce(&mut Store) -> Result<Value, Error>,
+    ) {
+        self.step += 1;
+        let request = format!("h-{}", self.step);
+        let script = format!(
+            "{PRELUDE}\nc = Context(Path(os.environ['MW_HOME']).resolve(), {request:?})\n\
+             try:\n    out = dict(ok=({expr}))\n\
+             except Error as e:\n    out = dict(error=e.code, message=str(e))\n\
+             except Exception as e:\n    out = dict(raised=type(e).__name__)\n\
+             c.db.rollback()\nprint(canonical(out))\nc.close()\n"
+        );
+        let expected: Value =
+            serde_json::from_str(&python(&self.root, &self.py, "helpers", &script)).unwrap();
+        let Open::Ready(mut store) = Store::open(&self.rs, &self.root, &request, false) else {
+            panic!("could not open the Rust twin");
+        };
+        mw_store::reset_test_ids();
+        let result = rust(&mut store);
+        store.rollback();
+        drop(store);
+        eprintln!(
+            "step {}: {}",
+            self.step,
+            mw_core::canonical(&expected).unwrap()
+        );
+        assert_eq!(
+            mask(outcome(result), masked),
+            mask(expected, masked),
+            "step {} result: {expr}",
+            self.step
+        );
+        assert_eq!(
+            rows(&self.rs),
+            rows(&self.py),
+            "step {} stored rows",
+            self.step
+        );
+    }
+
     /// The same Python statement on both twins (setup between steps).
     fn both(&mut self, statement: &str) {
         for home in [self.py.clone(), self.rs.clone()] {
@@ -728,7 +773,8 @@ fn economy_steps() {
             move |c| economy::reserve(c, &ticket(c, id), attempt),
         );
     }
-    t.fallback(
+    // feedback.prediction is in Rust now: reserve is served, its monotonic start masked.
+    t.masked_rollback(
         "economy.reserve(c, c.need('ticket', 't-ok'), 'n6')",
         &["started_ns"],
         |c| economy::reserve(c, &ticket(c, "t-ok"), "n6"),

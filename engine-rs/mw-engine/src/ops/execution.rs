@@ -367,8 +367,8 @@ fn limits(_policy: &Value) -> Result<(i64, i64, i64), Error> {
 }
 
 /// `delivery_checks.image(policy) != delivery_checks.PYTHON`.
-fn custom_image(_policy: &Value) -> Result<bool, Error> {
-    Err(crate::pending("delivery_checks.image"))
+fn custom_image(policy: &Value) -> Result<bool, Error> {
+    Ok(super::delivery_checks::image(policy)? != super::delivery_checks::PYTHON)
 }
 
 /// `min(a, b, ...)`: the first of the smallest, by Python ordering.
@@ -737,22 +737,47 @@ pub fn dispatch(
 pub fn run(
     c: &mut Store,
     spec: &Value,
-    _path: &Path,
+    path: &Path,
     policy: &Value,
-    _check: &Value,
+    check: &Value,
     study: Option<&Study>,
 ) -> Result<Value, Error> {
+    use super::delivery_checks::test_command;
     let none = Value::Null;
-    let choice = get(spec, "execution", &none)?;
-    if !py::truthy(choice) {
+    let choice = get(spec, "execution", &none)?.clone();
+    let package = c.root.clone();
+    if !py::truthy(&choice) {
         require(
             study.is_none() && !py::truthy(item(&config(c)?, "rev")?) && !has(policy, "execution"),
             "superseded",
             "",
         )?;
-        return Err(crate::pending("delivery_checks.test_command"));
+        return test_command(&package, path, policy, check, None);
     }
-    Err(crate::pending("delivery_checks.test_command"))
+    let mut receipt = Map::new();
+    let mut execute = |argv: &Value, cwd: &Value| -> Result<(i64, String), Error> {
+        let words = match argv {
+            Value::Array(items) => items
+                .iter()
+                .map(|w| w.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>(),
+            _ => None,
+        };
+        let (Some(words), Some(cwd)) = (words, cwd.as_str()) else {
+            return Err(Error::new(FALLBACK, "command outside the executor's types"));
+        };
+        let (rc, log, evidence) = dispatch(c, &choice, path, policy, &words, cwd, b"", study)?;
+        match evidence {
+            Value::Object(m) => receipt.extend(m),
+            _ => return Err(Error::raised("TypeError")),
+        }
+        let rc = rc
+            .as_i64()
+            .ok_or_else(|| Error::new(FALLBACK, "non-integer return code"))?;
+        Ok((rc, log))
+    };
+    let result = test_command(&package, path, policy, check, Some(&mut execute))?;
+    Ok(py::merge(&result, json!({"execution": receipt})))
 }
 
 /// One cold command against a verified candidate. No writes returned to the workspace.

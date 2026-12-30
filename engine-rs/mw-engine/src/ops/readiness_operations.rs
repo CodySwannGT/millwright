@@ -892,27 +892,27 @@ fn readiness_control() -> Result<&'static str, Error> {
 }
 
 fn rollout_control() -> Result<&'static str, Error> {
-    Err(crate::pending("delivery_rollout.CONTROL"))
+    Ok(super::delivery_rollout::CONTROL)
 }
 
-fn rollout_enabled(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_rollout.enabled"))
+fn rollout_enabled(policy: &Value) -> Result<Value, Error> {
+    super::delivery_rollout::enabled(policy).map(Value::Bool)
 }
 
-fn assurance_stored(_c: &Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("assurance.stored"))
+fn assurance_stored(c: &Store, p: &Value) -> Result<Value, Error> {
+    Ok(super::assurance::stored(c, p)?.unwrap_or(Value::Null))
 }
 
-fn assurance_approval_valid(_p: &Value, _stored: &Value) -> Result<bool, Error> {
-    Err(crate::pending("assurance.approval_valid"))
+fn assurance_approval_valid(p: &Value, stored: &Value) -> Result<bool, Error> {
+    super::assurance::approval_valid(p, stored)
 }
 
-fn code_review_binding(_c: &Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.binding"))
+fn code_review_binding(c: &Store, p: &Value) -> Result<Value, Error> {
+    super::code_review::binding(c, p)
 }
 
 fn code_review_operation() -> Result<&'static str, Error> {
-    Err(crate::pending("code_review.OPERATION"))
+    Ok(super::review_protocol::OPERATION)
 }
 
 fn delivery_heads(_p: &Value) -> Result<Value, Error> {

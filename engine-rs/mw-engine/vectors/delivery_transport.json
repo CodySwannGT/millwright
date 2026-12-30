@@ -1,0 +1,152 @@
+{
+ "bad_signature": {
+  "body": "",
+  "method": "GET",
+  "outcome": "error:bad_receipt",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 182\r\nX-Signature: 0000000000000000000000000000000000000000000000000000000000000000\r\nConnection: close\r\n\r\n{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"state\": \"passed\", \"log\": \"x\"}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "created": {
+  "body": "{\"a\":1}",
+  "method": "PUT",
+  "outcome": "ok:{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"log\": \"x\", \"state\": \"passed\"}",
+  "reply": "HTTP/1.1 201 Created\r\nContent-Length: 182\r\nX-Signature: 0c8b8b9082a309be312b474fc435e736ebb0aeae0488ef92255194cecd809c93\r\nConnection: close\r\n\r\n{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"state\": \"passed\", \"log\": \"x\"}",
+  "request": "PUT /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "6b57e676cb377463f575dcf3dc0c336d14e184fff82db71a27bcc9d4f3be4670"
+ },
+ "good": {
+  "body": "",
+  "method": "GET",
+  "outcome": "ok:{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"log\": \"x\", \"state\": \"passed\"}",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 182\r\nX-Signature: 0c8b8b9082a309be312b474fc435e736ebb0aeae0488ef92255194cecd809c93\r\nConnection: close\r\n\r\n{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"state\": \"passed\", \"log\": \"x\"}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "good_put": {
+  "body": "{\"a\":1}",
+  "method": "PUT",
+  "outcome": "ok:{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"log\": \"x\", \"state\": \"passed\"}",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 182\r\nX-Signature: 0c8b8b9082a309be312b474fc435e736ebb0aeae0488ef92255194cecd809c93\r\nConnection: close\r\n\r\n{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"state\": \"passed\", \"log\": \"x\"}",
+  "request": "PUT /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "6b57e676cb377463f575dcf3dc0c336d14e184fff82db71a27bcc9d4f3be4670"
+ },
+ "latin_signature": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:TypeError",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 182\r\nX-Signature: \u00e9\r\nConnection: close\r\n\r\n{\"id\": \"eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\", \"state\": \"passed\", \"log\": \"x\"}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "list": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:TypeError",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nX-Signature: f6a3adde0a16fba9f5ca6dc132a6d98931547708e91f55b5a0e8d01bd2cc7671\r\nConnection: close\r\n\r\n[1]",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "missing_get": {
+  "body": "",
+  "method": "GET",
+  "outcome": "none",
+  "reply": "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "missing_put": {
+  "body": "{\"a\":1}",
+  "method": "PUT",
+  "outcome": "raise:HTTPError",
+  "reply": "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "PUT /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "6b57e676cb377463f575dcf3dc0c336d14e184fff82db71a27bcc9d4f3be4670"
+ },
+ "no_input": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:KeyError",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 11\r\nX-Signature: 05e1d2db57e6cbd9f5c610f78f461cddbfca95176b71c235817fa6d953450d90\r\nConnection: close\r\n\r\n{\"id\": \"x\"}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "no_signature": {
+  "body": "",
+  "method": "GET",
+  "outcome": "error:bad_receipt",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "not_json": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:JSONDecodeError",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 4\r\nX-Signature: 41048de316de5426ebb57f3155b5718491bc3d6a69a2cbd096abfb829d3488be\r\nConnection: close\r\n\r\nnope",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "not_modified": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:HTTPError",
+  "reply": "HTTP/1.1 304 Not Modified\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "redirect": {
+  "body": "",
+  "method": "GET",
+  "outcome": "error:REDIRECT_DENIED",
+  "reply": "HTTP/1.1 302 Found\r\nLocation: http://elsewhere/x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "redirect_mailto": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:HTTPError",
+  "reply": "HTTP/1.1 301 Moved\r\nLocation: mailto:x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "redirect_nowhere": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:HTTPError",
+  "reply": "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "redirect_relative": {
+  "body": "",
+  "method": "GET",
+  "outcome": "error:REDIRECT_DENIED",
+  "reply": "HTTP/1.1 307 Temp\r\nLocation: /x\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "refused": {
+  "method": "GET",
+  "outcome": "raise:URLError",
+  "port": 52069,
+  "reply": null
+ },
+ "server_error": {
+  "body": "",
+  "method": "GET",
+  "outcome": "raise:HTTPError",
+  "reply": "HTTP/1.1 500 Oops\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ },
+ "stale": {
+  "body": "",
+  "method": "GET",
+  "outcome": "error:stale_receipt",
+  "reply": "HTTP/1.1 200 OK\r\nContent-Length: 92\r\nX-Signature: 5c1d0dc6a5192a4179f3e9fc82271a4885c8f5808f9a444097b4085dacaee4a1\r\nConnection: close\r\n\r\n{\"id\": \"other\", \"input\": \"015abd7f5cc57a2dd94b7590f04ad8084273905ee33ec5cebeae62276a97f862\"}",
+  "request": "GET /checks/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee HTTP/1.1",
+  "signature": "0feb09eff7bd95eb19bcc3285d61c25251abeb3d838826ef96094dd7258aff2f"
+ }
+}

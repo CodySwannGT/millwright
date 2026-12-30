@@ -16,12 +16,14 @@ pub mod capabilities;
 pub mod check_placement;
 pub mod checkpoint_context;
 pub mod ci_timing;
+pub mod code_review;
 pub mod commission_history;
 pub mod core;
 pub mod delivery_checks;
 pub mod delivery_environment;
 pub mod delivery_review;
 pub mod delivery_rollout;
+pub mod delivery_transport;
 pub mod ebs;
 pub mod economy;
 pub mod economy_report;
@@ -86,6 +88,7 @@ pub const OWNERS: &[Owner] = &[
     github_app::OWNER,
     economy::OWNER,
     feedback::OWNER,
+    code_review::OWNER,
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,

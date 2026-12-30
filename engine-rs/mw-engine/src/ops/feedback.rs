@@ -70,7 +70,9 @@ fn is_int(v: &Value) -> Result<bool, Error> {
         Value::Number(n) if n.is_i64() || n.is_u64() => Ok(true),
         Value::Number(n) => {
             let f = n.as_f64().unwrap_or(0.0);
-            if f.fract() == 0.0 && (f >= 18_446_744_073_709_551_616.0 || f < -9.223_372_036_854_775_808e18) {
+            if f.fract() == 0.0
+                && (f >= 18_446_744_073_709_551_616.0 || f < -9_223_372_036_854_775_808.0)
+            {
                 Err(Error::new(FALLBACK, "integer beyond 64 bits"))
             } else {
                 Ok(false)
@@ -156,7 +158,11 @@ fn int(v: &Value) -> Result<Value, Error> {
         Value::Number(n) => {
             let f = n.as_f64().unwrap_or(f64::NAN);
             if !f.is_finite() {
-                return Err(Error::raised(if f.is_nan() { "ValueError" } else { "OverflowError" }));
+                return Err(Error::raised(if f.is_nan() {
+                    "ValueError"
+                } else {
+                    "OverflowError"
+                }));
             }
             let t = f.trunc();
             if t.abs() < 9.2e18 {
@@ -236,11 +242,7 @@ pub fn identity(a: &Value) -> Result<(), Error> {
         "",
     )?;
     let model = item(a, "model")?;
-    require(
-        model.as_str().is_some_and(model_name),
-        "invalid_model",
-        "",
-    )
+    require(model.as_str().is_some_and(model_name), "invalid_model", "")
 }
 
 /// `usage(c, t, a, metered=False)`: append one disjoint external interval.
@@ -267,8 +269,7 @@ pub fn usage(c: &Store, t: &Value, a: &Value, metered: bool) -> Result<Value, Er
         let (s, e) = (start.as_object(), end.as_object());
         match (s, e) {
             (Some(s), Some(e)) => {
-                dict_keys_eq(s, e)
-                    && s.iter().all(|(k, v)| py::le(v, &e[k]).unwrap_or(false))
+                dict_keys_eq(s, e) && s.iter().all(|(k, v)| py::le(v, &e[k]).unwrap_or(false))
             }
             _ => false,
         }
@@ -282,11 +283,7 @@ pub fn usage(c: &Store, t: &Value, a: &Value, metered: bool) -> Result<Value, Er
         }
         return Ok(old);
     }
-    require(
-        !native_streams(c)?.contains(&stream),
-        "worker_session",
-        "",
-    )?;
+    require(!native_streams(c)?.contains(&stream), "worker_session", "")?;
     for prior in c.all("external_usage")? {
         if py::eq(item(&prior, "stream")?, &a["stream"]) {
             let prior_end = item(&prior, "end")?;
@@ -429,7 +426,11 @@ pub fn plan(c: &Store, t: &Value, a: &Value) -> Result<Value, Error> {
         &["ticket", "revision", "profile", "probability", "tokens"],
     ) && is_int(&expected)?
         && !py::truthy(item(t, "tries")?);
-    let state = if shape { item(t, "state")? } else { &Value::Null };
+    let state = if shape {
+        item(t, "state")?
+    } else {
+        &Value::Null
+    };
     let ok = shape
         && ["submitted", "refined"]
             .iter()
@@ -729,11 +730,7 @@ pub fn assess(row: &Value, items: &[Value], ticket: Option<&Value>) -> Result<Va
 }
 
 /// `assessment(row)` inside `summarize`.
-fn assessment(
-    c: &Store,
-    attempts: &[(Value, Vec<Value>)],
-    row: &Value,
-) -> Result<Value, Error> {
+fn assessment(c: &Store, attempts: &[(Value, Vec<Value>)], row: &Value) -> Result<Value, Error> {
     let ticket = item(row, "ticket")?;
     py::value::hashable(ticket)?;
     let empty = Vec::new();
@@ -835,7 +832,11 @@ pub fn summarize(c: &mut Store, project: &str, ticket: Option<&str>) -> Result<V
     for (key, group) in &groups {
         let (profile, rev, review) = (&key[0], &key[1], key[2] == json!(true));
         let observed: Vec<&Value> = group.iter().filter(|v| !v["error"].is_null()).collect();
-        let endpoint = if review { "review_first_pass" } else { "first_pass" };
+        let endpoint = if review {
+            "review_first_pass"
+        } else {
+            "first_pass"
+        };
         let field = |name: &'static str| group.iter().map(move |v| &v[name]);
         let abs_of = |name: &str| -> Result<Vec<Value>, Error> {
             observed.iter().map(|v| py::abs(&v[name])).collect()
@@ -994,7 +995,11 @@ pub fn packet(c: &Store, t: &Value) -> Result<Value, Error> {
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     if op == "feedback.report" {
-        require(keys_except(a, &["ticket"], &["project"]), "invalid_scope", "")?;
+        require(
+            keys_except(a, &["ticket"], &["project"]),
+            "invalid_scope",
+            "",
+        )?;
         let name = safe_value(item(a, "project")?)?;
         let p = c.need("project", &name)?;
         let project = match item(&p, "id")? {
@@ -1047,7 +1052,9 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let ok = keys_except(
         a,
         &["share"],
-        &["ticket", "revision", "kind", "summary", "session", "evidence"],
+        &[
+            "ticket", "revision", "kind", "summary", "session", "evidence",
+        ],
     ) && get_or(a, "share", json!(false))?.is_boolean()
         && NOTE_KINDS.iter().any(|k| py::eq(&a["kind"], &json!(k)))
         && summary.as_str().is_some_and(|s| {

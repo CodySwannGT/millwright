@@ -497,13 +497,19 @@ fn delivery(w: &Value) -> Result<bool, Error> {
 
 /// `readiness_operations.result(state, reason, owner, step, **evidence)`.
 fn result(
-    _state: &str,
-    _reason: &str,
-    _owner: &str,
-    _step: &str,
-    _evidence: Map<String, Value>,
+    state: &str,
+    reason: &str,
+    owner: &str,
+    step: &str,
+    evidence: Map<String, Value>,
 ) -> Result<Value, Error> {
-    Err(crate::pending("readiness_operations.result"))
+    Ok(super::readiness_operations::result(
+        state,
+        &json!(reason),
+        owner,
+        step,
+        evidence,
+    ))
 }
 
 pub fn gateway(c: &Store, binding: &Value) -> Result<Value, Error> {
@@ -590,8 +596,20 @@ pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
     let kind = item(&src, "kind")?.clone();
     let mut row = match kind.as_str() {
         Some("gateway") => gateway(c, binding.as_ref().unwrap_or(&Value::Null))?,
-        Some("read") => return Err(crate::pending("readiness_operations.broker_read")),
-        Some("integration") => return Err(crate::pending("readiness_operations.integration")),
+        Some("read") => super::readiness_operations::broker_read(c, p, item(&src, "ref")?)?,
+        Some("integration") => {
+            // `row, = integration(...)`: exactly one row.
+            let rows = super::readiness_operations::integration(
+                c,
+                p,
+                item(&src, "id")?,
+                item(&src, "action")?,
+            )?;
+            match <[Value; 1]>::try_from(rows) {
+                Ok([row]) => row,
+                Err(_) => return Err(Error::raised("ValueError")),
+            }
+        }
         Some("check") => return Err(crate::pending("readiness.assess")),
         _ => result(
             "unknown",
