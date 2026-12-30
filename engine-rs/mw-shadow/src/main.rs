@@ -38,7 +38,11 @@ fn reproducible(ordinal: usize) {
 fn python(root: &Path, home: &Path, q: &Value) -> Option<Value> {
     let mut proc = Command::new("python3")
         .args(["-I", "-B"])
-        .arg(root.join("engine-rs/shadow/python_entry.py"))
+        .arg(
+            std::env::var_os("MW_SHADOW_PYTHON_ENTRY")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| root.join("engine-rs/shadow/python_entry.py")),
+        )
         .arg(root.join("engine"))
         .env("MW_HOME", home)
         .stdin(Stdio::piped())
@@ -157,6 +161,17 @@ fn main() -> ExitCode {
             .cloned()
     };
     let flag = |name: &str| args.iter().any(|a| a == name);
+    // mw-shadow --compare-homes A B: compare two homes' stored rows only (used by negative controls).
+    if let Some(i) = args.iter().position(|a| a == "--compare-homes") {
+        let (Some(a), Some(b)) = (args.get(i + 1), args.get(i + 2)) else {
+            eprintln!("--compare-homes needs two homes");
+            return ExitCode::FAILURE;
+        };
+        return match (dump(Path::new(a)), dump(Path::new(b))) {
+            (Ok(x), Ok(y)) if x == y => ExitCode::SUCCESS,
+            _ => ExitCode::FAILURE,
+        };
+    }
     let (Some(root), Some(home), Some(requests)) = (
         get("--root").map(PathBuf::from),
         get("--home").map(PathBuf::from),

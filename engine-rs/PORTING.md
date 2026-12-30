@@ -92,3 +92,5 @@ identical results.
   look-around. Prefer it over ad hoc matching.
 - **Laptop helpers run by the CLI** (`engine/ops_tunnel.py`) move into the `millwright` binary when
   it dispatches to Rust, not into `mw-engine`.
+- **Reference interpreter:** Python 3.14. Record vectors and check standard-library behaviour
+  against it (for example, `sum()` compensates ints after a float in 3.14, not in 3.12).
