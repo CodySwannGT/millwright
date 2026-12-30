@@ -743,8 +743,12 @@ fn inventory(c: &Store, a: &Map<String, Value>, p: &Value) -> Result<Value, Erro
         });
     }
     let enabled = py::sum(&enabled)?;
-    let _ = (bindings, routes, uses, checks, enabled);
-    Err(crate::pending("readiness_inventory.discovery"))
+    let sources = super::readiness_inventory::discovery(c, p)?;
+    Ok(json!({
+        "project": project, "bindings": bindings, "routes": routes, "uses": uses, "checks": checks,
+        "reads": {"configured": reads.len(), "enabled": enabled},
+        "sources": sources,
+    }))
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {

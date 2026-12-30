@@ -19,6 +19,8 @@ pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod delivery_checks;
+pub mod delivery_environment;
+pub mod delivery_review;
 pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy_routes;
@@ -43,9 +45,12 @@ pub mod outcome_samples;
 pub mod preview;
 pub mod publisher_recovery;
 pub mod quality_assets;
+pub mod quality_git;
 pub mod quality_inventory;
 pub mod quality_learning;
+pub mod quality_native;
 pub mod quality_packs;
+pub mod readiness_inventory;
 pub mod readiness_operations;
 pub mod report_writer;
 pub mod response_edits;
@@ -76,6 +81,7 @@ pub const OWNERS: &[Owner] = &[
     friction::OWNER,
     github_app::OWNER,
     assurance::OWNER,
+    delivery_environment::OWNER,
     capabilities::OWNER,
 ];
 

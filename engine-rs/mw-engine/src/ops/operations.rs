@@ -1375,12 +1375,26 @@ mod tests {
 
     #[test]
     fn owners_match_the_catalog() {
-        // Every ported operation (outside the controller and core) belongs to its module's table.
+        // Every ported operation (outside the controller and core) belongs to its module's table,
+        // or to the table of a handler module that passes it on unchanged (`delivery.handle` calls
+        // `delivery_environment.handle(c, op, a)` for the operations it spreads in).
+        let delegates = |handler: &str, module: &str| {
+            std::fs::read_to_string(format!(
+                "{}/../../engine/{handler}.py",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .is_ok_and(|s| s.contains(&format!("return {module}.handle(c, op, a)")))
+        };
         for o in super::super::OWNERS
             .iter()
             .filter(|o| !matches!(o.module, "core" | "operations"))
         {
-            let table = HANDLERS.iter().find(|(m, _)| *m == o.module);
+            let table = HANDLERS.iter().find(|(m, _)| *m == o.module).or_else(|| {
+                HANDLERS.iter().find(|(m, commands)| {
+                    o.ops.iter().all(|op| commands.iter().any(|(c, _)| c == op))
+                        && delegates(m, o.module)
+                })
+            });
             let (_, commands) = table.unwrap_or_else(|| panic!("{} owns no table", o.module));
             for op in o.ops {
                 assert!(
