@@ -86,7 +86,13 @@ When the last run failed for a named cause, the S3 `backups` row shows that caus
 
 ### Retention blocked
 
-`retention_blocked` means the producer found more than four managed local exports and stopped before making a backup. Run the read-only `--inspect-retention` command in [If a fifth file remains](#if-a-fifth-file-remains) to see the exact count and evidence for each file. Move one export out of the backup directory after checking it. The next successful scheduled export and its readback clear the stop. Nothing is exported, uploaded or removed until then.
+`retention_blocked` describes a failed run. The producer counted more than four managed names and stopped before making a backup. Status reads the recorded stop without counting the files again. The same message can still appear after an operator has set a file aside.
+
+* For the verified current ordinary producer, follow [If a fifth file remains](#if-a-fifth-file-remains). Status suggests `--inspect-retention` only when the approved producer matches that program. Verify the actual file before inspection. Never try the flag on an older or staged producer.
+* For a pending staged request, preserve the file and follow [Interrupted export](#interrupted-export). If the producer or count is uncertain, stop and reconcile the evidence before moving any file.
+* If four or fewer managed names remain, leave them in place. If more than four remain, review the evidence and obtain the required maintenance authority before setting any export aside.
+
+Check the next scheduled run and its offsite readback. A lower local count alone cannot confirm a fresh offsite backup.
 
 ## Update a scheduled producer
 

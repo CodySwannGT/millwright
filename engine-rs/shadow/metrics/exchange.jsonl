@@ -78,3 +78,4 @@
 {"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "metrics": ["attempt.started", "intervention.minutes"], "expected": 2}}
 {"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "ack": "<<64:result.receipt>>"}}
 {"op": "metrics.identity", "schema": 1, "args": {"anything": 1}}
+{"op": "metrics.catalog", "schema": 1, "args": {"project": "demo"}}

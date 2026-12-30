@@ -252,6 +252,104 @@ class Prospective(bed.Case):
         self.assertEqual((score["cached"], score["unavailable"], score["measured"]), (1, 1, 0))
         self.assertIsNone(score["brier"])
 
+    def test_post_deploy_observation_is_bound_to_the_original_release_and_artifact(self):
+        self.start()
+        self.stage(note="candidate")
+        self.seal()
+        release = self.c.need("release", self.finish()["release"])
+        result = self.post(release)
+        self.assertEqual(self.scores()["summary"]["measured"], 2)
+        run, = result["runs"]
+        for delta in [dict(project="another"), dict(artifact="other"), dict(runs=[None]),
+                      dict(runs=[dict(run, release="older"), run]), dict(runs=[dict(run, artifact="other")])]:
+            with self.subTest(fields=delta.keys()):
+                self.c.put("post_deploy", release["id"], dict(result, **delta))
+                score = self.scores()["summary"]
+                self.assertEqual((score["measured"], score["unavailable"]), (1, 1))
+        self.c.put("post_deploy", release["id"], result)
+        self.assertEqual(self.scores()["summary"]["measured"], 2)
+
+    def test_unavailable_first_periodic_observation_does_not_become_a_pass(self):
+        self.first_outage("fast", "passed")
+
+    def test_later_escape_remains_visible_after_an_unavailable_observation(self):
+        self.first_outage("slow", "escape")
+
+    def first_outage(self, value, later):
+        import delivery_baseline
+
+        self.adopt()
+        self.deliver(first="base")
+        self.configure()
+        self.stage(load=value, note="verification")
+        prediction = self.seal()
+        rid = self.finish()["release"]
+        with patch.object(delivery_baseline, "run_at", side_effect=core.Error("executor_unavailable")):
+            trace, = self.c.call("check.periodic", dict(project="p"))["results"]
+        self.assertEqual(trace["outcome"], "unavailable")
+        self.assertEqual(trace["runs"][0]["release"], rid)
+        self.assertNotIn("pins", trace["runs"][0])
+
+        def score():
+            result = self.scores()
+            load, = [x for x in result["checks"] if x["check"] == "load"]
+            self.assertEqual((load["state"], load["seconds"], load["release"]), ("unavailable", None, rid))
+            stats = result["summary"]
+            self.assertEqual((stats["unavailable"], stats["unobserved"], stats["measured"]), (1, 0, 1))
+            self.assertFalse(result["live_changes"])
+            return stats
+
+        before = score()
+        trace, = self.c.call("check.periodic", dict(project="p"))["results"]
+        self.assertEqual(trace["outcome"], later)
+        after = score()
+        self.assertEqual((after["brier"], after["proposed_misses"]), (before["brier"], 0))
+        self.assertEqual((after["escapes"], after["missed_escapes"]), (int(later == "escape"),) * 2)
+        self.assertEqual(self.c.need("check_prediction", self.cid), prediction)
+
+    def test_changed_verification_identity_earns_no_forecast_or_escape_credit(self):
+        self.adopt()
+        self.deliver(first="base")
+        self.configure()
+        self.stage(load="slow")
+        self.seal()
+        self.finish()
+        self.c.call("check.periodic", dict(project="p"))
+        trial = self.c.need("prediction_trial", self.cid)
+        original = self.c.need("verification", trial["run"])
+        self.assertEqual(self.scores()["summary"]["missed_escapes"], 1)
+        get = self.c.get
+        for delta in [dict(id="other"), dict(run="other"), dict(ticket="other"),
+                      dict(manifest=dict(original["manifest"], pins={"src": "other"}))]:
+            def swapped(kind, key, *args):
+                if (kind, key) == ("verification", trial["run"]):
+                    return dict(original, **delta)
+                return get(kind, key, *args)
+
+            with self.subTest(fields=list(delta)), patch.object(self.c, "get", side_effect=swapped):
+                result = self.scores()
+                stats = result["summary"]
+                self.assertEqual((stats["measured"], stats["superseded"], stats["escapes"]), (0, 2, 0))
+                self.assertEqual(result["coverage"]["project_escapes"], 1)
+        self.assertEqual(self.c.need("verification", trial["run"]), original)
+
+    def test_a_pass_needs_an_integer_exit_code_and_a_log_retained_for_this_run(self):
+        self.adopt()
+        self.stage()
+        self.seal()
+        self.finish()
+        run = self.c.need("prediction_trial", self.cid)["run"]
+        proof = self.c.need("verification", run)
+        self.assertEqual(self.scores()["summary"]["measured"], 2)
+        ref = self.c.blob(b"another verification")
+        self.assertNotIn(ref, proof["evidence"])
+        first, second = proof["tests"]
+        for field in [dict(rc=False), dict(rc=0.0), dict(log_ref=ref)]:
+            with self.subTest(field=field):
+                self.c.put("verification", run, dict(proof, tests=[dict(first, **field), second]))
+                result = self.scores()["summary"]
+                self.assertEqual((result["measured"], result["unavailable"]), (1, 1))
+
     def test_unmapped_release_request_has_no_deferrable_checks(self):
         self.adopt()
         self.configure()

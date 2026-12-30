@@ -1658,7 +1658,7 @@ pub fn otlp(report: &Value) -> Result<Value, Error> {
 
 /// `metric_outcomes.SCORE_METRICS`.
 fn score_metrics() -> Result<Value, Error> {
-    Err(crate::pending("metric_outcomes.SCORE_METRICS"))
+    Ok(json!(super::metric_outcomes::SCORE_METRICS))
 }
 
 /// `dict(a, **updates)`.

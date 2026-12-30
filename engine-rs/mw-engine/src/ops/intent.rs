@@ -2,33 +2,15 @@
 //! owner. Helper-only: `knowledge` (the `intent.*` and `decision.*` operations), `work`,
 //! `readiness`, `delivery_scope` and `delivery_cases` call it.
 //!
-//! `intent_sources`, `code_review.policy` and `knowledge.governing` are not in Rust in this branch
-//! yet: the local shims below send the request back to Python before any effect.
+//! `code_review.policy` and `knowledge.governing` are not in Rust in this branch yet: the local
+//! shims below send the request back to Python before any effect.
 
-use super::{execution, scopes};
+use super::{execution, intent_sources, scopes};
 use crate::py;
 use crate::pylib;
 use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, now, require, safe};
 use serde_json::{Map, Value, json};
-
-/// `engine/intent_sources.py`, not in Rust yet.
-mod intent_sources {
-    use mw_store::Error;
-    use serde_json::Value;
-
-    pub fn valid(_kind: &Value, _value: &Value) -> Result<bool, Error> {
-        Err(crate::pending("intent_sources.valid"))
-    }
-
-    pub fn validate(_field: &Value) -> Result<(), Error> {
-        Err(crate::pending("intent_sources.validate"))
-    }
-
-    pub fn observations(_project: &Value, _fields: &Value) -> Result<Vec<Value>, Error> {
-        Err(crate::pending("intent_sources.observations"))
-    }
-}
 
 /// `code_review.policy` and `knowledge.governing`, not in Rust yet.
 mod other {
@@ -360,7 +342,7 @@ pub fn known(spec: &Value, decision: &Value) -> Result<Value, Error> {
     };
     for (k, f) in fields {
         let value = get(&values, &k)?;
-        if !intent_sources::valid(&at(&f, "type")?, &value)? {
+        if !intent_sources::valid(&at(&f, "type")?, &value) {
             continue;
         }
         let labels = get_or(decision, "labels", json!({}))?;
@@ -721,7 +703,7 @@ pub fn answer(
                         ok = false;
                         break;
                     };
-                    if !intent_sources::valid(&at(field, "type")?, v)? {
+                    if !intent_sources::valid(&at(field, "type")?, v) {
                         ok = false;
                         break;
                     }
@@ -844,7 +826,7 @@ mod tests {
             check(&case, got);
         }
         if skipped > 0 {
-            eprintln!("{skipped} intent vectors wait for intent_sources or code_review");
+            eprintln!("{skipped} intent vectors wait for code_review");
         }
     }
 }

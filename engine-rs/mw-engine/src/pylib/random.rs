@@ -1,6 +1,7 @@
 //! `random.Random(seed).shuffle(items)` for a `str` seed, as CPython 3.14 computes it: version 2
 //! seeding (`int.from_bytes(seed + sha512(seed).digest())`), the MT19937 generator,
-//! `_randbelow_with_getrandbits` and Fisher-Yates from the end.
+//! `_randbelow_with_getrandbits` and Fisher-Yates from the end. Also `int` and `float` seeds and
+//! `sample(range(n), k)`.
 
 /// The Mersenne Twister state of `random.Random`.
 pub struct Random {
@@ -132,6 +133,116 @@ impl Random {
             items.swap(i, j);
         }
     }
+
+    /// `random.Random(seed)` for an `int` seed (a `bool` counts as its int): the 32-bit words of
+    /// `abs(seed)`, least significant first.
+    pub fn from_int(seed: i128) -> Random {
+        Random::from_magnitude(seed.unsigned_abs())
+    }
+
+    /// `random.Random(seed)` for a `float` seed: CPython seeds with `(size_t)hash(seed)`.
+    pub fn from_float(seed: f64) -> Random {
+        Random::from_magnitude(u128::from(hash_float(seed) as u64))
+    }
+
+    fn from_magnitude(mut n: u128) -> Random {
+        let mut key: Vec<u32> = Vec::new();
+        while n > 0 {
+            key.push(n as u32);
+            n >>= 32;
+        }
+        if key.is_empty() {
+            key.push(0);
+        }
+        let mut r = Random {
+            mt: [0; 624],
+            index: 624,
+        };
+        r.init_by_array(&key);
+        r
+    }
+
+    /// `sample(range(n), k)` for `0 <= k <= n`, CPython 3.14's selection: a pool for large `k`,
+    /// otherwise a set of drawn indexes.
+    pub fn sample_range(&mut self, n: u64, k: u64) -> Vec<u64> {
+        let mut setsize: u64 = 21;
+        if k > 5 {
+            // `4 ** _ceil(_log(k * 3, 4))`, with math.log's float division.
+            let power = (((k * 3) as f64).ln() / 4f64.ln()).ceil() as u32;
+            setsize = setsize.saturating_add(4u64.saturating_pow(power));
+        }
+        let mut result = Vec::with_capacity(k as usize);
+        if n <= setsize {
+            let mut pool: Vec<u64> = (0..n).collect();
+            for i in 0..k {
+                let j = self.randbelow(n - i) as usize;
+                result.push(pool[j]);
+                pool[j] = pool[(n - i - 1) as usize];
+            }
+        } else {
+            let mut selected = std::collections::HashSet::new();
+            for _ in 0..k {
+                let mut j = self.randbelow(n);
+                while selected.contains(&j) {
+                    j = self.randbelow(n);
+                }
+                selected.insert(j);
+                result.push(j);
+            }
+        }
+        result
+    }
+}
+
+/// `hash(x)` for a finite float, as CPython's `_Py_HashDouble` (modulus 2**61 - 1).
+pub fn hash_float(v: f64) -> i64 {
+    const BITS: i32 = 61;
+    const MODULUS: u64 = (1 << BITS) - 1;
+    if !v.is_finite() {
+        return 0;
+    }
+    // frexp: v = m * 2**e with 0.5 <= |m| < 1.
+    let (mut m, mut e) = frexp(v);
+    let mut sign: i64 = 1;
+    if m < 0.0 {
+        sign = -1;
+        m = -m;
+    }
+    let mut x: u64 = 0;
+    while m != 0.0 {
+        x = ((x << 28) & MODULUS) | (x >> (BITS - 28));
+        m *= 268_435_456.0;
+        e -= 28;
+        let y = m as u64;
+        m -= y as f64;
+        x += y;
+        if x >= MODULUS {
+            x -= MODULUS;
+        }
+    }
+    let e = if e >= 0 {
+        e % BITS
+    } else {
+        BITS - 1 - ((-1 - e) % BITS)
+    };
+    x = ((x << e) & MODULUS) | (x >> (BITS - e));
+    let x = (x as i64).wrapping_mul(sign);
+    if x == -1 { -2 } else { x }
+}
+
+fn frexp(v: f64) -> (f64, i32) {
+    if v == 0.0 {
+        return (v, 0);
+    }
+    let bits = v.to_bits();
+    let exp = ((bits >> 52) & 0x7ff) as i32;
+    if exp == 0 {
+        // Subnormal: normalize first.
+        let (m, e) = frexp(v * 2f64.powi(64));
+        return (m, e - 64);
+    }
+    let m = f64::from_bits((bits & !(0x7ff << 52)) | (1022 << 52));
+    (m, exp - 1022)
 }
 
 /// SHA-512 (FIPS 180-4).

@@ -92,11 +92,19 @@ class RemoteCase(base.bed.Case):
         self.target = dict(origin=url, credential="receiver")
         self.telemetry = dict(source="health", credential="observer")
 
-    def observe(self, r, seq=1, **kw):
+    def sample(self, r, seq=1, **kw):
         sample = dict(dict(event="sample"+str(seq), release=r["id"], samples=100, p95=25, duplicates=0,
                       healthy=True, errors=0, source="health", cohort=r["exposure"], sequence=seq, at=core.now()), **kw)
         body = core.canonical(["millwright.telemetry.v1", self.c.instance, "p", sample])
-        return self.c.call("release.observe", dict(sample, signature=mac(self.observer, body)))
+        return dict(sample, signature=mac(self.observer, body))
+
+    def observe(self, r, seq=1, **kw):
+        return self.c.call("release.observe", self.sample(r, seq, **kw))
+
+    def later(self, r, **kw):
+        with patch("time.time", return_value=core.now()+1):
+            return self.observe(r, **kw)
+
 
 class Enrollment(RemoteCase):
     def test_existing_target_can_add_its_first_observer_when_enrolling(self):
@@ -111,8 +119,8 @@ class Enrollment(RemoteCase):
         self.assertEqual(delivery.production(self.c, self.base), self.base["receipt"])
         r = self.deploy()
         self.post(r)
-        self.assertEqual(self.observe(r)["state"], "active")
-        self.assertEqual(self.observe(self.c.need("release", r["id"]), seq=2, healthy=False)["state"], "withdrawn")
+        self.assertEqual(self.later(r)["state"], "active")
+        self.assertEqual(self.later(self.c.need("release", r["id"]), seq=2, healthy=False)["state"], "withdrawn")
         self.assertEqual(self.receiver.active, self.base["id"])
 
     def test_observer_replacement_target_change_and_other_policy_changes_stay_fenced(self):
@@ -142,7 +150,7 @@ class Remote(RemoteCase):
                         raise TimeoutError()
                 return original(req, **kw)
             with patch.object(self.receiver, "open", stall), self.code("deployment_uncertain"):
-                self.observe(r, seq=seq)
+                self.later(r, seq=seq)
             current = self.c.need("release", r["id"])
             self.assertEqual(current["state"], "canary")
             self.assertNotIn("activating", current)
@@ -150,7 +158,7 @@ class Remote(RemoteCase):
             self.assertEqual(self.receiver.active, self.base["id"])
             self.assertEqual(self.c.call("release.reconcile", dict(release=r["id"]))["state"], "canary")
         self.assertEqual([p["state"] for p in self.c.all("promotion")], ["not_sent", "not_sent"])
-        self.assertEqual(self.observe(r, seq=3)["state"], "active")
+        self.assertEqual(self.later(r, seq=3)["state"], "active")
         self.assertEqual(len(self.receiver.writes), 3)
         self.assertEqual(self.receiver.active, r["id"])
 
@@ -166,7 +174,7 @@ class Remote(RemoteCase):
                     self.receiver.receipts[req.selector]["healthy"] = False
             return original(req, **kw)
         with patch.object(self.receiver, "open", worsen):
-            result = self.observe(r)
+            result = self.later(r)
         self.assertEqual(result["state"], "withdrawn")
         self.assertEqual(self.receiver.active, self.base["id"])
         self.assertFalse(any(path.startswith("/promotions/") for path in self.receiver.writes))
@@ -184,11 +192,11 @@ class Remote(RemoteCase):
             return original(req, **kw)
         with patch.object(self.receiver, "open", drop):
             with self.code("deployment_uncertain"):
-                self.observe(r)
+                self.later(r)
             with self.code("deployment_uncertain"):
                 self.c.call("release.reconcile", dict(release=r["id"]))
             with self.code("promotion_pending"):
-                self.observe(r, seq=2)
+                self.later(r, seq=2)
         self.assertEqual(len(attempts), 1)
         self.assertTrue(self.c.need("release", r["id"])["activating"])
         self.assertEqual(self.receiver.active, self.base["id"])
@@ -201,11 +209,11 @@ class Remote(RemoteCase):
             self.observe(r, cohort=100)
         self.assertEqual(self.observe(r)["state"], "canary")
         self.assertEqual(self.post(r)["state"], "passed")
-        active = self.observe(r, seq=2)
+        active = self.later(r, seq=2)
         self.assertEqual((active["state"], self.receiver.active), ("active", r["id"]))
         self.assertEqual(delivery.production(self.c, active), active["receipt"])
         self.assertEqual(len(self.receiver.writes), 3)
-        self.assertEqual(self.observe(active, seq=3, duplicates=1)["state"], "withdrawn")
+        self.assertEqual(self.later(active, seq=3, duplicates=1)["state"], "withdrawn")
         self.assertEqual(self.receiver.active, self.base["id"])
 
     def test_lost_promotion_acknowledgement_is_read_back_without_resending(self):
@@ -213,7 +221,7 @@ class Remote(RemoteCase):
         self.post(r)
         self.receiver.lose = "promotions"
         with self.code("deployment_uncertain"):
-            self.observe(r)
+            self.later(r)
         self.assertEqual((self.receiver.active, len(self.receiver.writes)), (r["id"], 3))
         self.assertEqual(self.c.need("deployment", "p")["active"], self.base["id"])
         for _ in range(2):
@@ -233,7 +241,7 @@ class Remote(RemoteCase):
         self.assertEqual(self.c.need("ticket", canary["manifest"]["ticket"])["state"], "observing")
         self.assertEqual((self.receiver.active, len(self.receiver.writes)), (self.base["id"], 2))
         self.post(canary)
-        self.assertEqual(self.observe(canary)["state"], "active")
+        self.assertEqual(self.later(canary)["state"], "active")
 
     def test_unverified_receipt_and_changed_exposure_block_advance(self):
         r = self.deploy()
@@ -272,10 +280,10 @@ class Remote(RemoteCase):
     def test_lost_rollback_reply_after_full_exposure_recovers_on_idle_tick(self):
         r = self.deploy()
         self.post(r)
-        active = self.observe(r)
+        active = self.later(r)
         self.receiver.lose = "rollbacks"
         with self.code("deployment_uncertain"):
-            self.observe(active, seq=2, healthy=False)
+            self.later(active, seq=2, healthy=False)
         count = len(self.receiver.writes)
         self.c.call("tick", {})
         self.assertEqual(self.c.need("release", r["id"])["state"], "withdrawn")
@@ -299,4 +307,440 @@ class Remote(RemoteCase):
             with self.code("stale_telemetry"):
                 self.observe(r, at=early)
             self.assertEqual(self.receiver.canary, r["id"])
-            self.assertEqual(self.observe(r, seq=2)["state"], "active")
+            self.assertEqual(self.later(r, seq=2)["state"], "active")
+
+    def test_same_second_sample_cannot_establish_order_even_when_delivered_later(self):
+        r = self.deploy()
+        finish = core.now()+10
+        with patch("time.time", return_value=finish):
+            early = self.sample(r)
+            self.assertEqual(self.post(r)["runs"][-1]["finished"], finish)
+            ambiguous = self.sample(r, seq=2)
+        with patch("time.time", return_value=finish+1):
+            for request in (early, ambiguous):
+                with self.code("stale_telemetry"):
+                    self.c.call("release.observe", request)
+                self.assertEqual(self.receiver.canary, r["id"])
+                self.assertEqual(len(self.receiver.writes), 2)
+                self.assertFalse(self.c.all("promotion"))
+            self.assertEqual(self.observe(r, seq=3)["state"], "active")
+            self.assertEqual(len(self.receiver.writes), 3)
+
+    def test_same_second_negative_observation_still_withdraws(self):
+        r = self.deploy()
+        with patch("time.time", return_value=core.now()+10):
+            self.post(r)
+            self.assertEqual(self.observe(r, healthy=False)["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertIsNone(self.receiver.canary)
+
+    def test_older_same_second_promotion_can_be_withdrawn_but_never_reused(self):
+        r = self.deploy()
+        with patch("time.time", return_value=core.now()+5):
+            self.post(r)
+            self.receiver.lose = "promotions"
+            # Simulate the previous controller's inclusive timestamp comparison.
+            with patch("delivery_rollout.after_checks"), self.code("deployment_uncertain"):
+                self.observe(r)
+            self.assertEqual(self.receiver.active, r["id"])
+            with self.code("stale_telemetry"):
+                self.c.call("release.reconcile", dict(release=r["id"]))
+            with self.code("promotion_pending"):
+                self.later(r, seq=2)
+            self.assertEqual(len(self.receiver.writes), 3)
+            self.c.call("release.rollback", dict(release=r["id"]))
+        self.assertEqual(len(self.receiver.writes), 4)
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertEqual(self.c.need("release", r["id"])["state"], "withdrawn")
+
+    def promote_first(self):
+        first = self.base
+        r = self.deploy()
+        self.post(r)
+        self.base = self.later(r)
+        return first
+
+    def test_bad_predecessor_before_first_canary_write_restores_without_installing(self):
+        first = self.promote_first()
+        self.receiver.receipts["/releases/"+self.base["id"]]["healthy"] = False
+        with self.code("predecessor_unhealthy"):
+            self.deliver(nextfile="beta")
+        self.assertIsNone(self.receiver.canary)
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 4)
+        self.assertEqual(self.receiver.receipts[self.receiver.writes[-1]]["expected"], self.base["id"])
+        r, = [x for x in self.c.all("release") if x["manifest"]["previous"] == self.base["id"]]
+        self.assertEqual(r["state"], "withdrawn")
+        self.assertNotIn("canary_until", r)
+        self.assertNotIn("receipt", r)
+        self.assertIsNone(self.c.need("deployment", "p")["pending"])
+        self.assertEqual(self.c.need("ticket", r["manifest"]["ticket"])["state"], "suspended")
+        self.assertEqual(len(self.c.all("incident")), 2)
+        self.assertEqual(self.c.need("incident", self.base["id"])["cause"], "unhealthy predecessor on readback")
+
+    def test_malformed_predecessor_before_first_canary_is_not_evidence_of_failure(self):
+        self.promote_first()
+        path = "/releases/"+self.base["id"]
+        previous = self.receiver.receipts[path]
+        self.receiver.receipts[path] = dict(previous, artifact="wrong", healthy=False)
+        with self.code("predecessor_unconfirmed"):
+            self.deliver(nextfile="beta")
+        rid = self.c.need("deployment", "p")["pending"]
+        reservation = self.c.need("release", rid)
+        cancel = dict(release=rid, expected=reservation["rev"])
+        self.assertNotIn("canary_until", reservation)
+        self.assertEqual(reservation["install_refusal"]["state"], "not_sent")
+        with self.code("deployment_uncertain"):
+            self.c.call("release.cancel_unsent", cancel)
+        with self.code("installation_uncertain"):
+            self.c.call("release.rollback", dict(release=rid))
+        self.receiver.receipts[path] = previous
+        with self.code("installation_uncertain"):
+            self.c.call("release.reconcile", dict(release=rid))
+        ticket = self.c.need("release", rid)["manifest"]["ticket"]
+        self.assertEqual(self.c.need("ticket", ticket)["state"], "suspended")
+        self.assertFalse(self.c.all("incident"))
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertEqual(len(self.receiver.writes), 3)
+        deployment = self.c.need("deployment", "p")
+        verified = self.c.need("verified", "p")
+        with patch.object(self.c, "actor", "other"), self.code("denied"):
+            self.c.call("release.cancel_unsent", cancel)
+        for wrong in (dict(release=rid), dict(cancel, expected=True), dict(cancel, retry=True)):
+            with self.code("invalid_cancellation"):
+                self.c.call("release.cancel_unsent", wrong)
+        cleared = self.c.call("release.cancel_unsent", cancel)
+        self.assertEqual(cleared["state"], "withdrawn")
+        self.assertEqual(cleared["cancelled_unsent"], reservation["rev"])
+        self.assertEqual(self.c.need("ticket", ticket)["state"], "suspended")
+        self.assertEqual(self.c.need("verified", "p"), verified)
+        self.assertEqual(self.c.need("deployment", "p")["sequence"], deployment["sequence"])
+        self.assertIsNone(self.c.need("deployment", "p")["pending"])
+        with patch.object(self.receiver, "open", side_effect=AssertionError("repeated read")):
+            self.assertEqual(self.c.call("release.cancel_unsent", cancel), cleared)
+            with self.code("stale_revision"):
+                self.c.call("release.cancel_unsent", dict(cancel, expected=reservation["rev"]+2))
+        self.assertFalse(self.c.all("incident"))
+        self.assertEqual(len(self.receiver.writes), 3)
+
+    def test_cancel_needs_the_original_unsent_reservation_and_suspended_attempt(self):
+        with patch.object(self.receiver, "open", side_effect=TimeoutError()), self.code("predecessor_unconfirmed"):
+            self.deliver(nextfile="beta")
+        need = self.c.need
+        d = need("deployment", "p")
+        r = need("release", d["pending"])
+        marker = r["install_refusal"]
+        cand = need("candidate", r["manifest"]["candidate"])
+        t = need("ticket", cand["ticket"])
+        slot = need("attempt", cand["attempt"])
+        project = need("project", "p")
+        variants = [
+            ("release", r, dict(install_refusal=None)),
+            ("release", r, dict(install_refusal=dict(marker, state="pending"))),
+            ("release", r, dict(canary_until=core.now()+60)),
+            ("release", r, dict(receipt={})),
+            ("release", r, dict(activating="other")),
+            ("release", r, dict(restoring={})),
+            ("attempt", slot, dict(state="active")),
+            ("ticket", t, dict(attempt="new")),
+            ("ticket", t, dict(last_attempt="new")),
+            ("ticket", t, dict(cause="stale_intent")),
+            ("deployment", d, dict(sequence=d["sequence"]+1)),
+            ("deployment", d, dict(active="other")),
+            ("deployment", d, dict(pending="other")),
+        ]
+        for kind, row in (("ticket", t), ("attempt", slot), ("release", r), ("project", project),
+                          ("candidate", cand), ("deployment", d)):
+            variants.append((kind, row, dict(rev=row["rev"]+1)))
+        for kind, row, changes in variants:
+            def altered(k, key):
+                return dict(row, **changes) if (k, key) == (kind, row["id"]) else need(k, key)
+
+            expected = "stale_revision" if kind == "release" and "rev" in changes else "installation_uncertain"
+            with self.subTest(kind=kind, fields=list(changes)), patch.object(self.c, "need", side_effect=altered), \
+                    patch.object(self.receiver, "open", side_effect=AssertionError("unexpected target access")), \
+                    self.code(expected):
+                self.c.call("release.cancel_unsent", dict(release=r["id"], expected=r["rev"]))
+        self.assertEqual(need("deployment", "p"), d)
+        self.assertEqual(need("release", r["id"]), r)
+
+    def test_delayed_cancel_can_never_resume_a_remote_withdrawal(self):
+        first = self.promote_first()
+        with patch.object(self.receiver, "open", side_effect=TimeoutError()), self.code("predecessor_unconfirmed"):
+            self.deliver(nextfile="beta")
+        r = self.c.need("release", self.c.need("deployment", "p")["pending"])
+        cancel = dict(release=r["id"], expected=r["rev"])
+        read = self.receiver.open
+
+        def unavailable(req, **kw):
+            if req.selector.startswith("/rollbacks/"):
+                raise TimeoutError()
+            return read(req, **kw)
+
+        with patch.object(self.receiver, "open", side_effect=unavailable), self.code("deployment_uncertain"):
+            self.later(self.base, seq=2, healthy=False)
+        self.c.db.rollback()
+        self.c.lock()
+        withdrawal = self.c.need("release", r["id"])
+        self.assertEqual(withdrawal["state"], "withdrawing")
+        with patch.object(self.receiver, "open", side_effect=AssertionError("unexpected target access")):
+            with self.code("stale_revision"):
+                self.c.call("release.cancel_unsent", cancel)
+            with self.code("installation_uncertain"):
+                self.c.call("release.cancel_unsent", dict(cancel, expected=withdrawal["rev"]))
+        self.assertEqual(self.c.need("release", r["id"]), withdrawal)
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertEqual(len(self.receiver.writes), 3)
+        self.c.call("tick", {})
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 4)
+
+    def test_lost_install_then_bad_predecessor_requires_the_canary_receipt(self):
+        first = self.promote_first()
+        self.receiver.lose = "canaries"
+        with self.code("deployment_uncertain"):
+            self.deliver(nextfile="beta")
+        rid = self.receiver.canary
+        self.assertNotIn("install_refusal", self.c.need("release", rid))
+        with self.code("installation_uncertain"):
+            self.c.call("release.rollback", dict(release=rid))
+        with self.code("installation_uncertain"):
+            self.c.call("release.cancel_unsent", dict(release=rid, expected=self.c.need("release", rid)["rev"]))
+        self.receiver.receipts["/releases/"+self.base["id"]]["healthy"] = False
+        path = "/canaries/"+rid
+        receipt = self.receiver.receipts.pop(path)
+        with self.code("deployment_uncertain"):
+            self.c.call("release.reconcile", dict(release=rid))
+        self.assertEqual(self.c.need("release", rid)["state"], "withdrawing")
+        self.assertEqual(len(self.receiver.writes), 4)
+        self.receiver.receipts[path] = receipt
+        self.c.call("tick", {})
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 5)
+        self.assertEqual(self.receiver.receipts[self.receiver.writes[-1]]["expected"], rid)
+        self.assertEqual(self.c.need("release", rid)["state"], "withdrawn")
+        ticket = self.c.need("release", rid)["manifest"]["ticket"]
+        self.assertEqual(self.c.need("ticket", ticket)["state"], "suspended")
+        self.assertEqual(len(self.c.all("incident")), 2)
+
+    def interrupt_read(self, release, seq):
+        read = self.receiver.open
+
+        def offline(request, **kw):
+            if request.method == "GET" and request.selector.startswith("/rollbacks/"):
+                raise TimeoutError()
+            return read(request, **kw)
+
+        with patch.object(self.receiver, "open", side_effect=offline), self.code("deployment_uncertain"):
+            self.later(release, seq=seq, healthy=False)
+        self.c.db.rollback()
+        self.c.lock()
+        record, = self.c.all("rollback")
+        self.assertEqual(record["state"], "not_sent")
+        self.assertEqual(record["payload"]["expected"], self.receiver.canary)
+        self.assertEqual(len(self.receiver.writes), 4)
+        return record
+
+    def test_first_read_error_during_paired_withdrawal_retries_only_the_unsent_change(self):
+        first = self.promote_first()
+        pending = self.deploy(nextfile="beta")
+        record = self.interrupt_read(self.base, 2)
+        self.assertEqual(record["payload"]["restore"], first["id"])
+        self.c.call("tick", {})
+        self.c.call("tick", {})
+        self.assertEqual(self.receiver.writes[4:], ["/rollbacks/"+record["id"]])
+        self.assertEqual(self.c.need("rollback", record["id"])["state"], "confirmed")
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(self.c.need("release", pending["id"])["state"], "withdrawn")
+
+    def test_an_unsent_withdrawal_does_not_require_a_receipt_for_the_bad_predecessor(self):
+        first = self.promote_first()
+        pending = self.deploy(nextfile="beta")
+        record = self.interrupt_read(pending, 1)
+        self.assertEqual(record["payload"]["restore"], self.base["id"])
+        self.assertEqual(self.later(self.base, seq=2, healthy=False)["state"], "withdrawn")
+        self.assertEqual(len(self.receiver.writes), 5)
+        self.assertNotIn("/rollbacks/"+record["id"], self.receiver.writes)
+        self.assertEqual(self.receiver.receipts[self.receiver.writes[-1]]["expected"], pending["id"])
+        self.assertEqual(self.receiver.active, first["id"])
+
+    def test_uncertain_single_withdrawal_is_read_only_even_after_another_read_fails(self):
+        r = self.deploy()
+        self.receiver.lose = "rollbacks"
+        with self.code("deployment_uncertain"):
+            self.observe(r, healthy=False)
+        self.c.db.rollback()
+        self.c.lock()
+        writes = self.receiver.writes.copy()
+        path = writes[-1]
+        receipt = self.receiver.receipts.pop(path)
+        with patch.object(self.receiver, "open", side_effect=TimeoutError()):
+            self.c.call("tick", {})
+        self.c.call("tick", {})
+        record, = self.c.all("rollback")
+        self.assertEqual(record["state"], "pending")
+        self.assertFalse(self.c.all("incident"))
+        self.receiver.receipts[path] = receipt
+        self.c.call("tick", {})
+        self.assertEqual(self.receiver.writes, writes)
+        self.assertEqual(self.c.need("release", r["id"])["state"], "withdrawn")
+
+    def test_bad_active_during_canary_restores_directly_after_lost_reply(self):
+        first = self.promote_first()
+        pending = self.deploy(nextfile="beta")
+        self.receiver.lose = "rollbacks"
+        with patch("time.time", return_value=core.now()+2):
+            bad = self.sample(self.base, seq=2, healthy=False)
+            with self.code("deployment_uncertain"):
+                self.c.call("release.observe", bad)
+        self.c.db.rollback()
+        self.c.lock()
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertIsNone(self.receiver.canary)
+        for r in (self.base, pending):
+            self.assertEqual(self.c.need("release", r["id"])["state"], "withdrawing")
+        writes = list(self.receiver.writes)
+        self.assertEqual(len(writes), 5)
+        path = writes[-1]
+        self.assertEqual(self.receiver.receipts[path]["expected"], pending["id"])
+        receipt = self.receiver.receipts.pop(path)
+        self.c.call("tick", {})
+        self.assertEqual(self.c.need("release", pending["id"])["state"], "withdrawing")
+        self.receiver.receipts[path] = dict(receipt, artifact="wrong")
+        self.c.call("tick", {})
+        self.assertFalse(self.c.all("incident"))
+        self.receiver.receipts[path] = receipt
+        self.c.call("tick", {})
+        self.assertEqual(self.receiver.writes, writes)
+        self.assertEqual(self.c.need("deployment", "p")["active"], first["id"])
+        self.assertEqual(len(self.c.all("incident")), 2)
+        for r in (self.base, pending):
+            self.assertEqual(self.c.need("release", r["id"])["state"], "withdrawn")
+        self.assertEqual(self.c.call("release.observe", bad)["state"], "withdrawn")
+        self.assertEqual(self.receiver.writes, writes)
+
+    def test_lost_canary_install_can_only_be_read_back_before_withdrawal(self):
+        first = self.promote_first()
+        self.receiver.lose = "canaries"
+        with self.code("deployment_uncertain"):
+            self.deploy(nextfile="beta")
+        rid = self.receiver.canary
+        path = "/canaries/"+rid
+        receipt = self.receiver.receipts.pop(path)
+        with self.code("deployment_uncertain"):
+            self.later(self.base, seq=2, healthy=False)
+        self.assertEqual(len(self.receiver.writes), 4)
+        with self.code("pending_release"):
+            self.c.call("release.reconcile", dict(release=rid))
+        self.receiver.receipts[path] = receipt
+        self.c.call("tick", {})
+        self.assertEqual(len(self.receiver.writes), 5)
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(self.c.need("release", rid)["receipt"], receipt)
+        self.assertEqual(self.c.need("release", rid)["state"], "withdrawn")
+
+    def test_confirm_interrupted_prior_withdrawal_before_changing_active(self):
+        first = self.promote_first()
+        pending = self.deploy(nextfile="beta")
+        self.receiver.lose = "rollbacks"
+        with self.code("deployment_uncertain"):
+            self.observe(pending, healthy=False)
+        start = self.c.need("release", pending["id"])["restoring"]["start"]
+        path = self.receiver.writes[-1]
+        receipt = self.receiver.receipts.pop(path)
+        with self.code("rollback_uncertain"):
+            self.later(self.base, seq=2, duplicates=1)
+        self.assertEqual(len(self.receiver.writes), 5)
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.receiver.receipts[path] = receipt
+        self.c.call("tick", {})
+        self.assertEqual(len(self.receiver.writes), 6)
+        self.assertEqual(self.receiver.receipts[self.receiver.writes[-1]]["expected"], self.base["id"])
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(self.c.need("release", pending["id"])["restoration"]["start"], start)
+        self.assertEqual(self.c.need("deployment", "p")["active"], first["id"])
+
+    def test_active_fails_after_canary_promotion_reply_was_lost(self):
+        first = self.promote_first()
+        pending = self.deploy(nextfile="beta")
+        self.post(pending)
+        self.receiver.lose = "promotions"
+        with self.code("deployment_uncertain"):
+            self.later(pending)
+        self.assertEqual(self.receiver.active, pending["id"])
+        self.assertEqual(self.later(self.base, seq=2, errors=4)["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 6)
+        with self.code("stale_candidate"):
+            self.c.call("release.reconcile", dict(release=pending["id"]))
+        self.assertEqual(len(self.receiver.writes), 6)
+
+    def test_unhealthy_predecessor_read_prevents_promotion(self):
+        first = self.promote_first()
+        r = self.deploy(nextfile="beta")
+        self.post(r)
+        self.receiver.receipts["/releases/"+self.base["id"]]["healthy"] = False
+        self.assertEqual(self.later(r)["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 5)
+        self.assertTrue(self.receiver.writes[-1].startswith("/rollbacks/"))
+        self.assertEqual(self.c.need("release", self.base["id"])["state"], "withdrawn")
+        self.assertCountEqual([p["state"] for p in self.c.all("promotion")], ["confirmed", "not_sent"])
+
+    def test_mismatched_predecessor_health_cannot_trigger_a_write(self):
+        first = self.promote_first()
+        r = self.deploy(nextfile="beta")
+        self.post(r)
+        path = "/releases/"+self.base["id"]
+        previous = self.receiver.receipts[path]
+        for seq, changed in enumerate((dict(exposure=17), dict(artifact="wrong"), dict(release=first["id"])), 1):
+            self.receiver.receipts[path] = dict(previous, healthy=False, **changed)
+            with self.code("deployment_uncertain"):
+                self.later(r, seq=seq)
+            self.assertEqual(len(self.receiver.writes), 4)
+            self.assertFalse(self.c.all("incident"))
+            self.assertEqual(self.receiver.canary, r["id"])
+        self.receiver.receipts[path] = previous
+        self.assertEqual(self.later(r, seq=4)["state"], "active")
+
+    def test_signed_unhealthy_full_readback_withdraws_after_promotion(self):
+        r = self.deploy()
+        self.post(r)
+        original = self.receiver.open
+
+        def unhealthy(req, **kw):
+            if req.method == "GET" and req.selector == "/releases/"+r["id"]:
+                self.receiver.receipts[req.selector]["healthy"] = False
+            return original(req, **kw)
+
+        with patch.object(self.receiver, "open", unhealthy):
+            result = self.later(r)
+        self.assertEqual(result["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertEqual(len(self.receiver.writes), 4)
+        self.assertEqual(self.c.need("ticket", r["manifest"]["ticket"])["state"], "suspended")
+        self.assertEqual(self.c.all("promotion")[0]["state"], "confirmed")
+
+    def test_lost_promotion_reply_followed_by_bad_readback_never_completes_ticket(self):
+        r = self.deploy()
+        self.post(r)
+        self.receiver.lose = "promotions"
+        with self.code("deployment_uncertain"):
+            self.later(r)
+        self.receiver.receipts["/releases/"+r["id"]]["healthy"] = False
+        result = self.c.call("release.reconcile", dict(release=r["id"]))
+        self.assertEqual(result["state"], "withdrawn")
+        self.assertEqual(len(self.receiver.writes), 4)
+        self.assertEqual(self.receiver.active, self.base["id"])
+        self.assertEqual(self.c.need("ticket", r["manifest"]["ticket"])["state"], "suspended")
+
+    def test_receiver_reports_unhealthy_fallback_during_withdrawal(self):
+        first = self.promote_first()
+        r = self.deploy(nextfile="beta")
+        self.receiver.receipts["/releases/"+self.base["id"]]["healthy"] = False
+        self.assertEqual(self.observe(r, healthy=False)["state"], "withdrawn")
+        self.assertEqual(self.receiver.active, first["id"])
+        self.assertEqual(len(self.receiver.writes), 6)
+        self.assertEqual(self.c.need("deployment", "p")["active"], first["id"])
+        for ref in (self.base, r):
+            self.assertEqual(self.c.need("incident", ref["id"])["restored"], first["id"])
