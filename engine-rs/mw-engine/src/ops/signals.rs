@@ -688,7 +688,12 @@ pub fn save_route(c: &mut Store, route: &Value, expected: &Value) -> Result<Valu
 // ---- Provider requests -----------------------------------------------------------------------
 
 /// `ops.secret(c, ref, action, project)`.
-fn secret(c: &mut Store, reference: &Value, action: &str, project: &Value) -> Result<String, Error> {
+fn secret(
+    c: &mut Store,
+    reference: &Value,
+    action: &str,
+    project: &Value,
+) -> Result<String, Error> {
     super::ops::secret(c, reference, &json!(action), project, &Value::Null, false)
 }
 
@@ -1439,19 +1444,18 @@ fn sync_pages(
             return Err(Error::raised("TypeError").into());
         };
         for marker in MARKER.findall(body) {
-            if let Some(e) = c.get("effect", marker)?.filter(py::truthy) {
-                if at(&e, "route")? == &json!(rid)
-                    && at(&e, "action")? == "issue"
-                    && at(&e, "state")? == "uncertain"
-                {
-                    put(
-                        c,
-                        "effect",
-                        marker,
-                        &with(&e, json!({"state": "delivered", "receipt": row.key})),
-                        None,
-                    )?;
-                }
+            if let Some(e) = c.get("effect", marker)?.filter(py::truthy)
+                && at(&e, "route")? == &json!(rid)
+                && at(&e, "action")? == "issue"
+                && at(&e, "state")? == "uncertain"
+            {
+                put(
+                    c,
+                    "effect",
+                    marker,
+                    &with(&e, json!({"state": "delivered", "receipt": row.key})),
+                    None,
+                )?;
             }
         }
     }
@@ -1467,22 +1471,23 @@ fn sync_pages(
         if py::eq(at(&signal, "project")?, &project) && py::truthy(get(&signal, "pending_source")?)
         {
             let link = record(c, "source", at(&signal, "pending_source")?)?;
-            if let Some(link) = link.filter(py::truthy) {
-                if at(&link, "route")? == &json!(rid) && member(&seen, at(&link, "external")?)? {
-                    let id = key_of(at(&signal, "id")?)?.to_string();
-                    let saved = put(
-                        c,
-                        "signal",
-                        &id,
-                        &with(
-                            &signal,
-                            json!({"ticket": at(&link, "ticket")?, "disposition": "linked",
-                                   "pending_source": null}),
-                        ),
-                        None,
-                    )?;
-                    ticket_investigation::linked(c, saved)?;
-                }
+            if let Some(link) = link.filter(py::truthy)
+                && at(&link, "route")? == &json!(rid)
+                && member(&seen, at(&link, "external")?)?
+            {
+                let id = key_of(at(&signal, "id")?)?.to_string();
+                let saved = put(
+                    c,
+                    "signal",
+                    &id,
+                    &with(
+                        &signal,
+                        json!({"ticket": at(&link, "ticket")?, "disposition": "linked",
+                               "pending_source": null}),
+                    ),
+                    None,
+                )?;
+                ticket_investigation::linked(c, saved)?;
             }
         }
     }
@@ -1894,12 +1899,11 @@ pub fn deployment_order(route: &Value, deployment: &Value, status: &Value) -> Re
     }
     let created = get(status, "created_at")?;
     let mut stamp = Value::Null;
-    if let Value::String(s) = created {
-        if let Ok(Some(micros)) = super::metric_ci::fromisoformat(s) {
-            if let Some(text) = utc_isoformat(micros) {
-                stamp = json!(text);
-            }
-        }
+    if let Value::String(s) = created
+        && let Ok(Some(micros)) = super::metric_ci::fromisoformat(s)
+        && let Some(text) = utc_isoformat(micros)
+    {
+        stamp = json!(text);
     }
     let source = dig(&json!([
         at(route, "origin")?,
@@ -1951,12 +1955,12 @@ fn latest_observation(
     let prior = get(episode, "deployment_order")?;
     // A shared incident can span deployments or repositories. Their status IDs
     // do not order each other. An older writer may have changed the latest signal.
-    if let Some(order) = order.filter(|o| py::truthy(o)) {
-        if py::truthy(prior) && py::eq(at(prior, "signal")?, get(episode, "latest")?) {
-            if let Some(decided) = provider_order(order, prior)? {
-                return Ok(decided);
-            }
-        }
+    if let Some(order) = order.filter(|o| py::truthy(o))
+        && py::truthy(prior)
+        && py::eq(at(prior, "signal")?, get(episode, "latest")?)
+        && let Some(decided) = provider_order(order, prior)?
+    {
+        return Ok(decided);
     }
     let at_episode = at(episode, "at")?;
     Ok(gt(at_, at_episode)? || (py::eq(at_, at_episode) && actionable))
@@ -2145,12 +2149,11 @@ pub fn alert_newer(
     actionable: bool,
 ) -> Result<bool, Error> {
     let prior = get(own, "order")?;
-    if let Some(order) = order.filter(|o| py::truthy(o)) {
-        if py::truthy(prior) {
-            if let Some(decided) = provider_order(order, prior)? {
-                return Ok(decided);
-            }
-        }
+    if let Some(order) = order.filter(|o| py::truthy(o))
+        && py::truthy(prior)
+        && let Some(decided) = provider_order(order, prior)?
+    {
+        return Ok(decided);
     }
     let own_at = at(own, "at")?;
     Ok(gt(at_, own_at)? || (py::eq(at_, own_at) && actionable))
@@ -2259,12 +2262,11 @@ pub fn ingest(
             obj["severity"] = json!(lowered);
         }
     }
-    if provider == "generic" {
-        if let Value::String(s) = &subject {
-            if ADVISORY.fullmatch(s).is_some() {
-                obj["advisory"] = subject.clone();
-            }
-        }
+    if provider == "generic"
+        && let Value::String(s) = &subject
+        && ADVISORY.fullmatch(s).is_some()
+    {
+        obj["advisory"] = subject.clone();
     }
     if py::eq(get(x, "origin")?, &json!(c.instance)) {
         return signal_put(c, &key, &with(&obj, json!({"disposition": "echo"})));
@@ -2305,17 +2307,18 @@ pub fn ingest(
             "deployment_status"
         });
     }
-    if fault == "deployment" && py::truthy(get(&obj, "release")?) {
-        if let Some(release) = record(c, "release", &obj["release"])?.filter(py::truthy) {
-            require(
-                py::eq(at(&release, "project")?, &project),
-                "wrong_project",
-                "",
-            )?;
-            let manifest = at(&release, "manifest")?;
-            obj["manifest"] = json!(dig(manifest)?);
-            obj["delivery_ticket"] = at(manifest, "ticket")?.clone();
-        }
+    if fault == "deployment"
+        && py::truthy(get(&obj, "release")?)
+        && let Some(release) = record(c, "release", &obj["release"])?.filter(py::truthy)
+    {
+        require(
+            py::eq(at(&release, "project")?, &project),
+            "wrong_project",
+            "",
+        )?;
+        let manifest = at(&release, "manifest")?;
+        obj["manifest"] = json!(dig(manifest)?);
+        obj["delivery_ticket"] = at(manifest, "ticket")?.clone();
     }
     if get(r, "creator")? == "tracker" {
         let external = get(x, "external")?;
@@ -2609,15 +2612,15 @@ pub fn ingest(
         episode["manifest"] = obj["manifest"].clone();
         episode["delivery_ticket"] = obj["delivery_ticket"].clone();
     }
-    if one_of(&fault, &["analysis", "runner", "resource"]) {
-        if let Some(cand) = &cand {
-            let empty = json!([]);
-            let mut all = py::iterate(py::get(&episode, "candidates", &empty)?)?;
-            all.push(at(cand, "id")?.clone());
-            let mut all = distinct(all)?;
-            sort_values(&mut all, Value::clone)?;
-            episode["candidates"] = Value::Array(all);
-        }
+    if one_of(&fault, &["analysis", "runner", "resource"])
+        && let Some(cand) = &cand
+    {
+        let empty = json!([]);
+        let mut all = py::iterate(py::get(&episode, "candidates", &empty)?)?;
+        all.push(at(cand, "id")?.clone());
+        let mut all = distinct(all)?;
+        sort_values(&mut all, Value::clone)?;
+        episode["candidates"] = Value::Array(all);
     }
     if actionable
         && !recovered
@@ -3018,17 +3021,19 @@ pub fn poll(c: &mut Store) -> Result<(), Error> {
         let decisions = json!("decisions");
         if notifies && py::get(&r, "preference", &decisions)? == &decisions {
             for q in c.all("question")? {
-                if in_scope(&r, &q)? && at(&q, "state")? == "pending" && members_heard(&r, &q)? {
-                    if let Err(error) = notify(c, &r, &json!({"question": at(&q, "id")?})) {
-                        if !py::is_error(&error) {
-                            return Err(error);
-                        }
-                        c.event(
-                            "notification.error",
-                            &py::str(at(&q, "id")?),
-                            &json!({"reason": error.code}),
-                        )?;
+                if in_scope(&r, &q)?
+                    && at(&q, "state")? == "pending"
+                    && members_heard(&r, &q)?
+                    && let Err(error) = notify(c, &r, &json!({"question": at(&q, "id")?}))
+                {
+                    if !py::is_error(&error) {
+                        return Err(error);
                     }
+                    c.event(
+                        "notification.error",
+                        &py::str(at(&q, "id")?),
+                        &json!({"reason": error.code}),
+                    )?;
                 }
             }
         }
@@ -3221,10 +3226,10 @@ pub fn health(c: &Store, route: &Value) -> Result<&'static str, Error> {
         }
     }
     let sync = record(c, "sync", at(route, "id")?)?.filter(py::truthy);
-    if let Some(s) = &sync {
-        if !py::truthy(get(s, "complete")?) {
-            return Ok("incomplete");
-        }
+    if let Some(s) = &sync
+        && !py::truthy(get(s, "complete")?)
+    {
+        return Ok("incomplete");
     }
     if py::truthy(get(route, "hosted")?) {
         let stale = match &sync {
@@ -3448,7 +3453,10 @@ pub mod transport {
     /// connects, and FALLBACK for a URL the two clients do not read alike.
     pub fn prepare(url: &str) -> Result<(String, String), Error> {
         // http.client refuses control characters and spaces, and sends the request line as ASCII.
-        if url.chars().any(|ch| ch <= ' ' || ch == '\x7f' || !ch.is_ascii()) {
+        if url
+            .chars()
+            .any(|ch| ch <= ' ' || ch == '\x7f' || !ch.is_ascii())
+        {
             return Err(Error::new("unavailable", ""));
         }
         let different = || Error::new(FALLBACK, "a URL urllib and ureq read differently");
@@ -3524,7 +3532,9 @@ pub mod transport {
         for (name, value) in headers {
             builder = builder.header(name.as_str(), value);
         }
-        builder = builder.header("Host", host.as_str()).header("Connection", "close");
+        builder = builder
+            .header("Host", host.as_str())
+            .header("Connection", "close");
         let sent = match &request.data {
             Some(data) => builder
                 .body(data.clone())
@@ -3547,13 +3557,13 @@ pub mod transport {
                     .get(name)
                     .map(|v| v.as_bytes().iter().map(|&b| char::from(b)).collect())
             };
-            if matches!(status, 301 | 302 | 303 | 307 | 308) {
-                if let Some(location) = header("location").or_else(|| header("uri")) {
-                    match super::super::ops::redirect_allowed(&location) {
-                        Ok(true) => return Err(failure("REDIRECT_DENIED")),
-                        Ok(false) => {}
-                        Err(_) => return Err(failure("unavailable")),
-                    }
+            if matches!(status, 301 | 302 | 303 | 307 | 308)
+                && let Some(location) = header("location").or_else(|| header("uri"))
+            {
+                match super::super::ops::redirect_allowed(&location) {
+                    Ok(true) => return Err(failure("REDIRECT_DENIED")),
+                    Ok(false) => {}
+                    Err(_) => return Err(failure("unavailable")),
                 }
             }
             let mut failed = failure(&format!("http_{status}"));
@@ -3610,9 +3620,30 @@ pub mod transport {
     }
 
     const MONTHS: [&str; 24] = [
-        "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
-        "january", "february", "march", "april", "may", "june", "july", "august", "september",
-        "october", "november", "december",
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "may",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+        "january",
+        "february",
+        "march",
+        "april",
+        "may",
+        "june",
+        "july",
+        "august",
+        "september",
+        "october",
+        "november",
+        "december",
     ];
     const DAYS: [&str; 7] = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
     const ZONES: [(&str, i64); 14] = [
@@ -3643,7 +3674,9 @@ pub mod transport {
 
     /// The last character of `s`, or Python's IndexError for an empty string.
     fn last(s: &str) -> Result<char, Error> {
-        s.chars().next_back().ok_or_else(|| Error::raised("IndexError"))
+        s.chars()
+            .next_back()
+            .ok_or_else(|| Error::raised("IndexError"))
     }
 
     fn drop_last(s: &str) -> String {
@@ -3723,7 +3756,10 @@ pub mod transport {
             }
         }
         // str.isdigit for a Latin-1 header value: ASCII digits and superscripts one to three.
-        let first = yy.chars().next().ok_or_else(|| Error::raised("IndexError"))?;
+        let first = yy
+            .chars()
+            .next()
+            .ok_or_else(|| Error::raised("IndexError"))?;
         if !(first.is_ascii_digit() || matches!(first, '\u{b2}' | '\u{b3}' | '\u{b9}')) {
             std::mem::swap(&mut yy, &mut tz);
         }
@@ -3743,7 +3779,13 @@ pub mod transport {
             parts.push("0".into());
         }
         let mut fields = [0i64; 6];
-        for (slot, text) in [(0, &yy), (2, &dd), (3, &parts[0]), (4, &parts[1]), (5, &parts[2])] {
+        for (slot, text) in [
+            (0, &yy),
+            (2, &dd),
+            (3, &parts[0]),
+            (4, &parts[1]),
+            (5, &parts[2]),
+        ] {
             match int(text) {
                 Ok(Some(n)) => fields[slot] = n,
                 Ok(None) | Err(()) => return Ok(None),
@@ -3788,7 +3830,20 @@ pub mod transport {
 
     fn valid(f: &[i64; 6]) -> bool {
         let leap = f[0] % 4 == 0 && (f[0] % 100 != 0 || f[0] % 400 == 0);
-        let days = [31, if leap { 29 } else { 28 }, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+        let days = [
+            31,
+            if leap { 29 } else { 28 },
+            31,
+            30,
+            31,
+            30,
+            31,
+            31,
+            30,
+            31,
+            30,
+            31,
+        ];
         (1..=9999).contains(&f[0])
             && (1..=12).contains(&f[1])
             && f[2] >= 1
@@ -4209,21 +4264,53 @@ mod tests {
     #[test]
     fn http_dates_match_python() {
         let dates = json!([
-            "Wed, 21 Oct 2015 07:28:00 GMT", "Wed, 21 Oct 2015 07:28:00 +0230", "21 Oct 2015 07:28:00 -0000",
-            "21 Oct 2015 07:28:00", "Wednesday, 21-Oct-15 07:28:00 GMT", "Wed Oct 21 07:28:00 2015",
-            "Wed,21 Oct 2015 07:28 EST", "21 October 99 7.28.5 PDT", "21 oct 2015 07:28:00 +2400",
-            "21 Oct 2015 07:28:00 +2359", "31 Feb 2015 07:28:00 GMT", "21 Oct 2015 24:00:00 GMT",
-            "21 Oct 0 07:28:00 GMT", "21 Oct 68 07:28:00 GMT", "21 Oct 69 07:28:00 UT",
-            "21 Oct 10000 07:28:00 GMT", "1 Jan 1 00:00:00 +0100", "31 Dec 9999 23:59:59 -0100",
-            "Oct 21 2015 07:28:00 GMT", "2015 Oct 21 07:28:00", "21 Oct 07:28:00 2015 GMT",
-            "21 Oct 2015, 07:28:00, GMT", "21, Oct, 2015, 07:28:00", "21 Oct \u{b2}015 07:28:00",
-            "21 Oct 2015 07:28:00+0100", "21 Oct 2015 07:28:00-0100", "21 Oct 2015 07:28", "21 Oct 2015 7",
-            "21 Oct 2015 1.2.3.4", "21 Oct 2015 07:28:00 99999999999999999999",
-            "99999999999999999999 Oct 2015 07:28:00", "21 Oct 2_015 07:28:00 +01_00", "", "   ", "soon",
-            "Wed,", "a b c d e", "x,21 Oct 2015 07:28:00 GMT", "21-Oct-2015 07:28:00 GMT",
-            "21 Oct 2015 07:28:00 bogus", "21 Oct 2015 07:28:00 -5", "21 Oct , 07:28:00 GMT",
-            "21 Oct 2015 :28:00 GMT", "08 Mar 2026 02:30:00", "01 Nov 2026 01:30:00",
-            "21 Oct 2015 07:28:00 \u{e9}", "mon 21 oct 2015 07:28:00 z"
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "Wed, 21 Oct 2015 07:28:00 +0230",
+            "21 Oct 2015 07:28:00 -0000",
+            "21 Oct 2015 07:28:00",
+            "Wednesday, 21-Oct-15 07:28:00 GMT",
+            "Wed Oct 21 07:28:00 2015",
+            "Wed,21 Oct 2015 07:28 EST",
+            "21 October 99 7.28.5 PDT",
+            "21 oct 2015 07:28:00 +2400",
+            "21 Oct 2015 07:28:00 +2359",
+            "31 Feb 2015 07:28:00 GMT",
+            "21 Oct 2015 24:00:00 GMT",
+            "21 Oct 0 07:28:00 GMT",
+            "21 Oct 68 07:28:00 GMT",
+            "21 Oct 69 07:28:00 UT",
+            "21 Oct 10000 07:28:00 GMT",
+            "1 Jan 1 00:00:00 +0100",
+            "31 Dec 9999 23:59:59 -0100",
+            "Oct 21 2015 07:28:00 GMT",
+            "2015 Oct 21 07:28:00",
+            "21 Oct 07:28:00 2015 GMT",
+            "21 Oct 2015, 07:28:00, GMT",
+            "21, Oct, 2015, 07:28:00",
+            "21 Oct \u{b2}015 07:28:00",
+            "21 Oct 2015 07:28:00+0100",
+            "21 Oct 2015 07:28:00-0100",
+            "21 Oct 2015 07:28",
+            "21 Oct 2015 7",
+            "21 Oct 2015 1.2.3.4",
+            "21 Oct 2015 07:28:00 99999999999999999999",
+            "99999999999999999999 Oct 2015 07:28:00",
+            "21 Oct 2_015 07:28:00 +01_00",
+            "",
+            "   ",
+            "soon",
+            "Wed,",
+            "a b c d e",
+            "x,21 Oct 2015 07:28:00 GMT",
+            "21-Oct-2015 07:28:00 GMT",
+            "21 Oct 2015 07:28:00 bogus",
+            "21 Oct 2015 07:28:00 -5",
+            "21 Oct , 07:28:00 GMT",
+            "21 Oct 2015 :28:00 GMT",
+            "08 Mar 2026 02:30:00",
+            "01 Nov 2026 01:30:00",
+            "21 Oct 2015 07:28:00 \u{e9}",
+            "mon 21 oct 2015 07:28:00 z"
         ]);
         compare(
             dates,
@@ -4272,13 +4359,46 @@ mod tests {
         };
         let mut cases: Vec<(Value, String, Value, Value)> = Vec::new();
         for case in [
-            "ok", "empty", "list", "errors", "errors_empty", "ok_false", "ok_zero", "created",
-            "no_content", "accepted_text", "not_found", "server", "rate_seconds", "rate_zero",
-            "rate_date", "rate_garbage", "rate_none", "rate_huge", "redirect", "redirect_relative",
-            "redirect_mailto", "redirect_none", "redirect_bad", "redirect_uri", "not_modified",
-            "multiple", "oversize", "limit", "bad_json", "bom", "latin", "truncated", "string",
+            "ok",
+            "empty",
+            "list",
+            "errors",
+            "errors_empty",
+            "ok_false",
+            "ok_zero",
+            "created",
+            "no_content",
+            "accepted_text",
+            "not_found",
+            "server",
+            "rate_seconds",
+            "rate_zero",
+            "rate_date",
+            "rate_garbage",
+            "rate_none",
+            "rate_huge",
+            "redirect",
+            "redirect_relative",
+            "redirect_mailto",
+            "redirect_none",
+            "redirect_bad",
+            "redirect_uri",
+            "not_modified",
+            "multiple",
+            "oversize",
+            "limit",
+            "bad_json",
+            "bom",
+            "latin",
+            "truncated",
+            "string",
         ] {
-            cases.push((route(json!({})), format!("/c/{case}"), Value::Null, Value::Null));
+            cases.push((
+                route(json!({})),
+                format!("/c/{case}"),
+                Value::Null,
+                Value::Null,
+            ));
         }
         let body = json!({"text": "hi \u{e9}", "n": [1, 2.5, null]});
         cases.extend([
@@ -4344,7 +4464,10 @@ mod tests {
                 mw_core::canonical(&expected).expect("canonical"),
                 "case {n} {path}"
             );
-            assert_eq!(rust_requests, python_requests, "requests of case {n} {path}");
+            assert_eq!(
+                rust_requests, python_requests,
+                "requests of case {n} {path}"
+            );
         }
         // Documented differences: Python sends a credential with Latin-1 letters or control
         // characters in the Authorization header; the HTTP crate refuses it, so Rust reports the
@@ -4361,7 +4484,14 @@ mod tests {
         // The HTTP parser trims a header value's trailing whitespace; Python keeps it, so its
         // `"120 ".isdecimal()` fails and the delay is 60.
         let mut store = twin.store();
-        let got = http(&mut store, &route(json!({})), "/c/rate_spaces", None, None, None);
+        let got = http(
+            &mut store,
+            &route(json!({})),
+            "/c/rate_spaces",
+            None,
+            None,
+            None,
+        );
         store.rollback();
         assert_eq!(got.expect_err("rate limited").retry, 120);
         drop(server.stdin.take());
