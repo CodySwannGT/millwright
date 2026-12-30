@@ -1408,17 +1408,30 @@ mod tests {
 
     #[test]
     fn tables_match_operations_py() {
-        // Each table key and description appears in the Python source as a string literal.
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../engine/operations.py"
-        ))
-        .unwrap();
-        for (module, commands) in HANDLERS {
-            assert!(source.contains(&format!("\"{module}\": ")), "{module}");
-            for (op, _) in *commands {
-                assert!(source.contains(&format!("\"{op}\": ")), "{op}");
-            }
-        }
+        // Both directions, in order: every module, operation and description of Python's HANDLERS,
+        // and nothing more, so an added command or a changed help line fails until it is ported.
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-B", "-c"])
+            .arg(
+                "import json, sys; sys.path.insert(0, sys.argv[1]); import operations; \
+                 print(json.dumps([[m, list(t.items())] for m, t in operations.HANDLERS.items()]))",
+            )
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine"))
+            .output()
+            .expect("python3");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let python: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        let rust: serde_json::Value = HANDLERS
+            .iter()
+            .map(|(m, t)| serde_json::json!([m, t.iter().map(|(o, d)| [o, d]).collect::<Vec<_>>()]))
+            .collect();
+        assert_eq!(
+            rust, python,
+            "engine-rs operations.rs differs from engine/operations.py"
+        );
     }
 }
