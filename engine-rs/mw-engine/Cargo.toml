@@ -9,4 +9,10 @@ description = "Millwright operations in Rust, served in place of the Python engi
 [dependencies]
 mw-core = { path = "../../crates/mw-core" }
 mw-store = { path = "../mw-store" }
+# libc: errno names for OSError subclasses, flock, statvfs and fallocate (ops_writer, backup_storage).
+libc = "=0.2.192"
+# rusqlite: the same connection type as mw-store, for handlers that query tables directly (c.db).
+rusqlite = { version = "=0.44.0", features = ["bundled"] }
+# zstd-safe: libzstd 1.5.7's streaming decoder for compact backups (backup_reader).
+zstd-safe = { version = "=8.0.0", default-features = false }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }

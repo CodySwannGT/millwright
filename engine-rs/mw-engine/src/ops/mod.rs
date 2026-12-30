@@ -7,7 +7,15 @@
 
 use crate::Handler;
 
+pub mod backup_reader;
+pub mod backup_snapshot;
+pub mod backup_storage;
 pub mod core;
+pub mod ops_lisa_versions;
+pub mod ops_writer;
+pub mod readiness_operations;
+pub mod standing;
+pub mod ticket_investigation;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
