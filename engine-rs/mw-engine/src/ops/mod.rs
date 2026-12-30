@@ -41,6 +41,7 @@ pub mod guidance_patterns;
 pub mod index_rows;
 pub mod metric_ci;
 pub mod metric_events;
+pub mod metric_outcomes;
 pub mod metric_store;
 pub mod metrics;
 pub mod offline;
@@ -48,12 +49,14 @@ pub mod operations;
 // `engine/ops.py`: the module keeps Python's name.
 #[allow(clippy::module_inception)]
 pub mod ops;
+pub mod ops_controls;
 pub mod ops_lisa_versions;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod preview;
 pub mod publisher_recovery;
+pub mod quality;
 pub mod quality_assets;
 pub mod quality_git;
 pub mod quality_inventory;
@@ -97,6 +100,8 @@ pub const OWNERS: &[Owner] = &[
     delivery_environment::OWNER,
     capabilities::OWNER,
     metrics::OWNER,
+    quality::OWNER,
+    metric_outcomes::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
