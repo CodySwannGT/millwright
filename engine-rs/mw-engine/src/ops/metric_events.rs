@@ -925,7 +925,7 @@ impl<'a> Event<'a> {
         let labels = kw(&[
             ("ticket", json!(self.id)),
             ("role", get(&t, "role")?),
-            ("cohort", json!(economy_class(&t)?)),
+            ("cohort", json!(super::economy::class(&t)?)),
             ("risk", if known { risk } else { json!("other") }),
         ]);
         let seq = Some(json!(self.seq));
@@ -1586,11 +1586,6 @@ fn at_value(v: &Value, key: &str) -> Result<Value, Error> {
     py::at(v, key).cloned()
 }
 
-/// `economy._class(t)`: the comparable work class of a ticket.
-fn economy_class(_t: &Value) -> Result<String, Error> {
-    Err(crate::pending("economy._class"))
-}
-
 impl outcome_evidence::Event for Event<'_> {
     fn kind(&self) -> &str {
         &self.kind
@@ -1707,7 +1702,6 @@ mod tests {
         }
         let cases = all["journals"].as_array().unwrap();
         assert!(cases.len() > 30);
-        let mut skipped = 0;
         for (n, case) in cases.iter().enumerate() {
             let db = Connection::open_in_memory().unwrap();
             db.execute_batch(SCHEMA).unwrap();
@@ -1744,15 +1738,6 @@ mod tests {
             let mut rows = stmt.query([]).unwrap();
             let row = super::super::metric_store::row_dict(rows.next().unwrap().unwrap()).unwrap();
             let got = facts(&db, Some(&projection), &row);
-            if got
-                .error
-                .as_ref()
-                .is_some_and(|e| e.code == FALLBACK && e.message.contains("economy"))
-            {
-                // Ticket rows need economy._class, which another port provides.
-                skipped += 1;
-                continue;
-            }
             assert_eq!(
                 mw_core::canonical(&outcome(got)).unwrap(),
                 mw_core::canonical(&case["expect"]).unwrap(),
@@ -1760,7 +1745,6 @@ mod tests {
                 case["name"]
             );
         }
-        assert!(skipped < cases.len() / 2);
     }
 
     #[test]

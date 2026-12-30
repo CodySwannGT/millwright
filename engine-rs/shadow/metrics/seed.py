@@ -1,13 +1,12 @@
 """Synthetic journal for engine-rs/shadow/metrics/*.jsonl: one controller event of each measured
 kind, peer pins and a peer page, written through Python's Context on a fresh home before the
-twins are copied. Ticket records are written without journal events: every ticket event carries
-an economy label, and economy is not in Rust yet."""
+twins are copied."""
 import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(sys.argv[1]) / "engine"))
-from core import Context, canonical, digest  # noqa: E402
+from core import Context, digest  # noqa: E402
 import metrics  # noqa: E402
 
 T = 1766990000
@@ -16,12 +15,6 @@ c = Context(Path(os.environ["MW_HOME"]).resolve(), "seed")
 
 def clock(offset):
     os.environ["MW_SHADOW_CLOCK"] = str(T + offset)
-
-
-def raw(kind, key, data):
-    # A record without a journal event (see the module note).
-    c.db.execute("insert or replace into records values(?,?,?)",
-                 (kind, key, canonical(dict(data, id=key, rev=1, updated=T))))
 
 
 clock(0)
@@ -101,11 +94,11 @@ c.put("observed_delivery", "d1", dict(
 c.put("observed_decision", "d2", dict(
     project="demo", proof="2" * 64, producer="peerB", study="s1", design="agent", case="a" * 64,
     truth="defective", baseline="block", candidate="allow", at=T + 1495))
-# Tickets for operator dispositions (no journal events; see the module note).
-raw("ticket", "t1", dict(project="demo", state="completed", last_attempt="a3"))
-raw("ticket", "t2", dict(project="demo", state="cancelled", last_attempt="a2"))
-raw("ticket", "t3", dict(project="other", state="completed", last_attempt="a1"))
-raw("ticket", "t4", dict(project="demo", state="running", attempt="a9", last_attempt="a1"))
+# Tickets for operator dispositions.
+c.put("ticket", "t1", dict(project="demo", state="completed", last_attempt="a3", tries=2))
+c.put("ticket", "t2", dict(project="demo", state="cancelled", last_attempt="a2"))
+c.put("ticket", "t3", dict(project="other", state="completed", last_attempt="a1"))
+c.put("ticket", "t4", dict(project="demo", state="running", attempt="a9", last_attempt="a1"))
 # Peers: one current factory observer, one stale, one disabled evidence observer with a receipt.
 clock(1600)
 pin = dict(project="demo", source="factory", enabled=True, metrics=["ci.job_seconds", "attempt.started", "release.verified"],
