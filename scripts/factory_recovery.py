@@ -21,11 +21,13 @@ DONE = ("CREATE_COMPLETE", "UPDATE_COMPLETE")
 COMMAND = 15000
 # The largest export one PUT can carry, for uploaders approved without multipart.
 LIMIT = 5 * 1024**3
+# A stop describes a run. The agent may already have set a file aside.
+RETENTION_STOP = "The producer stopped after counting more than four managed names. "
+RETENTION_GUIDE = "See docs/factory-recovery.md#retention-blocked."
 # Named stops an uploader can report for its latest failed run.
 STEPS = dict(
-    retention_blocked="More than four managed local exports remain. On the host, run the verified producer with "
-                      "--inspect-retention for the exact count, then move one export aside. See "
-                      "docs/factory-recovery.md#retention-blocked.",
+    retention_blocked=(RETENTION_STOP + "Preserve pending exports and verify the producer before inspection. "
+                       + RETENTION_GUIDE),
     archive_exceeds_upload_limit="The export exceeds the multipart upload limit. Reduce retained data before retry.",
     archive_unconfirmed="No S3 version matches the unconfirmed multipart export. Inspect the bucket before retry.")
 
@@ -390,11 +392,17 @@ def observed(c, receipt, action):
         return failure
 
 
+def confirmed_schedule(path):
+    settings = read(path / "recovery.json")
+    require(isinstance(settings, dict), "recovery_schedule_changed")
+    require("pending_change" not in settings, "reconcile_producer_change")
+    return settings
+
+
 def check(path, c, receipt, entry, recipient, mode, *, files=None, settings=None, helper=None, withdraw=False):
     files = files or scripts()
     if settings is None:
-        settings = read(path / "recovery.json")
-        require("pending_change" not in settings, "reconcile_producer_change")
+        settings = confirmed_schedule(path)
     prior, files, _ = approved(settings, c, receipt, entry, recipient, files)
     if mode == "apply":
         prior = None
@@ -635,17 +643,33 @@ def schedule(path, c, receipt, recipient, approval, *, staging=None, reset_stagi
     return dict(state="ready", latest=result, next="Save an independent receipt and rehearse recovery in isolation.")
 
 
-def archive_status(path, c, receipt):
-    """Off-host readiness and, for a failed run, the uploader's named stop."""
+def archive_report(path, c, receipt):
+    """Choose guidance from the same schedule and producer bytes as the status check."""
+    current_ordinary = False
+    reason = None
     try:
         entry = storage_check(path, c, receipt)
-        recipient = read(path / "recovery.json")["recipient"]
-        check(path, c, receipt, entry, recipient, "status")
-        return True, None
+        settings = confirmed_schedule(path)
+        files = scripts()
+        current_ordinary = settings.get("producer") == sha(files["produce.py"])
+        check(path, c, receipt, entry, settings["recipient"], "status", files=files, settings=settings)
+        return True, None, ""
     except Invalid as error:
-        return False, error.args[0] if error.args and error.args[0] in STEPS else None
+        if error.args and error.args[0] in STEPS:
+            reason = error.args[0]
     except (OSError, KeyError, TypeError, ValueError):
-        return False, None
+        pass
+    if reason == "retention_blocked" and current_ordinary:
+        step = (RETENTION_STOP + "Use --inspect-retention only with the verified ordinary producer. "
+                "If four or fewer remain, leave them in place. " + RETENTION_GUIDE)
+    else:
+        step = STEPS.get(reason, "Check the recovery timer, role and latest S3 version. Rehearse restoration separately.")
+    return False, reason, step
+
+
+def archive_status(path, c, receipt):
+    """Off-host readiness and, for a failed run, the uploader's named stop."""
+    return archive_report(path, c, receipt)[:2]
 
 
 def readiness(path, c, receipt):
