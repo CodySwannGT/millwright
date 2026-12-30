@@ -57,6 +57,92 @@ pub fn normpath(p: &str) -> String {
     }
 }
 
+/// `os.path.realpath(p)` (`strict=False`, as `Path.resolve()`): Python 3.14's walk, which ignores
+/// every OSError (a missing or unreadable part is kept as written) and stops at a symlink loop.
+pub fn realpath(filename: &str) -> String {
+    let mut rest: Vec<Option<String>> = filename
+        .split('/')
+        .rev()
+        .map(|s| Some(s.to_string()))
+        .collect();
+    let mut part_count = rest.len();
+    let mut path = if filename.starts_with('/') {
+        "/".to_string()
+    } else {
+        std::env::current_dir()
+            .map(|d| d.to_string_lossy().into_owned())
+            .unwrap_or_else(|_| "/".into())
+    };
+    let mut seen: std::collections::HashMap<String, Option<String>> =
+        std::collections::HashMap::new();
+    while part_count > 0 {
+        let Some(name) = rest.pop() else { break };
+        let Some(name) = name else {
+            // A resolved symlink target: remember it for the link popped next.
+            if let Some(Some(link)) = rest.pop() {
+                seen.insert(link, Some(path.clone()));
+            }
+            continue;
+        };
+        part_count -= 1;
+        if name.is_empty() || name == "." {
+            continue;
+        }
+        if name == ".." {
+            path = match path.rfind('/') {
+                Some(0) | None => "/".into(),
+                Some(i) => path[..i].to_string(),
+            };
+            continue;
+        }
+        let newpath = if path == "/" {
+            format!("/{name}")
+        } else {
+            format!("{path}/{name}")
+        };
+        let Ok(meta) = std::fs::symlink_metadata(&newpath) else {
+            path = newpath;
+            continue;
+        };
+        if !meta.file_type().is_symlink() {
+            path = newpath;
+            continue;
+        }
+        if let Some(cached) = seen.get(&newpath) {
+            match cached {
+                Some(resolved) => {
+                    path = resolved.clone();
+                    continue;
+                }
+                None => {
+                    // A symlink loop: keep the link itself.
+                    path = newpath;
+                    continue;
+                }
+            }
+        }
+        let Ok(target) = std::fs::read_link(&newpath) else {
+            path = newpath;
+            continue;
+        };
+        let target = target.to_string_lossy().into_owned();
+        if target.starts_with('/') {
+            path = "/".into();
+        }
+        seen.insert(newpath.clone(), None);
+        rest.push(Some(newpath));
+        rest.push(None);
+        let parts: Vec<Option<String>> = target
+            .split('/')
+            .rev()
+            .map(|s| Some(s.to_string()))
+            .collect();
+        part_count += parts.len();
+        rest.extend(parts);
+    }
+    path
+}
+
 /// `posixpath.splitext(p)`: the extension starts at the last dot of the name, unless the name is
 /// only dots before it.
 pub fn splitext(p: &str) -> (&str, &str) {

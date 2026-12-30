@@ -1445,34 +1445,37 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 
 /// `metrics.definition()`.
 fn metrics_definition() -> Result<Value, Error> {
-    Err(crate::pending("metrics.definition"))
+    Ok(json!(super::metrics::definition()))
 }
 
 /// `metrics.project_scope(c, a)`.
-fn metrics_project_scope(_c: &mut Store, _a: &Value) -> Result<String, Error> {
-    Err(crate::pending("metrics.project_scope"))
+fn metrics_project_scope(c: &mut Store, a: &Value) -> Result<String, Error> {
+    super::metrics::project_scope(c, a)
 }
 
 /// `metrics.record(c, a)`.
-fn metrics_record(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("metrics.record"))
+fn metrics_record(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::metrics::record(c, a, "", None)
 }
 
 /// `metrics.feed_gaps(c, project, name)`.
-fn metrics_feed_gaps(_c: &mut Store, _project: &str, _name: &str) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("metrics.feed_gaps"))
+fn metrics_feed_gaps(c: &mut Store, project: &str, name: &str) -> Result<Vec<Value>, Error> {
+    Ok(super::metrics::feed_gaps(c, project, name)?
+        .into_iter()
+        .map(Value::String)
+        .collect())
 }
 
 /// `metrics.catalog()`.
 fn metrics_catalog() -> Result<Value, Error> {
-    Err(crate::pending("metrics.catalog"))
+    Ok(Value::Object(super::metrics::catalog()))
 }
 
 /// `metrics.participants(c, project, name)`.
 fn metrics_participants(
-    _c: &mut Store,
-    _project: &str,
-    _name: &str,
+    c: &mut Store,
+    project: &str,
+    name: &str,
 ) -> Result<Map<String, Value>, Error> {
-    Err(crate::pending("metrics.participants"))
+    super::metrics::participants(c, project, Some(name))
 }

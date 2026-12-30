@@ -4,14 +4,14 @@
 //! Calls into modules that are not in Rust yet are `pending`: `ticket_refinement` (`validate`,
 //! `plan`, `change_blocker`, `amend`, `inspect`), `agents` (`launch`, `restore`, `snapshot`,
 //! `qualified`, `commission`), `delivery` (`pin_current`, `expire_flags`), `publication.review_target`,
-//! `economy_learn` (`authorize_change`, `review_guidance`), `code_review.status`, `ops_health`
-//! (`admission_held`, `unchanged`, `limits`), `readiness.schedule` and `improvement.due`.
+//! `economy_learn` (`authorize_change`, `review_guidance`), `readiness.schedule` and
+//! `improvement.due`.
 //!
 //! Operations reached with `c.call` run through `crate::call`, which hands the request to Python
 //! while their owner is not ported. `run` commits before it reaches `git.prepare`, `git.commit`,
-//! `check.run`, `git.land`, `release.run` and the pending `agents`, `delivery` and `code_review`
-//! functions, so it checks first that all of them are in Rust (`run_ported`): a fallback never
-//! follows a commit. `tick` is never served by `invoke` and starts with `ops_health`.
+//! `check.run`, `git.land`, `release.run` and the pending `agents` and `delivery` functions, so it
+//! checks first that all of them are in Rust (`run_ported`): a fallback never follows a commit.
+//! `tick` is never served by `invoke`.
 //!
 //! `c.consultation` (set by `queue_consultation` for the `submit` it makes) is `Submit::consultation`
 //! here. `c.qualifying_ticket` (set by `agents.commission`) is `Store::qualifying_ticket`.
@@ -66,8 +66,7 @@ pub const OWNER: Owner = Owner {
 
 pub const CLAIMABLE: &[&str] = &["submitted", "ready", "repair", "refined"];
 
-/// `ops_health.MAX_POLL_WAIT`.
-const MAX_POLL_WAIT: i64 = 15;
+use super::ops_health::MAX_POLL_WAIT;
 
 // ---- Python semantics ---------------------------------------------------------------------------
 
@@ -344,20 +343,20 @@ fn delivery_expire_flags(_c: &mut Store, _progressive_only: bool) -> Result<Valu
     Err(crate::pending("delivery.expire_flags"))
 }
 
-fn code_review_status(_c: &mut Store, _p: &Value, _cand: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.status"))
+fn code_review_status(c: &mut Store, p: &Value, cand: &Value) -> Result<Value, Error> {
+    super::code_review::status(c, p, cand)
 }
 
-fn ops_health_admission_held(_c: &mut Store) -> Result<bool, Error> {
-    Err(crate::pending("ops_health.admission_held"))
+fn ops_health_admission_held(c: &mut Store) -> Result<bool, Error> {
+    super::ops_health::admission_held(c)
 }
 
-fn ops_health_unchanged(_c: &mut Store) -> Result<bool, Error> {
-    Err(crate::pending("ops_health.unchanged"))
+fn ops_health_unchanged(c: &mut Store) -> Result<bool, Error> {
+    super::ops_health::unchanged(c)
 }
 
-fn ops_health_limits(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ops_health.limits"))
+fn ops_health_limits(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    Ok(Value::Object(super::ops_health::limits(c, a)?))
 }
 
 fn readiness_schedule(_c: &mut Store) -> Result<Value, Error> {

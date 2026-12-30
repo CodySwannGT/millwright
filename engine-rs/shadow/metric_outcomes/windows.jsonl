@@ -1,0 +1,15 @@
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "scope": "client"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "other", "window": 86400, "scope": "client"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "basis": "review"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "basis": "product"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "basis": "bogus"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "role": "implementation"}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "since": 1766990000, "until": 1767000001}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 86400, "since": 1766990000, "until": 1766990000}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": 0}}
+{"op": "metrics.score", "schema": 1, "args": {"project": "demo", "window": true}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "repository": "o/r", "run_id": "1", "attempt": "1"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "repository": "o/r", "run_id": "1", "attempt": "1", "limit": 0}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "repository": "o/r", "run_id": 5, "attempt": "1"}}
+{"op": "metrics.timeline", "schema": 1, "args": {"project": "demo", "repository": "o/r", "run_id": "1"}}

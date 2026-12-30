@@ -1,0 +1,84 @@
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000600}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000610}, "request": "grant-1"}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000620}, "request": "grant-1"}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/other", "expires": 1767000630}, "request": "grant-1"}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000640}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "zz", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000650}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": null, "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000660}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": ["a1"], "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000670}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000680}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "zz", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000690}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t2", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000700}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000120}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767086530}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767086541}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000150.5}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": "soon"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": null}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": true}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "shell"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000790}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": [], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000800}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": "", "output": "/nonexistent-mw-shadow/grant", "expires": 1767000810}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": "logs", "output": "/nonexistent-mw-shadow/grant", "expires": 1767000820}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": {"logs": 1}, "output": "/nonexistent-mw-shadow/grant", "expires": 1767000830}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": 5, "output": "/nonexistent-mw-shadow/grant", "expires": 1767000840}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": null, "output": "/nonexistent-mw-shadow/grant", "expires": 1767000850}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": [["logs"]], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000860}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "output": "/nonexistent-mw-shadow/grant", "expires": 1767000870}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000880, "service": "ssh"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000890, "service": null}}
+{"op": "access.grant", "schema": 1, "args": {"ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000900}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bad actor", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000910}}
+{"op": "access.grant", "schema": 1, "args": {"actor": 7, "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000920}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000930}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000940, "environment": "zz"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000950, "environment": "e2"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000960, "environment": "e3"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": 5, "expires": 1767000970, "environment": "e1"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["preview"], "output": "/nonexistent-mw-shadow/grant", "expires": 1767000980, "environment": "e1"}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "expires": 1767000990}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": null, "expires": 1767001000}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "/dev/null", "expires": 1767001010}}
+{"op": "access.grant", "schema": 1, "args": {"actor": "bob", "ticket": "t1", "attempt": "a1", "actions": ["evidence", "status"], "output": "nul\u0000byte", "expires": 1767001020}}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": 1}, "request": "revoke-1"}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": 1}, "request": "revoke-1"}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": 2}, "request": "revoke-1"}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": 1}}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": "2"}}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc", "expected": 2.0}}
+{"op": "access.revoke", "schema": 1, "args": {"id": "ecb61947c0c2838f4eb51279c52295848b12e12541314790bf145ec0b5e18cfc"}}
+{"op": "access.revoke", "schema": 1, "args": {"expected": 1}}
+{"op": "access.revoke", "schema": 1, "args": {"id": "missing", "expected": 1}}
+{"op": "access.revoke", "schema": 1, "args": {"id": null, "expected": 1}}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known", "request": "inspect-1"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known", "request": "inspect-1"}
+{"op": "evidence", "schema": 1, "args": {"hash": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known", "request": "inspect-1"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known", "restricted": true}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known", "target": "elsewhere"}
+{"op": "evidence", "schema": 1, "args": {"hash": "6ad189ace456a83fade855d5a647cd8ad9e7966da4404b1187218dca3d9eddaa", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "23d6c156dd9dad1551e2356f67825f7ef863bb63ee7128fde73cc3a316923d50", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "715dc8493c36579a5b116995100f635e3572fdf8703e708ef1a08d943b36774e", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "0000000000000000000000000000000000000000000000000000000000000000", "ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t2", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a2"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1", "service": "ssh"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1", "service": "web"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:unknown"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:old"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:off"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:stale"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:narrow"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "inspect:float"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a3"}, "token": "inspect:other"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": "worker-token"}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": null}
+{"op": "evidence", "schema": 1, "args": {"hash": "7b5540d7195ddea211f17d9397162f876b8c969b62ea0d8ef6f2c9b0d68bc635", "ticket": "t1", "attempt": "a1"}, "token": null, "restricted": true}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "t1"}, "token": "inspect:known"}
+{"op": "help", "schema": 1, "args": {}, "token": "inspect:known"}
+{"op": "status", "schema": 1, "args": {"ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "context", "schema": 1, "args": {"ticket": "t1", "attempt": "a1"}, "token": "inspect:known"}
+{"op": "list", "schema": 1, "args": {"kind": "ticket"}, "token": "inspect:known"}
+{"op": "audit.verify", "schema": 1, "args": {}}

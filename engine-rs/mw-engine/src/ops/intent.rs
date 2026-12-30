@@ -12,18 +12,21 @@ use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, now, require, safe};
 use serde_json::{Map, Value, json};
 
-/// `code_review.policy` and `knowledge.governing`, not in Rust yet.
+/// `code_review.policy` and `knowledge.governing`.
 mod other {
     use mw_store::{Error, Store};
-    use serde_json::Value;
+    use serde_json::{Value, json};
 
-    pub fn code_review_policy(_policy: &Value) -> Result<(), Error> {
-        Err(crate::pending("code_review.policy"))
+    pub fn code_review_policy(policy: &Value) -> Result<(), Error> {
+        super::super::code_review::policy(policy).map(|_| ())
     }
 
     /// `knowledge.governing(c, key, project)`: the decision in force, or `None`.
-    pub fn governing(_c: &Store, _key: &str, _project: &Value) -> Result<Value, Error> {
-        Err(crate::pending("knowledge.governing"))
+    pub fn governing(c: &Store, key: &str, project: &Value) -> Result<Value, Error> {
+        Ok(
+            super::super::knowledge::governing(c, &json!(key), project, None)?
+                .unwrap_or(Value::Null),
+        )
     }
 }
 

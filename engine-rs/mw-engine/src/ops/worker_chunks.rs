@@ -3,7 +3,7 @@
 //! `worker_capacity` (`ceiling`, `preflight`) call it.
 //!
 //! Calls into modules that are not in Rust yet are `pending`: `agents` (`qualified`,
-//! `launch_budget`, `workspace_tree`, `restore`) and `ops_health` (`pressure`, `limits`).
+//! `launch_budget`, `workspace_tree`, `restore`).
 //! `git.prepare` is reached with `crate::call`. `read` compares the lease with the wall clock
 //! (`time.time()`), as Python does.
 
@@ -88,12 +88,19 @@ fn agents_restore(_c: &mut Store, _t: &Value, _w: &Value) -> Result<Value, Error
     Err(crate::pending("agents.restore"))
 }
 
-pub fn ops_health_limits(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ops_health.limits"))
+/// `ops_health.limits(c, a)`.
+pub fn ops_health_limits(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    Ok(Value::Object(super::ops_health::limits(c, a)?))
 }
 
-pub fn ops_health_pressure(_c: &mut Store, _policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ops_health.pressure"))
+/// `ops_health.pressure(c, policy)`.
+pub fn ops_health_pressure(c: &mut Store, policy: &Value) -> Result<Value, Error> {
+    let Value::Object(policy) = policy else {
+        return Err(Error::raised("TypeError"));
+    };
+    Ok(Value::Object(super::ops_health::pressure(
+        c, policy, false, false, None,
+    )?))
 }
 
 // ---- The checkout -------------------------------------------------------------------------------

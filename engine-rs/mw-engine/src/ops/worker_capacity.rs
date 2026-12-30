@@ -1,8 +1,8 @@
 //! Port of `engine/worker_capacity.py`: owner-only, non-actuating comparison of one busy worker
 //! and a qualified spare.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `agents.qualified`, `ops_health`
-//! (`pressure`, `limits`) and `delivery` (`heads`, `git`). `invoke` keeps `worker.capacity` with
+//! Calls into modules that are not in Rust yet are `pending`: `agents.qualified` and `delivery`
+//! (`heads`, `git`). `invoke` keeps `worker.capacity` with
 //! Python for now; `compare` is proven against vectors recorded with Python.
 
 use super::Owner;
