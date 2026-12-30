@@ -9,7 +9,10 @@ use crate::Handler;
 
 pub mod check_placement;
 pub mod core;
+pub mod delivery_checks;
 pub mod delivery_rollout;
+pub mod embedded;
+pub mod embedded_context;
 pub mod enroll_inventory;
 #[cfg(test)]
 pub mod twin;
