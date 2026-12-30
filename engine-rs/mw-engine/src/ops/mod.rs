@@ -8,6 +8,11 @@
 use crate::Handler;
 
 pub mod core;
+pub mod guidance_facts;
+pub mod guidance_patterns;
+pub mod quality_inventory;
+pub mod quality_learning;
+pub mod quality_packs;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
