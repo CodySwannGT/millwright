@@ -138,6 +138,8 @@ def measured(c, observation):
     """A reused pass, an incomplete adapter and a broken evidence reference earn no credit."""
     if observation is None:
         return "unobserved", None
+    if not isinstance(observation, dict):
+        return "unavailable", None
     if observation.get("cached"):
         return "cached", None
     try:
@@ -146,10 +148,13 @@ def measured(c, observation):
         return "unavailable", None
     state = observation.get("state")
     evidence = observation.get("evidence", observation)
+    if not isinstance(evidence, dict):
+        return "unavailable", None
     seconds = evidence.get("elapsed")
     if not bounded(seconds, 86400):
         seconds = None
-    if (state == "passed" and observation.get("rc") == 0 and type(evidence.get("observed")) is int
+    if (state == "passed" and type(observation.get("rc")) is int and observation["rc"] == 0
+            and type(evidence.get("observed")) is int
             and evidence["observed"] > 0 and evidence.get("missing") == []):
         return "passed", seconds
     if (state == "failed" and type(observation.get("rc")) is int
@@ -158,26 +163,71 @@ def measured(c, observation):
     return "unavailable", None
 
 
+def first(runs, rule, **identity):
+    if not isinstance(runs, list):
+        return {}
+    for test in runs:
+        if not isinstance(test, dict) or not test.get("rule"):
+            return {}
+        if test.get("rule") == rule:
+            if any(test.get(k) != v for k, v in identity.items()):
+                return {}
+            return test
+    return None
+
+
 def observation(c, row, rule, proof, release, traces):
     live = row["checks"][rule]["live"]
     if live == "blocking":
-        return next((t for t in proof.get("tests", []) if t["rule"] == rule), None)
+        test = first(proof.get("tests", []), rule)
+        if test and (not isinstance(proof.get("evidence"), list) or test.get("log_ref") not in proof["evidence"]):
+            return {}
+        return test
     if not release or not proof["passed"]:
         return None
     if live == "post_deploy":
         result = c.get("post_deploy", release["id"], {})
-        if result.get("artifact") == proof["manifest"]["artifact"]:
-            return next((t for t in result["runs"] if t["rule"] == rule and t["release"] == release["id"]), None)
-        return None
+        if not result:
+            return None
+        artifact = proof["manifest"]["artifact"]
+        if (result.get("id") != release["id"] or result.get("project") != row["project"]
+                or result.get("artifact") != artifact):
+            return {}
+        return first(result.get("runs"), rule, release=release["id"], artifact=artifact)
     # Only a direct observation of these pins using this original check is comparable.
     for trace in traces:
         if (trace["check"] != rule or trace["revision"] != row["project_revision"]
                 or trace["state"] == "running" or trace.get("outcome") == "superseded"):
             continue
         for test in trace["runs"]:
-            if test["release"] == release["id"] and test.get("pins") == row["pins"]:
-                return test
+            if test["release"] == release["id"]:
+                # The executor may have stopped before returning pins or a log.
+                # A later retry can settle debt, but cannot replace this attempt.
+                return test if test.get("pins") == row["pins"] else {}
     return None
+
+
+def matches(c, row, trial, proof, release):
+    if (trial.get("state") != "matched" or trial.get("scope") != row["scope"]
+            or trial.get("project") != row["project"] or trial.get("id") != row["candidate"]
+            or proof.get("id") != trial["run"]
+            or proof.get("run") != trial["run"] or proof.get("key") != row["key"]
+            or proof.get("verifier") != c.instance
+            or any(proof.get(k) != row[k] for k in ("candidate", "ticket", "project"))):
+        return False
+    # A verifier can fail before assembling the artifact or executing any check.
+    if not proof.get("tests") and not release:
+        return True
+    manifest = proof.get("manifest")
+    identity = ("candidate", "project", "ticket", "pins")
+    if not isinstance(manifest, dict) or any(manifest.get(k) != row[k] for k in identity):
+        return False
+    if release:
+        signed = release["manifest"]
+        return (proof.get("passed") is True and signed.get("run") == trial["run"]
+                and signed.get("verifier") == c.instance and bool(manifest.get("artifact"))
+                and all(signed.get(k) == manifest[k] for k in (*identity, "artifact")))
+    return True
 
 
 def evaluate(c, row, releases, traces, escapes):
@@ -190,11 +240,12 @@ def evaluate(c, row, releases, traces, escapes):
         reason = "superseded"
     elif not proof:
         reason = "unobserved"
+    elif not matches(c, row, trial, proof, release):
+        reason = "superseded"
     elif proof["state"] in ("interrupted", "unavailable"):
         reason = "unavailable"
-    elif (trial["scope"] != row["scope"] or proof["candidate"] != row["candidate"]
-          or proof["key"] != row["key"] or proof["verifier"] != c.instance or proof["project"] != row["project"]):
-        reason = "superseded"
+    if reason:
+        release = None
     for rule, item in sorted(row["choices"].items()):
         if reason:
             state, seconds = reason, None
