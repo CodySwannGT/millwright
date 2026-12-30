@@ -478,9 +478,9 @@ fn values(d: &Value) -> Result<Vec<Value>, Error> {
     }
 }
 
-/// `knowledge.governing`, not in Rust yet.
-fn governing(_c: &Store, _key: &Value, _project: &Value) -> Result<Option<Value>, Error> {
-    Err(crate::pending("knowledge.governing"))
+/// `knowledge.governing(c, key, project)`.
+fn governing(c: &Store, key: &Value, project: &Value) -> Result<Option<Value>, Error> {
+    super::knowledge::governing(c, key, project, None)
 }
 
 /// Which literal file requirements exist only in the incident's private verifier?

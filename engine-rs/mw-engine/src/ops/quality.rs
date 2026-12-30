@@ -62,7 +62,7 @@ fn text(v: &Value) -> Result<&str, Error> {
 }
 
 /// `sys.version` of the interpreter that runs the Python pack (see the module header).
-fn sys_version() -> Result<String, Error> {
+pub(crate) fn sys_version() -> Result<String, Error> {
     static VERSION: OnceLock<Option<String>> = OnceLock::new();
     VERSION
         .get_or_init(|| {

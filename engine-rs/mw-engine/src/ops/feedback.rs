@@ -921,8 +921,8 @@ pub fn shared(c: &Store, t: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// `knowledge.pins(c, t)`.
-fn knowledge_pins(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("knowledge.pins"))
+fn knowledge_pins(c: &Store, t: &Value) -> Result<Value, Error> {
+    super::knowledge::pins(c, t, None)
 }
 
 /// `packet(c, t)`: a ticket snapshot for a fresh session.

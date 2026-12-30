@@ -19,6 +19,7 @@ pub mod ci_timing;
 pub mod code_review;
 pub mod commission_history;
 pub mod core;
+pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
 pub mod delivery_inputs;
@@ -45,9 +46,12 @@ pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
+pub mod intent;
 pub mod intent_sources;
+pub mod knowledge;
 pub mod metric_ci;
 pub mod metric_events;
+pub mod metric_exchange;
 pub mod metric_outcomes;
 pub mod metric_store;
 pub mod metrics;
@@ -63,6 +67,7 @@ pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod preview;
+pub mod prospective;
 pub mod publisher_recovery;
 pub mod quality;
 pub mod quality_assets;
@@ -114,6 +119,8 @@ pub const OWNERS: &[Owner] = &[
     metrics::OWNER,
     quality::OWNER,
     metric_outcomes::OWNER,
+    knowledge::OWNER,
+    prospective::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

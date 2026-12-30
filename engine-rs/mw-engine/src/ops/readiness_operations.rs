@@ -919,8 +919,8 @@ fn delivery_heads(_p: &Value) -> Result<Value, Error> {
     Err(crate::pending("delivery.heads"))
 }
 
-fn knowledge_pins(_c: &Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("knowledge.pins"))
+fn knowledge_pins(c: &Store, ticket: &Value) -> Result<Value, Error> {
+    super::knowledge::pins(c, ticket, None)
 }
 
 fn is_file(path: &std::path::Path) -> bool {

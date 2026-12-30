@@ -1,0 +1,3 @@
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "after", "meaning": "After the rebuild", "scope": ["x"], "source": "s"}}

@@ -1099,8 +1099,8 @@ fn work_blockers(_c: &mut Store, _t: &Value, _strict: bool) -> Result<Value, Err
     Err(crate::pending("work.blockers"))
 }
 
-fn knowledge_pins(_c: &mut Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("knowledge.pins"))
+fn knowledge_pins(c: &mut Store, t: &Value) -> Result<Value, Error> {
+    super::knowledge::pins(c, t, None)
 }
 
 fn ticket_refinement_fingerprint(_t: &Value) -> Result<Value, Error> {

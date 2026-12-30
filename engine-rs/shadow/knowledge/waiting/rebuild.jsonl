@@ -1,0 +1,6 @@
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "demo"}, "request": "rebuild-1"}
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "demo"}, "request": "rebuild-1"}
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "alpha"}}
+{"op": "ontology.index", "schema": 1, "args": {"project": "demo"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "dependencies"}}

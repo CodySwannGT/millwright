@@ -1,0 +1,70 @@
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}, "request": "ask-1"}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t2", "t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days exactly?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}, "request": "ask-1"}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["someone"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}, "request": "ask-1"}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["someone"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": []}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": [""], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": "t1", "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"], "discovery": true}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t3"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["nope"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "bad/rule", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "nope", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": 1, "answer": {"days": 30}}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"weeks": 4}}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": [30]}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"days": null}}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"days": 30}, "respondent_kind": "robot"}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>"}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "nope", "expected": 1, "answer": {"days": 30}}}
+{"op": "decision.answer", "schema": 1, "args": {"expected": 1, "answer": {"days": 30}}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"days": 30}, "effective": "soon"}}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"days": 30}, "rationale": "Policy says so", "respondent_kind": "human"}, "request": "answer-1"}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<0:result.id>>", "expected": "<<3:result.rev>>", "answer": {"days": 30}}}
+{"op": "ontology.validate", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "refund window days"}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 2, "answer": {"days": 60}}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 1, "answer": {"days": 60}, "rationale": "Longer"}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 2, "answer": {}}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 2, "answer": {"days": 90}, "effective": -1}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 2, "answer": {"days": 90}, "effective": 1.0}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": 2, "answer": {"days": 90}, "effective": 1767100000}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "refund window days"}}
+{"op": "ontology.validate", "schema": 1, "args": {"project": "demo"}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "expected": null, "withdraw": true}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "refund"}}
+{"op": "ontology.validate", "schema": 1, "args": {"project": "demo"}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "nope", "expected": 1, "answer": {"days": 1}}}
+{"op": "decision.revise", "schema": 1, "args": {"expected": 1, "answer": {"days": 1}}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "refund-window", "answer": {"days": 1}}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "other", "rule": "refund-window", "scope": ["app/**"], "tickets": ["t1"], "audience": ["owner"], "question": "How many days?", "fields": ["days"], "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}}
+{"op": "decision.ask", "schema": 1, "args": {"project": "demo", "rule": "delivery-days", "scope": ["app/**"], "tickets": ["t1", "t2"], "audience": ["owner"], "question": "How many days?", "fields": {"d": 1}, "options": [30, 60], "recommendation": 30, "evidence": ["doc"]}, "request": "ask-2"}
+{"op": "decision.answer", "schema": 1, "args": {"question": "<<45:result.id>>", "expected": "<<45:result.rev>>", "answer": {"d": 2}, "effective": 0}}
+{"op": "decision.revise", "schema": 1, "args": {"rule": "delivery-days", "expected": 1, "answer": {"d": 3}, "withdraw": false, "effective": 5}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo", "id": "refund-window"}}
+{"op": "intent.inspect", "schema": 1, "args": {"project": "nope", "rule": "x"}}
+{"op": "intent.inspect", "schema": 1, "args": {"project": "demo", "rule": "a/b"}}
+{"op": "intent.reconcile", "schema": 1, "args": {"project": "demo", "rule": "refund-window"}}
+{"op": "intent.inspect", "schema": 1, "args": {"project": "demo"}}
+{"op": "context", "schema": 1, "args": {"ticket": "nope"}}
+{"op": "context", "schema": 1, "args": {}}
+{"op": "project.refresh", "schema": 1, "args": {"project": "demo", "expected": 99}}
+{"op": "project.refresh", "schema": 1, "args": {"project": "nope", "expected": 1}}
+{"op": "project.refresh", "schema": 1, "args": {"project": "demo"}}
+{"op": "project.policy", "schema": 1, "args": {"project": "demo", "expected": 1, "policy": []}}
+{"op": "project.policy", "schema": 1, "args": {"project": "nope", "expected": 1, "policy": {}}}
+{"op": "project.policy", "schema": 1, "args": {"project": "demo", "expected": 1}}
+{"op": "project.adopt", "schema": 1, "args": {"id": "demo", "repos": {}}}
+{"op": "project.adopt", "schema": 1, "args": {"id": "../demo", "repos": {}}}
+{"op": "project.adopt", "schema": 1, "args": {"id": "new", "repos": {}, "issue_ownership": "nobody"}}
+{"op": "project.adopt", "schema": 1, "args": {"id": "new", "repos": {}, "branch": "-x"}}
+{"op": "project.create", "schema": 1, "args": {"id": "demo"}}
+{"op": "project.adopt", "schema": 1, "args": {"repos": {}}}
+{"op": "ontology.index", "schema": 1, "args": {"project": "nope"}}
+{"op": "ontology.rebuild", "schema": 1, "args": {"project": "nope"}}
+{"op": "ontology.rebuild", "schema": 1, "args": {}}
