@@ -17,6 +17,7 @@ pub mod delivery_checks;
 pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy;
+pub mod economy_report;
 pub mod economy_routes;
 pub mod embedded;
 pub mod embedded_context;

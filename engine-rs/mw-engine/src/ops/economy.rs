@@ -229,7 +229,10 @@ fn sorted(mut items: Vec<Value>) -> Result<Vec<Value>, Error> {
 }
 
 /// `sorted(items, key=...)` with the same TypeError rule.
-fn sorted_by(mut items: Vec<Value>, key: impl Fn(&Value) -> Result<Value, Error>) -> Result<Vec<Value>, Error> {
+fn sorted_by(
+    mut items: Vec<Value>,
+    key: impl Fn(&Value) -> Result<Value, Error>,
+) -> Result<Vec<Value>, Error> {
     let keys: Vec<Value> = items.iter().map(&key).collect::<Result<_, _>>()?;
     if keys.len() >= 2 {
         for i in 0..keys.len() {
@@ -468,7 +471,10 @@ pub fn options(t: &Value) -> Result<Value, Error> {
 /// `v[0]`.
 fn first(v: &Value) -> Result<Value, Error> {
     match v {
-        Value::Array(a) => a.first().cloned().ok_or_else(|| Error::raised("IndexError")),
+        Value::Array(a) => a
+            .first()
+            .cloned()
+            .ok_or_else(|| Error::raised("IndexError")),
         Value::String(s) => s
             .chars()
             .next()
@@ -605,7 +611,11 @@ pub fn forecast(c: &Store, ticket: &Value, selected: Option<&Value>) -> Result<V
 }
 
 /// `_available(c, t, policy)`: the remaining allowance and the enclosing scopes.
-fn available(c: &Store, t: &Value, policy: &Value) -> Result<(Value, Vec<Value>, Vec<Value>), Error> {
+fn available(
+    c: &Store,
+    t: &Value,
+    policy: &Value,
+) -> Result<(Value, Vec<Value>, Vec<Value>), Error> {
     let tid = item(t, "id")?;
     let ceilings = item(policy, "ceilings")?;
     let project = item(t, "project")?;
@@ -773,7 +783,8 @@ fn disk_free(path: &std::path::Path) -> Result<i64, Error> {
 pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Error> {
     let t = ticket;
     require(
-        !c.get("reservation", attempt_id)?.is_some_and(|r| truthy(&r)),
+        !c.get("reservation", attempt_id)?
+            .is_some_and(|r| truthy(&r)),
         "duplicate_reservation",
         "",
     )?;
@@ -823,8 +834,7 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
         .get("choice", &hash(&json!([tclass, role]))?)?
         .unwrap_or(json!({}));
     let mut learned = economy_routes::monitor(c, &learned)?;
-    let independent =
-        !(truthy(&learned) || exp != 0 || truthy(&get(t, "mandatory")?));
+    let independent = !(truthy(&learned) || exp != 0 || truthy(&get(t, "mandatory")?));
     if py::eq(&get(&learned, "stage")?, &json!("observing")) || truthy(item(t, "tries")?) {
         learned = json!({});
     }
@@ -886,7 +896,10 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
         {
             reasons.push(json!("cash"));
         }
-        if gt(&py::add(&used, &json!(1))?, &get_or(&p, "quota", json!(1e12))?)? {
+        if gt(
+            &py::add(&used, &json!(1))?,
+            &get_or(&p, "quota", json!(1e12))?,
+        )? {
             reasons.push(json!("quota"));
         }
         if lt(
@@ -1022,16 +1035,12 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
             json!(0)
         };
         let acceptance = get_or(p, "acceptance", json!(1))?;
-        let spread = py::add(
-            &py::mul(&w(1)?, &seconds)?,
-            &py::mul(&w(2)?, &pressure)?,
-        )?;
+        let spread = py::add(&py::mul(&w(1)?, &seconds)?, &py::mul(&w(2)?, &pressure)?)?;
         let mut score = py::add(
             &py::mul(&w(0)?, &cost)?,
             &py::truediv(&spread, &acceptance)?,
         )?;
-        if among(&get(t, "risk")?, &["high", "critical"])
-            || py::eq(&mode, &json!("high-assurance"))
+        if among(&get(t, "risk")?, &["high", "critical"]) || py::eq(&mode, &json!("high-assurance"))
         {
             score = py::truediv(&score, &get_or(p, "acceptance", json!(1))?)?;
         }
@@ -1278,7 +1287,11 @@ fn receipt(
     if let Some(prior) = c.get("receipt", &key)?
         && truthy(&prior)
     {
-        require(py::eq(item(&prior, "usage")?, usage), "receipt_conflict", "")?;
+        require(
+            py::eq(item(&prior, "usage")?, usage),
+            "receipt_conflict",
+            "",
+        )?;
         return Ok(Value::Object(r));
     }
     require(
@@ -1309,7 +1322,11 @@ fn receipt(
     let replaces = u.get("replaces").cloned().unwrap_or(Value::Null);
     if truthy(&replaces) {
         let prior = c.need("receipt", &hash(&json!([rid, replaces]))?)?;
-        require(py::eq(item(&prior, "attempt")?, &rid), "correction_scope", "")?;
+        require(
+            py::eq(item(&prior, "attempt")?, &rid),
+            "correction_scope",
+            "",
+        )?;
         let mut superseded = false;
         for x in c.all("receipt")? {
             if py::eq(item(&x, "attempt")?, &rid)
@@ -1359,7 +1376,10 @@ fn receipt(
     for x in &receipts {
         let xu = item(x, "usage")?;
         if truthy(&get(xu, "included_in")?) {
-            links.insert(text_id(item(x, "source")?)?, item(xu, "included_in")?.clone());
+            links.insert(
+                text_id(item(x, "source")?)?,
+                item(xu, "included_in")?.clone(),
+            );
         }
     }
     for x in &receipts {
@@ -1552,7 +1572,8 @@ fn receipt(
             } else {
                 "substituted"
             };
-            r["settings"][k] = json!({"requested": requested, "observed": observed, "status": status});
+            r["settings"][k] =
+                json!({"requested": requested, "observed": observed, "status": status});
         }
         let mut mismatch = false;
         if truthy(item(&requested_all, "mandatory")?) {
@@ -1635,7 +1656,10 @@ fn receipt(
         }
     }
     let updates = [
-        ("status", json!(if running { "reserved" } else { "settled" })),
+        (
+            "status",
+            json!(if running { "reserved" } else { "settled" }),
+        ),
         ("debit", Value::Object(new_debit)),
         ("usage", Value::Object(sums)),
         ("by_model", Value::Object(by_model)),
@@ -1709,12 +1733,11 @@ pub fn calibrate(c: &Store, r: &Value) -> Result<(), Error> {
                 }
             }
         }
-        skip = skip
-            || !among(
+        skip =
+            skip || !among(
                 &get(&t, "state")?,
                 &["done", "closed", "completed", "complete"],
-            )
-            || c.get_value("correction", tid)?.is_some_and(|v| truthy(&v));
+            ) || c.get_value("correction", tid)?.is_some_and(|v| truthy(&v));
         if skip {
             continue;
         }
@@ -1823,9 +1846,10 @@ pub fn calibrate(c: &Store, r: &Value) -> Result<(), Error> {
         "adopt": adopt,
     });
     let old = c.get("calibration", &key)?.unwrap_or(json!({}));
-    let changed = data
-        .as_object()
-        .is_some_and(|m| m.iter().any(|(k, v)| !py::eq(old.get(k).unwrap_or(&Value::Null), v)));
+    let changed = data.as_object().is_some_and(|m| {
+        m.iter()
+            .any(|(k, v)| !py::eq(old.get(k).unwrap_or(&Value::Null), v))
+    });
     if changed {
         c.put("calibration", &key, &object(data)?, None)?;
     }
@@ -1862,7 +1886,9 @@ fn summary(c: &Store, a: &Value) -> Result<Value, Error> {
     }
     let usd = py::sum(&spent)?;
     let original = get_or(&t, "forecast", json!({}))?;
-    let baseline = c.get_value("feature_baseline", &tid)?.unwrap_or(Value::Null);
+    let baseline = c
+        .get_value("feature_baseline", &tid)?
+        .unwrap_or(Value::Null);
     let plan = {
         let frozen = get(&t, "frozen")?;
         if truthy(&frozen) {
@@ -1926,7 +1952,11 @@ fn summary(c: &Store, a: &Value) -> Result<Value, Error> {
                     return Err(Error::raised("AttributeError"));
                 };
                 for (model, counts) in models {
-                    charges.push(equivalent(counts, &json!(model), item(snapshot, "pricing")?)?);
+                    charges.push(equivalent(
+                        counts,
+                        &json!(model),
+                        item(snapshot, "pricing")?,
+                    )?);
                 }
             }
         }
@@ -1985,7 +2015,10 @@ fn summary(c: &Store, a: &Value) -> Result<Value, Error> {
         };
         remaining.push(left.clone());
         let factor = match get_or(&estimate, "range_factor", json!([0, 1]))? {
-            Value::Array(f) => f.get(1).cloned().ok_or_else(|| Error::raised("IndexError"))?,
+            Value::Array(f) => f
+                .get(1)
+                .cloned()
+                .ok_or_else(|| Error::raised("IndexError"))?,
             Value::String(s) => s
                 .chars()
                 .nth(1)
@@ -2091,9 +2124,7 @@ fn inventory_keys(r: &Value) -> Result<bool, Error> {
     for x in iterate(r)? {
         set_add(&mut keys, x)?;
     }
-    Ok(keys.len() == 2
-        && keys.iter().any(|k| k == "sku")
-        && keys.iter().any(|k| k == "quantity"))
+    Ok(keys.len() == 2 && keys.iter().any(|k| k == "sku") && keys.iter().any(|k| k == "quantity"))
 }
 
 /// `0 < len(rows) <= 10000 and all(...)`: the inventory rows `run_import` accepts.
@@ -2305,7 +2336,13 @@ pub fn capacity(c: &Store, op: &str, a: &Value) -> Result<Value, Error> {
             saved.insert(k.into(), v);
         }
         let id = text_id(key)?;
-        return put_expected(c, "capacity", &id, &saved, &get_or(a, "expected", json!(0))?);
+        return put_expected(
+            c,
+            "capacity",
+            &id,
+            &saved,
+            &get_or(a, "expected", json!(0))?,
+        );
     }
     let mut state = object(c.need_value("capacity", key)?)?;
     let n = state
@@ -2316,7 +2353,10 @@ pub fn capacity(c: &Store, op: &str, a: &Value) -> Result<Value, Error> {
         return run_import(c, &Value::Object(state), a);
     }
     let sv = |state: &Map<String, Value>, k: &str| -> Result<Value, Error> {
-        state.get(k).cloned().ok_or_else(|| Error::raised("KeyError"))
+        state
+            .get(k)
+            .cloned()
+            .ok_or_else(|| Error::raised("KeyError"))
     };
     if op == "capacity.measure" {
         require(
@@ -2698,11 +2738,7 @@ fn cost_policy(c: &Store, a: &Value) -> Result<Value, Error> {
             break;
         }
     }
-    require(
-        all_numeric && length(&weights)? == 3,
-        "invalid_weights",
-        "",
-    )?;
+    require(all_numeric && length(&weights)? == 3, "invalid_weights", "")?;
     let Value::Object(prices) = get_or(a, "prices", json!({}))? else {
         return Err(Error::raised("AttributeError"));
     };
@@ -2782,7 +2818,13 @@ pub fn replay_pending(c: &mut Store, t: &Value) -> Result<(), Error> {
             continue;
         }
         let mut sizes = Vec::new();
-        for s in [json!(1), json!(10), json!(17), json!(40), item(&d, "size")?.clone()] {
+        for s in [
+            json!(1),
+            json!(10),
+            json!(17),
+            json!(40),
+            item(&d, "size")?.clone(),
+        ] {
             set_add(&mut sizes, s)?;
         }
         let sizes = sorted(sizes)?;

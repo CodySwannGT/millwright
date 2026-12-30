@@ -1,9 +1,7 @@
 //! Port of `engine/replay_bundle.py`: owner-controlled, content-addressed checkout comparisons for
 //! a separate installation. Helper only (`economy_replay` calls it).
-//!
-//! `delivery_checks` is not ported yet: its `PYTHON`, `RUNTIME` and `SECRET` are `pending`, so
-//! `environment`, `export` and `load` hand their request to Python until it lands.
 
+use super::delivery_checks;
 use crate::py;
 use mw_core::{canonical, sha256_hex};
 use mw_store::{Error, FALLBACK, Store, require};
@@ -17,17 +15,17 @@ pub const THRESHOLD: &str =
 
 /// `delivery_checks.PYTHON`.
 fn python_image() -> Result<Value, Error> {
-    Err(crate::pending("delivery_checks.PYTHON"))
+    Ok(json!(delivery_checks::PYTHON))
 }
 
 /// `delivery_checks.RUNTIME`.
 fn runtime() -> Result<Value, Error> {
-    Err(crate::pending("delivery_checks.RUNTIME"))
+    Ok(json!(delivery_checks::RUNTIME))
 }
 
 /// `delivery_checks.SECRET.search(data)`.
-fn secret(_data: &[u8]) -> Result<bool, Error> {
-    Err(crate::pending("delivery_checks.SECRET"))
+fn secret(data: &[u8]) -> Result<bool, Error> {
+    Ok(delivery_checks::SECRET.is_match(data))
 }
 
 fn item<'a>(d: &'a Value, key: &str) -> Result<&'a Value, Error> {
@@ -68,16 +66,6 @@ fn names(items: &[&str]) -> Vec<Value> {
     items.iter().map(|s| json!(s)).collect()
 }
 
-/// `len(v)`.
-fn length(v: &Value) -> Result<usize, Error> {
-    match v {
-        Value::Array(a) => Ok(a.len()),
-        Value::String(s) => Ok(py::len(s)),
-        Value::Object(m) => Ok(m.len()),
-        _ => Err(Error::raised("TypeError")),
-    }
-}
-
 fn order(a: &Value, b: &Value) -> Result<std::cmp::Ordering, Error> {
     py::cmp(a, b).ok_or_else(|| Error::raised("TypeError"))
 }
@@ -90,9 +78,17 @@ pub fn validate(recipe: &Value, diag: &Value) -> Result<(), Error> {
     require(ok, "invalid_recipe", "")
 }
 
-fn valid_recipe(recipe: &Value, diag: &Value, sizes: &Value, delays: &Value) -> Result<bool, Error> {
+fn valid_recipe(
+    recipe: &Value,
+    diag: &Value,
+    sizes: &Value,
+    delays: &Value,
+) -> Result<bool, Error> {
     use std::cmp::Ordering::{Greater, Less};
-    if !same_set(&set(recipe)?, &names(&["sizes", "latencies", "runs", "seed"])) {
+    if !same_set(
+        &set(recipe)?,
+        &names(&["sizes", "latencies", "runs", "seed"]),
+    ) {
         return Ok(false);
     }
     let Value::Array(size_list) = sizes else {
@@ -199,7 +195,11 @@ pub fn b64encode(data: &[u8]) -> String {
     let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
     for chunk in data.chunks(3) {
         let n = chunk.len();
-        let b = [chunk[0], *chunk.get(1).unwrap_or(&0), *chunk.get(2).unwrap_or(&0)];
+        let b = [
+            chunk[0],
+            *chunk.get(1).unwrap_or(&0),
+            *chunk.get(2).unwrap_or(&0),
+        ];
         let v = (u32::from(b[0]) << 16) | (u32::from(b[1]) << 8) | u32::from(b[2]);
         for i in 0..4 {
             if i <= n {
@@ -255,7 +255,8 @@ pub fn b64decode_strict(s: &Value) -> Result<Vec<u8>, Error> {
 
 /// `os.path.realpath(path)` (non-strict): links resolved where they exist, the rest lexical.
 pub fn realpath(path: &str) -> Result<String, Error> {
-    let mut rest: Vec<Option<String>> = path.split('/').rev().map(|s| Some(s.to_string())).collect();
+    let mut rest: Vec<Option<String>> =
+        path.split('/').rev().map(|s| Some(s.to_string())).collect();
     let mut part_count = rest.len();
     let mut current = if path.starts_with('/') {
         "/".to_string()
@@ -327,7 +328,11 @@ pub fn realpath(path: &str) -> Result<String, Error> {
         seen.insert(newpath.clone(), None);
         rest.push(Some(newpath));
         rest.push(None);
-        let parts: Vec<Option<String>> = target.split('/').rev().map(|s| Some(s.to_string())).collect();
+        let parts: Vec<Option<String>> = target
+            .split('/')
+            .rev()
+            .map(|s| Some(s.to_string()))
+            .collect();
         part_count += parts.len();
         rest.extend(parts);
     }
@@ -343,9 +348,16 @@ fn pathlib(p: &str) -> String {
     } else {
         ""
     };
-    let parts: Vec<&str> = p.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+    let parts: Vec<&str> = p
+        .split('/')
+        .filter(|s| !s.is_empty() && *s != ".")
+        .collect();
     let joined = format!("{lead}{}", parts.join("/"));
-    if joined.is_empty() { ".".into() } else { joined }
+    if joined.is_empty() {
+        ".".into()
+    } else {
+        joined
+    }
 }
 
 /// `PurePath(a).is_relative_to(b)` for absolute paths.
@@ -407,7 +419,8 @@ pub fn export(c: &Store, a: &Value) -> Result<Value, Error> {
         require(!secret(&data)?, "sensitive", "")?;
         objects.insert(h.clone(), json!(b64encode(&data)));
     }
-    let package = json!({"schema": 1, "origin": c.instance, "comparison": comp, "objects": objects});
+    let package =
+        json!({"schema": 1, "origin": c.instance, "comparison": comp, "objects": objects});
     let raw = canonical(&package).map_err(|_| Error::raised("ValueError"))?;
     require(raw.len() <= LIMIT, "input_limit", "")?;
     let sha = sha256_hex(raw.as_bytes());
@@ -500,10 +513,16 @@ pub fn load(c: &Store, a: &Value) -> Result<(Value, Value), Error> {
         Ok(v) => v,
         Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
         Err(py::json::Loads::Unrepresentable) => {
-            return Err(Error::new(FALLBACK, "bundle outside Rust's exact JSON range"));
+            return Err(Error::new(
+                FALLBACK,
+                "bundle outside Rust's exact JSON range",
+            ));
         }
     };
-    let same = canonical(&package).map_err(|_| Error::raised("ValueError"))?.as_bytes() == raw;
+    let same = canonical(&package)
+        .map_err(|_| Error::raised("ValueError"))?
+        .as_bytes()
+        == raw;
     require(
         same && py::eq(item(&package, "schema")?, &json!(1)),
         "invalid_bundle",
@@ -622,7 +641,10 @@ mod tests {
         for (input, want) in [
             (format!("{b}/link/sub/x"), format!("{root}/real/sub/x")),
             (format!("{b}/link/up/link"), format!("{root}/real")),
-            (format!("{b}/missing/../link//./sub"), format!("{root}/real/sub")),
+            (
+                format!("{b}/missing/../link//./sub"),
+                format!("{root}/real/sub"),
+            ),
             (format!("{b}/loop1/x"), format!("{root}/loop1/x")),
             ("/".to_string(), "/".to_string()),
             ("/..".to_string(), "/".to_string()),
