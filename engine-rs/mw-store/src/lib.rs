@@ -162,6 +162,12 @@ pub fn uid() -> String {
         h.truncate(32);
         return h;
     }
+    random_hex()
+}
+
+/// 16 random bytes as hex. Unlike `uid`, never part of the shadow ID sequence: Python names
+/// staged files with `tempfile`, which does not draw from `core.uid`.
+fn random_hex() -> String {
     let mut bytes = [0u8; 16];
     if let Ok(mut f) = File::open("/dev/urandom") {
         use std::io::Read;
@@ -673,7 +679,7 @@ pub fn write_private(path: &Path, data: &[u8], exclusive: bool) -> Result<(), Er
     let parent = path
         .parent()
         .ok_or_else(|| Error::new("storage", "no parent"))?;
-    let staged = parent.join(format!(".tmp{}", uid()));
+    let staged = parent.join(format!(".tmp{}", random_hex()));
     let result = (|| {
         let mut f = fs::OpenOptions::new()
             .write(true)
