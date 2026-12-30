@@ -12,7 +12,7 @@ from common import CLOCK, Cases  # noqa: E402
 import readiness_operations as ro  # noqa: E402
 from core import digest  # noqa: E402
 
-PENDING = ("delivery_rollout.enabled", "assurance.stored",
+PENDING = ("assurance.stored",
            "assurance.approval_valid", "code_review.binding", "delivery.heads", "knowledge.pins")
 cases = Cases("readiness_operations")
 

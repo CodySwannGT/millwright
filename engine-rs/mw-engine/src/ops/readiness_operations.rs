@@ -895,8 +895,8 @@ fn rollout_control() -> Result<&'static str, Error> {
     Ok(super::delivery_rollout::CONTROL)
 }
 
-fn rollout_enabled(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_rollout.enabled"))
+fn rollout_enabled(policy: &Value) -> Result<Value, Error> {
+    super::delivery_rollout::enabled(policy).map(Value::Bool)
 }
 
 fn assurance_stored(_c: &Store, _p: &Value) -> Result<Value, Error> {
