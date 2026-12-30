@@ -603,20 +603,11 @@ pub fn exercise(
     let argv = &case["argv"];
     let cwd = py::item(&case, "cwd")?;
     let (rc, output) = if py::truthy(choice) {
-        let words: Vec<String> = match argv {
-            Value::Array(a) => a
-                .iter()
-                .map(|x| x.as_str().map(str::to_string))
-                .collect::<Option<_>>()
-                .ok_or_else(|| Error::raised("TypeError"))?,
-            _ => return Err(Error::raised("TypeError")),
-        };
-        let cwd = cwd.as_str().ok_or_else(|| Error::raised("TypeError"))?;
         let (rc, output, r) =
-            execution::dispatch(c, choice, artifact, policy, &words, cwd, &stdin, None)?;
+            execution::dispatch(c, choice, artifact, policy, argv, cwd, &stdin, None)?;
         receipt = r;
         reported = py::get(&receipt, "stderr", &Value::Null)?.clone();
-        (rc, output)
+        (json!(rc), output)
     } else {
         let launched = checks::launch(
             artifact,

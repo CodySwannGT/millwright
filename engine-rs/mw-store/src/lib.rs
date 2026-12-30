@@ -110,6 +110,27 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// `time.process_time()`: this process's CPU seconds. Shadow builds with MW_SHADOW_CLOCK read 0.0,
+/// as `engine-rs/shadow/python_entry.py` makes Python's, since CPU time is never reproducible.
+pub fn process_time() -> f64 {
+    #[cfg(feature = "shadow")]
+    if std::env::var_os("MW_SHADOW_CLOCK").is_some() {
+        return 0.0;
+    }
+    let mut t = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes one timespec into `t`.
+    #[allow(unsafe_code)]
+    let ok = unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) } == 0;
+    if ok {
+        t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+    } else {
+        0.0
+    }
+}
+
 static TEST_IDS: AtomicU64 = AtomicU64::new(0);
 
 /// Restart shadow IDs, as each Python request process does.

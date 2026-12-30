@@ -1,0 +1,61 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "scans"}}
+{"op": "quality.packs", "schema": 1, "args": {}}
+{"op": "quality.prove", "schema": 1, "args": {"pack": "python"}}
+{"op": "quality.prove", "schema": 1, "args": {"pack": "cobol"}}
+{"op": "quality.prove", "schema": 1, "args": {}}
+{"op": "quality.prove", "schema": 1, "args": {"pack": ["x"]}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": "demo"}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": "nope"}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": "broken"}}
+{"op": "quality.inventory", "schema": 1, "args": {}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.nothing"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": ["x"]}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "missing", "rule": "py.mutable-default"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "plain", "rule": "py.mutable-default"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s1>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}, "request": "rv-1"}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s1>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}, "request": "rv-1"}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s1>>", "rule": "py.mutable-default", "defects": ["x"], "reference": "label", "expected": 1}, "request": "rv-1"}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s1>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.mutable-default", "defects": [], "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "nope", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s6>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.mutable-default", "defects": [], "reference": "  ", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.mutable-default", "defects": ["a", "b"], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1, "covered": ["x"], "covered_by": "py.dynamic-shell"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.dynamic-shell", "defects": ["shell"], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s2>>", "rule": "py.mutable-default", "defects": ["shell"], "reference": "label", "expected": 1, "covered": ["shell"], "covered_by": "py.dynamic-shell"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s4>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s5>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s3>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default"}}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "proof": "<<31:result.proof>>", "expected": 1}}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "proof": "bad", "expected": 1}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "demo"}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "expected": 0}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "expected": "<<34:result.rev>>"}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "expected": "<<34:result.rev>>"}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": "py.syntax", "expected": null}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": ["x"], "expected": null}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default"}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "demo"}}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "proof": "<<41:result.proof>>", "expected": "<<42:result.rev>>"}, "request": "retire-1"}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "proof": "<<41:result.proof>>", "expected": "<<42:result.rev>>"}, "request": "retire-1"}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.dynamic-shell", "proof": "x", "expected": null}}
+{"op": "quality.retire", "schema": 1, "args": {"project": "demo", "rule": "py.mutable-default", "proof": "x"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s5>>", "rule": "py.mutable-default", "defects": ["bug"], "reference": "label", "expected": 2}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "demo"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s5>>", "rule": "py.dynamic-shell", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "demo", "scan": "<<0:result.s5>>", "rule": "py.syntax", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "manual", "rule": "py.sql-value"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": "<<0:result.s7>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": 1}}
+{"op": "quality.restore", "schema": 1, "args": {"project": "manual", "rule": "py.mutable-default", "expected": 1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": "<<0:result.s6>>", "rule": "py.mutable-default", "defects": [], "reference": "label", "expected": null}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": "<<0:result.s6>>", "rule": "py.sql-value", "defects": [], "reference": "label", "expected": "1"}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": "<<0:result.s7>>", "rule": "py.sql-value", "defects": [], "reference": "label", "expected": 1, "review_seconds": 12.5, "without_seconds": 3, "escapes": ["late"]}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": "<<0:result.s7>>", "rule": "py.silent-exception", "defects": [], "reference": "label", "expected": 1, "review_seconds": -1}}
+{"op": "quality.review", "schema": 1, "args": {"project": "manual", "scan": 5, "rule": "py.mutable-default", "defects": [], "reference": "r", "expected": 1}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "manual", "rule": "py.sql-value"}}
+{"op": "quality.evaluate", "schema": 1, "args": {"project": "demo", "rule": "py.dynamic-shell"}}
