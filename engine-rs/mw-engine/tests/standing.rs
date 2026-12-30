@@ -25,7 +25,8 @@ fn standing_matches_python() {
             }
             "rows" => json!(s::rows(store(), &a[0], a.get(1))?),
             "rate_window" => {
-                let (rows, guards, pending) = s::rate_window(&a[0], a[1].as_array().unwrap(), &a[2], &a[3])?;
+                let (rows, guards, pending) =
+                    s::rate_window(&a[0], a[1].as_array().unwrap(), &a[2], &a[3])?;
                 let guards: Vec<Value> = guards.into_iter().map(|(k, n)| json!([k, n])).collect();
                 json!([rows, guards, pending])
             }

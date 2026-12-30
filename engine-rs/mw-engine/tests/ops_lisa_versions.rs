@@ -27,7 +27,9 @@ fn tagged(v: &J) -> Value {
         }
         J::Str(s) => json!(s),
         J::List(a) => Value::Array(a.iter().map(tagged).collect()),
-        J::Dict(m) => json!({"dict": m.iter().map(|(k, x)| json!([k, tagged(x)])).collect::<Vec<_>>()}),
+        J::Dict(m) => {
+            json!({"dict": m.iter().map(|(k, x)| json!([k, tagged(x)])).collect::<Vec<_>>()})
+        }
     }
 }
 
@@ -63,7 +65,12 @@ fn documents_match_python() {
             ));
         }
     }
-    assert!(failures.is_empty(), "{} documents differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} documents differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -77,7 +84,12 @@ fn isoformat_matches_python() {
             failures.push(format!("{text:?}: expected {}, got {got}", case[1]));
         }
     }
-    assert!(failures.is_empty(), "{} isoformats differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} isoformats differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -97,17 +109,30 @@ fn versions_receipts_and_gates_match_python() {
             Err(Failure::Fallback) => json!("fallback"),
         };
         if got != case[1] {
-            failures.push(format!("receipt {}: expected {}, got {got}", case[0], case[1]));
+            failures.push(format!(
+                "receipt {}: expected {}, got {got}",
+                case[0], case[1]
+            ));
         }
     }
     for case in v["gates"].as_array().unwrap() {
         let scripts = lv::loads(&case[1].to_string()).unwrap();
-        let got = common::outcome(lv::gate_inventory(&hex(case[0].as_str().unwrap()), &scripts).map(|g| json!(g)));
+        let got = common::outcome(
+            lv::gate_inventory(&hex(case[0].as_str().unwrap()), &scripts).map(|g| json!(g)),
+        );
         if got != case[2] {
-            failures.push(format!("gates {}: expected {}, got {got}", case[0], case[2]));
+            failures.push(format!(
+                "gates {}: expected {}, got {got}",
+                case[0], case[2]
+            ));
         }
     }
-    assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -158,5 +183,10 @@ fn installations_match_python() {
             failures.push(format!("{name}: expected {}, got {got}", case[2]));
         }
     }
-    assert!(failures.is_empty(), "{} installations differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} installations differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

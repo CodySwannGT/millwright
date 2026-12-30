@@ -85,7 +85,12 @@ fn walk(root: &Path, dir: &Path, out: &mut Vec<Value>) {
         .collect();
     entries.sort();
     for path in entries {
-        let rel = path.strip_prefix(root).unwrap().to_str().unwrap().to_string();
+        let rel = path
+            .strip_prefix(root)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
         let st = fs::symlink_metadata(&path).unwrap();
         let mut row = vec![
             json!(name(&rel)),
@@ -137,11 +142,15 @@ fn run(root: &Path, fname: &str, a: &Value) -> (Value, Value) {
     match fname {
         "write" => (
             common::outcome(
-                w::write(&path, &hex(a[1].as_str().unwrap()), a[2].as_bool().unwrap()).map(|()| Value::Null),
+                w::write(&path, &hex(a[1].as_str().unwrap()), a[2].as_bool().unwrap())
+                    .map(|()| Value::Null),
             ),
             Value::Null,
         ),
-        "private" => (common::outcome(w::private(&path).map(Value::String)), Value::Null),
+        "private" => (
+            common::outcome(w::private(&path).map(Value::String)),
+            Value::Null,
+        ),
         "exclusive" => {
             let other = a[1].as_str().map(|held| {
                 let f = File::open(&path).unwrap();
@@ -177,7 +186,11 @@ fn run(root: &Path, fname: &str, a: &Value) -> (Value, Value) {
             (common::outcome(r.map(|b| json!(text(&b)))), Value::Null)
         }
         "transfer" => {
-            let owner = OpenOptions::new().read(true).write(true).open(&path).unwrap();
+            let owner = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .open(&path)
+                .unwrap();
             let observed = hex(a[1].as_str().unwrap());
             let (target, archive, how) = (
                 a[2].as_str().unwrap(),
@@ -198,7 +211,8 @@ fn run(root: &Path, fname: &str, a: &Value) -> (Value, Value) {
                 }
                 Ok(())
             };
-            let commit: Option<&mut dyn FnMut() -> Result<(), Error>> = if how.starts_with("commit") {
+            let commit: Option<&mut dyn FnMut() -> Result<(), Error>> = if how.starts_with("commit")
+            {
                 Some(&mut commit)
             } else {
                 None
@@ -214,7 +228,10 @@ fn run(root: &Path, fname: &str, a: &Value) -> (Value, Value) {
             let n = owner.read_at(&mut old, 0).unwrap();
             old.truncate(n);
             let calls = calls.borrow().clone();
-            (common::outcome(result), json!({"calls": calls, "old": text(&old)}))
+            (
+                common::outcome(result),
+                json!({"calls": calls, "old": text(&old)}),
+            )
         }
         other => panic!("no Rust call for {other}"),
     }
@@ -247,10 +264,18 @@ fn scenarios_match_python() {
             failures.push(format!("{label}: saw {seen}, Python saw {}", case["seen"]));
         }
         if after != case["after"] {
-            failures.push(format!("{label}: left {after}, Python left {}", case["after"]));
+            failures.push(format!(
+                "{label}: left {after}, Python left {}",
+                case["after"]
+            ));
         }
     }
-    assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }
 
 fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
@@ -268,7 +293,10 @@ fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
     }
     if let Some(p) = record.get("path").and_then(Value::as_str) {
         let path = PathBuf::from(p);
-        let in_fences = path.parent().and_then(Path::file_name).is_some_and(|n| n == ".mw-fences");
+        let in_fences = path
+            .parent()
+            .and_then(Path::file_name)
+            .is_some_and(|n| n == ".mw-fences");
         let shown = if in_fences {
             "fences/*".to_string()
         } else if let Ok(rel) = path.strip_prefix(tmp) {
@@ -278,10 +306,19 @@ fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
         };
         seen.insert("path".into(), json!(shown));
         let token = record.get("token").cloned().unwrap_or(Value::Null);
-        let hex64 = token
-            .as_str()
-            .is_some_and(|t| t.len() == 64 && t.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
-        seen.insert("token".into(), if hex64 { json!("64 hex") } else { token.clone() });
+        let hex64 = token.as_str().is_some_and(|t| {
+            t.len() == 64
+                && t.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        });
+        seen.insert(
+            "token".into(),
+            if hex64 {
+                json!("64 hex")
+            } else {
+                token.clone()
+            },
+        );
         let valid = fs::read_to_string(&path).is_ok_and(|t| t == mw_core::digest(&token).unwrap());
         seen.insert("valid".into(), json!(valid));
         let authority = c.get("writer", "primary").unwrap();
@@ -289,7 +326,9 @@ fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
             "authority".into(),
             match authority {
                 None => Value::Null,
-                Some(a) => json!(a.get("authority") == Some(&json!(mw_core::digest(&json!(p)).unwrap()))),
+                Some(a) => {
+                    json!(a.get("authority") == Some(&json!(mw_core::digest(&json!(p)).unwrap())))
+                }
             },
         );
     }
@@ -302,13 +341,18 @@ fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
             .map(|e| {
                 let e = e.unwrap();
                 let n = e.file_name().to_str().unwrap().to_string();
-                let ok = n.len() == 32 && n.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+                let ok = n.len() == 32
+                    && n.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
                 let m = e.metadata().unwrap().mode() & 0o777;
                 (n, json!([m, ok]))
             })
             .collect();
         rows.sort_by(|a, b| a.0.cmp(&b.0));
-        seen.insert("fences".into(), Value::Array(rows.into_iter().map(|r| r.1).collect()));
+        seen.insert(
+            "fences".into(),
+            Value::Array(rows.into_iter().map(|r| r.1).collect()),
+        );
         seen.insert("fences_mode".into(), json!(st.mode() & 0o777));
     }
     seen.insert("locked".into(), json!(c.writer_lock().is_some()));
@@ -325,14 +369,22 @@ fn observe(c: &mw_store::Store, tmp: &Path) -> Value {
     let list = |sql: &str| -> Value {
         let mut stmt = c.db().prepare(sql).unwrap();
         let rows: Vec<Value> = stmt
-            .query_map([], |r| Ok(json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?])))
+            .query_map([], |r| {
+                Ok(json!([r.get::<_, String>(0)?, r.get::<_, String>(1)?]))
+            })
             .unwrap()
             .map(Result::unwrap)
             .collect();
         Value::Array(rows)
     };
-    seen.insert("records".into(), list("select kind,id from records order by rowid"));
-    seen.insert("events".into(), list("select kind,id from events order by seq"));
+    seen.insert(
+        "records".into(),
+        list("select kind,id from records order by rowid"),
+    );
+    seen.insert(
+        "events".into(),
+        list("select kind,id from events order by seq"),
+    );
     Value::Object(seen)
 }
 
@@ -346,13 +398,24 @@ fn fence_matches_python() {
         let tmp = fs::canonicalize(&scratch.0).unwrap();
         // Open with an enrolled writer, then restore exactly Python's records and release the lock.
         let before = case["records"].as_array().unwrap();
-        let mut rows: Vec<Value> = before.iter().filter(|r| r[1] != "retirement").cloned().collect();
+        let mut rows: Vec<Value> = before
+            .iter()
+            .filter(|r| r[1] != "retirement")
+            .cloned()
+            .collect();
         if !rows.iter().any(|r| r[1] == "writer") {
-            rows.push(json!([9999, "writer", "primary", "{\"authority\":\"open\"}"]));
+            rows.push(json!([
+                9999,
+                "writer",
+                "primary",
+                "{\"authority\":\"open\"}"
+            ]));
         }
         let mut c = common::home(&tmp, &json!(rows), &json!({}));
         drop(c.take_writer_lock());
-        c.db().execute_batch("delete from records; delete from events").unwrap();
+        c.db()
+            .execute_batch("delete from records; delete from events")
+            .unwrap();
         for r in before {
             c.db()
                 .execute(
@@ -379,5 +442,10 @@ fn fence_matches_python() {
             failures.push(format!("{label}: saw {seen}, Python saw {}", case["seen"]));
         }
     }
-    assert!(failures.is_empty(), "{} differ:\n{}", failures.len(), failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "{} differ:\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
 }

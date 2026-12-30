@@ -83,8 +83,11 @@ pub struct FrozenTar {
     pub home: PathBuf,
     pub parts: Vec<File>,
     pub size: u64,
-    /// `drain` closed the parts, which Python keeps in its list.
-    drained: bool,
+    /// Python's class attributes, which an instance may override.
+    pub part_size: u64,
+    pub max_parts: usize,
+    /// How many leading parts `drain` closed (Python keeps closed files in its list).
+    closed: usize,
 }
 
 impl FrozenTar {
@@ -96,7 +99,9 @@ impl FrozenTar {
             home: home.to_path_buf(),
             parts: Vec::new(),
             size: 0,
-            drained: false,
+            part_size: Self::PART_SIZE,
+            max_parts: Self::MAX_PARTS,
+            closed: 0,
         }
     }
 }
@@ -110,14 +115,18 @@ impl Frozen for FrozenTar {
         // Bound descriptor use. Only the final part can grow past part_size.
         let mut pending = data;
         while !pending.is_empty() {
-            let offset = self.size % Self::PART_SIZE;
-            if offset == 0 && self.parts.len() < Self::MAX_PARTS {
+            let offset = self.size % self.part_size;
+            if offset == 0 && self.parts.len() < self.max_parts {
                 self.parts.push(temporary_file(&self.home)?);
             }
-            let chunk = if self.parts.len() == Self::MAX_PARTS {
+            if self.parts.len() <= self.closed {
+                // A write to a part `drain` closed: "write to closed file".
+                return Err(Error::raised("ValueError"));
+            }
+            let chunk = if self.parts.len() == self.max_parts {
                 pending
             } else {
-                let room = (Self::PART_SIZE - offset) as usize;
+                let room = (self.part_size - offset) as usize;
                 &pending[..pending.len().min(room)]
             };
             let part = self.parts.last_mut().expect("a part exists");
@@ -130,14 +139,14 @@ impl Frozen for FrozenTar {
     }
 
     fn drain(&mut self, target: &mut dyn Write) -> Result<(), Error> {
-        if self.drained && !self.parts.is_empty() {
-            // drain_file on a closed part: "seek of closed file".
-            return Err(Error::raised("ValueError"));
-        }
-        self.drained = true;
         let mut sent = 0u64;
-        for part in &mut self.parts {
+        for (i, part) in self.parts.iter_mut().enumerate() {
+            if i < self.closed {
+                // drain_file on a closed part: "seek of closed file".
+                return Err(Error::raised("ValueError"));
+            }
             sent += drain_file(part, target)?;
+            self.closed = i + 1;
         }
         require(sent == self.size, "INCOMPLETE_SNAPSHOT", "")
     }
@@ -171,7 +180,10 @@ pub fn inventory(home: &Path, roots: &[&str]) -> Result<BTreeMap<PathBuf, Genera
     }
     let mut entries = BTreeMap::new();
     for name in roots {
-        let path = home.join(name);
+        // `home / name` as pathlib spells it: `.` parts and repeated slashes dropped.
+        let path = PathBuf::from(super::ops_writer::pathlib_str(
+            &home.join(name).to_string_lossy(),
+        ));
         if fs::metadata(&path).is_ok() {
             visit(&path, &mut entries)?;
         }

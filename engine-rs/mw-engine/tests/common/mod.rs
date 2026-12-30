@@ -60,7 +60,14 @@ pub fn home(tmp: &Path, records: &Value, files: &Value) -> Box<Store> {
     fs::create_dir(&home).unwrap();
     fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
     // As `Context(init=True)` makes them.
-    for name in ["repos", "intelligence", "artifacts", "workspaces", "keys", "logs"] {
+    for name in [
+        "repos",
+        "intelligence",
+        "artifacts",
+        "workspaces",
+        "keys",
+        "logs",
+    ] {
         fs::create_dir(home.join(name)).unwrap();
     }
     let db = rusqlite::Connection::open(home.join("state.db")).unwrap();
