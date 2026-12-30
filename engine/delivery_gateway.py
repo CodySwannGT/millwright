@@ -33,7 +33,7 @@ def select(c, session):
                 active = pending["id"]
     require(active, "no_release")
     r = c.need("release", active)
-    require(r["state"] in ("active", "canary"), "not_serving")
+    require(r["state"] in ("active", "canary") and not r.get("restoring"), "not_serving")
     require(production(c, r) == r["receipt"], "wrong_target")
     entitlement = c.get("entitlement", digest([r["id"], session["subject"]]), {})
     return r, entitlement.get("audience", policy.get("audiences", {}).get(session["subject"], "public"))
