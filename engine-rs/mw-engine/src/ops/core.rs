@@ -76,8 +76,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         "list" => {
             let kind = text_arg(a, "kind")?;
             if kind == "project" && a.get("workloads") == Some(&Value::Bool(true)) {
-                // readiness.workloads is not in Rust yet.
-                return Err(Error::new(FALLBACK, "readiness.workloads"));
+                return Ok(Value::Array(super::readiness::workloads(c)?));
             }
             Ok(Value::Array(c.all(&kind)?))
         }

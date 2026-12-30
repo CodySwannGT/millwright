@@ -1503,7 +1503,7 @@ pub type ReadinessRow = fn(&str, &str, &str, &str, Map<String, Value>) -> Value;
 
 /// `from readiness import row`, which `check` runs first.
 fn readiness_row() -> Result<ReadinessRow, Error> {
-    Err(crate::pending("readiness.row"))
+    Ok(super::readiness::row)
 }
 
 /// `check(c, p, need)`: a readiness row for one declared measure.

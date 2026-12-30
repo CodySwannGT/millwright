@@ -37,8 +37,14 @@ pub mod enroll_inventory;
 pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
+pub mod feedback_readiness;
 pub mod friction;
 pub mod github_app;
+pub mod guardrail_answers;
+pub mod guardrail_history;
+pub mod guardrail_inventory;
+pub mod guardrail_questions;
+pub mod guardrails;
 pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
@@ -73,8 +79,10 @@ pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_native;
 pub mod quality_packs;
+pub mod readiness;
 pub mod readiness_inventory;
 pub mod readiness_operations;
+pub mod readiness_outcomes;
 pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
@@ -85,6 +93,7 @@ pub mod standing;
 #[cfg(test)]
 pub mod testkit;
 pub mod ticket_investigation;
+pub mod ticket_refinement;
 #[cfg(test)]
 pub mod twin;
 pub mod worker_io;
@@ -116,6 +125,8 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    guardrails::OWNER,
+    readiness::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

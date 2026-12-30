@@ -1,0 +1,26 @@
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "running.alarms", "option": "none", "expected": 1, "why": "We page by phone already.", "respondent_kind": "human"}, "request": "ch-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "running.alarms", "option": "none", "expected": 1, "why": "We page by phone already.", "respondent_kind": "human"}, "request": "ch-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "running.alarms", "option": "none", "expected": 2}, "request": "ch-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "running.alarms", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "running.alarms", "option": "none", "expected": 2}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "shipping.gate", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "shipping.undo", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "shipping.path", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "behavior.journeys", "option": "add-tests", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "behavior.pieces", "option": "nope", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "secrets.new", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "code.types", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "code.bugs", "option": "none", "expected": 1, "respondent_kind": "agent"}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "review.independent", "option": "none", "expected": 0}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none", "expected": 1, "why": "   "}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none", "expected": 1, "why": 5}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none", "expected": true}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none"}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none", "expected": 1, "respondent_kind": "robot"}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "none", "expected": 1, "extra": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": 7, "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "secrets.missing", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "bare", "question": "secrets.new", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "nope", "question": "secrets.new", "option": "none", "expected": 1}}
+{"op": "guardrail.choose", "schema": 1, "args": {"question": "secrets.new", "option": "none", "expected": 1}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo"}}

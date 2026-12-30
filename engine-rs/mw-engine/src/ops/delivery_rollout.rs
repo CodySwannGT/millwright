@@ -1103,17 +1103,18 @@ fn knowledge_pins(c: &mut Store, t: &Value) -> Result<Value, Error> {
     super::knowledge::pins(c, t, None)
 }
 
-fn ticket_refinement_fingerprint(_t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.fingerprint"))
+fn ticket_refinement_fingerprint(t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::fingerprint(t)
 }
 
 fn readiness_operations_grant(
-    _c: &mut Store,
-    _p: &Value,
-    _credential: &Value,
-    _purpose: &str,
+    c: &mut Store,
+    p: &Value,
+    credential: &Value,
+    purpose: &str,
 ) -> Result<Value, Error> {
-    Err(crate::pending("readiness_operations.grant"))
+    let found = super::readiness_operations::grant(c, p, credential, purpose, &Map::new(), None)?;
+    Ok(found.unwrap_or(Value::Null))
 }
 
 fn delivery_heads(_p: &Value) -> Result<Value, Error> {

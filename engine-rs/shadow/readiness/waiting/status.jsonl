@@ -1,0 +1,5 @@
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo", "id": "discover", "guardrails": true}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "human"}}
+{"op": "mission.set", "schema": 1, "args": {"project": "tracked", "id": "t", "title": "Track", "needs": [{"kind": "path", "id": "intake", "environment": "prod"}]}}

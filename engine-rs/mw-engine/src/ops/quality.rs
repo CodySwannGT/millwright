@@ -146,7 +146,7 @@ pub fn evaluator(root: &Path, active: &[Value]) -> Result<Value, Error> {
 }
 
 /// `_owners(q)`: enumerate only configured rules without starting any analyzer.
-fn owners(q: &Value) -> Result<Map<String, Value>, Error> {
+pub fn owners(q: &Value) -> Result<Map<String, Value>, Error> {
     let mut out = Map::new();
     let empty = json!([]);
     for pack in py::iterate(py::get_default(q, "packs", &empty)?)? {
@@ -180,7 +180,7 @@ fn owners(q: &Value) -> Result<Map<String, Value>, Error> {
 }
 
 /// `_protected(rule, controls)`.
-fn protected(rule: &Value, controls: &Value) -> Result<bool, Error> {
+pub fn protected(rule: &Value, controls: &Value) -> Result<bool, Error> {
     let Value::String(r) = rule else {
         return Err(Error::raised("AttributeError"));
     };

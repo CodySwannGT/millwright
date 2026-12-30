@@ -5,11 +5,10 @@
 //! `git` command line and environment as Python.
 //!
 //! Calls into modules not in Rust yet are `pending`: `intent.*` (validate, pending, answer, known,
-//! reconcile, inspect, applicable, check_rules), `delivery_readiness.enroll`, `readiness.validate`,
-//! `feedback.shared` and `ticket_refinement.feedback`/`plan`. Where Python would reach one of them
-//! after an effect outside the database (`project.refresh` clones and fetches before
-//! `intent.reconcile`; `project.adopt` calls `mission.set` after cloning), the request goes to Python
-//! before that effect instead.
+//! reconcile, inspect, applicable, check_rules), `delivery_readiness.enroll` and `feedback.shared`.
+//! Where Python would reach one of them after an effect outside the database (`project.refresh`
+//! clones and fetches before `intent.reconcile`), the request goes to Python before that effect
+//! instead.
 
 use super::Owner;
 use super::{
@@ -57,9 +56,8 @@ pub const OWNER: Owner = Owner {
         "prd.coverage",
         "context",
     ],
-    // `project.adopt` also calls `mission.set` for declared missions; until `readiness` is ported
-    // that path goes to Python before any effect (see `adopt`), and the call joins this list then.
-    calls: &["audit.verify"],
+    // `project.adopt` also calls `mission.set` for declared missions.
+    calls: &["audit.verify", "mission.set"],
     handle,
 };
 
@@ -707,7 +705,7 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
         let quality_policy = get(item(p, "policy")?, "quality", &empty_policy)?;
         let native = get(quality_policy, "native", &empty_policy)?;
         let report = &reports[&name];
-        readiness["guardrails"][&name] = guardrail_capture(&files, report, &name, native)?;
+        readiness["guardrails"][&name] = guardrail_capture(&c.root, &files, report, &name, native)?;
         sources.insert(name.clone(), json!(rev));
         // Store locations and content identities separately from observations.
         let mut groups = Map::new();
@@ -808,15 +806,14 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     put(c, "index", key_text(item(p, "id")?)?, record, &Value::Null)
 }
 
-/// `index` is not all in Rust yet: `guardrail_inventory` for every project with mirrors, and
-/// `delivery.heads` (through `quality.ingest` without source pins) for one without. Callers that
-/// write files or commits before `index` ask first, so such a request goes to Python before any
-/// effect. Return `Ok` here once both are ported.
+/// `index` is not all in Rust yet: `delivery.heads` (through `quality.ingest` without source pins)
+/// for a project without mirrors. Callers that write files or commits before `index` ask first, so
+/// such a request goes to Python before any effect. Return `Ok` here once it is ported.
 pub fn index_ready(p: &Value) -> Result<(), Error> {
     if !py::truthy(item(p, "mirrors")?) {
         return Err(crate::pending("delivery.heads"));
     }
-    Err(crate::pending("guardrail_inventory.capture"))
+    Ok(())
 }
 
 pub fn mandate(c: &Store) -> Result<String, Error> {
@@ -887,10 +884,6 @@ pub fn adopt(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
     let root = c.home.join("repos").join(&id);
     let missions = get(a, "missions", &json!([]))?.clone();
-    // Missions are declared through `mission.set`, not in Rust yet: decide before any effect.
-    if py::truthy(&missions) && !crate::ops::served("mission.set") {
-        return Err(crate::pending("readiness.mission_set"));
-    }
     match std::fs::create_dir(&root) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && root.is_dir() => {}
@@ -2469,32 +2462,33 @@ fn intent_check_rules(_command: &Value) -> Result<Vec<Value>, Error> {
 }
 
 fn guardrail_capture(
-    _files: &quality_git::Files,
-    _report: &Value,
-    _repository: &str,
-    _native: &Value,
+    root: &std::path::Path,
+    files: &quality_git::Files,
+    report: &Value,
+    repository: &str,
+    native: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("guardrail_inventory.capture"))
+    super::guardrail_inventory::capture(root, files, report, repository, native)
 }
 
-fn guardrail_changes(_c: &Store, _project: &Value, _records: &Value) -> Result<Value, Error> {
-    Err(crate::pending("guardrail_inventory.changes"))
+fn guardrail_changes(c: &Store, project: &Value, records: &Value) -> Result<Value, Error> {
+    super::guardrail_inventory::changes(c, project, records)
 }
 
-fn readiness_validate(_mission: &Value) -> Result<(), Error> {
-    Err(crate::pending("readiness.validate"))
+fn readiness_validate(mission: &Value) -> Result<(), Error> {
+    super::readiness::validate(mission)
 }
 
 fn feedback_shared(_c: &Store, _t: &Value) -> Result<Value, Error> {
     Err(crate::pending("feedback.shared"))
 }
 
-fn ticket_refinement_feedback(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.feedback"))
+fn ticket_refinement_feedback(c: &Store, t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::feedback(c, t)
 }
 
-fn ticket_refinement_plan(_c: &Store, _p: &Value, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.plan"))
+fn ticket_refinement_plan(c: &Store, p: &Value, t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::plan(c, p, t, None)
 }
 
 #[cfg(test)]
