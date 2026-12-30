@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod assurance;
 pub mod bitwarden;
 pub mod checkpoint_context;
 pub mod ci_timing;
@@ -25,12 +26,15 @@ pub mod offline;
 pub mod operations;
 pub mod outcome_evidence;
 pub mod outcome_samples;
+pub mod preview;
 pub mod publisher_recovery;
 pub mod quality_assets;
 pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_packs;
+pub mod report_writer;
 pub mod response_edits;
+pub mod review_protocol;
 pub mod scopes;
 #[cfg(test)]
 pub mod testkit;
@@ -51,6 +55,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    assurance::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

@@ -3,6 +3,7 @@
 
 pub mod json;
 pub mod path;
+pub mod printable;
 pub mod re;
 pub mod tables;
 pub mod text;
