@@ -1,5 +1,6 @@
 """Recorded answers about what covers each need. Offline, in process, synthetic projects."""
 import json
+from pathlib import Path
 import sys
 import unittest
 from unittest.mock import patch
@@ -12,6 +13,8 @@ import test_quality_mcp
 sys.path.insert(0, str(ROOT / "engine"))
 try:
     import core
+    import delivery_baseline
+    import execution
     import guardrail_answers as answers
     import guardrail_inventory
     from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
@@ -148,7 +151,7 @@ class Answers(Case):
 
     def test_evidence_must_hold_when_it_is_recorded(self):
         self.start()
-        self.commit(**{"scan.yml": WORKFLOW, "brace.txt": "}\n", ".env": "MODE=sample\n",
+        self.commit(**{"scan.yml": WORKFLOW, "secrets.yml": "mode: sample\n", "brace.txt": "}\n", ".env": "MODE=sample\n",
                        "key.txt": "token = AK" + "IA" + "B" * 16 + "\n"})
         cases = [
             ("evidence_required", []),
@@ -157,6 +160,9 @@ class Answers(Case):
             ("weak_evidence", [self.cite(line=1, path="brace.txt")]),
             ("private_file", [self.cite(line=1, path=".env")]),
             ("private_file", [self.cite(line=1, path="key.txt")]),
+            ("private_file", [self.cite(line=1, path="secrets.yml")]),
+            ("invalid_evidence", [dict(self.cite(), kind=["source"])]),
+            ("invalid_evidence", [dict(self.cite(), repo=["src"])]),
             ("invalid_evidence", [self.cite(path="../outside")]),
             ("stale_source", [dict(self.cite(), revision="0" * 40)]),
             ("evidence_missing", [dict(kind="check", id="never-registered")]),
@@ -195,6 +201,8 @@ class Answers(Case):
             self.answer("behavior.ledger", "missing")
         with self.code("invalid_replacement"):
             self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="code.types")
+        with self.code("invalid_replacement"):
+            self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces=["behavior.proof"])
         with self.code("unknown_area"):
             self.answer("vibes.good", "missing", ask="Is it nice?")
         with self.code("fixed_question"):
@@ -205,6 +213,64 @@ class Answers(Case):
         self.assertIn("behavior.ledger", ids)
         self.assertNotIn("behavior.surprises", ids)
         self.assertEqual(self.question("behavior.proof", view)["next"], None)
+
+    def test_a_later_look_keeps_what_it_does_not_mention(self):
+        self.start()
+        self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="behavior.surprises",
+                    importance="low")
+        self.answer("behavior.ledger", "partial", evidence=[self.said()])
+        found = self.question("behavior.ledger")
+        self.assertEqual((found["importance"], found["replaces"], found["next"]), ("low", "behavior.surprises", None))
+        with self.code("question_replaced"):
+            self.answer("behavior.surprises", "missing")
+        self.answer("behavior.ledger", "missing", replaces=None)
+        self.assertEqual(self.question("behavior.surprises")["state"], "unknown")
+
+    def test_lost_evidence_reopens_a_need_that_was_ruled_out(self):
+        self.start()
+        self.answer("load.speed", "not_needed", evidence=[self.said()])
+        with patch.object(answers, "now", lambda: core.now() + 301 * DAY):
+            found = self.question("load.speed")
+        self.assertEqual((found["state"], found["reason"], found["next"]), ("unknown", "evidence_expired", "recheck"))
+
+    def test_removing_one_of_two_identical_lines_needs_another_look(self):
+        self.start()
+        self.commit(**{"scan.yml": "attack:\n  run: npm run check\nlint:\n  run: npm run check\n"})
+        self.answer(evidence=[self.cite()])
+        self.commit(**{"scan.yml": "lint:\n  run: npm run check\n"})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
+    def test_a_statement_is_not_proof_because_the_factory_has_some_cover(self):
+        self.start()
+        self.answer("secrets.new", evidence=[self.said()])
+        found = self.question("secrets.new")
+        self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
+
+    def test_a_damaged_mirror_spoils_only_its_own_evidence(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer(evidence=[self.cite()])
+        self.answer("load.speed", evidence=[self.said()])
+        mirror = Path(self.project()["mirrors"]["src"])
+        blob = git(mirror, "rev-parse", "main:scan.yml")
+        stored = mirror / git(mirror, "rev-parse", "--git-path", f"objects/{blob[:2]}/{blob[2:]}")
+        stored.chmod(0o600)
+        stored.unlink()
+        view = self.view()
+        self.assertEqual(self.question("security.attack", view)["reason"], "evidence_unavailable")
+        self.assertEqual(self.question("load.speed", view)["state"], "covered")
+
+    def test_an_answer_needs_a_current_scan(self):
+        self.start()
+        with patch.object(guardrail_inventory, "parser", lambda: "other"), self.code("index_not_current"):
+            self.answer(state="missing")
+
+    def test_a_recorded_question_keeps_its_own_importance_in_the_next_steps(self):
+        self.start()
+        self.answer("load.speed", "unknown", importance="high")
+        looks = [r for r in self.view()["next"] if r["do"] == "look" and r["area"] == "load"]
+        self.assertEqual([(r["questions"], r["importance"]) for r in looks],
+                         [(["load.speed"], "high"), (["load.capacity"], "medium")])
 
     def test_new_exposure_reopens_what_was_ruled_out(self):
         self.start()
@@ -240,6 +306,73 @@ class Answers(Case):
             self.answer(state="not_needed", expected=0)
 
 
+class PlantedFaults(Case):
+    """A synthetic baseline record. The real matching and control reading code decides the result."""
+
+    def setUp(self):
+        super().setUp()
+        self.start()
+
+    def baseline(self, outcome):
+        p = self.project()
+        self.c.put("check_baseline", core.uid(), dict(
+            project="p", verifier=self.c.instance, pins=answers._pins(p), policy=core.digest(p["policy"]),
+            revision=p["rev"], execution=execution.resolve(self.c, p),
+            tests=[dict(rule="content", state="passed", expected=["right"], case_results=dict(right="passed"),
+                        passed_cases=["right"], controls=[dict(case="right", outcome=outcome, hits=1)],
+                        log_ref=self.c.blob(b"log"), elapsed=1)]))
+
+    def view(self):
+        with patch.object(delivery_baseline, "checked", lambda *a: None):
+            return super().view()
+
+    def cited(self, state, **extra):
+        self.answer("behavior.pieces", state, evidence=[dict(kind="check", id="content")], **extra)
+
+    def state(self):
+        found = self.question("behavior.pieces")
+        return found["state"], found["reason"], found["next"], found["seen_working"]
+
+    def test_a_catch_is_seen_working_until_the_source_moves_on(self):
+        self.baseline("detected")
+        self.cited("covered")
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+        self.commit(other="unrelated")
+        self.assertEqual(self.state(), ("covered", "recorded", None, False))
+
+    def test_a_miss_outlives_unrelated_commits_until_a_later_catch(self):
+        self.cited("covered")
+        self.baseline("survived")
+        self.assertEqual(self.state(), ("partial", "missed_fault", "recheck", False))
+        self.commit(other="unrelated")
+        self.assertEqual(self.state(), ("partial", "missed_fault", "recheck", False))
+        self.baseline("detected")
+        self.assertEqual(self.state(), ("covered", "recorded", None, True))
+
+    def test_a_known_miss_moves_on_to_an_offer(self):
+        self.baseline("survived")
+        self.cited("partial", options=OPTIONS)
+        self.assertEqual(self.state()[:3], ("partial", "recorded", "choose"))
+        self.choose("agent", "behavior.pieces")
+        self.assertEqual(self.state()[2], "approve")
+
+
+class ConfiguredRules(Case):
+    def test_a_rule_with_nothing_to_inspect_is_not_seen_working(self):
+        self.c.call("project.adopt", dict(id="p", repos={"src": str(self.src)},
+                                          policy=dict(static_only=True, quality=dict(packs=["python"]))))
+        self.answer("security.code", evidence=[dict(kind="check", id="py.sql-value")])
+        found = self.question("security.code")
+        self.assertEqual((found["seen_working"], found["evidence"][0]["grade"]), (False, "declared"))
+
+    def test_rule_names_with_slashes_can_be_cited(self):
+        policy = dict(quality=dict(native=dict(lint=dict(cases={"react-hooks/rules-of-hooks": {}}))))
+        self.start()
+        found, = answers._evidence(self.c, dict(self.project(), policy=policy), {},
+                                   [dict(kind="check", id="react-hooks/rules-of-hooks")])
+        self.assertFalse(found["missed"])
+
+
 class FactoryCredit(Case):
     def test_the_credential_scan_counts_without_setup_but_never_as_full_cover(self):
         self.start()
@@ -252,6 +385,22 @@ class FactoryCredit(Case):
         self.start()
         with patch.object(answers.delivery_checks, "scan", lambda files, policy: dict(findings=[])):
             self.assertEqual(self.question("secrets.new")["state"], "unknown")
+
+    def test_only_the_current_reviewer_and_a_recent_finding_prove_the_review(self):
+        self.start()
+        import code_review
+        def proof(provider="codex", age=0):
+            row = self.c.put("code_review", core.uid(), dict(project="p", data=dict(
+                verdict="changes_requested", provider=provider)))
+            with patch.object(code_review, "policy", lambda policy: True), \
+                    patch.object(code_review, "binding", lambda c, p: dict(environment="codex")), \
+                    patch.object(answers, "now", lambda: core.now() + age):
+                found = self.question("review.independent")["seen_working"]
+            self.c.db.execute("delete from records where kind='code_review' and id=?", (row["id"],))
+            return found
+        self.assertTrue(proof())
+        self.assertFalse(proof(provider="earlier"))
+        self.assertFalse(proof(age=answers.YEAR + DAY))
 
     def test_a_ruled_out_need_stays_ruled_out(self):
         self.start()
@@ -282,7 +431,9 @@ class Offers(Case):
         with self.code("choice_in_progress"):
             self.choose("agent")
         self.assertEqual(len(self.tickets()), 1)
-        self.assertEqual(self.steps("wait"), ["security.attack"])
+        self.assertEqual(self.steps("approve"), ["security.attack"])
+        self.c.put("ticket", ticket["id"], dict(ticket, authorized=True))
+        self.assertEqual((self.steps("approve"), self.steps("wait")), ([], ["security.attack"]))
         self.assertEqual(self.project()["policy"], policy)
         self.assertEqual(self.c.call("mission.status", dict(project="p")), status)
 
@@ -307,6 +458,43 @@ class Offers(Case):
         second = next(t for t in self.tickets() if t["id"] != ticket["id"])
         self.c.put("ticket", second["id"], dict(second, state="cancelled"))
         self.assertEqual(self.steps("choose"), ["security.attack"])
+
+    def test_looking_again_never_starts_the_same_work_twice(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        reworded = [dict(OPTIONS[0], tradeoffs="Cheap and quick."), OPTIONS[1]]
+        for state, extra in (("missing", dict(options=reworded)), ("unknown", {}), ("missing", dict(options=reworded))):
+            self.answer(state=state, **extra)
+        with self.code("choice_in_progress"):
+            self.choose("agent")
+        self.answer("security.staging", "missing", ask="Is staging probed?", replaces="security.attack", options=OPTIONS)
+        self.assertEqual(self.steps("approve"), ["security.staging"])
+        for question in ("security.staging", "security.attack"):
+            with self.assertRaises(core.Error):
+                self.choose("agent", question)
+        self.assertEqual(len(self.tickets()), 1)
+
+    def test_a_decline_lasts_until_the_need_is_covered(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("none")
+        self.answer(state="unknown")
+        self.answer(state="missing", options=OPTIONS)
+        self.assertEqual(self.question("security.attack")["next"], None)
+        self.answer(evidence=[self.said()])
+        self.answer(state="missing", options=OPTIONS)
+        self.assertEqual(self.question("security.attack")["next"], "choose")
+
+    def test_work_replaced_elsewhere_can_be_picked_again(self):
+        self.answer(state="missing", options=OPTIONS)
+        self.choose("agent")
+        ticket, = self.tickets()
+        self.c.put("ticket", ticket["id"], dict(ticket, state="superseded"))
+        self.assertEqual(self.steps("choose"), ["security.attack"])
+
+    def test_a_pick_for_a_small_gap_still_asks_for_approval(self):
+        self.answer(state="missing", importance="low", options=OPTIONS)
+        self.choose("agent")
+        self.assertEqual(self.steps("approve"), ["security.attack"])
 
     def test_a_small_gap_is_counted_without_asking_for_work(self):
         self.answer(state="missing", importance="low")
@@ -340,11 +528,23 @@ class Readiness(Case):
         self.assertEqual((check()["state"], check()["owner"]), ("unknown", "agent"))
         self.answer("access.accessible", "missing", options=OPTIONS)
         self.assertEqual((check()["state"], check()["owner"]), ("blocked", "human"))
+        self.choose("agent", "access.accessible")
+        self.assertEqual((check()["owner"], check()["next"]),
+                         ("human", "Approve or cancel the ticket opened for the chosen option."))
         self.answer("access.accessible", "covered", evidence=[self.said()])
         self.assertEqual(check()["state"], "ready")
         with self.code("invalid_need"):
             self.c.call("mission.set", dict(project="p", id="other", title="Other",
                                             needs=[dict(kind="guardrail", id="gitleaks")]))
+
+
+    def test_one_report_reads_the_answers_once(self):
+        self.start()
+        self.c.call("mission.set", dict(project="p", id="all", title="Everything",
+                                        needs=[dict(kind="guardrail", id=area) for area in AREAS]))
+        with patch.object(answers, "view", wraps=answers.view) as view:
+            self.c.call("mission.status", dict(project="p", id="all"))
+        self.assertEqual(view.call_count, 1)
 
 
 class Interfaces(unittest.TestCase):
@@ -365,7 +565,7 @@ class Interfaces(unittest.TestCase):
         view["next"] = f("quality.guardrails", project="garden")["next"]
         reply = test_quality_mcp.QualityTools().exchange(f, [
             ("tools/call", dict(name="quality_guardrails")),
-            ("tools/call", dict(name="mission_status", arguments=dict(id="safe"))),
+            ("tools/call", dict(name="mission_status", arguments=dict(project="garden", id="safe"))),
         ])
         self.assertIn("guardrail_partial", json.dumps(reply[4]["result"]["structuredContent"]))
         self.assertEqual(reply[3]["result"]["structuredContent"], view)

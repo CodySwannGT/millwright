@@ -163,9 +163,6 @@ def assess(c, p, n, observations):
     if kind == "capability":
         import capabilities
         return [capabilities.assess(c, p, n)]
-    if kind == "guardrail":
-        import guardrails
-        return [guardrails.mission(c, p, n["id"])]
     if kind in OPERATIONS:
         import readiness_operations
         return readiness_operations.assess(c, p, n)
@@ -225,6 +222,7 @@ def report(c, p, selected=None, observations=None, only=None):
     import readiness_outcomes
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
+    covered = None
     declared = definitions(c, p)
     env = dict(kind="environment")
     if only is None:
@@ -248,6 +246,10 @@ def report(c, p, selected=None, observations=None, only=None):
                         and (need["id"], need["environment"]) in restricted):
                     cache[key] = [row("blocked", "conflicting_expectations", "human",
                                       "Resolve conflicting mission requirements. Keep the restriction in force.")]
+                elif need["kind"] == "guardrail":
+                    import guardrails
+                    covered = covered or guardrails.coverage(c, p)
+                    cache[key] = [guardrails.mission(covered, need["id"])]
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:

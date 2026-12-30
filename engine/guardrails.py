@@ -242,18 +242,25 @@ def _verified(c, p, state, records):
     return [*_quality(c, p, pins, records), *_tests(c, p, pins)] if state == "current" else []
 
 
-def mission(c, p, area):
+def coverage(c, p):
+    """Answers and next steps. Read them once for all the areas a readiness report needs."""
+    state, records, _, hints = _context(c, p)
+    return answers.view(c, p, state, records, _verified(c, p, state, records), _risks(records, hints))
+
+
+def mission(view, area):
     """Let a project that chooses to depend on an area see it in readiness."""
     from readiness_operations import result
 
-    state, records, _, hints = _context(c, p)
-    areas, steps = answers.view(c, p, state, records, _verified(c, p, state, records), _risks(records, hints))
+    areas, steps = view
     row = areas[area]
     owners = {step["owner"] for step in steps if step["area"] == area} - {"none"}
     owner = "agent" if "agent" in owners else "human" if owners else "none"
+    waiting = {step["do"] for step in steps if step["area"] == area and step["owner"] == "human"} == {"approve"}
     verdict = dict(covered="ready", not_needed="ready", partial="partial", missing="blocked", unknown="unknown")
     step = dict(agent="Follow the next steps for this area in quality.guardrails and record what you find.",
-                human="Answer the open question or pick an option shown in quality.guardrails.",
+                human="Approve or cancel the ticket opened for the chosen option." if waiting else
+                "Answer the open question or pick an option shown in quality.guardrails.",
                 none="Look again when the evidence or the project changes.")[owner]
     return result(verdict[row["state"]], "guardrail_" + row["state"], owner, step, counts=row["counts"],
                   seen_working=sum(q["seen_working"] for q in row["questions"]))
