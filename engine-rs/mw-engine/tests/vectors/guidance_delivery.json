@@ -1,0 +1,7263 @@
+[
+{
+"expect": {
+"ok": [
+"shadow",
+8192
+]
+},
+"fn": "settings",
+"policy": {}
+},
+{
+"expect": {
+"ok": [
+"shadow",
+8192
+]
+},
+"fn": "settings",
+"policy": {
+"guidance": {}
+}
+},
+{
+"expect": {
+"ok": [
+"bounded",
+8192
+]
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"mode": "bounded"
+}
+}
+},
+{
+"expect": {
+"ok": [
+"bounded",
+2
+]
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": 2,
+"mode": "bounded"
+}
+}
+},
+{
+"expect": {
+"ok": [
+"shadow",
+65536
+]
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": 65536
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": 65537
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": 1
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": true
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"bytes": 100.0
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"mode": "off"
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"mode": [
+"shadow"
+]
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": {
+"extra": 1
+}
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": []
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": null
+}
+},
+{
+"expect": {
+"error": "invalid_guidance"
+},
+"fn": "settings",
+"policy": {
+"guidance": "shadow"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+-1,
+-5,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+-1,
+-5,
+true,
+"l5"
+],
+41,
+1
+],
+[
+[
+0,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+-1,
+true,
+"l4"
+],
+62,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "shadow",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "5252b590faa68cfa7d3907ba6bb0c7f32a69171e42895e4f15937a79c61c0aad",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-5,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+-1,
+-5,
+true,
+"l5"
+],
+41,
+1
+],
+[
+[
+0,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+-1,
+true,
+"l4"
+],
+62,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "bounded",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "5252b590faa68cfa7d3907ba6bb0c7f32a69171e42895e4f15937a79c61c0aad",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-5,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+-1,
+-5,
+true,
+"l5"
+],
+41,
+1
+],
+[
+[
+0,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+-1,
+true,
+"l4"
+],
+62,
+1
+]
+],
+"selected": {
+"l2": 1,
+"l3": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 60,
+"matched": 6,
+"mode": "bounded",
+"proposed": 2,
+"proposed_bytes": 43,
+"proposed_sha256": "3c6fa33778445d89a71a5c5e9f3f96f686f461d14cfe616cfc2ac8b67863fd3a",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 60,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-5,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+-1,
+-5,
+true,
+"l5"
+],
+41,
+1
+],
+[
+[
+0,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+-1,
+true,
+"l4"
+],
+62,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 239,
+"limit": 2,
+"matched": 6,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 41,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 2,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 3,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 5,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+-1,
+-5,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+-1,
+-5,
+true,
+"l5"
+],
+41,
+1
+],
+[
+[
+0,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+-1,
+true,
+"l4"
+],
+62,
+1
+]
+],
+"selected": {
+"l2": 1,
+"l3": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 120,
+"matched": 6,
+"mode": "shadow",
+"proposed": 3,
+"proposed_bytes": 84,
+"proposed_sha256": "7986d8733ecb1c1945a9420a6aa1cb5c0f63bd0f72e744c7efb5a5cf2319920b",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 120,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "Login passes ten runs in a row",
+"title": "Fix the flaky login test"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+-2,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "shadow",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "457fc8740e08f424b065152eb0aad490af7f9b3e86d53879781d5bdcf508ef82",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-2,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "bounded",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "457fc8740e08f424b065152eb0aad490af7f9b3e86d53879781d5bdcf508ef82",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-2,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l2": 1,
+"l3": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 60,
+"matched": 6,
+"mode": "bounded",
+"proposed": 2,
+"proposed_bytes": 43,
+"proposed_sha256": "fa97a9d32f27ad0c644944181f9f245f641bdb61cd25539055b2587fb2bba561",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 60,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-2,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 239,
+"limit": 2,
+"matched": 6,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 41,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 2,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 3,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 5,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+-2,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 120,
+"matched": 6,
+"mode": "shadow",
+"proposed": 3,
+"proposed_bytes": 116,
+"proposed_sha256": "fd17ff2a2b3a720fca3de2f411fc059b1db8bf46e6ad79bc7e38dd806a8e2675",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 120,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "deploy cache",
+"title": ""
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "shadow",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "457fc8740e08f424b065152eb0aad490af7f9b3e86d53879781d5bdcf508ef82",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "bounded",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "457fc8740e08f424b065152eb0aad490af7f9b3e86d53879781d5bdcf508ef82",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l2": 1,
+"l3": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 60,
+"matched": 6,
+"mode": "bounded",
+"proposed": 2,
+"proposed_bytes": 43,
+"proposed_sha256": "fa97a9d32f27ad0c644944181f9f245f641bdb61cd25539055b2587fb2bba561",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 60,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 239,
+"limit": 2,
+"matched": 6,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 41,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 2,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 3,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 5,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 120,
+"matched": 6,
+"mode": "shadow",
+"proposed": 3,
+"proposed_bytes": 116,
+"proposed_sha256": "fd17ff2a2b3a720fca3de2f411fc059b1db8bf46e6ad79bc7e38dd806a8e2675",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 120,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+-1,
+-1,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": "Deploy"
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "shadow",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "c904ad71a70a57d35fb842e586f0def8f8f6bc09343572d84657b5c556e320d5",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1,
+"l3": 1,
+"l4": 1,
+"l5": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 8192,
+"matched": 6,
+"mode": "bounded",
+"proposed": 6,
+"proposed_bytes": 239,
+"proposed_sha256": "c904ad71a70a57d35fb842e586f0def8f8f6bc09343572d84657b5c556e320d5",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 8192,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 8192,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l2": 1,
+"l3": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 60,
+"matched": 6,
+"mode": "bounded",
+"proposed": 2,
+"proposed_bytes": 43,
+"proposed_sha256": "fa97a9d32f27ad0c644944181f9f245f641bdb61cd25539055b2587fb2bba561",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 60,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 60,
+"matched": 1,
+"mode": "bounded",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 239,
+"limit": 2,
+"matched": 6,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 41,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 2,
+"matched": 0,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 3,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {},
+"summary": {
+"eligible_bytes": 5,
+"limit": 2,
+"matched": 1,
+"mode": "bounded",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+false,
+"l2"
+],
+22,
+1
+],
+[
+[
+0,
+0,
+true,
+"l0"
+],
+53,
+1
+],
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+],
+[
+[
+0,
+0,
+true,
+"l3"
+],
+20,
+1
+],
+[
+[
+0,
+0,
+true,
+"l4"
+],
+62,
+1
+],
+[
+[
+0,
+0,
+true,
+"l5"
+],
+41,
+1
+]
+],
+"selected": {
+"l0": 1,
+"l1": 3,
+"l2": 1
+},
+"summary": {
+"eligible_bytes": 239,
+"limit": 120,
+"matched": 6,
+"mode": "shadow",
+"proposed": 3,
+"proposed_bytes": 116,
+"proposed_sha256": "4f41754b798671d7ab6acad576efe79312ad4fe980e9aa1cc111df176c1b17bf",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+40,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 41,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 41,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [],
+"ranked": [],
+"selected": {},
+"summary": {
+"eligible_bytes": 2,
+"limit": 120,
+"matched": 0,
+"mode": "shadow",
+"proposed": 0,
+"proposed_bytes": 2,
+"proposed_sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l1"
+],
+2,
+3
+]
+],
+"selected": {
+"l1": 3
+},
+"summary": {
+"eligible_bytes": 3,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 3,
+"proposed_sha256": "8608f2e3ad5e357133a2bed7479e47fd71b84274dfa17823a3a763ca76e7c0d0",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"ok": {
+"original": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"ranked": [
+[
+[
+0,
+0,
+true,
+"l9"
+],
+4,
+1
+]
+],
+"selected": {
+"l9": 1
+},
+"summary": {
+"eligible_bytes": 5,
+"limit": 120,
+"matched": 1,
+"mode": "shadow",
+"proposed": 1,
+"proposed_bytes": 5,
+"proposed_sha256": "e9207415be17fa474196629c5b0cb011c37a7b45dd537293387fc6a66b1b09fb",
+"version": 1
+}
+}
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": "",
+"title": [
+"x"
+]
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 8192,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 60,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 2,
+"mode": "bounded",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+},
+{
+"area": "ops",
+"case": "cache misses on deploy",
+"id": "l2",
+"instruction": "Keep the cache warm",
+"rev": 1
+},
+{
+"area": "",
+"case": "Fix the flaky login test",
+"id": "l3",
+"instruction": "Pin the toolchain",
+"rev": 1
+},
+{
+"case": "login",
+"id": "l4",
+"instruction": "R\u00e9sum\u00e9 text with \u00fcn\u00efcode and \"quotes\"",
+"rev": 1
+},
+{
+"case": "nothing in common",
+"id": "l0",
+"instruction": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+"rev": 1
+},
+{
+"case": "fix flaky login",
+"id": "l5",
+"instruction": "Fix the flaky login test when it fails",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": "Run the migration check before deploy",
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": "migration deploy failed",
+"id": "l1",
+"instruction": 5,
+"rev": 3
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+},
+{
+"expect": {
+"exception": "KeyError"
+},
+"fn": "plan",
+"lessons": [
+{
+"case": null,
+"id": "l9",
+"instruction": "a",
+"rev": 1
+}
+],
+"limit": 120,
+"mode": "shadow",
+"work": {
+"acceptance": ""
+}
+}
+]

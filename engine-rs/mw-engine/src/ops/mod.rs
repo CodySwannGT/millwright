@@ -18,12 +18,16 @@ pub mod checkpoint_context;
 pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
+pub mod delivery_baseline;
 pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
+pub mod delivery_gateway;
 pub mod delivery_inputs;
+pub mod delivery_recovery;
 pub mod delivery_review;
 pub mod delivery_rollout;
+pub mod delivery_scope;
 pub mod ebs;
 pub mod economy;
 pub mod economy_exchange;
@@ -37,9 +41,11 @@ pub mod enroll_inventory;
 pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
+pub mod execution_study;
 pub mod friction;
 pub mod github_app;
 pub mod guidance;
+pub mod guidance_delivery;
 pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
@@ -65,6 +71,7 @@ pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod preview;
 pub mod prospective;
+pub mod publication;
 pub mod publisher_recovery;
 pub mod quality;
 pub mod quality_assets;
@@ -79,6 +86,7 @@ pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
 pub mod review_protocol;
+pub mod review_study;
 pub mod scopes;
 pub mod signals;
 pub mod standing;
@@ -116,6 +124,7 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    publication::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

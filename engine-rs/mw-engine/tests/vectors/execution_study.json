@@ -1,0 +1,5604 @@
+[
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "failed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 1,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0.0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": false,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [
+"a"
+],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"missing": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r2",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": 1
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"cached": true,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": true
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"cached": 0,
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": {
+"clean": true
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": null,
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "KeyError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"ok": false
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": {
+"case_results": {
+"a": "passed",
+"b": "passed"
+},
+"execution": [],
+"rc": 0,
+"rule": "r1",
+"state": "passed"
+}
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": []
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": []
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": []
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": []
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": "x"
+},
+{
+"check": {
+"cases": null,
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": "x"
+},
+{
+"check": {
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+"a",
+"a"
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": "x"
+},
+{
+"check": {
+"cases": "ab",
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": {
+"a": 1,
+"b": 2
+},
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": 5,
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+[
+"a"
+]
+],
+"id": "r1"
+},
+"expect": {
+"exception": "TypeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+1,
+2
+],
+"id": "r1"
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+1,
+1.0
+],
+"id": "r1"
+},
+"expect": {
+"ok": false
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+]
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": {
+"cases": [
+"a",
+"b"
+],
+"id": null
+},
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+},
+{
+"check": [],
+"expect": {
+"exception": "AttributeError"
+},
+"result": "x"
+}
+]

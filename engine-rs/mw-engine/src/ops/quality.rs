@@ -1,8 +1,7 @@
 //! `engine/quality.py`: project-owned quality controls, pinned baselines and evidence-bound
 //! retirement. Owner of the `QUALITY` operations.
 //!
-//! Not in Rust yet (`pending`): `guidance_delivery.inspect` and `.settings` (so `guidance.selection`
-//! and `validate`), `guidance.audit`, `guidance.inspect` (inside `quality_git.inspect`, so
+//! Not in Rust yet (`pending`): `guidance.audit`, `guidance.inspect` (inside `quality_git.inspect`, so
 //! `quality.inventory {path}` and `ingest`) and `delivery.heads` / `delivery.source` (so
 //! `quality.scan` and `ingest`).
 //!
@@ -1523,7 +1522,7 @@ pub fn review(c: &mut Store, p: &Value, spec: &Value, a: &Value) -> Result<Value
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     if op == "guidance.selection" {
-        return Err(crate::pending("guidance_delivery.inspect"));
+        return super::guidance_delivery::inspect(c, a);
     }
     if op == "guidance.audit" {
         return Err(crate::pending("guidance.audit"));
@@ -1581,8 +1580,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 /// `guidance_delivery.settings(policy)`.
-fn guidance_delivery_settings(_policy: &Value) -> Result<(), Error> {
-    Err(crate::pending("guidance_delivery.settings"))
+fn guidance_delivery_settings(policy: &Value) -> Result<(), Error> {
+    super::guidance_delivery::settings(policy).map(|_| ())
 }
 
 /// `delivery.heads(p)`.

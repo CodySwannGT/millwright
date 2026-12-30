@@ -1,0 +1,28 @@
+{"op": "git.connect", "schema": 1, "args": {"project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "bad/id", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": 5, "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "gh1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "nope", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": 5, "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "web", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": ["app"], "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["push"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": "fetch"}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": 5}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": [["fetch"]]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": {"fetch": 1}}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr"}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/nonexistent-mw-fixture/x", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/etc/hosts", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": 5, "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": ["/usr"], "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": null, "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": 1}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": [0]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"], "zero_charge": "true"}}

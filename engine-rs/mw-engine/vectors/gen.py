@@ -613,7 +613,6 @@ def publisher_recovery_vectors():
     import publication
     import publisher_recovery as pr
 
-    publication.head = pending("publication.head")
     github_actions.confirm_comment = pending("github_actions.confirm_comment")
     github_actions.reconcile = pending("github_actions.reconcile")
     cases = []
@@ -648,6 +647,7 @@ def publisher_recovery_vectors():
         (effect, [rows[1]], events),
         (dict(effect, remote=7), [("git_remote", "7", remote), rows[1]], [("git_remote", "7", remote)]),
         (dict(effect, remote=None), rows, events),
+        (effect, rows + [("project", "p1", {"mirrors": {"app": "/nonexistent-mw-vectors/app.git"}})], events),
     ]:
         rs = [r for r in rs if r[0] != "git_effect"] + [("git_effect", eid, e)]
         with_ctx(cases, readback, [a], rows=rs, events=evs)
