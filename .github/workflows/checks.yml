@@ -28,6 +28,9 @@ jobs:
           cargo fmt --check
           cargo test --locked
           cargo clippy --locked --all-targets -- -D warnings
+          # The release builds only the root package; the Rust core and its oracle are checked here.
+          cargo test --locked -p mw-core -p mw-oracle
+          cargo clippy --locked -p mw-core -p mw-oracle --all-targets -- -D warnings
           python3 -m compileall -q engine scripts tests examples
       - name: Build and install a disposable local package
         run: |

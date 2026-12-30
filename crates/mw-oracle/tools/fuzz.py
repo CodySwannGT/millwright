@@ -20,5 +20,7 @@ def v(d=0):
     if k == 4: return s()
     if k in (5, 6): return [v(d + 1) for _ in range(r.randint(0, 4))]
     return {s(): v(d + 1) for _ in range(r.randint(0, 4))}
-for _ in range(int(sys.argv[2])):
+count = int(sys.argv[2])
+print(json.dumps(["expect", count, 0, 0]))
+for _ in range(count):
     print(json.dumps(["c", json.dumps(v(), sort_keys=True, separators=(",", ":"), allow_nan=False)]))

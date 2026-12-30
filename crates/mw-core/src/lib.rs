@@ -86,7 +86,11 @@ pub fn python_float(f: f64) -> String {
     let digits = half_even(f.abs(), digits, exp);
     if !(-4..16).contains(&exp) {
         let (first, rest) = digits.split_at(1);
-        let frac = if rest.is_empty() { String::new() } else { format!(".{rest}") };
+        let frac = if rest.is_empty() {
+            String::new()
+        } else {
+            format!(".{rest}")
+        };
         let esign = if exp < 0 { '-' } else { '+' };
         return format!("{sign}{first}{frac}e{esign}{:02}", exp.abs());
     }
@@ -123,8 +127,16 @@ fn half_even(f: f64, digits: String, exp: i32) -> String {
     if upper.len() != lower.len() {
         return digits;
     }
-    let even = |s: &str| s.bytes().last().is_some_and(|b| (b - b'0').is_multiple_of(2));
-    if even(lower) { lower.to_string() } else { upper }
+    let even = |s: &str| {
+        s.bytes()
+            .last()
+            .is_some_and(|b| (b - b'0').is_multiple_of(2))
+    };
+    if even(lower) {
+        lower.to_string()
+    } else {
+        upper
+    }
 }
 
 fn increment(s: &str) -> String {
@@ -148,9 +160,17 @@ fn exact_decimal(f: f64) -> (String, usize) {
     let bits = f.to_bits();
     let raw_exp = ((bits >> 52) & 0x7ff) as i32;
     let fraction = bits & ((1u64 << 52) - 1);
-    let (mantissa, e2) = if raw_exp == 0 { (fraction, -1074) } else { (fraction | (1 << 52), raw_exp - 1075) };
+    let (mantissa, e2) = if raw_exp == 0 {
+        (fraction, -1074)
+    } else {
+        (fraction | (1 << 52), raw_exp - 1075)
+    };
     // Little-endian base 1e9 digits.
-    let mut big: Vec<u64> = vec![mantissa % 1_000_000_000, mantissa / 1_000_000_000 % 1_000_000_000, mantissa / 1_000_000_000_000_000_000];
+    let mut big: Vec<u64> = vec![
+        mantissa % 1_000_000_000,
+        mantissa / 1_000_000_000 % 1_000_000_000,
+        mantissa / 1_000_000_000_000_000_000,
+    ];
     let mul = |big: &mut Vec<u64>, by: u64| {
         let mut carry = 0u64;
         for limb in big.iter_mut() {
@@ -280,7 +300,8 @@ const K: [u32; 64] = [
 /// FIPS 180-4 SHA-256. Kept here so the core needs no dependency beyond serde_json.
 pub fn sha256(data: &[u8]) -> [u8; 32] {
     let mut h: [u32; 8] = [
-        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
+        0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab,
+        0x5be0cd19,
     ];
     let mut message = data.to_vec();
     let bits = (data.len() as u64).wrapping_mul(8);
@@ -297,13 +318,20 @@ pub fn sha256(data: &[u8]) -> [u8; 32] {
         for i in 16..64 {
             let s0 = w[i - 15].rotate_right(7) ^ w[i - 15].rotate_right(18) ^ (w[i - 15] >> 3);
             let s1 = w[i - 2].rotate_right(17) ^ w[i - 2].rotate_right(19) ^ (w[i - 2] >> 10);
-            w[i] = w[i - 16].wrapping_add(s0).wrapping_add(w[i - 7]).wrapping_add(s1);
+            w[i] = w[i - 16]
+                .wrapping_add(s0)
+                .wrapping_add(w[i - 7])
+                .wrapping_add(s1);
         }
         let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut hh] = h;
         for i in 0..64 {
             let s1 = e.rotate_right(6) ^ e.rotate_right(11) ^ e.rotate_right(25);
             let ch = (e & f) ^ (!e & g);
-            let t1 = hh.wrapping_add(s1).wrapping_add(ch).wrapping_add(K[i]).wrapping_add(w[i]);
+            let t1 = hh
+                .wrapping_add(s1)
+                .wrapping_add(ch)
+                .wrapping_add(K[i])
+                .wrapping_add(w[i]);
             let s0 = a.rotate_right(2) ^ a.rotate_right(13) ^ a.rotate_right(22);
             let maj = (a & b) ^ (a & c) ^ (b & c);
             let t2 = s0.wrapping_add(maj);
@@ -333,12 +361,30 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    #[allow(
+        clippy::excessive_precision,
+        reason = "exact halfway ties are the point of this case"
+    )]
     fn floats_match_python_repr() {
         for (f, want) in [
-            (1.0, "1.0"), (0.1, "0.1"), (-0.0, "-0.0"), (1e16, "1e+16"), (1e15, "1000000000000000.0"),
-            (0.0001, "0.0001"), (0.00001, "1e-05"), (1.5e-7, "1.5e-07"), (123.456, "123.456"),
-            (1e100, "1e+100"), (856232291702021.25, "856232291702021.2"), (197393452789557.13, "197393452789557.12"),
-            (0.5, "0.5"), (2.5, "2.5"), (1.25, "1.25"), (2.5e16, "2.5e+16"), (5e-324, "5e-324"), (1.7976931348623157e308, "1.7976931348623157e+308"),
+            (1.0, "1.0"),
+            (0.1, "0.1"),
+            (-0.0, "-0.0"),
+            (1e16, "1e+16"),
+            (1e15, "1000000000000000.0"),
+            (0.0001, "0.0001"),
+            (0.00001, "1e-05"),
+            (1.5e-7, "1.5e-07"),
+            (123.456, "123.456"),
+            (1e100, "1e+100"),
+            (856232291702021.25, "856232291702021.2"),
+            (197393452789557.13, "197393452789557.12"),
+            (0.5, "0.5"),
+            (2.5, "2.5"),
+            (1.25, "1.25"),
+            (2.5e16, "2.5e+16"),
+            (5e-324, "5e-324"),
+            (1.7976931348623157e308, "1.7976931348623157e+308"),
         ] {
             assert_eq!(python_float(f), want, "{f}");
         }
@@ -355,8 +401,14 @@ mod tests {
 
     #[test]
     fn sha256_known_answers() {
-        assert_eq!(sha256_hex(b""), "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
-        assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(
+            sha256_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+        assert_eq!(
+            sha256_hex(b"abc"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
         assert_eq!(
             sha256_hex(&[b'a'; 1_000]),
             "41edece42d63e8d9bf515a9ba6932e1c20cbc9f5a5d134645adb5db1b9737ea3"
@@ -369,6 +421,9 @@ mod tests {
         let text = "18446744073709551616";
         let v: Value = serde_json::from_str(text).unwrap();
         assert_ne!(canonical(&v).unwrap(), text);
-        assert_eq!(canonical(&serde_json::from_str("7.32687970638354e+19").unwrap()).unwrap(), "7.32687970638354e+19");
+        assert_eq!(
+            canonical(&serde_json::from_str("7.32687970638354e+19").unwrap()).unwrap(),
+            "7.32687970638354e+19"
+        );
     }
 }
