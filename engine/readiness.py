@@ -10,7 +10,7 @@ from operations import READINESS as OPS
 
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
+NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement", "guardrail"}
 
 
 def validate(a):
@@ -49,6 +49,10 @@ def validate(a):
             if kind == "capability" and "expect" in item:
                 require(item["expect"] in ("required", "restricted"), "invalid_need")
                 keys.add("expect")
+        if kind == "guardrail":
+            from guardrail_questions import AREAS
+
+            require(item["id"] in AREAS, "invalid_need")
         if kind == "measurement":
             import metrics
             import metric_events
@@ -159,6 +163,9 @@ def assess(c, p, n, observations):
     if kind == "capability":
         import capabilities
         return [capabilities.assess(c, p, n)]
+    if kind == "guardrail":
+        import guardrails
+        return [guardrails.mission(c, p, n["id"])]
     if kind in OPERATIONS:
         import readiness_operations
         return readiness_operations.assess(c, p, n)

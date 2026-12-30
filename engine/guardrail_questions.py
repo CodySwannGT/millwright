@@ -1,0 +1,108 @@
+"""The needs worth asking about. Areas are fixed and few. Questions inside an area are open.
+
+A question names a mistake that could get through, never a tool to install. The
+techniques are examples for an agent new to the subject. They are not
+requirements, a ranking or an exhaustive list, and no answer is inferred from them.
+"""
+
+AREAS = {
+    "behavior": ("Does the product do what it should, and would we notice if it stopped?", {
+        "pieces": ("Does each piece work on its own?", ["unit tests"]),
+        "together": ("Do the pieces work together?", ["integration tests", "contract tests"]),
+        "journeys": ("Can a real user finish the job?", ["end-to-end tests", "scripted walkthroughs"]),
+        "appearance": ("Does it still look right?", ["visual comparison"]),
+        "surprises": ("Does it survive inputs nobody thought of?", ["property testing", "fuzzing"]),
+        "proof": ("Can we prove a critical rule never breaks?", ["formal verification", "model checking"]),
+        "sensitivity": ("Would the tests notice a bug?", ["mutation testing", "planted faults"]),
+    }),
+    "code": ("Is the code easy to change safely?", {
+        "consistent": ("Is the code consistent to read?", ["style rules", "formatters"]),
+        "types": ("Is data used the way it was meant to be?", ["type checking"]),
+        "bugs": ("Are patterns that usually mean a bug caught?", ["bug-focused lint rules"]),
+        "tangled": ("Is it kept from getting too tangled?", ["complexity limits", "dependency rules"]),
+        "unused": ("Is code nobody uses found?", ["dead code detection"]),
+        "exceptions": ("Would we notice people quietly switching rules off?", ["checks on ignores and exceptions"]),
+    }),
+    "review": ("Does someone other than the author check each change?", {
+        "independent": ("Does someone other than the author review each change?",
+                        ["a person", "a review service", "an agent called directly"]),
+        "traceable": ("Can each change be followed back to the request behind it?", ["linked work items"]),
+    }),
+    "secrets": ("Would a leaked credential be caught?", {
+        "new": ("Would a credential in a new change be stopped?", ["scanning on commit, push or merge"]),
+        "history": ("Has the existing history been checked for credentials?", ["a full history scan"]),
+    }),
+    "security": ("Has anyone looked for ways in?", {
+        "code": ("Are unsafe patterns in the code caught?", ["security scanning of source"]),
+        "dependencies": ("Would we hear about a known hole in something we depend on?", ["dependency alerts"]),
+        "attack": ("Has anyone tried to break in?", ["a penetration test", "scanning the running product"]),
+    }),
+    "load": ("Will it hold up under real use?", {
+        "speed": ("Is it fast enough for one person?", ["speed budgets"]),
+        "capacity": ("Will it hold up under load?", ["load tests against a stated target"]),
+    }),
+    "access": ("Can everyone use it?", {
+        "accessible": ("Can people using assistive technology finish the job?",
+                       ["automated accessibility checks", "testing with assistive technology"]),
+    }),
+    "shipping": ("How does a change reach users, and can a bad one be stopped?", {
+        "path": ("Is there one agreed way for code to reach production?",
+                 ["trunk", "release branches", "environment branches"]),
+        "gate": ("Are the checks enforced somewhere nobody can skip?", ["required checks", "protected branches"]),
+        "undo": ("Can a bad release be undone, and has anyone tried?", ["rollback", "gradual rollout"]),
+        "data": ("Can stored data change shape without losing any?", ["rehearsed migrations"]),
+    }),
+    "running": ("Would we know if it broke, and could we recover?", {
+        "alarms": ("Would we know if it broke in production?", ["monitoring", "alerting"]),
+        "recovery": ("Could we get the data back, and has anyone tried?", ["backups", "restore drills"]),
+    }),
+}
+QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
+             for area, (_, items) in AREAS.items() for key, (ask, examples) in items.items()}
+
+# What the source scan noticed can point an agent at a question. It never answers one.
+LEADS = {
+    "behavior.pieces": ("tests",),
+    "behavior.together": ("tests",),
+    "behavior.journeys": ("journeys",),
+    "behavior.sensitivity": ("effectiveness", "coverage"),
+    "code.consistent": ("style", "format"),
+    "code.types": ("types",),
+    "code.bugs": ("style", "static_analysis"),
+    "code.tangled": ("structure",),
+    "code.unused": ("unused",),
+    "code.exceptions": ("ratchet",),
+    "review.independent": ("external_review",),
+    "review.traceable": ("traceability",),
+    "secrets.new": ("credentials",),
+    "secrets.history": ("credentials",),
+    "security.code": ("static_analysis",),
+    "security.dependencies": ("dependencies",),
+    "load.speed": ("performance",),
+    "load.capacity": ("performance",),
+    "access.accessible": ("accessibility",),
+    "shipping.undo": ("recovery",),
+    "running.alarms": ("monitoring",),
+    "running.recovery": ("recovery",),
+}
+
+# Controls the factory runs itself, by the question each one speaks to.
+CONTROLS = {
+    "syntax": "code.bugs",
+    "structure": "code.bugs",
+    "style": "code.consistent",
+    "accessibility": "access.accessible",
+    "static_analysis": "security.code",
+    "traceability": "code.exceptions",
+    "effectiveness": "behavior.sensitivity",
+}
+RULES = {rule: "code.tangled" for rule in ("ui.view-hook", "ui.native-boundary", "ui.fixture-import")}
+
+# Order the first look by what the project touches. This never sets an answer.
+RISKS = {
+    "money": {"behavior", "review", "running", "shipping"},
+    "identity": {"secrets", "security", "review", "behavior"},
+    "personal_data": {"secrets", "security", "running"},
+    "public": {"security", "load", "access", "running"},
+    "storage": {"running", "shipping", "behavior"},
+}

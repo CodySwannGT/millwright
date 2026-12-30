@@ -1,15 +1,72 @@
-# Which checks would stop a bad change?
+# What does this project have covered?
 
-After [adoption or refresh](quality.md), compare the project's declarations with the checks that the controller can verify. Choose a project you own.
+Ask whether each need is met, how anyone knows, and what to do about the gaps that matter. Millwright does not care which tool, vendor, person or agent meets a need. It never adds or enforces one because of this report.
+
+After [adoption or refresh](quality.md), read the report for a project you own.
 
 ```sh
 millwright quality guardrails --project portal
 millwright mission status --project portal --guardrails
 ```
 
-The first command returns a project report. The second adds that same report to readiness. In a project-scoped MCP session call `quality_guardrails` without arguments. The report is advisory. Reading it does not execute project checks, send requests to providers, open tickets, change enforcement or authorize spending.
+The first command returns a project report. The second adds that same report to readiness. In a project-scoped MCP session call `quality_guardrails` without arguments. The report is advisory. `areas` holds the answers and `next` holds the work, most useful first. Reading it does not execute project checks, send requests to providers, open tickets, change enforcement or authorize spending.
 
-## Read the evidence
+## Look, report, offer
+
+There are nine fixed areas: behavior, code, review, secrets, security, load, access, shipping and running. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
+
+**Look.** An agent reads the project and answers. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
+
+```sh
+millwright guardrail.assess '{"project":"portal","question":"security.attack","state":"covered","importance":"high","why":"A scanner probes the staging site on every merge","evidence":[{"kind":"source","repo":"web","path":".github/workflows/scan.yml","line":12,"revision":"FULL_COMMIT"}],"expected":0}'
+```
+
+| State | Meaning |
+| --- | --- |
+| `covered` | The evidence supports the whole question. |
+| `partial` | Some of it is covered. `why` says what is left. |
+| `missing` | Someone looked and nothing meets the need. |
+| `unknown` | Nobody has looked, the evidence is gone or the answer needs a person. |
+| `not_needed` | The need does not apply here. `why` says so. |
+
+`covered` and `partial` need at least one piece of evidence:
+
+| Evidence | Fields | Grade |
+| --- | --- | --- |
+| `source` | `repo`, `path`, `line` and the current mirror `revision` | `declared` |
+| `check` | `id` of a registered check or configured rule | `declared`, or `verified` once the controller has seen it catch a planted fault |
+| `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
+| `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
+
+`seen_working` is true only for `verified` or `observed` evidence. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
+
+Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record a dated `statement`.
+
+The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md) and controls that caught a planted fault. These cover only changes the factory delivers, so on their own they make an answer `partial`.
+
+**Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
+
+**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
+
+```sh
+millwright guardrail.choose '{"project":"portal","question":"load.capacity","option":"nightly","expected":2,"respondent_kind":"human"}'
+```
+
+A pick opens one unapproved ticket. It does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted but never put in `next`.
+
+### Questions are open
+
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad. Mark a question `not_needed` instead of leaving it unanswered.
+
+### Answers age
+
+`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out or ranked low meets a new risk such as payments. A cited line that only moves keeps its credit. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+
+To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). Otherwise readiness is unaffected.
+
+## Inspect the measured evidence
+
+The rest of the report compares the project's declarations with the checks that the controller can verify.
 
 Check `index` and `pins` first. A mirror change, a prior parser or an unavailable index prevents current credit. A missing repository gives partial evidence. Refresh the project through its normal authorized process. Local edits outside the mirror are outside this comparison.
 
@@ -32,7 +89,7 @@ The scan recognizes common literal declarations. It cannot resolve every script,
 
 Check `history` for the latest 24 records of each kind, ordered by last write. Updating an old incident can bring it back into the sample. This order cannot define a chronological holdout. It lists incident and withdrawal leads separately. For an attributed escape, verify the incident, the first recorded escape, the completed periodic trace and its original snapshot, the adjacent release manifests, pins and both run logs. A passing predecessor and a failing release narrow the interval. Several commits or repositories can still be responsible. An absent or inconsistent input leaves attribution unconfirmed.
 
-Each material proposal has an unapproved ticket draft. Review the incident already opened by periodic checks before filing work. Prefer the earliest reliable check for the outcome at risk. Active attributed escapes, weak controls and mission or path signals affect the order. A payment path can justify an earlier check than an internal sample. A path name is a reason to investigate. It grants no authority. Unknown costs remain null until measured.
+Each proposal comes from measured evidence: an attributed escape, a surviving planted fault, a zero floor, a lower floor or a declaration that disappeared. An unrecognized tool is a question for `areas` and produces no proposal. Each proposal has an unapproved ticket draft. Review the incident already opened by periodic checks before filing work. Prefer the earliest reliable check for the outcome at risk. Active attributed escapes, weak controls and mission or path signals affect the order. A payment path can justify an earlier check than an internal sample. A path name is a reason to investigate. It grants no authority. Unknown costs remain null until measured.
 
 Replay the same proposed check on affected source, its correction and independent clean changes. Keep setup errors separate. Count distinct failures, erroneous blocks and review time. Separate retrospective examples from later cases that were unavailable during design. Measure the tradeoff again on those later cases before changing placement.
 

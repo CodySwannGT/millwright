@@ -1,10 +1,11 @@
-"""Project guardrails. Read the indexed sources and independently recorded checks only."""
+"""Project guardrails. Read recorded answers, indexed sources and independently recorded checks."""
 from collections import Counter, defaultdict
 import json
 import subprocess
 
 from core import Error, digest, require, safe
 from operations import GUARDRAILS as OPS
+import guardrail_answers as answers
 from guardrail_history import breakages
 import guardrail_inventory as inventory
 import quality
@@ -162,21 +163,16 @@ def _tests(c, p, pins):
             yield "effectiveness", source
 
 
-def _proposal(project, prop, state, reason, signals, history):
-    """Return a suggestion only. No ticket creation, policy transition or approval."""
-    if history:
-        priority = 3
-    elif reason or signals:
-        priority = 2
-    elif prop in ("tests", "effectiveness") and state != "present":
-        priority = 1
-    else:
+def _proposal(project, prop, reason, signals, history):
+    """Suggest work for measured evidence only. A tool nobody recognized is a question, not a gap."""
+    if not history and not reason:
         return
+    priority = 3 if history else 2
     label = prop.replace("_", " ")
     value = ("Reproduce a recorded escape and check the previous passing release." if history else
              "Detect a wrong result that survived a planted fault." if reason == "missed_control" else
              "Show whether a drop in coverage would actually block this change." if reason == "zero_floor" else
-             f"Establish which changes {label} can stop before delivery.")
+             f"Check whether {label} still stops a bad change after the source changed.")
     if signals:
         value += " Review the " + ", ".join(s.replace("_", " ") for s in signals) + " evidence first."
     verify = ("Reject the bad change and accept its fix. Check unrelated clean revisions. "
@@ -185,7 +181,7 @@ def _proposal(project, prop, state, reason, signals, history):
     ticket = dict(project=project, dedup=key, title="Evaluate " + label + " on project changes",
                   value=value, acceptance=[verify], authorized=False)
     return dict(id=key, property=prop, priority=priority, signals=signals, ticket=ticket,
-                reason=reason or ("recorded_escape" if history else "exposure" if signals else "missing_evidence"),
+                reason=reason or "recorded_escape",
                 cost=dict(implementation_seconds=None, recurring_seconds=None, cash=None), approval="required")
 
 
@@ -221,35 +217,70 @@ def summarize(project, state, records, verified, mission_hints, history, changes
                                 exceptions=weak[prop], zero_floors=zero[prop])
         signals = sorted(k for k in hints if prop in _RISK[k])
         if current and (status != "present" or prop in history):
-            suggestion = _proposal(project, prop, status, reason or changed.get(prop), signals, prop in history)
+            suggestion = _proposal(project, prop, reason or changed.get(prop), signals, prop in history)
             if suggestion:
                 proposals.append(suggestion)
     return dict(properties=properties, proposals=sorted(proposals, key=lambda p: (-p["priority"], p["property"])),
                 risks=sorted(hints), incomplete=partial)
 
 
-def report(c, p):
+def _context(c, p):
     state, records, changes = _scope(c, p)
-    pins = {n: row["revision"] for n, row in records.items()}
-    verified = []
-    if state == "current":
-        verified.extend(_quality(c, p, pins, records))
-        verified.extend(_tests(c, p, pins))
     hints = set()
     for mission in c.all("mission"):
         if mission["project"] == p["id"] and mission["active"]:
             hints.update(inventory.hints(mission["title"]))
+    return state, records, changes, hints
+
+
+def _risks(records, hints):
+    return hints.union(*(row["hints"] for row in records.values()))
+
+
+def _verified(c, p, state, records):
+    pins = {n: row["revision"] for n, row in records.items()}
+    return [*_quality(c, p, pins, records), *_tests(c, p, pins)] if state == "current" else []
+
+
+def mission(c, p, area):
+    """Let a project that chooses to depend on an area see it in readiness."""
+    from readiness_operations import result
+
+    state, records, _, hints = _context(c, p)
+    areas, steps = answers.view(c, p, state, records, _verified(c, p, state, records), _risks(records, hints))
+    row = areas[area]
+    owners = {step["owner"] for step in steps if step["area"] == area} - {"none"}
+    owner = "agent" if "agent" in owners else "human" if owners else "none"
+    verdict = dict(covered="ready", not_needed="ready", partial="partial", missing="blocked", unknown="unknown")
+    step = dict(agent="Follow the next steps for this area in quality.guardrails and record what you find.",
+                human="Answer the open question or pick an option shown in quality.guardrails.",
+                none="Look again when the evidence or the project changes.")[owner]
+    return result(verdict[row["state"]], "guardrail_" + row["state"], owner, step, counts=row["counts"],
+                  seen_working=sum(q["seen_working"] for q in row["questions"]))
+
+
+def report(c, p):
+    state, records, changes, hints = _context(c, p)
+    pins = {n: row["revision"] for n, row in records.items()}
+    verified = _verified(c, p, state, records)
+    areas, steps = answers.view(c, p, state, records, verified, _risks(records, hints))
     history = breakages(c, p["id"])
     active = [row for row in history["escapes"] if row["state"] == "open" and row["boundary"]]
     result = summarize(p["id"], state, records, verified, hints, {"tests"} if active else set(), changes)
     for proposal in result["proposals"]:
         if proposal["property"] == "tests" and active:
             proposal["incidents"] = [row["incident"] for row in active]
-    return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True,
+    return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True, areas=areas, next=steps,
                 history=history, changes=changes, **result)
 
 
 def handle(c, op, a):
     require(c.role == "owner", "denied")
-    require(set(a) == {"project"}, "invalid_scope")
-    return report(c, c.need("project", safe(a["project"])))
+    if op == "quality.guardrails":
+        require(set(a) == {"project"}, "invalid_scope")
+        return report(c, c.need("project", safe(a["project"])))
+    p = c.need("project", safe(a.get("project")))
+    if op == "guardrail.choose":
+        return answers.choose(c, p, a)
+    state, records, _, hints = _context(c, p)
+    return answers.assess(c, p, a, (state, records, _risks(records, hints)))
