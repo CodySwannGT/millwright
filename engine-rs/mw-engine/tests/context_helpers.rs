@@ -4,7 +4,7 @@
 //!
 //! One test function, so this process sets MW_TEST_CLOCK once before any thread reads it.
 
-use mw_engine::ops::{execution, friction, github_app, outcome_evidence};
+use mw_engine::ops::{economy_routes, execution, friction, github_app, outcome_evidence};
 use mw_store::{Error, FALLBACK, Open, Store};
 use rusqlite::Connection;
 use serde_json::{Value, json};
@@ -52,7 +52,7 @@ import json, os, sys
 from pathlib import Path
 sys.path.insert(0, "engine")
 from core import Context, Error, canonical
-import execution, friction, github_app, outcome_evidence
+import economy_routes, execution, friction, github_app, outcome_evidence
 "#;
 
 /// A fresh factory with `seed` (Python statements using `c`) committed.
@@ -511,6 +511,105 @@ c.put("ticket", "t1", dict(project="demo"))
     });
 }
 
+fn economy_steps() {
+    let seed = r#"
+c.put("project", "demo", dict(policy={}, repos={}, mirrors={}))
+for name, seconds in (("pa", 30), ("pb", 90), ("pc", 60)):
+    c.put("profile", name, dict(provider="offline", expected_seconds=seconds, quality=1, acceptance=1))
+costs = [0.1, 0.2, 0.30000000000000004, 0.7, 1.1, 0.05, 0.4, 0.9, 0.25, 0.33]
+n = 0
+for stratum in ("s1", "s2"):
+    for i in range(5):
+        for profile in ("pa", "pb"):
+            n += 1
+            tid = "t%d" % n
+            state = "completed" if i < 4 or stratum == "s2" else "ready"
+            c.put("ticket", tid, dict(project="demo", state=state))
+            if stratum == "s1":
+                cost = costs[n % 10] * (1.0 if profile == "pa" else 3.0)
+                slot = 20 + i
+            else:
+                cost = (0.1 if profile == "pa" else 1.0) + 0.01 * i
+                slot = (20 if profile == "pa" else 60) + i
+            first = dict(project="demo", ticket=tid, ticket_revision=1,
+                         at=1766000000 + 1000 * (stratum == "s2") + 100 * i + 50 * (profile == "pb"),
+                         profile=profile, profile_revision=1, comparable="cmp", stratum=stratum,
+                         debit=dict(seconds=10 + i, cash=0, quota=0), equivalent=cost,
+                         usage=dict(input=100 * i, output=7), coverage="reported", peers={"pa": 1, "pb": 1},
+                         slot_elapsed=slot, settings={"model": {"status": "confirmed"}},
+                         choice_evaluation="ev1" if profile == "pb" else None)
+            c.put("reservation", "r%d" % n, first)
+            if i == 1 and stratum == "s1":
+                c.put("reservation", "r%d-repair" % n, dict(first, ticket_revision=2, at=first["at"] + 50,
+                      profile="pc", equivalent=0.01, debit=dict(seconds=3, cash=1, quota=0)))
+c.put("ticket", "t-review", dict(project="demo", state="completed", review_target="x"))
+c.put("reservation", "r-review", dict(project="demo", ticket="t-review", ticket_revision=1, at=1766000001,
+      profile="pa", profile_revision=1, comparable="cmp", stratum="s1", debit=dict(seconds=1, cash=0, quota=0)))
+c.put("correction", "t3", dict(project="demo"))
+c.put("incident", "i1", dict(ticket="t4"))
+"#;
+    let mut t = Twins::new("economy", seed);
+    t.step("economy_routes.history(c, 'demo')", |c| {
+        economy_routes::history(c, &json!("demo"), None).map(Value::Array)
+    });
+    for comparable in [json!(null), json!("cmp"), json!("other")] {
+        let py = match &comparable {
+            Value::Null => "None".to_string(),
+            v => format!("{:?}", v.as_str().unwrap()),
+        };
+        t.step(
+            &format!("economy_routes.report(c, 'demo', 'pa', 'pb', {py})"),
+            |c| economy_routes::report(c, &json!("demo"), &json!("pa"), &json!("pb"), &comparable),
+        );
+    }
+    t.step("economy_routes.report(c, 'demo', 'pa', 'pa')", |c| {
+        economy_routes::report(c, &json!("demo"), &json!("pa"), &json!("pa"), &Value::Null)
+    });
+    t.step("economy_routes.report(c, 'demo', 'pa', 'nobody')", |c| {
+        economy_routes::report(
+            c,
+            &json!("demo"),
+            &json!("pa"),
+            &json!("nobody"),
+            &Value::Null,
+        )
+    });
+    for stratum in ["s1", "s2"] {
+        t.step(
+            &format!(
+                "economy_routes.adjustments(c, 'demo', None, {stratum:?}, {{'pa': 0.5, 'pb': 0.7}}, None, \
+                 {{k: c.need('profile', k) for k in ('pa', 'pb')}})"
+            ),
+            |c| {
+                let priors = json!({"pa": 0.5, "pb": 0.7});
+                let mut profiles = serde_json::Map::new();
+                for k in ["pa", "pb"] {
+                    profiles.insert(k.into(), c.need("profile", k)?);
+                }
+                let (a, b) = economy_routes::adjustments(
+                    c,
+                    &json!("demo"),
+                    None,
+                    &json!(stratum),
+                    priors.as_object().unwrap(),
+                    None,
+                    Some(&profiles),
+                )?;
+                Ok(json!([a, b]))
+            },
+        );
+    }
+    t.step(
+        "economy_routes.monitor(c, dict(id='ch', project='demo', baseline=None, profile='pb'))",
+        |c| {
+            economy_routes::monitor(
+                c,
+                &json!({"id": "ch", "project": "demo", "baseline": null, "profile": "pb"}),
+            )
+        },
+    );
+}
+
 #[test]
 #[allow(unsafe_code)]
 fn context_helpers_match_python() {
@@ -522,4 +621,5 @@ fn context_helpers_match_python() {
     evidence_steps();
     github_steps();
     execution_steps();
+    economy_steps();
 }
