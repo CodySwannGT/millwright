@@ -1158,7 +1158,7 @@ pub fn launch(
         .any(|k| keys.contains_key(*k))
     };
     if limited {
-        let (_, memory, scratch) = delivery_inputs_limits(policy)?;
+        let (_, memory, scratch) = super::delivery_inputs::limits(policy)?;
         runtime.retain(|a| !a.starts_with("--memory=") && !a.starts_with("--tmpfs=/tmp:"));
         let access = if py::truthy(py::get(policy, "check_scratch_exec", &Value::Null)?) {
             "exec"
@@ -2085,10 +2085,6 @@ pub fn integrated(
     })();
     remove(&name, None)?;
     outcome
-}
-
-fn delivery_inputs_limits(_policy: &Value) -> Result<(Value, i64, i64), Error> {
-    Err(crate::pending("delivery_inputs.limits"))
 }
 
 fn delivery_readiness_wrap(

@@ -4,8 +4,7 @@
 //! `learning.qualify` through `handle`, and `economy_trials.reconcile_parents` calls `reconcile`.
 //!
 //! Keys, signatures and verification use the `openssl` command with the same arguments as Python.
-//! Calls into modules not in Rust yet are `pending`: `economy._class`, `economy._options` and
-//! `economy_learn.paired`.
+//! `economy_learn.paired` is not in Rust yet and is `pending`.
 
 use super::delivery_checks::{cmd, gettempdir};
 use super::economy_trials;
@@ -623,16 +622,16 @@ pub fn reconcile(c: &mut Store, record: &Value) -> Result<Value, Error> {
     Ok(record.clone())
 }
 
-// ---- Calls into modules that are not in Rust yet.
+// ---- Calls into other modules (`economy_learn` is not in Rust yet).
 
 /// `economy._class(ticket)`.
-fn economy_class(_c: &Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy._class"))
+fn economy_class(_c: &Store, ticket: &Value) -> Result<Value, Error> {
+    super::economy::class(ticket).map(Value::from)
 }
 
 /// `economy._options(ticket)`.
-fn economy_options(_c: &Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy._options"))
+fn economy_options(_c: &Store, ticket: &Value) -> Result<Value, Error> {
+    super::economy::options(ticket)
 }
 
 /// `economy_learn.paired(c, rows)`.

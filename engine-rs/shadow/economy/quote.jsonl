@@ -1,0 +1,44 @@
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "prices": {"m-x": {"input": 1, "output": 2, "source": "list", "date": "2026-01-01"}, "default": {"input": 0.5, "output": 1, "source": "s", "date": "d"}}, "templates": {"bugfix": {"input": 2000, "output": 300}}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Plain"}, "request": "qu-1"}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Plain"}, "request": "qu-1"}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Other"}, "request": "qu-1"}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Model", "model": "m-x", "acceptance": ["a", "b"], "dependencies": ["d"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Fast", "profile": "fast", "scope": ["app/x.py", "app/y.py", "docs/z"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Both", "profiles": ["slow", "fast", "badprice", "strprice", "nope"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Chars", "profiles": "fa"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Keys", "profiles": {"fast": 1}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Int", "profiles": 5}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Empty", "profiles": [], "profile": ""}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Bugfix", "kind": "bugfix", "model": "m-x"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Bugfix", "kind": "bugfix", "model": "unknown"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "History", "kind": "feature", "scope": ["app/a.py"], "profile": "fast"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Budget", "budget": {"cash": 5, "seconds": 60}, "model": "m-x"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Dict scope", "scope": {"b/x": 1, "a/y": 2}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Text scope", "scope": "a/b"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "scope": [1, 2]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "scope": [1, "a"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "scope": [null, null]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "scope": 5}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "budget": 5}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "budget": null}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "acceptance": 5}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "acceptance": "abc", "dependencies": {"x": 1}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "dependencies": null}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "kind": ["x"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "kind": 7, "model": "m-x"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "model": ["x"]}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "model": 5}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "role": "review", "area": "ui", "risk": "high", "model": "m-x"}}
+{"op": "quote", "schema": 1, "args": {"project": "nope"}}
+{"op": "quote", "schema": 1, "args": {"project": 5}}
+{"op": "quote", "schema": 1, "args": {"project": null}}
+{"op": "quote", "schema": 1, "args": {}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "demo", "prices": {"m-x": {"input": 10, "output": 20, "source": "s", "date": "d"}}, "templates": {"feature": {"input": 1000, "output": 100}}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Project price", "model": "m-x", "kind": "feature"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "History", "kind": "feature", "scope": ["app/a.py"], "profile": "fast"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "demo", "expected": 1, "estimator": 0}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "No estimator", "kind": "feature", "scope": ["app/a.py"], "profile": "fast"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "factory", "expected": 2, "limits": {"cash": 2}, "templates": {"chore": {"input": 0, "output": 0}}}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Zero", "kind": "chore", "model": "m-x"}}
+{"op": "quote", "schema": 1, "args": {"project": "demo", "title": "Zero", "kind": "chore", "model": "nothing"}}
+{"op": "list", "schema": 1, "args": {"kind": "quote"}}

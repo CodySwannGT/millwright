@@ -536,15 +536,19 @@ c.put("proposal", "p6", dict(ticket="t1", state="approved", evaluation="e1", bin
 c.put("proposal", "p7", dict(ticket="t1", state="approved", evaluation="e1", binding=dict(binding, schema=1), expires=1767400000))
 c.put("contributor", digest("-----BEGIN PUBLIC KEY-----\nMCowBQYDK2VwAyEA" + "C" * 44 + "\n-----END PUBLIC KEY-----\n"), dict(public="x"))
 c.put("ticket", "t1", dict(project="demo"))
+c.put("ticket", "t2", dict(project="demo", area="api", risk="low", profiles=["pa", "pb", "pc"]))
+c.put("ticket", "t3", dict(project="demo", area="web", role="review", profiles=["pa", "pb"]))
+import economy
+c.put("choice", digest([economy._class(c.need("ticket", "t3")), "review"]), dict(endorsed=9999999999))
 c.put("suite", "s9", dict(state="running", expires=1766999000, batch="b9"))
 c.put("suite", "s10", dict(state="running", expires=1767999000, batch="b10"))
 c.put("suite", "s11", dict(state="finished", batch="b11"))
-c.put("qualification", "q1", dict(state="running", suite="s9", retry_suite="s0"))
-c.put("qualification", "q2", dict(state="running", suite="s10"))
-c.put("qualification", "q3", dict(state="running", suite="s11"))
-c.put("qualification", "q4", dict(state="running", suite="nope"))
-c.put("qualification", "q5", dict(state="accepted", suite="s9"))
-c.put("qualification", "q6", dict(state="running", suite="s9"))
+c.put("qualification", "q1", dict(ticket="t0", state="running", suite="s9", retry_suite="s0"))
+c.put("qualification", "q2", dict(ticket="t0", state="running", suite="s10"))
+c.put("qualification", "q3", dict(ticket="t0", state="running", suite="s11"))
+c.put("qualification", "q4", dict(ticket="t0", state="running", suite="nope"))
+c.put("qualification", "q5", dict(ticket="t0", state="accepted", suite="s9"))
+c.put("qualification", "q6", dict(ticket="t0", state="running", suite="s9"))
 "#;
     let mut t = Twins::new("exchange", seed);
     let handle =
@@ -718,6 +722,40 @@ c.put("qualification", "q6", dict(state="running", suite="s9"))
             handle("learning.qualify"),
         );
     }
+    // Past verification: the work class, profiles and an older endorsement, then the trial bounds
+    // (no trial runs here).
+    let points = |n: i64| json!({"input": [[0, 0], [n, 1], [2, n]]});
+    for (ticket, baseline, cases) in [
+        ("t2", "pa", json!([])),
+        ("t2", "pc", json!([])),
+        ("t2", "zz", json!([])),
+        ("t3", "pa", json!([])),
+        (
+            "t2",
+            "pa",
+            json!([points(1), points(2), points(3), points(4)]),
+        ),
+        (
+            "t2",
+            "pa",
+            json!([points(1), points(1), points(3), points(4)]),
+        ),
+        (
+            "t2",
+            "pa",
+            json!([{"input": [[0, 0]]}, points(2), points(3), points(4)]),
+        ),
+    ] {
+        let mut a = qualify_args(envelope.clone());
+        a["ticket"] = json!(ticket);
+        a["baseline"] = json!(baseline);
+        a["cases"] = cases;
+        t.call(
+            "economy_exchange.handle(c, 'learning.qualify', ARG)",
+            a,
+            handle("learning.qualify"),
+        );
+    }
     // A withdrawn publisher is no longer trusted.
     t.call(
         "economy_exchange.handle(c, 'learning.pin', ARG)",
@@ -761,6 +799,8 @@ c.put("comparison", "b3", dict(spec=spec, state="unresolved", exposure="pending"
 c.put("replay_status", "b1", dict(exposure="confirmed", followup="f"))
 c.put("replay_outcome", "o1", dict(bundle="b1", state="pending"))
 c.put("replay_outcome", "o2", dict(bundle="b3", state="pending"))
+import replay_bundle
+c.put("comparison", "b4", dict(spec=spec, state="verified_locally", exposure="pending", evidence=[], environment=replay_bundle.environment(c)))
 "#;
     let mut t = Twins::new("replay", seed);
     let handle =
@@ -822,6 +862,27 @@ c.put("replay_outcome", "o2", dict(bundle="b3", state="pending"))
             "economy_replay.handle(c, 'reproduce', ARG)",
             a,
             handle("reproduce"),
+        );
+    }
+    for (op, a) in [
+        ("diagnostic.export", json!({"bundle": "b1"})),
+        (
+            "diagnostic.export",
+            json!({"bundle": "nope", "output": "/x"}),
+        ),
+        ("diagnostic.export", json!({"bundle": "b1", "output": "/x"})),
+        ("diagnostic.replay", json!({})),
+        (
+            "diagnostic.replay",
+            json!({"file": "relative", "sha256": "x"}),
+        ),
+        ("reproduce", json!({"bundle": "b1"})),
+        ("reproduce", json!({"bundle": "b4"})),
+    ] {
+        t.call(
+            &format!("economy_replay.handle(c, {op:?}, ARG)"),
+            a,
+            move |c, a| economy_replay::handle(c, op, a),
         );
     }
     for cand in [

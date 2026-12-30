@@ -1,0 +1,1063 @@
+[
+ {
+  "args": [
+   "https://broker.example/x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "http://127.0.0.1:48731/ok"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "127.0.0.1",
+    "netloc": "127.0.0.1:48731",
+    "password": null,
+    "query": "",
+    "scheme": "http",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "HTTP://127.0.0.1/ok"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "127.0.0.1",
+    "netloc": "127.0.0.1",
+    "password": null,
+    "query": "",
+    "scheme": "http",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "hTTps://Broker.EXAMPLE"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "Broker.EXAMPLE",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://user:pw@broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "user:pw@broker.example",
+    "password": "pw",
+    "query": "",
+    "scheme": "https",
+    "username": "user"
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://user@broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "user@broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": "user"
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://:pw@broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": ":pw@broker.example",
+    "password": "pw",
+    "query": "",
+    "scheme": "https",
+    "username": ""
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://@broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "@broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": ""
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://a@b@broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "a@b@broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": "a@b"
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example/?q=1"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "q=1",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example/#frag?q=1"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example/?"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example?x#y"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "x",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "  https://broker.example/a b"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "\u0000\u001fhttps://broker.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "ht\ttps://bro\nker.example/\r"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https:///path"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https:"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "//broker.example/x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "broker.example/x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "/relative"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   ""
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "mailto:someone"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "mailto",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "1http://x/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "+http://x/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "a+b.c-d://host/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "host",
+    "netloc": "host",
+    "password": null,
+    "query": "",
+    "scheme": "a+b.c-d",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://Broker.Example:8443/p"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "Broker.Example:8443",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example:/p"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example:",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example:abc/p"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example",
+    "netloc": "broker.example:abc",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://BROKER%zone.example/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker%zone.example",
+    "netloc": "BROKER%zone.example",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://x%Ab:1/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "x%Ab",
+    "netloc": "x%Ab:1",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "ftp://127.0.0.1/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "127.0.0.1",
+    "netloc": "127.0.0.1",
+    "password": null,
+    "query": "",
+    "scheme": "ftp",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "file:///etc/x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "file",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "javascript:alert(1)"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "javascript",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "http:x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "http",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "http:/x"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": null,
+    "netloc": "",
+    "password": null,
+    "query": "",
+    "scheme": "http",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://broker.example;params/p;q"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "broker.example;params",
+    "netloc": "broker.example;params",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://a:b:c@host:1:2/"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "host",
+    "netloc": "a:b:c@host:1:2",
+    "password": "b:c",
+    "query": "",
+    "scheme": "https",
+    "username": "a"
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://host/p@q"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "host",
+    "netloc": "host",
+    "password": null,
+    "query": "",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "https://h/?a@b"
+  ],
+  "expect": {
+   "ok": {
+    "hostname": "h",
+    "netloc": "h",
+    "password": null,
+    "query": "a@b",
+    "scheme": "https",
+    "username": null
+   }
+  },
+  "fn": "urlparse"
+ },
+ {
+  "args": [
+   "/ok"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://127.0.0.1:1/ok"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "javascript:alert(1)"
+  ],
+  "expect": {
+   "ok": false
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   ""
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "ftp://x/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "HTTPS://x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "  file:///x"
+  ],
+  "expect": {
+   "ok": false
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "\thttp://x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "ma\nilto:x"
+  ],
+  "expect": {
+   "ok": false
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "data:text/plain,x"
+  ],
+  "expect": {
+   "ok": false
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "1abc:x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "a b:x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "x:y"
+  ],
+  "expect": {
+   "ok": false
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "Https://x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "//other.example/p"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "?q"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "#f"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   ":x"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[::1]/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[::1"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://::1]/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[1.2.3.4]/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[v1.x]/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[v.x]/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[vg.x]/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[fe80::1%en0]/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://u@[::1]:80/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "//[bad]/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "/p?[x]"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://h/[x]"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://[::1]x/"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "http://\u00e9/"
+  ],
+  "expect": {
+   "ok": true
+  },
+  "fn": "redirect"
+ },
+ {
+  "args": [
+   "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  ],
+  "expect": {
+   "ok": "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "6F9619FF-8B86-D011-B42D-00C04FC964FF"
+  ],
+  "expect": {
+   "ok": "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "{6f9619ff-8b86-d011-b42d-00c04fc964ff}"
+  ],
+  "expect": {
+   "ok": "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "urn:uuid:6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  ],
+  "expect": {
+   "ok": "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "6f9619ff8b86d011b42d00c04fc964ff"
+  ],
+  "expect": {
+   "ok": "6f9619ff-8b86-d011-b42d-00c04fc964ff"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "not-a-uuid"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   ""
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "6f9619ff-8b86-d011-b42d-00c04fc964f"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "-0000000-0000-0000-0000-000000000000"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   " 6f9619ff8b86d011b42d00c04fc964f "
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "6f9619ff_8b86d011b42d00c04fc964ff"
+  ],
+  "expect": {
+   "raised": "ValueError"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "0x6f9619ff8b86d011b42d00c04fc964"
+  ],
+  "expect": {
+   "ok": "006f9619-ff8b-86d0-11b4-2d00c04fc964"
+  },
+  "fn": "uuid"
+ },
+ {
+  "args": [
+   "+6f9619ff8b86d011b42d00c04fc964f"
+  ],
+  "expect": {
+   "ok": "06f9619f-f8b8-6d01-1b42-d00c04fc964f"
+  },
+  "fn": "uuid"
+ }
+]

@@ -5,8 +5,7 @@
 //! The probe (`engine/economy_probe.py`) and its peer (`engine/economy_peer.py`) run inside the
 //! containers: they are payloads and stay Python, read and shipped as files.
 //!
-//! Calls into modules not in Rust yet are `pending`: `replay_bundle.export`, `.load`,
-//! `.environment`, `.validate` and `.THRESHOLD`, and `knowledge.git` (`snapshot`).
+//! `knowledge.git` (`snapshot`) is not in Rust yet and is `pending`.
 //!
 //! `reproduce` records `seconds` from the monotonic clock, as Python's `time.monotonic()`.
 //! Probe output that Python parses but Rust cannot hold exactly (`NaN`, `Infinity`, integers beyond
@@ -15,6 +14,7 @@
 //! the same verdict (its `canonical(data)` raises ValueError inside the caught block).
 
 use super::delivery_checks::{PYTHON, RUNTIME, cmd, tar};
+use super::replay_bundle;
 use crate::py;
 use crate::pylib::random::Random;
 use crate::pylib::statistics;
@@ -83,31 +83,31 @@ fn commit_like(v: &Value) -> Result<bool, Error> {
     Ok((40..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-// ---- Calls into modules that are not in Rust yet.
+// ---- Calls into other modules (`knowledge` is not in Rust yet).
 
 /// `replay_bundle.export(c, a)`.
-fn bundle_export(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("replay_bundle.export"))
+fn bundle_export(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    replay_bundle::export(c, a)
 }
 
 /// `replay_bundle.load(c, a)`: the comparison spec and its origin.
-fn bundle_load(_c: &mut Store, _a: &Value) -> Result<(Value, Value), Error> {
-    Err(crate::pending("replay_bundle.load"))
+fn bundle_load(c: &mut Store, a: &Value) -> Result<(Value, Value), Error> {
+    replay_bundle::load(c, a)
 }
 
 /// `replay_bundle.environment(c)`.
-fn bundle_environment(_c: &Store) -> Result<Value, Error> {
-    Err(crate::pending("replay_bundle.environment"))
+fn bundle_environment(c: &Store) -> Result<Value, Error> {
+    replay_bundle::environment(c)
 }
 
 /// `replay_bundle.validate(recipe, diag)`.
-fn bundle_validate(_recipe: &Value, _diag: &Value) -> Result<(), Error> {
-    Err(crate::pending("replay_bundle.validate"))
+fn bundle_validate(recipe: &Value, diag: &Value) -> Result<(), Error> {
+    replay_bundle::validate(recipe, diag)
 }
 
 /// `replay_bundle.THRESHOLD`.
 fn bundle_threshold() -> Result<Value, Error> {
-    Err(crate::pending("replay_bundle.THRESHOLD"))
+    Ok(json!(replay_bundle::THRESHOLD))
 }
 
 /// `knowledge.git(path, *args, binary=...)`.
