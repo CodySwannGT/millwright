@@ -410,8 +410,9 @@ class TrialOutput(unittest.TestCase):
                 with self.assertRaises(Error) as refused:
                     run(metric, deadline=1005)
                 self.assertEqual(refused.exception.code, "trial_budget")
-        # The whole remainder, an equal share, the old floor, the floor at the deadline, elapsed, no deadline.
-        self.assertEqual(limits, [30, 10, 5, 5, 5, 5])
+        # The whole remainder, the spare after 5 s for each later call, the old floor when there is
+        # no spare, the floor at the deadline, elapsed, no deadline.
+        self.assertEqual(limits, [30, 20, 5, 5, 5, 5])
 
     def test_runtime_warning_does_not_change_the_score(self):
         quiet = self.evaluate("[0,1]", "")
