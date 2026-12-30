@@ -8,6 +8,7 @@ fails, whatever the shards print.
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
@@ -34,6 +35,17 @@ def inventory(test):
 def ceiling():
     """The 1-minute load above which no further module starts while another is still running."""
     return float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
+
+
+def exclusive_patience(env):
+    value = env.get(PATIENCE, "1800")
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds) or not 0 < seconds <= 86400:
+        raise ValueError(PATIENCE + " must be a number of seconds above 0 and at most 86400")
+    return seconds
 
 
 def jobs():
@@ -84,6 +96,8 @@ class Shards(unittest.TestSuite):
         self.timings = [None] * len(groups)
 
     def run(self, result, debug=False):
+        if self.env.get(AFTER):
+            exclusive_patience(self.env)
         known = {}
         exclusive = set()
         for case in inventory(self):
@@ -123,6 +137,9 @@ class Shards(unittest.TestSuite):
                 report = Path(tmp) / f"{index}.json"
                 env = dict(self.env, PYTHONPATH=os.pathsep.join(
                     p for p in (path, self.env.get("PYTHONPATH")) if p))
+                # The release's marker belongs to the release; no test module may read or write it.
+                env.pop(AFTER, None)
+                env.pop(PATIENCE, None)
                 if trace:
                     env["MW_TRACE"] = str(Path(tmp) / f"{index}.trace")
                 ready = time.monotonic_ns() - origin
@@ -159,14 +176,24 @@ class Shards(unittest.TestSuite):
                 for job in as_completed(tasks):
                     collect(job.result())
             if after and alone:
-                patience = float(self.env.get(PATIENCE, "1800"))
+                patience = exclusive_patience(self.env)
                 begun = time.monotonic()
                 while not Path(after).exists() and time.monotonic() - begun < patience:
                     time.sleep(2)
-                self.exclusive = dict(after=after, arrived=Path(after).exists(),
-                                      waited_s=round(time.monotonic() - begun, 1))
-                for item in alone:
-                    collect(shard(item, time.monotonic_ns() - origin))
+                arrived = Path(after).exists()
+                # Wall-clock times let the release check the order independently: the marker, then
+                # the end of its host work (its own logs), then the first exclusive module.
+                self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),
+                                      marker_mtime=Path(after).stat().st_mtime if arrived else None,
+                                      started_at=time.time() if arrived else None)
+                if not arrived:
+                    # Fail closed: without the marker the host may still be busy, so these modules do not run.
+                    for index, (module, _, _) in alone:
+                        result.errors.append((Placeholder(f"module {module}"),
+                                              f"Not run: {after} did not appear within {patience:g} s"))
+                else:
+                    for item in alone:
+                        collect(shard(item, time.monotonic_ns() - origin))
             if trace:
                 # One trace in the parent's module order, whatever order the shards finished in.
                 with open(trace, "ab") as out:
@@ -269,6 +296,9 @@ class Runner(unittest.TextTestRunner):
         count, limit = self.limits
         plan = groups(selected, list(self.selectors)) if count > 1 else None
         sharded = bool(plan and len(plan) > 1)
+        if os.environ.get(AFTER) and not sharded:
+            # Only the sharded runner can hold the exclusive modules back until the marker appears.
+            raise ValueError(AFTER + " needs a sharded run with more than one module")
         if sharded:
             test = Shards(selected, plan, count, limit, dict(os.environ))
         result = super().run(test)
