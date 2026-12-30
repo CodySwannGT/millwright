@@ -1,0 +1,11 @@
+{"op":"release.list","schema":1,"args":{"project":"local"}}
+{"op":"release.list","schema":1,"args":{"project":"local2"}}
+{"op":"release.reconcile","schema":1,"args":{"release":"<<0:result.0.id>>"}}
+{"op":"release.rollback","schema":1,"args":{"release":"<<1:result.0.id>>"}}
+{"op":"release.rollback","schema":1,"args":{"release":"<<0:result.0.id>>","reason":"intent changed"},"request":"rb-1"}
+{"op":"release.rollback","schema":1,"args":{"release":"<<0:result.0.id>>","reason":"intent changed"},"request":"rb-1"}
+{"op":"release.rollback","schema":1,"args":{"release":"<<0:result.0.id>>"}}
+{"op":"release.readback","schema":1,"args":{"release":"<<0:result.0.id>>"}}
+{"op":"release.list","schema":1,"args":{"project":"local"}}
+{"op":"notes.feed","schema":1,"args":{"project":"local"}}
+{"op":"notes.feed","schema":1,"args":{"project":"local","release":"<<0:result.0.id>>"}}

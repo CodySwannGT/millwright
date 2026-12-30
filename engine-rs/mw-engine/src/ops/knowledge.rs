@@ -808,13 +808,12 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     put(c, "index", key_text(item(p, "id")?)?, record, &Value::Null)
 }
 
-/// `index` is not all in Rust yet: `guardrail_inventory` for every project with mirrors, and
-/// `delivery.heads` (through `quality.ingest` without source pins) for one without. Callers that
-/// write files or commits before `index` ask first, so such a request goes to Python before any
-/// effect. Return `Ok` here once both are ported.
+/// `index` is not all in Rust yet: `guardrail_inventory` for every project with mirrors. Callers
+/// that write files or commits before `index` ask first, so such a request goes to Python before
+/// any effect. Return `Ok` here once it is ported.
 pub fn index_ready(p: &Value) -> Result<(), Error> {
     if !py::truthy(item(p, "mirrors")?) {
-        return Err(crate::pending("delivery.heads"));
+        return Ok(());
     }
     Err(crate::pending("guardrail_inventory.capture"))
 }

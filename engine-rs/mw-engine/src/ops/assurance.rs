@@ -1,8 +1,8 @@
 //! Port of `engine/assurance.py`: the client quality policy (which checks block a release), the
 //! debt ledger of deferred checks, and periodic verification against deployed releases.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery.resolved_plan`,
-//! `delivery_baseline.run_at` and `work.submit`.
+//! Calls into modules that are not in Rust yet are `pending`: `delivery_baseline.run_at` and
+//! `work.submit`.
 //! `check.periodic` commits between steps, so a request whose traces would run a check goes to
 //! Python before its first write (`measures`), never after a commit.
 
@@ -1912,12 +1912,27 @@ fn view(c: &mut Store, a: &Value) -> Result<Value, Error> {
         } else {
             get_none(t, "candidate")?
         };
-        let _candidate = if py::truthy(&cid) {
+        let candidate = if py::truthy(&cid) {
             get_record(c, "candidate", &cid)?
         } else {
             None
         };
-        return Err(crate::pending("delivery.resolved_plan"));
+        let spec = super::delivery::resolved_plan(c, &p, t, candidate.as_ref())?;
+        let paths = changed(candidate.as_ref().unwrap_or(&Value::Null))?;
+        let mut ticket = Map::new();
+        ticket.insert("id".into(), at(t, "id")?.clone());
+        ticket.insert("candidate".into(), cid);
+        ticket.insert("paths".into(), paths.map_or(Value::Null, |p| json!(p)));
+        let Value::Object(extra) = at(&spec, "assurance")? else {
+            return Err(Error::raised("TypeError"));
+        };
+        for (k, v) in extra {
+            if ticket.contains_key(k) {
+                return Err(Error::raised("TypeError"));
+            }
+            ticket.insert(k.clone(), v.clone());
+        }
+        out["ticket"] = Value::Object(ticket);
     }
     Ok(out)
 }

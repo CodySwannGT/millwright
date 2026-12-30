@@ -18,6 +18,7 @@ pub mod checkpoint_context;
 pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
+pub mod delivery;
 pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
@@ -116,6 +117,7 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    delivery::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

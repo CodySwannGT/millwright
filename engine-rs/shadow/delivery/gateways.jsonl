@@ -1,0 +1,12 @@
+{"op":"release.revoke","schema":1,"args":{"gateway":"g-1"}}
+{"op":"release.revoke","schema":1,"args":{"gateway":"g-none"}}
+{"op":"release.stop","schema":1,"args":{"project":"plain"}}
+{"op":"release.stop","schema":1,"args":{"project":"nobody"}}
+{"op":"release.stop","schema":1,"args":{"project":"shop"}}
+{"op":"release.gateway","schema":1,"args":{"project":"plain","subject":"pilot-1","output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"none","subject":"pilot-1","output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"lab","subject":"pilot 1","output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"lab","subject":"pilot-1","ttl":"soon","output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"lab","subject":"pilot-1","ttl":[1],"output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"lab","subject":"pilot-9","synthetic_booking":true,"output":"/nonexistent/token"}}
+{"op":"release.gateway","schema":1,"args":{"project":"remote","subject":"pilot-1","output":"/nonexistent/token"}}
