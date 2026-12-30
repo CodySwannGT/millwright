@@ -964,12 +964,13 @@ fn delivery_serving_policy(_policy: &Value) -> Result<Value, Error> {
 }
 
 fn ops_secret(
-    _c: &mut Store,
-    _credential: &Value,
-    _purpose: &str,
-    _project: &Value,
+    c: &mut Store,
+    credential: &Value,
+    purpose: &str,
+    project: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("ops.secret"))
+    super::ops::secret(c, credential, &json!(purpose), project, &Value::Null, false)
+        .map(Value::String)
 }
 
 fn assurance_stored(c: &mut Store, p: &Value) -> Result<Value, Error> {
@@ -1073,13 +1074,13 @@ fn delivery_activate(_c: &mut Store, _release: &Value) -> Result<Value, Error> {
 }
 
 fn execution_run(
-    _c: &mut Store,
-    _plan: &Value,
-    _artifact: &std::path::Path,
-    _policy: &Value,
-    _cmd: &Value,
+    c: &mut Store,
+    plan: &Value,
+    artifact: &std::path::Path,
+    policy: &Value,
+    cmd: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("execution.run"))
+    super::execution::run(c, plan, artifact, policy, cmd, None)
 }
 
 #[cfg(test)]

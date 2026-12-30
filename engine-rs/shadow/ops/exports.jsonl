@@ -1,0 +1,56 @@
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "expansion": {"limit": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "expansion": {"limit": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "rehearsal": {}, "expansion": {"limit": 0}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "rehearsal": {}, "expansion": {"limit": true}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "rehearsal": {}, "expansion": {"limit": 9223372036854775808}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "rehearsal": {}, "expansion": {"limit": 1, "extra": 1}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}, "rehearsal": {}, "expansion": [1]}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "material": {}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age"}}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}}}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "instance": "not-this-instance"}}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age"}}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "instance": "<<0:instance>>"}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/occupied.age"}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "."}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": ""}}
+{"op": "backup", "schema": 1, "args": {"recipient": "AGE1BAD", "output": "/tmp/mw-shadow-ops/new.age"}}
+{"op": "backup", "schema": 1, "args": {"recipient": 5, "output": "/tmp/mw-shadow-ops/new.age"}}
+{"op": "backup", "schema": 1, "args": {"output": "/tmp/mw-shadow-ops/new.age"}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic"}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": 5}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": "x"}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/r.age"}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal"}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": "/tmp/mw-shadow-ops/r.age", "extra": 1}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": 5}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "AGE1", "output": "/tmp/mw-shadow-ops/r.age"}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": "/tmp/mw-shadow-ops/new.age"}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": "/tmp/mw-shadow-ops/occupied.age"}}}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": "/tmp/mw-shadow-ops/occupied.age"}}, "request": "bx-1"}
+{"op": "backup", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "rehearsal": {"recipient": "age1rehearsal", "output": "/tmp/mw-shadow-ops/occupied.age"}}, "request": "bx-1"}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore.checked", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity", "sha256": "0000000000000000000000000000000000000000000000000000000000000000"}}
+{"op": "restore", "schema": 1, "args": {"file": "/tmp/mw-shadow-ops/x.age", "identity": "/tmp/mw-shadow-ops/identity", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "snapshot_audit": null}}
+{"op": "restore.checked", "schema": 1, "args": {"identity": "/tmp/mw-shadow-ops/identity", "snapshot_audit": {"count": 0, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "restore.checked", "schema": 1, "args": {"identity": "/tmp/mw-shadow-ops/identity", "snapshot_audit": {"count": true, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "restore.checked", "schema": 1, "args": {"identity": "/tmp/mw-shadow-ops/identity", "snapshot_audit": {"count": 2, "head": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}}}
+{"op": "restore.checked", "schema": 1, "args": {"identity": "/tmp/mw-shadow-ops/identity", "snapshot_audit": {"count": 2, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "x": 1}}}
+{"op": "restore.checked", "schema": 1, "args": {"identity": "/tmp/mw-shadow-ops/identity", "snapshot_audit": {"count": 2, "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": [1]}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/mw-shadow-ops/scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 10, "extra": 1}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/mw-shadow-ops/scratch", "device": 0, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/mw-shadow-ops/scratch", "device": 1, "inode": true, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/mw-shadow-ops/scratch", "device": 1, "inode": 2, "limit": 9223372036854775808, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/mw-shadow-ops/scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 1.5}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": 5, "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "relative/scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "//tmp/scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/../scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/./scratch", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/scratch/", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "scratch": {"directory": "/tmp/a\u0000b", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
+{"op": "backup.staged", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/new.age", "material": {"limit": 1}, "scratch": {"directory": "relative", "device": 1, "inode": 2, "limit": 1000, "reserve": 10}}}
