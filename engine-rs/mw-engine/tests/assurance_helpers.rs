@@ -216,7 +216,71 @@ c.put("assurance_trace", "trace-e", dict(trace, phase="history", remaining=["r1"
 c.put("assurance_trace", "trace-g", dict(trace, check="unit", runs=trace["runs"][:1], cadence_mark=None))
 c.put("assurance_trace", "trace-h", dict(trace, project="bare", lease=dict(holder="me", expires=1)))
 c.put("assurance_trace", "trace-f", dict(trace, phase="bisect", runs=[dict(release="r1", state="unavailable")]))
+c.put("ticket", "t-comp", dict(project="demo", state="ready", risk="Payment provider swap"))
+c.put("ticket", "t-risky", dict(project="demo", state="ready", risk="secrets rotation"))
+c.put("candidate", "cand-r", dict(ticket="t-risky", pins={"app": "hhh"}, changed={"app": ["src/y.py"]}))
+c.put("release", "r11", dict(project="demo", state="failed", created=1766980000,
+      manifest=dict(deployment=11, pins={"app": "hhh"}, version="11.0", candidate="cand-r", ticket="t-risky",
+                    assurance=dict(deferred=["e2e"], blocking=[]))))
 "#;
+
+/// A separate project for the audit order of periodic traces: three exposed releases, two being
+/// withdrawn, deferrals on the first two exposures and an open escape for each, and running
+/// traces in each phase the measurement-free steps below drive.
+const AUDIT: &str = r#"
+c.put("project", "aud", dict(branch="main", repos={}, mirrors={}, dependencies={},
+                             policy=dict(checks=[{"id": "e2e"}])))
+def rel(rid, state, dep, previous, created, **extra):
+    c.put("release", rid, dict(project="aud", state=state, created=created, manifest=dict(
+        deployment=dep, pins={"app": "p" + rid[1:]}, version=f"{dep}.0", candidate="c-" + rid,
+        ticket="t-demo", previous=previous), **extra))
+rel("a1", "retired", 1, None, 1766800000)
+rel("a2", "retired", 2, "a1", 1766810000)
+rel("a3", "active", 3, "a2", 1766820000)
+rel("a4", "withdrawing", 4, "a3", 1766830000, receipt="rc4")
+rel("a5", "withdrawing", 5, "a3", 1766840000)
+c.put("deployment", "aud", dict(active="a3"))
+def defer(rid, check="e2e"):
+    key = digest([rid, check])[:32]
+    c.put("deferral", key, dict(project="aud", release=rid, check=check, pins={"app": "p" + rid[1:]},
+                                version="x", recorded=1766990000, ticket="t-demo", risk="low", classes=[],
+                                paths=["app/a.py"], state="outstanding", mode="periodic"))
+    return key
+k2, k3 = defer("a2"), defer("a3")
+defer("a4", "lint")
+defer("a5", "lint")
+for rid in ("a2", "a3"):
+    c.put("escape", digest(["aud", "e2e", rid]), dict(project="aud", check="e2e", release=rid, version="x",
+                                                      recorded=1766995000, state="open"))
+rev = c.need("project", "aud")["rev"]
+base = dict(project="aud", check="e2e", state="running", active="a3", revision=dict(project=rev, format=2),
+            deferrals=[k2, k3], chain=["a2", "a3"], baseline=None, phase="active", rolled_back=[], lo=0, hi=1,
+            runs=[], started=1766999500, cadence_mark=None, lease=None)
+c.put("assurance_trace", "t-s1", base)
+c.put("assurance_trace", "t-s5", dict(base, started=1766999501))
+c.put("assurance_trace", "t-s7", dict(base, deferrals=[], started=1766999502))
+c.put("assurance_trace", "t-s8", dict(base, phase="history", remaining=["a2", "a1"],
+                                      revision=dict(project=rev, format=3), started=1766999503,
+                                      runs=[dict(release="a3", state="passed", pins={"app": "other"})]))
+c.put("assurance_trace", "t-x", dict(base, remaining=[], after="a2", started=1766999504,
+                                     runs=[dict(release="a3", state="failed"),
+                                           dict(release="a2", state="passed", pins={"app": "p2"})]))
+"#;
+
+/// One trace step on both twins with the same replacement for `measure`: the result has `state`
+/// and `pins` for whichever release the trace targets.
+fn traced(t: &mut Twins, trace: &str, state: &str, pins: Value) {
+    let expr = format!(
+        "(setattr(assurance, 'measure', lambda c, p, target, check: dict(release=target, state={state:?}, \
+         pins=json.loads({:?}), at=7)), assurance.step(c, {trace:?}, 'me'))[1]",
+        text(&pins)
+    );
+    t.step(&expr, |c| {
+        assurance::step_with(c, &json!(trace), "me", &mut |_, _, target, _| {
+            Ok(json!({"release": target, "state": state, "pins": pins, "at": 7}))
+        })
+    });
+}
 
 #[test]
 fn assurance_helpers_match_python() {
@@ -449,5 +513,152 @@ fn assurance_helpers_match_python() {
     });
     t.step("assurance.complete(c, 'trace-c', 'rpc:x')", |c| {
         assurance::complete(c, &json!("trace-c"), "rpc:x")
+    });
+    // Another holder's live lease: the first step refuses and the lease is handed back untouched.
+    t.step("assurance.complete(c, 'trace-busy', 'me')", |c| {
+        assurance::complete(c, &json!("trace-busy"), "me")
+    });
+
+    // Ticket risks name hard-to-undo classes, in any of their spellings.
+    for risks in [
+        json!(["Authentication flow"]),
+        json!(["customer-facing sends", null, 5]),
+        json!(["PAYMENT"]),
+        json!(["permissions_change"]),
+        json!(["author"]),
+        json!(["schema migrations", "deletions!"]),
+        json!(["customer_sends"]),
+        json!(["Ünïcode secret"]),
+        json!(["secrets_"]),
+        json!(["low"]),
+        json!([]),
+    ] {
+        for paths in [
+            json!([]),
+            json!(["app/src/x.py"]),
+            json!(["app/src/auth.py"]),
+        ] {
+            let expr = format!(
+                "(lambda p: assurance.classify(c, p, assurance.settings_of(c, p), json.loads({:?}), json.loads({:?})))\
+                 (c.need('project', 'demo'))",
+                text(&paths),
+                text(&risks)
+            );
+            t.step(&expr, |c| {
+                let p = project(c, "demo");
+                let eff = assurance::settings_of(c, &p)?.unwrap_or(Value::Null);
+                let paths: Vec<String> = paths
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|x| x.as_str().unwrap().to_string())
+                    .collect();
+                let risks = risks.as_array().unwrap().clone();
+                Ok(json!(assurance::classify(c, &p, &eff, &paths, &risks)?))
+            });
+        }
+    }
+    // A ticket's risk and each companion ticket's risk block deferral; a missing companion raises.
+    for (ticket, companions) in [
+        (json!({"risk": "customer-facing sends"}), json!({})),
+        (
+            json!({"risk": "low"}),
+            json!({"t-comp": {"policy_checks": ["e2e"]}}),
+        ),
+        (json!(null), json!({"t-comp": {}, "t-risky": {}})),
+        (json!({"risk": "low"}), json!({"t-none": {}})),
+    ] {
+        let spec = json!({"commands": [{"id": "unit"}, {"id": "e2e"}], "companions": companions});
+        let cand = json!({"id": "cand-x", "changed": {"app": ["src/x.py"]}});
+        let expr = format!(
+            "(lambda s, t, cand: (assurance.apply(c, c.need('project', 'demo'), t, cand, s), \
+             assurance.widen(c, c.need('project', 'demo'), t, cand, s, {{}}), s)[2])\
+             (json.loads({:?}), json.loads({:?}), json.loads({:?}))",
+            text(&spec),
+            text(&ticket),
+            text(&cand)
+        );
+        t.step(&expr, |c| {
+            let p = project(c, "demo");
+            let mut s = spec.clone();
+            assurance::apply(c, &p, &ticket, &cand, &mut s)?;
+            assurance::widen(c, &p, &ticket, &cand, &mut s, &json!({}))?;
+            Ok(s)
+        });
+    }
+    // Debt recorded for a release whose ticket names a risk its paths do not show.
+    for _ in 0..2 {
+        t.step("assurance.record(c, c.need('release', 'r11'))", |c| {
+            let r = c.need("release", "r11")?;
+            assurance::record(c, &r).map(|_| Value::Null)
+        });
+    }
+
+    let mut t = Twins::new("audit", AUDIT);
+    for revision in [
+        json!({"revision": {"project": 4, "format": 3}, "phase": "history"}),
+        json!({"revision": {"project": 4, "format": 3}, "phase": "predecessor"}),
+        json!({"revision": {"project": 4, "format": 3}, "phase": "active"}),
+        json!({"revision": {"project": 4, "format": 3}}),
+        json!({"revision": {"project": 4, "format": 3.0}, "phase": "bisect"}),
+        json!({"revision": {"project": 4, "format": 2}, "phase": "active"}),
+        json!({"revision": 4, "phase": "baseline"}),
+    ] {
+        t.step(
+            &format!(
+                "assurance.trace_revision(json.loads({:?}))",
+                text(&revision)
+            ),
+            |_| assurance::trace_revision(&revision),
+        );
+    }
+    // A release being withdrawn counts as exposed once it has a receipt, and pending before.
+    t.step("assurance.ledger(c, c.need('project', 'aud'))", |c| {
+        Ok(json!(assurance::ledger(c, &project(c, "aud"))?))
+    });
+    for (trace, cursor) in [
+        ("t-x", json!({})),
+        ("t-x", json!({"after": "a2"})),
+        ("t-x", json!({"after": "a3"})),
+        ("t-x", json!({"after": "zz", "retry": "a3"})),
+        ("t-x", json!({"after": "a2", "retry": "a2"})),
+        ("t-s8", json!({})),
+        ("t-s8", json!({"retry": "a3"})),
+        ("t-s8", json!([])),
+    ] {
+        t.step(
+            &format!(
+                "assurance.audit_order(c, c.need('assurance_trace', {trace:?}), json.loads({:?}))",
+                text(&cursor)
+            ),
+            |c| {
+                let tr = c.need("assurance_trace", trace)?;
+                Ok(json!(assurance::audit_order(c, &tr, &cursor)?))
+            },
+        );
+    }
+    // A passing active release, then a failing earlier exposure whose predecessor passes: the
+    // trace names it, keeps the open escape and remembers where the audit stopped.
+    traced(&mut t, "t-s1", "passed", json!({"app": "other"}));
+    traced(&mut t, "t-s1", "failed", json!({"app": "p2"}));
+    traced(&mut t, "t-s1", "passed", json!({"app": "p1"}));
+    // A sweep that began with a failure and visited remaining releases clears debt as periodic.
+    t.step(
+        "assurance.finish(c, c.need('assurance_trace', 't-x'), 'passed')",
+        |c| {
+            let tr = c.need("assurance_trace", "t-x")?;
+            assurance::finish(c, &tr, "passed", None)
+        },
+    );
+    // The same active failure again: audit past it instead of bisecting, checking the active
+    // release's own predecessor first.
+    traced(&mut t, "t-s5", "failed", json!({"app": "p3"}));
+    traced(&mut t, "t-s5", "passed", json!({"app": "p2"}));
+    // An unavailable earlier exposure moves the cursor and the audit goes on.
+    traced(&mut t, "t-s8", "unavailable", json!({}));
+    // Nothing left to audit after an unavailable active measurement.
+    traced(&mut t, "t-s7", "unavailable", json!({}));
+    t.step("c.need('assurance_watch', 'aud')", |c| {
+        c.need("assurance_watch", "aud")
     });
 }

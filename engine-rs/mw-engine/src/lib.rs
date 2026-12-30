@@ -32,6 +32,7 @@ const FORGET: &[&str] = &[
     "improvement.next",
     "ticket.refine",
     "mission.status",
+    "quality.guardrails",
     "objective.result",
     "capability.inventory",
     "github.inventory",

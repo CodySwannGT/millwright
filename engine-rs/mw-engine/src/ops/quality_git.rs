@@ -1,7 +1,6 @@
 //! Port of `engine/quality_git.py`: read immutable local Git objects without a checkout, project
 //! hooks or dependency installation. Helper only: `quality`, `guidance` and `knowledge` use it.
 //!
-//! `inspect_snapshot` calls `guidance.inspect`, which is not in Rust yet (`pending`).
 //! A `package.json` whose matched dependency names hold lone surrogates goes to Python (no
 //! effect happens in this module besides reading Git objects).
 
@@ -376,8 +375,8 @@ pub fn inspect(
 }
 
 /// `guidance.inspect(files)`.
-fn guidance_inspect(_files: &Files) -> Result<Value, Error> {
-    Err(crate::pending("guidance.inspect"))
+fn guidance_inspect(files: &Files) -> Result<Value, Error> {
+    super::guidance::inspect(files)
 }
 
 pub fn inspect_snapshot(rev: &str, files: &Files, skipped: &[Value]) -> Result<Value, Error> {

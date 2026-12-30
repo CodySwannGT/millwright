@@ -540,7 +540,7 @@ pub const READINESS: &[(&str, &str)] = &[
     ),
     (
         "mission.status",
-        "Read current evidence and next actions {project,id?}",
+        "Read current evidence and next actions {project,id?,guardrails?:bool}",
     ),
     (
         "mission.portfolio",
@@ -813,6 +813,10 @@ pub const DELIVERY: &[(&str, &str)] = &[
         "release • explicit application recovery",
     ),
     (
+        "release.cancel_unsent",
+        "release,expected • cancel an unstarted remote canary reservation without a target write",
+    ),
+    (
         "release.list",
         "project • inspect manifests, receipts and exposure",
     ),
@@ -888,6 +892,12 @@ pub const DELIVERY: &[(&str, &str)] = &[
         "project,table,key,old,new,action • expand/backfill/switch/retire",
     ),
 ];
+
+/// `GUARDRAILS` in operations.py.
+pub const GUARDRAILS: &[(&str, &str)] = &[(
+    "quality.guardrails",
+    "Read project protections, gaps and evidence without changing policy {project}",
+)];
 
 /// `QUALITY` in operations.py, spreads expanded in place.
 pub const QUALITY: &[(&str, &str)] = &[
@@ -1263,6 +1273,7 @@ pub const HANDLERS: &[(&str, &[(&str, &str)])] = &[
     ("signals", SIGNALS),
     ("delivery", DELIVERY),
     ("quality", QUALITY),
+    ("guardrails", GUARDRAILS),
     ("economy", ECONOMY),
     ("ops", OPS),
 ];

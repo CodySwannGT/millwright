@@ -165,8 +165,9 @@ class InstalledScheduling(unittest.TestCase):
     def test_defaults_and_failure_keep_the_childs_evidence(self):
         result, _ = self.launch(fail=True)
         actual = result["execution"]
-        self.assertEqual(actual["jobs"], min(4, os.cpu_count() or 1))
+        self.assertEqual(actual["jobs"], min(8, os.cpu_count() or 1))
         self.assertEqual(actual["ceiling"], result["preflight"]["ceiling"])
+        self.assertEqual(actual["ceiling"], float(os.cpu_count() or 1))
         self.assertTrue(1 <= actual["peak"] <= min(2, actual["jobs"]))
         if actual["sharded"]:
             self.assertEqual([q["module"] for q in result["module_timing"]], ["test_alpha", "test_beta"])

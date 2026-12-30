@@ -8,6 +8,7 @@ pub mod path;
 pub mod printable;
 pub mod random;
 pub mod re;
+pub mod statistics;
 pub mod tables;
 pub mod tarfile;
 pub mod text;

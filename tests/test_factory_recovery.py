@@ -331,7 +331,7 @@ class Recovery(unittest.TestCase):
                     agents={}, routes={}, projects=[], autonomous=False, updates={})
         self.enterContext(patch.object(factory_control, "probe", return_value=data))
         self.enterContext(patch.object(factory_control.cloud, "snapshots", return_value=True))
-        self.enterContext(patch.object(recovery, "archive_status", return_value=(True, None)))
+        self.enterContext(patch.object(recovery, "archive_report", return_value=(True, None, "")))
         self.enterContext(patch("factory_access.readiness", return_value={}))
         self.enterContext(patch("factory_console.readiness", return_value=[]))
         self.enterContext(patch("factory_updates.readiness", return_value=ok))

@@ -388,19 +388,26 @@ pub fn rebuild(c: &mut Store, project: &Value) -> Result<Value, Error> {
     let journal = crate::call(c, "audit.verify", &json!({}))?;
     let root = c.home.join("intelligence");
     require(!is_symlink(&root), "unsafe_directory", "")?;
-    // `index` below follows the page commits; decide before them whether Rust can finish it.
-    index_ready(&p)?;
+    // Every success ends in `index`, which is not all in Rust yet (see `index_ready`). Rust
+    // serves the refusals Python gives before its first write and hands the rest to Python
+    // before any write of its own: the `mkdir` below only runs here for an existing directory.
+    if !root.exists() {
+        index_ready(&p)?;
+    }
     mkdir_exist_ok(&root, 0o700)?;
     require(!is_symlink(&root.join(".git")), "unsafe_directory", "")?;
     let fresh = !root.join(".git").exists();
     if fresh {
         let mut entries = std::fs::read_dir(&root).map_err(|e| py::os_error(&e))?;
         require(entries.next().is_none(), "untracked_knowledge", "")?;
+    } else {
+        restore(c, &root, project, false)?;
     }
+    index_ready(&p)?;
     // A complete loss affects every project sharing this private Git repository.
     // For a surviving repository restore only missing pages for this project.
     let kinds = ["term", "claim", "decision", "prd", "project"];
-    let mut restored: HashSet<(String, String, String)> = HashSet::new();
+    let mut restored: Restored = HashSet::new();
     let mut revisions: i64 = 0;
     if fresh {
         let tmp = TempDir::new(&c.home)?;
@@ -443,38 +450,7 @@ pub fn rebuild(c: &mut Store, project: &Value) -> Result<Value, Error> {
         std::fs::rename(&target, &root).map_err(|e| py::os_error(&e))?;
         drop(tmp);
     } else {
-        let mut sorted_kinds = kinds;
-        sorted_kinds.sort();
-        for kind in sorted_kinds {
-            for obj in c.all(kind)? {
-                if !py::eq(
-                    py::get_opt(&obj, "project")?.unwrap_or(&Value::Null),
-                    project,
-                ) {
-                    continue;
-                }
-                let file = root
-                    .join(safe(project)?)
-                    .join(kind)
-                    .join(format!("{}.md", safe(item(&obj, "id")?)?));
-                let parent = file.parent().expect("parent");
-                let grandparent = parent.parent().expect("parent");
-                require(
-                    !(is_symlink(&file) || is_symlink(parent) || is_symlink(grandparent)),
-                    "unsafe_directory",
-                    "",
-                )?;
-                if !file.exists() {
-                    curate(c, kind, &obj, None)?;
-                    restored.insert((
-                        key_text(project)?.to_string(),
-                        kind.to_string(),
-                        key_text(item(&obj, "id")?)?.to_string(),
-                    ));
-                    revisions += 1;
-                }
-            }
-        }
+        (restored, revisions) = restore(c, &root, project, true)?;
     }
     let result = index(c, &p)?;
     let head = git(&root, &["rev-parse", "HEAD"])?;
@@ -484,9 +460,56 @@ pub fn rebuild(c: &mut Store, project: &Value) -> Result<Value, Error> {
     }))
 }
 
+/// Restored pages, as `(project, kind, id)`.
+type Restored = HashSet<(String, String, String)>;
+
+/// The surviving-repository branch of `rebuild`: restore this project's missing pages. Without
+/// `write` it stops at the first page it would write, so `rebuild` can raise the same refusals
+/// Python raises before any write.
+fn restore(c: &Store, root: &Path, project: &Value, write: bool) -> Result<(Restored, i64), Error> {
+    let mut restored = HashSet::new();
+    let mut revisions = 0;
+    let mut kinds = ["term", "claim", "decision", "prd", "project"];
+    kinds.sort();
+    for kind in kinds {
+        for obj in c.all(kind)? {
+            if !py::eq(
+                py::get_opt(&obj, "project")?.unwrap_or(&Value::Null),
+                project,
+            ) {
+                continue;
+            }
+            let file = root
+                .join(safe(project)?)
+                .join(kind)
+                .join(format!("{}.md", safe(item(&obj, "id")?)?));
+            let parent = file.parent().expect("parent");
+            let grandparent = parent.parent().expect("parent");
+            require(
+                !(is_symlink(&file) || is_symlink(parent) || is_symlink(grandparent)),
+                "unsafe_directory",
+                "",
+            )?;
+            if !file.exists() {
+                if !write {
+                    return Ok((restored, revisions));
+                }
+                curate(c, kind, &obj, None)?;
+                restored.insert((
+                    key_text(project)?.to_string(),
+                    kind.to_string(),
+                    key_text(item(&obj, "id")?)?.to_string(),
+                ));
+                revisions += 1;
+            }
+        }
+    }
+    Ok((restored, revisions))
+}
+
 // ---- Repository inspection and the source index.
 
-fn inspect(path: &Value, branch: &Value) -> Result<Value, Error> {
+pub fn inspect(path: &Value, branch: &Value) -> Result<Value, Error> {
     let Value::String(path) = path else {
         return Err(Error::raised("TypeError"));
     };
@@ -640,6 +663,7 @@ fn ends_with_any(s: &str, suffixes: &[&str]) -> bool {
 
 pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     let mut readiness = readiness_inventory::start(&c.root)?;
+    readiness["guardrails"] = json!({});
     let mut rows: Vec<Value> = Vec::new();
     let mut gaps: Vec<Value> = Vec::new();
     let mut clients: Vec<Value> = Vec::new();
@@ -679,6 +703,11 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
             &by_name,
             &skipped,
         )?;
+        let empty_policy = json!({});
+        let quality_policy = get(item(p, "policy")?, "quality", &empty_policy)?;
+        let native = get(quality_policy, "native", &empty_policy)?;
+        let report = &reports[&name];
+        readiness["guardrails"][&name] = guardrail_capture(&files, report, &name, native)?;
         sources.insert(name.clone(), json!(rev));
         // Store locations and content identities separately from observations.
         let mut groups = Map::new();
@@ -763,6 +792,8 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     }
     let sources = Value::Object(sources);
     quality::ingest(c, p, Some(&sources), Some(Value::Object(reports)))?;
+    let guardrails = readiness["guardrails"].clone();
+    readiness["guardrail_changes"] = guardrail_changes(c, item(p, "id")?, &guardrails)?;
     let blob = |c: &Store, v: &Value| -> Result<String, Error> {
         let text = canonical(v).map_err(|_| Error::raised("ValueError"))?;
         c.blob(text.as_bytes())
@@ -777,14 +808,15 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     put(c, "index", key_text(item(p, "id")?)?, record, &Value::Null)
 }
 
-/// `index` reaches `delivery.heads`, not in Rust yet, for a project without mirrors (its
-/// `quality.ingest` has no source pins). Callers that write files or commits before `index` ask
-/// first, so such a request goes to Python before any effect.
-fn index_ready(p: &Value) -> Result<(), Error> {
+/// `index` is not all in Rust yet: `guardrail_inventory` for every project with mirrors, and
+/// `delivery.heads` (through `quality.ingest` without source pins) for one without. Callers that
+/// write files or commits before `index` ask first, so such a request goes to Python before any
+/// effect. Return `Ok` here once both are ported.
+pub fn index_ready(p: &Value) -> Result<(), Error> {
     if !py::truthy(item(p, "mirrors")?) {
         return Err(crate::pending("delivery.heads"));
     }
-    Ok(())
+    Err(crate::pending("guardrail_inventory.capture"))
 }
 
 pub fn mandate(c: &Store) -> Result<String, Error> {
@@ -2434,6 +2466,19 @@ fn intent_applicable(_policy: &Value, _t: &Value, _command: &Value) -> Result<bo
 
 fn intent_check_rules(_command: &Value) -> Result<Vec<Value>, Error> {
     Err(crate::pending("intent.check_rules"))
+}
+
+fn guardrail_capture(
+    _files: &quality_git::Files,
+    _report: &Value,
+    _repository: &str,
+    _native: &Value,
+) -> Result<Value, Error> {
+    Err(crate::pending("guardrail_inventory.capture"))
+}
+
+fn guardrail_changes(_c: &Store, _project: &Value, _records: &Value) -> Result<Value, Error> {
+    Err(crate::pending("guardrail_inventory.changes"))
 }
 
 fn readiness_validate(_mission: &Value) -> Result<(), Error> {

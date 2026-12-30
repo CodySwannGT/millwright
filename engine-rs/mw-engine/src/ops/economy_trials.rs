@@ -254,8 +254,8 @@ fn learn_paired(_c: &mut Store, _rows: &[Value]) -> Result<Value, Error> {
     Err(crate::pending("economy_learn.paired"))
 }
 
-fn exchange_reconcile(_c: &mut Store, _row: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_exchange.reconcile"))
+fn exchange_reconcile(c: &mut Store, row: &Value) -> Result<Value, Error> {
+    super::economy_exchange::reconcile(c, row)
 }
 
 fn improvement_reconcile(_c: &mut Store, _row: &Value) -> Result<Value, Error> {

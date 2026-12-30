@@ -216,3 +216,22 @@ class Embedded(unittest.TestCase):
             self.assertEqual((self.path / "CLAUDE.md").read_text(), "@AGENTS.md\n")
             self.apply("--remove")
             self.assertEqual(guide.read_text(), old)
+
+    def test_previous_release_mandate(self):
+        # A checkout written by the release before an added paragraph must upgrade
+        # without duplicating any earlier paragraph, and come back exactly on removal.
+        charter = (ROOT / "AGENTS.md").read_text().split("\n## ", 1)[0].strip()
+        paragraphs = charter.split("\n\n")
+        added = next(i for i, p in enumerate(paragraphs) if p.startswith("**Human ideas are input.**"))
+        old = "\n\n".join(paragraphs[:added] + paragraphs[added + 1:]) + "\n"
+        (self.path / "CLAUDE.md").write_text("@AGENTS.md\n")
+        guide = self.path / "AGENTS.md"
+        guide.write_text(old)
+        self.apply()
+        text = guide.read_text()
+        for paragraph in paragraphs:
+            self.assertEqual(text.count(paragraph), 1, paragraph[:40])
+        self.apply()
+        self.assertEqual(guide.read_text(), text)
+        self.apply("--remove")
+        self.assertEqual(guide.read_text(), old)
