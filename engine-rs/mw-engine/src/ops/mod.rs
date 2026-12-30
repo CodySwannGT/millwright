@@ -90,13 +90,13 @@ pub mod route_study;
 pub mod scopes;
 pub mod signals;
 pub mod standing;
-pub mod ticket_investigation;
-pub mod worker_io;
-pub mod worker_policy;
 #[cfg(test)]
 pub mod testkit;
+pub mod ticket_investigation;
 #[cfg(test)]
 pub mod twin;
+pub mod worker_io;
+pub mod worker_policy;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
