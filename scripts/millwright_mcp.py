@@ -177,6 +177,11 @@ class Quality:
         "guidance_audit": tool(
             "guidance_audit", "Review instruction drift, harness patterns and aggregate usage for this project.", {}, True
         ),
+        "quality_guardrails": tool(
+            "quality_guardrails",
+            "Read protections, observed controls and proposed gaps for the selected project. No policy changes.",
+            {}, True,
+        ),
         "quality_intake": tool(
             "quality_intake", "Read the selected project's pinned inventory summary and gaps.", {}, True
         ),
@@ -287,6 +292,11 @@ class Quality:
             raise ToolError("unexpected_arguments")
         if name == "guidance_audit":
             return result(self.rpc("guidance.audit", project=self.project))
+        if name == "quality_guardrails":
+            report = self.rpc("quality.guardrails", project=self.project)
+            if not isinstance(report, dict) or report.get("project") != self.project or report.get("advisory") is not True:
+                raise ToolError("invalid_guardrail_response")
+            return result(report)
         if name == "quality_intake":
             intake = self.rpc("record", kind="quality_intake", id=self.project)
             return result({k: intake[k] for k in ("project", "summary", "pins", "controls", "gaps")})
