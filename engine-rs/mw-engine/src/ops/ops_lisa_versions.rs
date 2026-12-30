@@ -4,7 +4,8 @@
 //! Python reads these files with `json.loads` (duplicate keys refused), so this module carries its
 //! own reader with Python's grammar and values: NaN, Infinity and integers of any size parse, and
 //! only a value that must leave this module (a digest of it, or an output field) needs an exact
-//! form. Lone surrogates and nesting deeper than `MAX_DEPTH` stay with Python (FALLBACK).
+//! form. Lone surrogates in a well-formed document and nesting deeper than `MAX_DEPTH` stay with
+//! Python (FALLBACK).
 
 use mw_core::{python_float, sha256_hex};
 use mw_store::{Error, FALLBACK};
@@ -16,7 +17,7 @@ pub const NAMES: &[&str] = &["@codyswann/lisa", "lisa"];
 pub const GATE_CONFIG: &str = ".lisa.config.json";
 pub const GATE_HOLD: &str = "unverified Lisa gates";
 pub const LEVELS: &[&str] = &["required", "optional", "off"];
-const MAX_DEPTH: usize = 2000;
+const MAX_DEPTH: usize = 256;
 
 /// A JSON value as Python's `json.loads` returns it.
 #[derive(Debug, Clone, PartialEq)]
@@ -149,12 +150,20 @@ pub fn loads(text: &str) -> Result<J, Failure> {
         return Err(Failure::Value);
     }
     let chars: Vec<char> = text.chars().collect();
-    let mut p = Parser { s: &chars, i: 0 };
+    let mut p = Parser {
+        s: &chars,
+        i: 0,
+        lone: false,
+    };
     p.ws();
     let v = p.value(0)?;
     p.ws();
     if p.i != chars.len() {
         return Err(Failure::Value);
+    }
+    // Python reads the whole text first: a syntax error anywhere wins over a lone surrogate.
+    if p.lone {
+        return Err(Failure::Fallback);
     }
     Ok(v)
 }
@@ -162,6 +171,8 @@ pub fn loads(text: &str) -> Result<J, Failure> {
 struct Parser<'a> {
     s: &'a [char],
     i: usize,
+    /// A lone surrogate was read: a Python str, but not a Rust String.
+    lone: bool,
 }
 
 impl Parser<'_> {
@@ -318,8 +329,10 @@ impl Parser<'_> {
                             }
                             match char::from_u32(u) {
                                 Some(ch) => out.push(ch),
-                                // A lone surrogate: a Python str, but not a Rust String.
-                                None => return Err(Failure::Fallback),
+                                None => {
+                                    self.lone = true;
+                                    out.push('\u{fffd}');
+                                }
                             }
                         }
                         _ => return Err(Failure::Value),
@@ -369,7 +382,12 @@ impl Parser<'_> {
         }
         // `unique(pairs)` refuses duplicate keys once the object is complete.
         if duplicate {
-            return Err(Failure::Value);
+            // Lone surrogates read as U+FFFD may collide where Python's keys differ.
+            return Err(if self.lone {
+                Failure::Fallback
+            } else {
+                Failure::Value
+            });
         }
         Ok(J::Dict(items))
     }
@@ -493,9 +511,19 @@ pub fn document(data: &[u8], bun: bool) -> Result<J, Failure> {
     } else {
         text.to_string()
     };
-    match loads(&text)? {
-        obj @ J::Dict(_) => Ok(obj),
-        _ => Err(Failure::Value),
+    match loads(&text) {
+        Ok(obj @ J::Dict(_)) => Ok(obj),
+        Ok(_) => Err(Failure::Value),
+        // Every caller treats RecursionError as ValueError, and a document that is not an
+        // object fails either way.
+        Err(Failure::Fallback)
+            if !text
+                .trim_start_matches([' ', '\t', '\n', '\r'])
+                .starts_with('{') =>
+        {
+            Err(Failure::Value)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -603,9 +631,22 @@ fn mentions_lisa(v: &str) -> bool {
 /// `datetime.fromisoformat(s).isoformat()`, following CPython's C parser (which reads the UTF-8
 /// bytes): `None` where Python raises ValueError.
 pub fn isoformat(text: &str) -> Option<String> {
-    if text.chars().count() < 7 {
+    let mut chars: Vec<char> = text.chars().collect();
+    if chars.len() < 7 {
         return None;
     }
+    // `_sanitize_isoformat_str`: the first non-ASCII character at a possible separator
+    // position (7, 8 or 10) becomes 'T' before the string is read as UTF-8 bytes.
+    for pos in [7, 8, 10] {
+        if pos > chars.len() {
+            break;
+        }
+        if chars.get(pos).is_some_and(|c| !c.is_ascii()) {
+            chars[pos] = 'T';
+            break;
+        }
+    }
+    let text: String = chars.into_iter().collect();
     let b = text.as_bytes();
     let len = b.len();
     // The C code reads a NUL-terminated buffer: past the end reads as 0.
