@@ -1,7 +1,6 @@
 //! Port of `engine/metrics.py`: bounded, local-first observations. Reports never change grants or
 //! promote work. Owns the `metrics.*` operations of `operations.METRICS`; the signed exchange
-//! (`metrics.identity`, `share`, `export`, `trust`, `import`) belongs to `metric_exchange`, which is
-//! not in Rust yet, so those requests go to Python before any effect.
+//! (`metrics.identity`, `share`, `export`, `trust`, `import`) is served by `metric_exchange`.
 //!
 //! Helpers for other owners: `catalog`, `definition`, `advance`, `project_scope`, `check_fact`,
 //! `review_snapshot`, `record`, `recent_by_metric`, `aggregate`, `participants`, `shared_tags`,
@@ -1659,7 +1658,7 @@ pub fn otlp(report: &Value) -> Result<Value, Error> {
 
 /// `metric_outcomes.SCORE_METRICS`.
 fn score_metrics() -> Result<Value, Error> {
-    Err(crate::pending("metric_outcomes.SCORE_METRICS"))
+    Ok(json!(super::metric_outcomes::SCORE_METRICS))
 }
 
 /// `dict(a, **updates)`.
@@ -1676,7 +1675,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             | "metrics.trust"
             | "metrics.import"
     ) {
-        return Err(crate::pending("metric_exchange.handle"));
+        return super::metric_exchange::handle(c, op, a);
     }
     let p = project_scope(c, a)?;
     let project = if p.is_empty() { Value::Null } else { json!(p) };

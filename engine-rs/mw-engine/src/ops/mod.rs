@@ -18,6 +18,7 @@ pub mod checkpoint_context;
 pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
+pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
 pub mod delivery_inputs;
@@ -42,10 +43,12 @@ pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
+pub mod intent;
 pub mod intent_sources;
 pub mod knowledge;
 pub mod metric_ci;
 pub mod metric_events;
+pub mod metric_exchange;
 pub mod metric_outcomes;
 pub mod metric_store;
 pub mod metrics;
@@ -61,6 +64,7 @@ pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod preview;
+pub mod prospective;
 pub mod publisher_recovery;
 pub mod quality;
 pub mod quality_assets;
@@ -78,13 +82,13 @@ pub mod review_protocol;
 pub mod scopes;
 pub mod signals;
 pub mod standing;
-#[cfg(test)]
-pub mod testkit;
 pub mod ticket_investigation;
-#[cfg(test)]
-pub mod twin;
 pub mod worker_io;
 pub mod worker_policy;
+#[cfg(test)]
+pub mod testkit;
+#[cfg(test)]
+pub mod twin;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -111,6 +115,7 @@ pub const OWNERS: &[Owner] = &[
     quality::OWNER,
     metric_outcomes::OWNER,
     knowledge::OWNER,
+    prospective::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
