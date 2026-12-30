@@ -47,6 +47,13 @@ const FORGET: &[&str] = &[
     "workspace.list",
 ];
 
+/// A call into Python code that is not ported yet. Reaching it sends the request back to Python.
+/// Allowed only while porting: the binary dispatches to Rust in production only when no
+/// `pending(...)` call remains (`grep -rn 'pending(' mw-engine/src` finds none).
+pub fn pending(what: &str) -> Error {
+    Error::new(FALLBACK, format!("not ported yet: {what}"))
+}
+
 /// `Context.call`: run an operation inside the current request. An operation without a Rust
 /// handler cannot run here; `ops::served` keeps such requests with Python from the start.
 pub fn call(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {

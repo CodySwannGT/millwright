@@ -54,6 +54,24 @@ redesign while porting; improvements come after the switch, as ordinary reviewed
 9. **Lints.** `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` must pass in
    `engine-rs/`.
 
+## Calls into modules that are not ported yet
+
+Python modules import each other inside functions, so a module often calls code that is not in
+Rust yet. Call `crate::pending("module.function")` there (it returns an error that sends the whole
+request to Python) and keep porting. Replace each `pending` when its module lands. The binary
+dispatches to Rust in production only when no `pending(` remains anywhere; until then Rust runs
+only in comparisons.
+
+## What stays Python
+
+Programs that run inside a client project's own Python environment, such as the protected test
+drivers that `delivery_unittest.py` and `delivery_inline.py` provide to candidate containers, are
+payloads for Python projects, as a JavaScript driver would be for a JavaScript project. They stay
+Python and ship as files. Millwright's own decisions, state, scheduling and orchestration move to
+Rust. When Millwright analyzes a client's Python source (Python `ast`), run the analysis as such a
+payload with the project's `python3 -I`, returning JSON, unless a direct Rust equivalent gives
+identical results.
+
 ## Proving a port
 
 - Write request files in `engine-rs/shadow/<module>/*.jsonl` that build the state the module needs
