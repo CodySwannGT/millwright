@@ -138,7 +138,7 @@ const FIELDS: [&str; 8] = [
 ];
 const EXPOSING: [&str; 4] = ["canary", "paused", "active", "retired"];
 pub const KEYED: [&str; 3] = ["settings", "deferred", "blocking"];
-pub const PENDING: [&str; 3] = ["installing", "canary", "paused"];
+pub const PENDING: [&str; 4] = ["installing", "canary", "paused", "withdrawing"];
 
 /// `PRESETS[tier]`, in Python's key order.
 fn preset(tier: &str) -> Option<Value> {
@@ -797,12 +797,97 @@ pub fn migrations(c: &Store, p: &Value) -> Result<Vec<Value>, Error> {
     Ok(out)
 }
 
-/// `classify(c, p, eff, paths)`: hard-to-undo classes the paths match.
-pub fn classify(c: &Store, p: &Value, eff: &Value, paths: &[String]) -> Result<Vec<String>, Error> {
+/// `RISK_TERMS`: spellings of the same policy terms in a ticket. These only add blocking
+/// requirements.
+pub const RISK_TERMS: &[(&str, &[&str])] = &[
+    ("migration", &["migrations"]),
+    (
+        "auth",
+        &[
+            "authentication",
+            "authorization",
+            "permission",
+            "permissions",
+        ],
+    ),
+    ("payments", &["payment"]),
+    ("secrets", &["secret"]),
+    (
+        "customer_sends",
+        &[
+            "customer send",
+            "customer facing send",
+            "customer facing sends",
+        ],
+    ),
+    ("deletion", &["deletions"]),
+];
+
+/// `re.sub(r"[\W_]+", " ", text)`: every run of non-word characters or underscores becomes a space.
+fn risk_label(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut gap = false;
+    for ch in text.chars() {
+        if !text::is_word(ch) || ch == '_' {
+            if !gap {
+                out.push(' ');
+            }
+            gap = true;
+        } else {
+            out.push(ch);
+            gap = false;
+        }
+    }
+    out
+}
+
+/// `re.sub("_+", " ", name).rstrip()`.
+fn class_term(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut gap = false;
+    for ch in name.chars() {
+        if ch == '_' {
+            if !gap {
+                out.push(' ');
+            }
+            gap = true;
+        } else {
+            out.push(ch);
+            gap = false;
+        }
+    }
+    text::rstrip(&out).to_string()
+}
+
+/// `classify(c, p, eff, paths, risks)`: hard-to-undo classes the paths match. A named ticket risk
+/// adds to the path and schema evidence, even in a shared source file.
+pub fn classify(
+    c: &Store,
+    p: &Value,
+    eff: &Value,
+    paths: &[String],
+    risks: &[Value],
+) -> Result<Vec<String>, Error> {
     let mut found: Vec<String> = Vec::new();
     let lowered: Vec<String> = paths.iter().map(|x| text::lower(x)).collect();
+    let labels: Vec<String> = risks
+        .iter()
+        .filter_map(Value::as_str)
+        .map(risk_label)
+        .collect();
     if let Some(classes) = at(eff, "classes")?.as_object() {
         for (name, globs) in classes {
+            let mut terms = vec![class_term(name)];
+            if let Some((_, more)) = RISK_TERMS.iter().find(|(k, _)| k == name) {
+                terms.extend(more.iter().map(|t| t.to_string()));
+            }
+            if labels
+                .iter()
+                .any(|label| terms.iter().any(|term| named(label, term)))
+                && !found.contains(name)
+            {
+                found.push(name.clone());
+            }
             let globs = iterate(globs)?;
             let mut hit = false;
             'outer: for path in &lowered {
@@ -891,7 +976,8 @@ pub fn position(release: &Value) -> Result<Value, Error> {
 pub fn exposed(release: &Value) -> Result<bool, Error> {
     let state = at(release, "state")?;
     Ok(one_of(state, &EXPOSING)
-        || (state == "withdrawn" && py::truthy(&get_none(release, "receipt")?)))
+        || (one_of(state, &["withdrawing", "withdrawn"])
+            && py::truthy(&get_none(release, "receipt")?)))
 }
 
 /// `ran(c, release)`: checks that passed in the release's own verification run.
@@ -949,7 +1035,7 @@ pub fn ledger(c: &Store, p: &Value) -> Result<Vec<Value>, Error> {
         };
         if !visible {
             let installing = match &release {
-                Some(r) => at(r, "state")? == "installing",
+                Some(r) => one_of(at(r, "state")?, &["installing", "withdrawing"]),
                 None => false,
             };
             status = json!(if installing { "pending" } else { "unexposed" });
@@ -1052,14 +1138,16 @@ pub fn budget(eff: &Value, rows: &[Value], at_: i64) -> Result<Value, Error> {
 }
 
 /// `decide(c, p, t, candidate, paths, ids, required)`: place each check. Anything uncertain blocks.
+#[allow(clippy::too_many_arguments)]
 pub fn decide(
     c: &Store,
     p: &Value,
-    _t: &Value,
+    t: &Value,
     candidate: &Value,
     paths: Option<&[String]>,
     ids: &[Value],
     required: &[Value],
+    companions: &Value,
 ) -> Result<Value, Error> {
     let entry = stored(c, p)?.unwrap_or(Value::Null);
     let mut reasons: Map<String, Value> = Map::new();
@@ -1081,7 +1169,12 @@ pub fn decide(
     match (paths, &eff) {
         (None, _) => common.push("unknown_impact"),
         (Some(paths), Some(eff)) => {
-            classes = classify(c, p, eff, paths)?;
+            // `[(t or {}).get("risk"), *(c.need("ticket", tid).get("risk") for tid in companions)]`
+            let mut risks = vec![get_none(&or_empty(t), "risk")?];
+            for tid in iterate(companions)? {
+                risks.push(get_none(&c.need_value("ticket", &tid)?, "risk")?);
+            }
+            classes = classify(c, p, eff, paths, &risks)?;
             if !classes.is_empty() {
                 common.push("hard_to_undo");
             }
@@ -1321,7 +1414,16 @@ pub fn apply(
     let paths = changed(candidate)?;
     let ids = command_ids(&commands)?;
     let required = acceptance_checks(spec)?;
-    let decision = decide(c, p, t, candidate, paths.as_deref(), &ids, &required)?;
+    let decision = decide(
+        c,
+        p,
+        t,
+        candidate,
+        paths.as_deref(),
+        &ids,
+        &required,
+        &json!([]),
+    )?;
     let (keep, moved) = split(&commands, &decision["deferred"])?;
     spec["commands"] = json!(keep);
     spec["deferred"] = json!(moved);
@@ -1370,7 +1472,8 @@ pub fn widen(
         found.dedup();
     }
     let mut required = acceptance_checks(spec)?;
-    if let Value::Object(companions) = get_or(spec, "companions", json!({}))? {
+    let companions = get_or(spec, "companions", json!({}))?;
+    if let Value::Object(companions) = &companions {
         for binding in companions.values() {
             required.extend(acceptance_checks(&json!({"acceptance": binding}))?);
         }
@@ -1382,7 +1485,16 @@ pub fn widen(
     let deferred = iterate(at(spec, "deferred")?)?;
     let mut ids = command_ids(&commands)?;
     ids.extend(command_ids(&deferred)?);
-    let decision = decide(c, p, t, candidate, paths.as_deref(), &ids, &required)?;
+    let decision = decide(
+        c,
+        p,
+        t,
+        candidate,
+        paths.as_deref(),
+        &ids,
+        &required,
+        &companions,
+    )?;
     let (stay, back) = {
         let (mut stay, mut back) = (Vec::new(), Vec::new());
         for x in &deferred {
@@ -1454,7 +1566,9 @@ pub fn record(c: &Store, release: &Value) -> Result<(), Error> {
     let mut classes = get_none(&summary, "classes")?;
     if classes.is_null() {
         classes = match &eff {
-            Some(e) if !shipped.is_empty() => json!(classify(c, &p, e, &shipped)?),
+            Some(e) if !shipped.is_empty() => {
+                json!(classify(c, &p, e, &shipped, &[get_none(&ticket, "risk")?])?)
+            }
             _ => json!([]),
         };
     }
@@ -1872,10 +1986,19 @@ pub fn unfinished(c: &Store, project: Option<&Value>) -> Result<Vec<Value>, Erro
 /// `trace_revision(trace)`: the project revision of a structured or legacy trace revision.
 pub fn trace_revision(trace: &Value) -> Result<Value, Error> {
     let revision = at(trace, "revision")?;
-    if let Value::Object(m) = revision
-        && m.get("format").is_some_and(|f| py::eq(f, &json!(2)))
-    {
-        return Ok(m.get("project").cloned().unwrap_or(Value::Null));
+    if let Value::Object(m) = revision {
+        let format = m.get("format").unwrap_or(&Value::Null);
+        if py::eq(format, &json!(2)) {
+            return Ok(m.get("project").cloned().unwrap_or(Value::Null));
+        }
+        if py::eq(format, &json!(3))
+            && one_of(
+                &get_none(trace, "phase")?,
+                &["baseline", "bisect", "history", "predecessor"],
+            )
+        {
+            return Ok(m.get("project").cloned().unwrap_or(Value::Null));
+        }
     }
     Ok(revision.clone())
 }
@@ -2142,8 +2265,61 @@ pub fn would_measure(c: &Store, trace: &Value) -> Result<bool, Error> {
     has_key(&local_checks(at(&p, "policy")?)?, at(trace, "check")?)
 }
 
+/// `audit_order(c, trace, cursor)`: visit outstanding releases before open incidents. Rotate past
+/// a previous failed comparison.
+pub fn audit_order(c: &Store, trace: &Value, cursor: &Value) -> Result<Vec<Value>, Error> {
+    let mut keys = iterate(at(trace, "deferrals")?)?;
+    keys.extend(iterate(at(trace, "rolled_back")?)?);
+    let mut rows = Vec::new();
+    for key in keys {
+        rows.push(c.need_value("deferral", &key)?);
+    }
+    let mut ids = Vec::new();
+    for r in &rows {
+        ids.push(at(r, "release")?.clone());
+    }
+    let after = get_none(cursor, "after")?;
+    if let Some(found) = ids.iter().position(|x| py::eq(x, &after)) {
+        let offset = found + 1;
+        rows.rotate_left(offset);
+    }
+    let retry = get_none(cursor, "retry")?;
+    let rows = sorted_by(rows, |r| {
+        Ok(json!([
+            !py::eq(at(r, "release")?, &retry),
+            at(r, "state")? == "escaped"
+        ]))
+    })?;
+    let first = index(at(trace, "runs")?, &json!(0))?;
+    let failed = at(&first, "state")? == "failed";
+    let mut out = Vec::new();
+    for r in rows {
+        let release = at(&r, "release")?;
+        if failed || !py::eq(release, at(trace, "active")?) {
+            out.push(release.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// A measurement: `measure(c, p, target, check)`.
+pub type Measure<'a> =
+    &'a mut dyn FnMut(&mut Store, &Value, &Value, &Value) -> Result<Value, Error>;
+
 /// `step(c, trace_id, holder)`: run at most one measurement and persist the result.
 pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Error> {
+    step_with(c, trace_id, holder, &mut measure)
+}
+
+/// `step` with the measurement supplied, so comparison tests can replace `measure` on both sides
+/// (Python by assigning `assurance.measure`) and follow every phase without running a check.
+#[doc(hidden)]
+pub fn step_with(
+    c: &mut Store,
+    trace_id: &Value,
+    holder: &str,
+    measure: Measure<'_>,
+) -> Result<Value, Error> {
     let trace = c.need_value("assurance_trace", trace_id)?;
     if at(&trace, "state")? != "running" {
         return Ok(trace);
@@ -2183,26 +2359,26 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
     let phase = at(&trace, "phase")?.clone();
     match phase.as_str() {
         Some("active") => {
-            if state == "passed" {
-                let mut ids = iterate(at(&trace, "deferrals")?)?;
-                ids.extend(iterate(at(&trace, "rolled_back")?)?);
-                let mut remaining = Vec::new();
-                for x in ids {
-                    remaining.push(c.need_value("deferral", &x)?);
+            let watch = get_record_or_empty(c, "assurance_watch", at(&p, "id")?)?;
+            let audit = get_or(&watch, "audit", json!({}))?;
+            let check = at(&trace, "check")?;
+            value::hashable(check)?;
+            let cursor = match check {
+                Value::String(name) => get_or(&audit, name, json!({}))?,
+                // A hashable non-text key is never among the stored names.
+                _ => {
+                    get(&audit, "")?;
+                    json!({})
                 }
-                // A repeat of an open incident must not crowd out unmeasured releases.
-                let remaining = sorted_by(remaining, |r| Ok(json!(at(r, "state")? == "escaped")))?;
-                let mut releases = Vec::new();
-                for r in remaining {
-                    let release = at(&r, "release")?;
-                    if !py::eq(release, &target) {
-                        releases.push(release.clone());
-                    }
+            };
+            // Localize the first active failure promptly. Bisecting the same failure on every
+            // invocation could leave a different regression between two passing releases unseen.
+            if state != "failed" || py::eq(&get_none(&cursor, "failed")?, &target) {
+                let remaining = audit_order(c, &trace, &cursor)?;
+                if remaining.is_empty() && state == "unavailable" {
+                    return finish(c, &trace, "unavailable", None);
                 }
-                return history(c, &trace, releases);
-            }
-            if state != "failed" {
-                return finish(c, &trace, "unavailable", None);
+                return history(c, &trace, remaining);
             }
             if !py::truthy(at(&trace, "deferrals")?) {
                 return finish(c, &trace, "no_debt", None);
@@ -2229,6 +2405,9 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
             return attribute(c, &trace, &failed);
         }
         Some("history") | Some("rolled_back") => {
+            if state != "passed" {
+                trace = py::merge(&trace, json!({"after": target}));
+            }
             if state == "failed" {
                 return attribute(c, &trace, &target);
             }
@@ -2273,6 +2452,12 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
 pub fn history(c: &mut Store, trace: &Value, remaining: Vec<Value>) -> Result<Value, Error> {
     let runs = iterate(at(trace, "runs")?)?;
     if !remaining.is_empty() && runs.len() < MAX_RUNS {
+        let active = at(trace, "active")?;
+        if py::eq(&remaining[0], active) {
+            // Already measured at the beginning of this trace. Check its own predecessor.
+            let active = active.clone();
+            return attribute(c, &py::merge(trace, json!({"after": active})), &active);
+        }
         return save(
             c,
             &py::merge(trace, json!({"phase": "history", "remaining": remaining})),
@@ -2282,6 +2467,9 @@ pub fn history(c: &mut Store, trace: &Value, remaining: Vec<Value>) -> Result<Va
         if at(run, "state")? == "unavailable" {
             return finish(c, trace, "inconclusive", None);
         }
+    }
+    if remaining.is_empty() && at(&index(at(trace, "runs")?, &json!(0))?, "state")? == "failed" {
+        return finish(c, trace, "no_debt", None);
     }
     finish(
         c,
@@ -2327,19 +2515,26 @@ pub fn attribute(c: &mut Store, trace: &Value, failed: &Value) -> Result<Value, 
             ),
         );
     }
+    let mut trace = trace.clone();
+    if seen.is_none() {
+        // MAX_RUNS >= 3. The failed target used the last available measurement. Recheck it first
+        // next time so its own predecessor fits in the same trace, even after a restart.
+        trace = py::merge(&trace, json!({"retry": failed}));
+    }
     let seen = seen.unwrap_or(Value::Null);
     if seen == "failed" {
-        return finish(c, trace, "baseline_failing", None);
+        return finish(c, &trace, "baseline_failing", None);
     }
     if seen != "passed" {
-        return finish(c, trace, "inconclusive", None);
+        return finish(c, &trace, "inconclusive", None);
     }
-    finish(c, trace, "escape", Some(failed))
+    finish(c, &trace, "escape", Some(failed))
 }
 
-/// `save(c, trace)`: also protect the next phase of a trace resumed from a legacy revision.
+/// `save(c, trace)`: an older controller must supersede a sweep that began with a failing active
+/// release.
 pub fn save(c: &mut Store, trace: &Value) -> Result<Value, Error> {
-    let revision = json!({"project": trace_revision(trace)?, "format": 2});
+    let revision = json!({"project": trace_revision(trace)?, "format": 3});
     put(
         c,
         "assurance_trace",
@@ -2413,7 +2608,7 @@ pub fn finish(
             }
         }
         let first = index(&Value::Array(runs), &json!(0))?;
-        let how = if at(&first, "state")? == "failed" {
+        let how = if at(&first, "state")? == "failed" && get(trace, "remaining")?.is_none() {
             "bisection"
         } else {
             "periodic"
@@ -2430,35 +2625,54 @@ pub fn finish(
     ) {
         // No ratchet and no escape: the evidence cannot name a deferred change.
         report["incident"] = incident(c, &p, &check, trace, &outcome)?;
-    } else if matches!(outcome.as_str(), "superseded" | "partial") {
-        // Keep unmeasured debt due when a healthy batch reaches the run limit.
-        let pid = at(&p, "id")?;
-        let watch = c
-            .get_value("assurance_watch", pid)?
-            .unwrap_or_else(|| json!({"checks": {}}));
-        let Value::Object(mut marks) = at(&watch, "checks")?.clone() else {
-            return Err(Error::new(FALLBACK, "watch marks"));
-        };
-        value::hashable(&check)?;
-        let Value::String(name) = check.clone() else {
-            return Err(Error::new(FALLBACK, "non-text check"));
-        };
-        if outcome == "partial" {
-            marks.insert(name, json!(0));
-            c.wake_by(now());
-        } else if !get_none(trace, "cadence_mark")?.is_null() {
-            marks.insert(name, trace["cadence_mark"].clone());
-        } else {
-            marks.shift_remove(&name);
-        }
-        put(
-            c,
-            "assurance_watch",
-            pid,
-            &py::merge(&watch, json!({"checks": marks})),
-            None,
-        )?;
     }
+    let pid = at(&p, "id")?;
+    let watch = c
+        .get_value("assurance_watch", pid)?
+        .unwrap_or_else(|| json!({"checks": {}}));
+    let Value::Object(mut marks) = at(&watch, "checks")?.clone() else {
+        return Err(Error::new(FALLBACK, "watch marks"));
+    };
+    let Value::Object(mut audit) = get_or(&watch, "audit", json!({}))? else {
+        return Err(Error::new(FALLBACK, "watch audit"));
+    };
+    value::hashable(&check)?;
+    let Value::String(name) = check.clone() else {
+        return Err(Error::new(FALLBACK, "non-text check"));
+    };
+    if outcome != "superseded" {
+        // This cursor can only change measurement order. Every result still needs fresh evidence.
+        let mut cursor = Map::new();
+        for k in ["after", "retry"] {
+            if let Some(v) = get(trace, k)? {
+                cursor.insert(k.into(), v.clone());
+            }
+        }
+        let first = index(at(trace, "runs")?, &json!(0))?;
+        if at(&first, "state")? == "failed" {
+            cursor.insert("failed".into(), at(trace, "active")?.clone());
+        }
+        if !cursor.is_empty() {
+            audit.insert(name.clone(), Value::Object(cursor));
+        } else {
+            audit.shift_remove(&name);
+        }
+    } else if !get_none(trace, "cadence_mark")?.is_null() {
+        marks.insert(name.clone(), trace["cadence_mark"].clone());
+    } else {
+        marks.shift_remove(&name);
+    }
+    if outcome == "partial" {
+        marks.insert(name, json!(0));
+        c.wake_by(now());
+    }
+    put(
+        c,
+        "assurance_watch",
+        pid,
+        &py::merge(&watch, json!({"checks": marks, "audit": audit})),
+        None,
+    )?;
     let state = if outcome == "superseded" {
         "superseded"
     } else {
@@ -2515,7 +2729,8 @@ pub fn incident(
     Ok(at(&ticket, "id")?.clone())
 }
 
-/// `escape(c, p, check, release, row, trace)`: one open escape per check.
+/// `escape(c, p, check, release, row, trace)`: one incident per check and release. A later
+/// independent regression has its own evidence.
 pub fn escape(
     c: &mut Store,
     p: &Value,
@@ -2525,11 +2740,6 @@ pub fn escape(
     trace: &Value,
 ) -> Result<Value, Error> {
     let pid = at(p, "id")?.clone();
-    for e in escapes(c, &pid, Some("open"))? {
-        if py::eq(at(&e, "check")?, check) {
-            return Ok(e);
-        }
-    }
     let key = json!(dig(&json!([pid, check, at(release, "id")?]))?);
     if let Some(existing) = get_record(c, "escape", &key)?
         && py::truthy(&existing)
@@ -2575,7 +2785,13 @@ pub fn escape(
                         .ok_or_else(|| raised("AttributeError"))
                 })
                 .collect::<Result<_, _>>()?;
-            json!(classify(c, p, e, &path_list)?)
+            json!(classify(
+                c,
+                p,
+                e,
+                &path_list,
+                &[get_none(&row_or, "risk")?]
+            )?)
         }
         _ => json!([]),
     };
@@ -2725,11 +2941,15 @@ fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<
 pub fn complete(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Error> {
     let mut trace = c.need_value("assurance_trace", trace_id)?;
     let outcome = (|| -> Result<Value, Error> {
-        while at(&trace, "state")? == "running"
-            && py::eq(&lease_holder(&trace, holder)?, &json!(holder))
-        {
+        // The first step may take over an expired lease. If the writer changed hands
+        // during our measurement, return its state without trying to acquire it again.
+        while at(&trace, "state")? == "running" {
             trace = step(c, trace_id, holder)?;
             c.checkpoint()?;
+            let lease = or_empty(&get_none(&trace, "lease")?);
+            if !py::eq(&get_none(&lease, "holder")?, &json!(holder)) {
+                break;
+            }
         }
         Ok(trace.clone())
     })();
