@@ -826,7 +826,7 @@ fn economy_steps() {
             )
         },
     );
-    // Replays: skipped where unmanaged or already compared; otherwise `reproduce` (not ported).
+    // Replays: skipped where unmanaged or already compared; otherwise `reproduce`.
     t.step(
         "economy.replay_pending(c, c.need('ticket', 't-plain'))",
         |c| {
@@ -841,11 +841,11 @@ fn economy_steps() {
             economy::replay_pending(c, &t).map(|()| Value::Null)
         },
     );
-    // No project on the diagnostic: Python's `reproduce` stops at a KeyError, before any process.
+    // No project on the diagnostic: `reproduce` (economy_replay) stops at a KeyError, before any
+    // process.
     t.both("c.put('diagnostic', 'd3', dict(ticket='t-rep', size=40))");
-    t.fallback(
+    t.step(
         "economy.replay_pending(c, c.need('ticket', 't-rep'))",
-        &[],
         |c| {
             let t = ticket(c, "t-rep");
             economy::replay_pending(c, &t).map(|()| Value::Null)
