@@ -14,6 +14,8 @@ pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
 pub mod delivery_checks;
+pub mod delivery_environment;
+pub mod delivery_review;
 pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy_routes;
@@ -33,9 +35,12 @@ pub mod outcome_evidence;
 pub mod outcome_samples;
 pub mod publisher_recovery;
 pub mod quality_assets;
+pub mod quality_git;
 pub mod quality_inventory;
 pub mod quality_learning;
+pub mod quality_native;
 pub mod quality_packs;
+pub mod readiness_inventory;
 pub mod response_edits;
 pub mod scopes;
 #[cfg(test)]
@@ -59,6 +64,7 @@ pub const OWNERS: &[Owner] = &[
     execution::OWNER,
     friction::OWNER,
     github_app::OWNER,
+    delivery_environment::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
