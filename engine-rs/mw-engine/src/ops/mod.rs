@@ -8,6 +8,8 @@
 use crate::Handler;
 
 pub mod core;
+#[cfg(test)]
+pub mod twin;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {

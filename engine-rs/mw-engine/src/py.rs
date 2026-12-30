@@ -324,6 +324,176 @@ pub fn len(s: &str) -> usize {
     s.chars().count()
 }
 
+/// `str.isspace()` for one character: Unicode White_Space plus the separators U+001C..U+001F.
+pub fn isspace(c: char) -> bool {
+    c.is_whitespace() || ('\u{1c}'..='\u{1f}').contains(&c)
+}
+
+/// `s.split()` with no separator: runs of Python whitespace, no empty parts.
+pub fn split(s: &str) -> Vec<&str> {
+    s.split(isspace).filter(|p| !p.is_empty()).collect()
+}
+
+/// `s.strip()` with no argument.
+pub fn strip(s: &str) -> &str {
+    s.trim_matches(isspace)
+}
+
+/// `s.splitlines()`: Python's line boundaries, without the final empty line.
+pub fn splitlines(s: &str) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    let mut chars = s.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        if matches!(
+            c,
+            '\n' | '\r'
+                | '\u{b}'
+                | '\u{c}'
+                | '\u{1c}'
+                | '\u{1d}'
+                | '\u{1e}'
+                | '\u{85}'
+                | '\u{2028}'
+                | '\u{2029}'
+        ) {
+            lines.push(&s[start..i]);
+            start = i + c.len_utf8();
+            if c == '\r' && chars.peek().is_some_and(|&(_, d)| d == '\n') {
+                chars.next();
+                start += 1;
+            }
+        }
+    }
+    if start < s.len() {
+        lines.push(&s[start..]);
+    }
+    lines
+}
+
+/// `sum(values)` for numbers, as CPython 3.12+ computes it: exact integers until the first float,
+/// then Neumaier-compensated float addition (integers after that add uncompensated). `None` for a
+/// non-number or an integer outside 64 bits, where Python would raise or keep a big integer.
+pub fn sum(values: &[Value]) -> Option<Value> {
+    let mut items = values.iter();
+    let mut total: i64 = 0;
+    let mut first = None;
+    for v in items.by_ref() {
+        match v {
+            Value::Bool(b) => total = total.checked_add(i64::from(*b))?,
+            Value::Number(n) if n.is_i64() => total = total.checked_add(n.as_i64()?)?,
+            Value::Number(n) if n.is_f64() => {
+                first = n.as_f64();
+                break;
+            }
+            _ => return None,
+        }
+    }
+    let Some(x) = first else {
+        return Some(json!(total));
+    };
+    let (mut f, mut c) = (total as f64 + x, 0.0f64);
+    for v in items {
+        match v {
+            Value::Number(n) if n.is_f64() => {
+                let x = n.as_f64()?;
+                let t = f + x;
+                c += if f.abs() >= x.abs() {
+                    (f - t) + x
+                } else {
+                    (x - t) + f
+                };
+                f = t;
+            }
+            Value::Number(n) if n.is_i64() => f += n.as_i64()? as f64,
+            Value::Bool(b) => f += f64::from(u8::from(*b)),
+            _ => return None,
+        }
+    }
+    if c != 0.0 && c.is_finite() {
+        f += c;
+    }
+    Some(json!(f))
+}
+
+/// `d[key]`: KeyError for a missing key, TypeError when `d` is not a dict.
+pub fn item<'a>(d: &'a Value, key: &str) -> Result<&'a Value, mw_store::Error> {
+    match d {
+        Value::Object(m) => m
+            .get(key)
+            .ok_or_else(|| mw_store::Error::raised("KeyError")),
+        _ => Err(mw_store::Error::raised("TypeError")),
+    }
+}
+
+/// `d.get(key, default)`: AttributeError when `d` is not a dict.
+pub fn get<'a>(d: &'a Value, key: &str, default: &'a Value) -> Result<&'a Value, mw_store::Error> {
+    match d {
+        Value::Object(m) => Ok(m.get(key).unwrap_or(default)),
+        _ => Err(mw_store::Error::raised("AttributeError")),
+    }
+}
+
+/// `isinstance(e, cls)` for a Python built-in exception carried by `Error::raised`, with the
+/// standard hierarchy for the classes the engine catches.
+pub fn raised(e: &mw_store::Error, cls: &str) -> bool {
+    let Some(name) = e.exception.as_deref() else {
+        return false;
+    };
+    let parent = |n: &str| -> Option<&'static str> {
+        Some(match n {
+            "UnicodeDecodeError" | "UnicodeEncodeError" => "UnicodeError",
+            "UnicodeError" | "JSONDecodeError" | "TOMLDecodeError" => "ValueError",
+            "FileNotFoundError" | "FileExistsError" | "PermissionError" | "IsADirectoryError"
+            | "NotADirectoryError" | "TimeoutError" | "ConnectionError" | "ChildProcessError"
+            | "InterruptedError" | "ProcessLookupError" | "BlockingIOError" => "OSError",
+            "BrokenPipeError"
+            | "ConnectionRefusedError"
+            | "ConnectionResetError"
+            | "ConnectionAbortedError" => "ConnectionError",
+            "KeyError" | "IndexError" => "LookupError",
+            "ZeroDivisionError" | "OverflowError" => "ArithmeticError",
+            "CalledProcessError" | "TimeoutExpired" => "SubprocessError",
+            // `binascii.Error`, which `base64.b64decode` raises.
+            "Error" => "ValueError",
+            _ => return None,
+        })
+    };
+    let mut at = Some(name);
+    while let Some(n) = at {
+        if n == cls {
+            return true;
+        }
+        at = parent(n);
+    }
+    false
+}
+
+/// `b.decode()` (strict UTF-8): UnicodeDecodeError with Python's message on failure.
+pub fn decode(b: &[u8]) -> Result<&str, mw_store::Error> {
+    std::str::from_utf8(b).map_err(|e| {
+        let start = e.valid_up_to();
+        let (span, reason) = match e.error_len() {
+            None => (b.len() - start, "unexpected end of data"),
+            Some(n) if matches!(b[start], 0x80..=0xc1 | 0xf5..=0xff) => (n, "invalid start byte"),
+            Some(n) => (n, "invalid continuation byte"),
+        };
+        let at = if span == 1 {
+            format!("byte 0x{:02x} in position {start}", b[start])
+        } else {
+            format!("bytes in position {start}-{}", start + span - 1)
+        };
+        let mut err = mw_store::Error::raised("UnicodeDecodeError");
+        err.message = format!("'utf-8' codec can't decode {at}: {reason}");
+        err
+    })
+}
+
+/// `except core.Error`: an engine error, not a Python built-in exception or a fallback to Python.
+pub fn is_error(e: &mw_store::Error) -> bool {
+    e.exception.is_none() && e.code != mw_store::FALLBACK
+}
+
 /// `dict(base, **updates)`: a copy of `base` with keys set or replaced, keeping Python's order
 /// (replaced keys stay in place, new keys go last).
 pub fn merge(base: &Value, updates: Value) -> Value {
@@ -378,7 +548,52 @@ mod tests {
         assert_eq!(floordiv(-7, 2), -4);
         assert_eq!(modulo(-7, 2), 1);
         assert_eq!(slice("héllo", Some(-3), None), "llo");
+        assert_eq!(split(" a\u{1c}b\u{3000}c "), ["a", "b", "c"]);
+        assert_eq!(splitlines("a\r\nb\rc\u{1d}d\n"), ["a", "b", "c", "d"]);
+        assert_eq!(splitlines("a\n\nb"), ["a", "", "b"]);
+        assert!(splitlines("").is_empty());
+        assert_eq!(strip("\u{1f} x \n"), "x");
         assert!(eq(&json!(1), &json!(1.0)));
+        // Recorded from CPython 3.14: compensated float sums after exact integers.
+        assert_eq!(sum(&vec![json!(0.1); 10]), Some(json!(1.0)));
+        assert_eq!(
+            sum(&[json!(1), json!(0.1), json!(0.2), json!(3), json!(0.3)]),
+            Some(json!(4.6))
+        );
+        assert_eq!(
+            sum(&[json!(1e100), json!(1.0), json!(-1e100)]),
+            Some(json!(1.0))
+        );
+        assert_eq!(sum(&[json!(true), json!(2)]), Some(json!(3)));
+        // Messages recorded from CPython 3.14.
+        for (bytes, message) in [
+            (&b"\xff"[..], "byte 0xff in position 0: invalid start byte"),
+            (
+                b"ab\xe2\x82A",
+                "bytes in position 2-3: invalid continuation byte",
+            ),
+            (
+                b"ab\xe2\x82",
+                "bytes in position 2-3: unexpected end of data",
+            ),
+            (b"\xe2", "byte 0xe2 in position 0: unexpected end of data"),
+            (
+                b"\xed\xa0\x80",
+                "byte 0xed in position 0: invalid continuation byte",
+            ),
+            (b"\xc0\xaf", "byte 0xc0 in position 0: invalid start byte"),
+            (
+                b"\xf0\x9f\x98",
+                "bytes in position 0-2: unexpected end of data",
+            ),
+        ] {
+            let e = decode(bytes).unwrap_err();
+            assert_eq!(e.message, format!("'utf-8' codec can't decode {message}"));
+        }
+        assert_eq!(
+            String::from_utf8_lossy(b"a\xe2(\xa1\xf0\x80\x80\x80"),
+            "a\u{fffd}(\u{fffd}\u{fffd}\u{fffd}\u{fffd}\u{fffd}"
+        );
         assert_eq!(
             cmp(&json!([1, "b"]), &json!([1, "a"])),
             Some(Ordering::Greater)
