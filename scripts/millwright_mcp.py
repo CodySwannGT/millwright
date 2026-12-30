@@ -179,7 +179,7 @@ class Quality:
         ),
         "quality_guardrails": tool(
             "quality_guardrails",
-            "Read protections, observed controls and proposed gaps for the selected project. No policy changes.",
+            "Read which needs the selected project has covered, how that is known and what to do next. No policy changes.",
             {}, True,
         ),
         "quality_intake": tool(

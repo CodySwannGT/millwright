@@ -8,7 +8,7 @@ millwright mission portfolio --owner agent
 millwright mission status --project garden
 ```
 
-Add `--guardrails` to `mission status` for [evidence of which project checks work](guardrails.md). The extra report does not change mission readiness.
+Add `--guardrails` to `mission status` for [what the project has covered and how that is known](guardrails.md), including testing, review, leaked credentials, security, load and recovery. The extra report does not change mission readiness.
 
 These owner queries read current controller records. Each check reports a state, reason, evidence, who acts next and what to do. Shared gaps list affected missions. The [project-scoped MCP tool and skill](../skills/millwright-readiness/SKILL.md) omit mission titles and underlying evidence. They cannot change a mission, read another project or open work.
 
@@ -45,6 +45,8 @@ Until a project declares a mission, status shows local or selected tracker intak
 | `environment` | [Verified starting state](delivery.md#verify-the-starting-state) for the current integrated revision. Delivery missions include this check when a fixture, PRD journey, browser product or explicit mode calls for it. |
 | `delivery` | Check configuration, scoped external grants and an active signed deployment with a receipt matching current pins and policy within a day. Use `release.readback` to verify the active target and refresh its one-day observation. |
 | `check` with check `id` | A passed review of the named protected check on the current project heads, policy and decision pins. Use a real check for a capability specific to the product. |
+| `guardrail` with area `id` | [Recorded answers](guardrails.md) for one area, such as `secrets` or `shipping`. `covered` and `not_needed` are ready, `missing` is blocked. Checks whether the need is met, never which tool meets it. |
+| `effort` with `id` and `sample`, or `instrumentation` with event `id`, `route` and `metric` | [Observed outcomes](feedback.md) from enough efforts, or from a named source and metric. |
 | `decision` with rule `id` | Effective governing answer. A pending question points to its authorized answer channel. |
 | `objective` with objective `id` | Current revision, eligibility, exposure, denominator, sample, freshness, attribution window, baseline comparison, guardrails and stop conditions. |
 | `measurement` with metric `id` | A [scoped observation](metrics.md) with `min_sample` (default 1), `freshness` in seconds (default 86400) and `scope` of `local` or `client`. The latter requires enrolled participants with current, complete receipts. |

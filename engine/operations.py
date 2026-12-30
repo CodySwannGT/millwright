@@ -289,7 +289,11 @@ DELIVERY = {
 }
 
 GUARDRAILS = {
-    "quality.guardrails": "Read project protections, gaps and evidence without changing policy {project}",
+    "quality.guardrails": "Read which needs a project has covered, how that is known and what to do next {project}",
+    "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
+                        "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only "
+                        "{project,question,option,expected,why?,respondent_kind?}",
 }
 
 QUALITY = {
