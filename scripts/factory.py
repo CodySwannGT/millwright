@@ -39,12 +39,20 @@ def parse():
     mode.add_argument("--check", action="store_true", help="Ask the live agent one test question. Uses its subscription")
     mode.add_argument("--disable", action="store_true", help="End the managed sessions and remove their service")
     console.add_argument("--approve", help="Apply this reviewed console digest")
-    updates = cmds.add_parser("updates", help="Read or configure automatic Millwright updates. On by default")
+    updates = cmds.add_parser("updates", allow_abbrev=False,
+                              help="Read or configure automatic Millwright updates. On by default")
     updates.add_argument("name")
     mode = updates.add_mutually_exclusive_group()
     mode.add_argument("--on", action="store_true", help="Follow new releases again, also after a manual rollback")
     mode.add_argument("--off", action="store_true", help="Stay on the installed release")
     mode.add_argument("--windows", type=Path, help="Review UTC reservations and priority job journals from JSON")
+    mode.add_argument("--hold", action="store_true", help="Decline new releases without changing work or rollback")
+    mode.add_argument("--release-hold", action="store_true", help="End only the eligibility hold")
+    mode.add_argument("--rpc", action="store_true", help="Read one operator update hold request from stdin")
+    updates.add_argument("--reason", help="Short public reason for this hold. Never include secrets")
+    condition = updates.add_mutually_exclusive_group()
+    condition.add_argument("--until", help="UTC deadline for --hold, e.g. 2027-01-01T09:00:00Z")
+    condition.add_argument("--until-healthy", action="store_true", help="End on a new alert-free controller check")
     updates.add_argument("--approve", help="Apply this reviewed updates digest")
     login = cmds.add_parser("login", prog="millwright login", allow_abbrev=False,
                             help="Sign in to Codex or Claude Code on a local or remote factory",
