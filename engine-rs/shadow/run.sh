@@ -1,0 +1,28 @@
+#!/bin/sh
+# Compare Python and Rust on fresh homes for one ported module:
+#   engine-rs/shadow/run.sh MODULE [--verbose]
+# Every engine-rs/shadow/MODULE/*.jsonl runs on its own fresh home, step by step, with a fixed
+# clock and seeded IDs. Fails unless every response and stored row is identical and Rust served
+# every request for the module's own operations.
+set -eu
+module=$1; shift
+here=$(cd "$(dirname "$0")" && pwd)
+root=$(cd "$here/../.." && pwd)
+cd "$here/.."
+cargo build -q -p mw-shadow
+work=$(mktemp -d "${TMPDIR:-/tmp}/mw-shadow-run.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+status=0
+for fixture in "$here/$module"/*.jsonl; do
+  home="$work/$(basename "$fixture" .jsonl)/home"
+  mkdir -p "$home"; chmod 700 "$home" "$(dirname "$home")"
+  # A fresh factory: setup, then one write so the writer fence and record exist.
+  for q in '{"op":"setup","schema":1,"args":{}}' '{"op":"health","schema":1,"args":{},"request":"fresh-home"}'; do
+    printf '%s' "$q" | MW_HOME="$home" MW_TEST_CLOCK=1767000000 MW_TEST_SEED=fresh python3 -I -B "$root/engine/controller.py" >/dev/null
+  done
+  printf '%s ' "$(basename "$fixture")"
+  if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
+    status=1
+  fi
+done
+exit $status

@@ -1,0 +1,82 @@
+//! Operation owners ported from `engine/*.py`, one Rust module per Python module.
+//!
+//! To add an owner: port the module faithfully, list its operations in `OPS` and every operation it
+//! reaches through `c.call` in `CALLS`, and add one line to `OWNERS`. An operation is served by Rust
+//! only when every operation its module may call is served too (`served`), so a request never needs
+//! Python halfway through.
+
+use crate::Handler;
+
+pub mod core;
+
+/// A ported owner: the operations it handles, the operations it may call, and its handler.
+pub struct Owner {
+    pub module: &'static str,
+    pub ops: &'static [&'static str],
+    pub calls: &'static [&'static str],
+    pub handle: Handler,
+}
+
+/// Every ported owner. One line per module.
+pub const OWNERS: &[Owner] = &[core::OWNER];
+
+pub fn handler(op: &str) -> Option<Handler> {
+    OWNERS
+        .iter()
+        .find(|o| o.ops.contains(&op))
+        .map(|o| o.handle)
+}
+
+fn owner(op: &str) -> Option<&'static Owner> {
+    OWNERS.iter().find(|o| o.ops.contains(&op))
+}
+
+/// Rust serves `op` only if its owner and, transitively, every operation that owner may call are
+/// ported.
+pub fn served(op: &str) -> bool {
+    let mut seen: Vec<&str> = Vec::new();
+    let mut stack = vec![op];
+    while let Some(next) = stack.pop() {
+        if seen.contains(&next) {
+            continue;
+        }
+        seen.push(next);
+        match owner(next) {
+            Some(o) => stack.extend(o.calls.iter().copied()),
+            None => return false,
+        }
+    }
+    true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn each_operation_has_one_owner() {
+        let mut all: Vec<&str> = OWNERS.iter().flat_map(|o| o.ops.iter().copied()).collect();
+        let n = all.len();
+        all.sort();
+        all.dedup();
+        assert_eq!(all.len(), n, "an operation is listed by two owners");
+    }
+
+    #[test]
+    fn ported_operations_match_the_python_catalog() {
+        // Every Rust operation must exist in engine/operations.py with the same owner module.
+        let catalog = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../engine/operations.py"
+        ))
+        .expect("engine/operations.py");
+        for o in OWNERS.iter().filter(|o| o.module != "core") {
+            for op in o.ops {
+                assert!(
+                    catalog.contains(&format!("\"{op}\"")),
+                    "{op} is not in operations.py"
+                );
+            }
+        }
+    }
+}

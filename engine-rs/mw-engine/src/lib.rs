@@ -1,0 +1,201 @@
+//! Millwright's engine in Rust: a faithful port of `engine/controller.py` and the handler modules,
+//! with the same responses and the same stored bytes. `invoke` returns `None` whenever Rust must not
+//! serve a request, before any effect; the caller then runs the Python engine unchanged. Python stays
+//! the reference until every operation has moved (issue #234, engine-rs/PORTING.md).
+
+pub mod ops;
+pub mod py;
+
+use mw_core::{canonical, digest};
+use mw_store::{Error, FALLBACK, Open, Store, require, safe, stored, uid};
+use serde_json::{Value, json};
+use std::path::Path;
+
+/// One operation owner: `handle(c, op, args)` for every op in its table.
+pub type Handler = fn(&mut Store, &str, &Value) -> Result<Value, Error>;
+
+/// Read operations whose receipts Python forgets when the caller gave no request ID.
+const FORGET: &[&str] = &[
+    "status",
+    "metrics.catalog",
+    "metrics.query",
+    "metrics.otlp",
+    "metrics.compare",
+    "metrics.explain",
+    "metrics.status",
+    "metrics.stops",
+    "metrics.timeline",
+    "metrics.score",
+    "metrics.history",
+    "metrics.reconcile",
+    "improvement.next",
+    "ticket.refine",
+    "mission.status",
+    "objective.result",
+    "capability.inventory",
+    "github.inventory",
+    "mission.portfolio",
+    "list",
+    "record",
+    "explain",
+    "history",
+    "backup.receipt",
+    "evidence",
+    "audit.verify",
+    "tick",
+    "logs",
+    "workspace.list",
+];
+
+/// `Context.call`: run an operation inside the current request. An operation without a Rust
+/// handler cannot run here; `ops::served` keeps such requests with Python from the start.
+pub fn call(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+    match ops::handler(op) {
+        Some(handle) => handle(c, op, a),
+        None => Err(Error::new(FALLBACK, format!("{op} is not in Rust yet"))),
+    }
+}
+
+/// Serve one controller request in Rust, or return `None` to hand it to Python before any effect.
+/// `root` is the installed package, `home` the private MW_HOME, `timer` the service poll.
+pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value> {
+    mw_store::reset_test_ids();
+    let op = q.get("op")?.as_str()?;
+    if !ops::served(op) || timer {
+        return None;
+    }
+    // Restricted callers (workers, inspectors, enrollment) and token checks are still Python's.
+    let restricted = q.get("restricted").is_some_and(py::truthy) || q.get("token").is_some();
+    if restricted
+        || matches!(
+            op,
+            "health" | "tick" | "worker.capacity" | "worker.chunk" | "setup"
+        )
+    {
+        return None;
+    }
+    let a = match q.get("args") {
+        None => json!({}),
+        Some(a) => a.clone(),
+    };
+    if !(a.is_object() && q.get("schema").is_some_and(|s| py::eq(s, &json!(1)))) {
+        return Some(outer(q, &Error::new("schema", "")));
+    }
+    let req = match q.get("request") {
+        Some(v) if py::truthy(v) => match v.as_str() {
+            Some(s) => s.to_string(),
+            None => return Some(outer(q, &Error::new("invalid_id", ""))),
+        },
+        _ => uid(),
+    };
+    if let Err(e) = safe(&req) {
+        return Some(outer(q, &e));
+    }
+    let base = json!({
+        "schema": 1, "request": req, "target": op, "ok": true, "reason": "ok", "next": null,
+        "evidence": [], "revision": 0, "instance": null,
+    });
+    let has_request = q.get("request").is_some();
+    let storage_preview = op == "workspace.storage" && a.get("approve").is_none();
+    let snapshot =
+        !has_request && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview);
+    let mut store = match Store::open(home, root, &req, snapshot) {
+        Open::Ready(s) => s,
+        Open::Python(_) => return None,
+        // Python opens the Context outside its handled block: these reach the outer handler.
+        Open::Failed(e) => return Some(outer(q, &e)),
+    };
+    let mut r = base;
+    r["instance"] = json!(store.instance);
+    let outcome = serve(&mut store, q, op, &a, &req, has_request, &mut r);
+    match outcome {
+        Ok(v) => Some(v),
+        Err(e) if e.code == FALLBACK => {
+            store.rollback();
+            None
+        }
+        Err(e) => {
+            store.rollback();
+            if e.exception.is_some() {
+                Some(outer(q, &e))
+            } else {
+                Some(failure(r, &e))
+            }
+        }
+    }
+}
+
+fn serve(
+    c: &mut Store,
+    q: &Value,
+    op: &str,
+    a: &Value,
+    req: &str,
+    has_request: bool,
+    r: &mut Value,
+) -> Result<Value, Error> {
+    let target = match q.get("target") {
+        None => Value::String(c.instance.clone()),
+        Some(t) => t.clone(),
+    };
+    require(target == json!(c.instance), "wrong_instance", "")?;
+    let key = format!("{}/{}/{}", c.role, c.actor, req);
+    let fp =
+        digest(&json!([op, a, c.instance, c.role])).map_err(|_| Error::raised("ValueError"))?;
+    if let Some((fingerprint, response)) = c.request_receipt(&key)? {
+        require(fp == fingerprint, "request_conflict", "")?;
+        let Some(response) = response else {
+            return Err(Error::new(
+                "reconcile",
+                "Operation crossed a durable boundary. Inspect history before retrying.",
+            ));
+        };
+        return stored(&response);
+    }
+    if !c.snapshot {
+        c.request_start(&key, &fp)?;
+    }
+    let result = call(c, op, a)?;
+    r["instance"] = json!(c.instance);
+    r["result"] = result.clone();
+    r["revision"] = match &result {
+        Value::Object(m) => m.get("rev").cloned().unwrap_or(json!(0)),
+        _ => json!(0),
+    };
+    if let Value::Object(m) = &result {
+        r["evidence"] = m.get("evidence").cloned().unwrap_or(json!([]));
+    }
+    if c.in_transaction() && !c.snapshot {
+        if FORGET.contains(&op) && !has_request {
+            c.request_forget(&key)?;
+        } else {
+            let text = canonical(r).map_err(|_| Error::raised("ValueError"))?;
+            c.request_finish(&key, &text)?;
+        }
+        c.unlock()?;
+    }
+    Ok(r.clone())
+}
+
+/// `controller.invoke`'s handled failure: `core.Error` inside the request.
+fn failure(mut r: Value, e: &Error) -> Value {
+    r["ok"] = json!(false);
+    r["reason"] = json!(e.code);
+    r["message"] = json!(e.text());
+    r["next"] = json!("Review status, inputs and governing revisions.");
+    r
+}
+
+/// `controller.py`'s outer handler: any other exception, or an error before the request began.
+fn outer(q: &Value, e: &Error) -> Value {
+    let request = match q.get("request") {
+        Some(v) if py::truthy(v) => v.clone(),
+        _ => json!(uid()),
+    };
+    json!({
+        "schema": 1, "ok": false, "request": request, "target": q.get("op").cloned().unwrap_or(Value::Null),
+        "evidence": [], "revision": null, "instance": null, "reason": e.code,
+        "message": match &e.exception { Some(name) => name.clone(), None => e.text().to_string() },
+        "next": "Check arguments and doctor.",
+    })
+}

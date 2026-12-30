@@ -1,0 +1,12 @@
+[package]
+name = "mw-engine"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Millwright operations in Rust, served in place of the Python engine one operation at a time."
+
+[dependencies]
+mw-core = { path = "../../crates/mw-core" }
+mw-store = { path = "../mw-store" }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }

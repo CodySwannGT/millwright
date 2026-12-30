@@ -1,0 +1,16 @@
+[package]
+name = "mw-store"
+version = "0.0.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+description = "Millwright's state store: the engine's SQLite file, records, events and request receipts."
+
+[dependencies]
+libc = "0.2"
+mw-core = { path = "../../crates/mw-core" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
+
+[lints.rust]
+unsafe_code = "deny"

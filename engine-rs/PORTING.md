@@ -1,0 +1,66 @@
+# Porting the engine to Rust
+
+Issue #234. The Python engine (`engine/*.py`) is the reference. Each Python module becomes one Rust
+module in `mw-engine/src/ops/`, translated faithfully: the same functions, the same order of checks,
+the same error codes and messages, the same records, events and receipts, byte for byte. Do not
+redesign while porting; improvements come after the switch, as ordinary reviewed changes.
+
+## Layout
+
+- `crates/mw-core` (root workspace): pure canonical JSON, SHA-256, Python float repr, chain checks.
+- `engine-rs/mw-store`: `Store`, the port of `core.Context`: `get`, `need`, `all`, `put`, `delete`,
+  `event`, `blob`, `read_artifact`, `lock`, `unlock`, `checkpoint` (Python's `c.commit()`),
+  `wake_by`, `db()` for direct SQL, `home`, `root`, `instance`, `actor`, `role`, `request`,
+  `snapshot`, `poll`, `recheck`, `observe_storage`. Also `now`, `uid`, `safe`, `require`, `Error`.
+- `engine-rs/mw-engine`: `invoke` (the port of `controller.invoke`), `call` (the port of
+  `Context.call`), `py` (Python semantics), `ops/` (one file per Python module).
+- `engine-rs/mw-shadow`: runs a request file against twin copies of a home, Python on one and Rust
+  on the other, and compares every response and every stored row.
+
+## Rules for a faithful port
+
+1. **One owner, one file.** `engine/work.py` becomes `ops/work.rs`. Helpers private to a module stay
+   in its file. Shared helpers used by many modules go where Python has them (`delivery_checks.py`
+   becomes `ops/delivery_checks.rs` even though it owns no operations).
+2. **Register the owner** in `ops/mod.rs` with `OPS` (its table in `engine/operations.py`), `CALLS`
+   (every operation it reaches with `c.call(...)`, directly or through helpers it calls) and
+   `handle`. Rust serves an operation only when its whole call closure is in Rust.
+3. **Errors.** `require(cond, code, message)` is `mw_store::require`. A Python built-in exception
+   that escapes (KeyError for a missing argument, TypeError, ValueError, OSError...) is
+   `Error::raised("KeyError")`: the controller reports its type name exactly as Python does.
+4. **Fallback, only before effects.** `Error::new(FALLBACK, ...)` makes the whole request roll back
+   and go to Python. Use it only before any effect outside the database (files, processes,
+   network), for inputs Rust cannot represent exactly. Never after an external effect.
+5. **Python semantics** (`crate::py`):
+   - dicts keep insertion order (`preserve_order`); remove keys with `shift_remove`, never
+     `remove` or `swap_remove`;
+   - truthiness `py::truthy`, equality `py::eq` (1 == 1.0 == True), ordering `py::cmp`, stable
+     `py::sort_by_key`;
+   - `str()`/`repr()` and f-strings of values: `py::str`, `py::repr`, `py::number`;
+   - `json.dumps` with its defaults or options: `py::dumps`; stored and hashed JSON:
+     `mw_core::canonical` / `mw_core::digest`;
+   - `round`: `py::round`, `py::round_int`; `//` and `%`: `py::floordiv`, `py::modulo`;
+   - string slicing and `len` count code points: `py::slice`, `py::len`;
+   - integers and floats stay distinct: `1` is not `1.0`; `/` always gives a float.
+6. **Clock and randomness.** Use `mw_store::now()` and `mw_store::uid()`. Where Python calls
+   `time.time()` or `secrets` directly, keep that behavior, and note it in a comment so the
+   comparison fixtures can avoid depending on it.
+7. **Processes, files and network** behave the same: same commands and arguments, same
+   environment, same file modes (0600 files, 0700 directories), same atomic writes
+   (`mw_store::write_private`), same timeouts.
+8. **No new dependencies** without a note in the module header saying why. Prefer the standard
+   library. `regex` is acceptable for Python `re` with the same patterns (check anchors: Python
+   `re.match` anchors at the start only, `re.fullmatch` at both ends).
+9. **Lints.** `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` must pass in
+   `engine-rs/`.
+
+## Proving a port
+
+- Write request files in `engine-rs/shadow/<module>/*.jsonl` that build the state the module needs
+  (through Python where the setup operations are not ported yet) and then exercise every operation
+  of the module: success paths, each `require` failure, missing and wrongly typed arguments,
+  replays with the same request ID, conflicting replays and stale revisions.
+- Run `engine-rs/shadow/run.sh <module>`: it creates a fresh home, then compares Python and Rust
+  request by request with a fixed clock and seeded IDs. Every response and stored row must be
+  identical, and every request the module owns must have been served by Rust.
+- Then run the module's Python tests against the Rust path once the binary dispatches to Rust.
