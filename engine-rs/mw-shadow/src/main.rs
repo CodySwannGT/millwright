@@ -5,7 +5,7 @@
 //!
 //! Usage: mw-shadow --root CHECKOUT --home DISPOSABLE_HOME --requests FILE.jsonl
 //! Exit 0 only if every request was served by Rust and nothing differs. Reports name operations and
-//! ordinals, never stored values.
+//! ordinals, never stored values. A request may quote an earlier response with `"<<N:path>>"`.
 use mw_core::canonical;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde_json::{Value, json};
@@ -127,6 +127,39 @@ fn dump(home: &Path, known: &[String]) -> BTreeMap<String, String> {
     out
 }
 
+/// Replace every string `<<N:a.b.c>>` in a request with that path of Python's response to request
+/// N (0-based, earlier in the same file), such as an approval digest from a preview. `None` if a
+/// reference does not resolve.
+fn earlier(q: Value, responses: &[Option<Value>]) -> Option<Value> {
+    match q {
+        Value::String(s) => {
+            let Some(inner) = s.strip_prefix("<<").and_then(|r| r.strip_suffix(">>")) else {
+                return Some(Value::String(s));
+            };
+            let (n, path) = inner.split_once(':')?;
+            let mut v = responses.get(n.parse::<usize>().ok()?)?.as_ref()?;
+            for part in path.split('.') {
+                v = match part.parse::<usize>() {
+                    Ok(i) if v.is_array() => v.get(i)?,
+                    _ => v.get(part)?,
+                };
+            }
+            Some(v.clone())
+        }
+        Value::Array(items) => items
+            .into_iter()
+            .map(|x| earlier(x, responses))
+            .collect::<Option<Vec<_>>>()
+            .map(Value::Array),
+        Value::Object(m) => m
+            .into_iter()
+            .map(|(k, v)| earlier(v, responses).map(|v| (k, v)))
+            .collect::<Option<serde_json::Map<_, _>>>()
+            .map(Value::Object),
+        other => Some(other),
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let get = |flag: &str| {
@@ -172,6 +205,7 @@ fn main() -> ExitCode {
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
     let mut state_same = true;
+    let mut responses: Vec<Option<Value>> = Vec::new();
     let compare = |differ: &mut Vec<Value>, ordinal: Option<usize>| -> bool {
         let (py_state, rs_state) = (dump(&py_home, &known), dump(&rs_home, &known));
         if py_state == rs_state {
@@ -190,14 +224,19 @@ fn main() -> ExitCode {
         false
     };
     for (ordinal, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        let Ok(q) = serde_json::from_str::<Value>(line) else {
+        let Some(q) = serde_json::from_str::<Value>(line)
+            .ok()
+            .and_then(|q| earlier(q, &responses))
+        else {
             differ.push(json!({"ordinal": ordinal, "problem": "bad request line"}));
+            responses.push(None);
             continue;
         };
         let op = q["op"].as_str().unwrap_or("").to_string();
         // Same clock and IDs on both sides; Python children inherit them.
         reproducible(ordinal);
         let expected = python(&root, &py_home, &q);
+        responses.push(expected.clone());
         let actual = mw_engine::invoke(&q, &root, &rs_home, false);
         match (expected, actual) {
             (Some(e), Some(a)) => {

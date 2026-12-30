@@ -1,0 +1,4 @@
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}}}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "<<0:result.approve>>"}, "request": "busy-1"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "<<0:result.approve>>"}, "request": "busy-1"}
+{"op": "execution.configure", "schema": 1, "args": {"expected": 0, "settings": {"providers": ["docker"]}, "approve": "0000000000000000000000000000000000000000000000000000000000000000"}}

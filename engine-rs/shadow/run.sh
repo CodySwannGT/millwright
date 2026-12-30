@@ -20,6 +20,13 @@ for fixture in "$here/$module"/*.jsonl; do
   for q in '{"op":"setup","schema":1,"args":{}}' '{"op":"health","schema":1,"args":{},"request":"fresh-home"}'; do
     printf '%s' "$q" | MW_HOME="$home" MW_TEST_CLOCK=1767000000 MW_TEST_SEED=fresh python3 -I -B "$root/engine/controller.py" >/dev/null
   done
+  # Optional synthetic state no request can create (FIXTURE.seed.py, or seed.py for the module),
+  # written through Python's own Context before the twins are copied.
+  seed="${fixture%.jsonl}.seed.py"
+  [ -f "$seed" ] || seed="$here/$module/seed.py"
+  if [ -f "$seed" ]; then
+    MW_HOME="$home" MW_TEST_CLOCK=1767000000 MW_TEST_SEED=seed python3 -I -B "$seed" "$root" >/dev/null
+  fi
   printf '%s ' "$(basename "$fixture")"
   if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
     status=1

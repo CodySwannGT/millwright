@@ -10,3 +10,7 @@ description = "Millwright operations in Rust, served in place of the Python engi
 mw-core = { path = "../../crates/mw-core" }
 mw-store = { path = "../mw-store" }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
+# Direct SQL as Python's `c.db.execute` (ops/friction.rs, ops/execution.rs, ops/outcome_evidence.rs).
+rusqlite = "=0.44.0"
+# O_NOFOLLOW and flock for `execution.owner_slot` (ops/execution.rs).
+libc = "=0.2.192"

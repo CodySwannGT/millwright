@@ -117,8 +117,10 @@ dependencies = [
 name = "mw-engine"
 version = "0.0.0"
 dependencies = [
+ "libc",
  "mw-core",
  "mw-store",
+ "rusqlite",
  "serde_json",
 ]
 
