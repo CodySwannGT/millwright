@@ -517,7 +517,7 @@ fn bracketed_host(host: &str) -> bool {
 /// What urllib's redirect handler makes of a `Location` (or `URI`) header: whether
 /// `urlparse(location).scheme` is one it follows (http, https, ftp or none), or the ValueError
 /// `urlsplit` raises for a malformed bracketed host.
-fn redirect_allowed(location: &str) -> Result<bool, Error> {
+pub(crate) fn redirect_allowed(location: &str) -> Result<bool, Error> {
     let url = urlparse(&json!(location))?;
     let invalid = || Error::raised("ValueError");
     let netloc = url.netloc.as_str();

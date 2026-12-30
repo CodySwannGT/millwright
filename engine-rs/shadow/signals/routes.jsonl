@@ -1,0 +1,48 @@
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true}, "request": "cfg-dd1"}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true}, "request": "cfg-dd1"}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true, "interval": 60}, "request": "cfg-dd1"}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd1", "provider": "datadog", "actions": ["intake"], "signing": "g-sign", "credential": "g-ok", "consent": true, "interval": 60, "expected": 1}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd2", "provider": "datadog", "actions": ["intake"], "credential": "g-old", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd3", "provider": "datadog", "actions": ["intake"], "credential": "g-elsewhere", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd4", "provider": "datadog", "actions": ["intake"], "credential": "g-off", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd-bad", "provider": "sentry", "actions": ["intake"], "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "dd5", "provider": "newrelic", "actions": ["intake"], "credential": "g-missing"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "chat1", "provider": "slack", "target": "T1", "channel": "C1", "members": {"U1": "alice", "U2": "bob"}, "actions": ["notify", "chat"], "consent": true, "origin": "https://slack.example/"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "gh1", "provider": "github", "target": "octo/widgets", "actions": ["sync", "issue"], "consent": true, "origin": "https://api.github.com"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "hosted", "id": "gh-hosted", "provider": "github", "target": "octo/hosted", "actions": ["sync"], "hosted": true, "consent": true, "origin": "https://api.github.com"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "gh1", "provider": "github", "target": "octo/widgets", "actions": ["sync", "issue"], "consent": true, "origin": "https://api.github.com", "label": "Bug", "expected": 1}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "gh1", "provider": "github", "target": "octo/widgets", "actions": ["sync", "issue"], "consent": true, "origin": "https://api.github.com", "label": "Bug", "issue_ownership": "shared", "expected": 2}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "obs-seen", "provider": "cloudwatch", "actions": ["intake", "contain"], "consent": true, "source": "alarms", "creator": "evidence", "interval": 10, "cost": "zero", "service": "api"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "obs-two", "provider": "cloudwatch", "actions": ["intake"], "consent": true, "source": "alarms"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "demo", "id": "obs-three", "provider": "dynatrace", "actions": ["read"], "consent": true, "source": "alarms", "creator": "tracker"}}
+{"op": "integrations.status", "schema": 1, "args": {}}
+{"op": "integrations.status", "schema": 1, "args": {}, "request": "status-1"}
+{"op": "integrations.status", "schema": 1, "args": {}, "request": "status-1"}
+{"op": "integrations.test", "schema": 1, "args": {"id": "dd1"}}
+{"op": "integrations.test", "schema": 1, "args": {"route": "obs-seen"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "retired"}}
+{"op": "integrations.test", "schema": 1, "args": {"id": "dd4", "route": "nope"}}
+{"op": "integrations.test", "schema": 1, "args": {}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "dd4", "expected": 1}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "dd3", "expected": 5}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "dd3", "expected": "1"}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "dd3", "expected": 1.0}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "foreign", "expected": 1}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "gh-hosted", "expected": 1}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "dd2"}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "missing", "expected": 1}}
+{"op": "integrations.sync", "schema": 1, "args": {"id": "chat1"}}
+{"op": "integrations.sync", "schema": 1, "args": {"id": "dd1", "open_only": true}}
+{"op": "integrations.sync", "schema": 1, "args": {"id": "gh1", "open_only": "yes"}}
+{"op": "integrations.sync", "schema": 1, "args": {"id": "dd4"}}
+{"op": "integrations.discover", "schema": 1, "args": {"project": "nope"}}
+{"op": "integrations.discover", "schema": 1, "args": {}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "gh1", "from_route": "dd1"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "gh1", "from_route": "dd1", "extra": 1}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "gh1", "from_route": "no/pe"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "demo", "id": "ghold", "provider": "github", "target": "Octo/Widgets", "actions": ["sync"], "consent": true, "origin": "https://api.github.com"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "gh1", "from_route": "ghold"}}
+{"op": "integrations.handoff", "schema": 1, "args": {"id": "gh1", "from_route": "ghold", "approve": "x"}}
+{"op": "integrations.status", "schema": 1, "args": {}}
