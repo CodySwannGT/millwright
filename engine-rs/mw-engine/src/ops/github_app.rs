@@ -2,8 +2,8 @@
 //! Owner operations only.
 //!
 //! Never contacts GitHub without a credential from the gateway. The gateway exchange
-//! (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py`), `signals` and `knowledge`
-//! are not in Rust yet, so every path that reaches them is `pending`. The HTTPS
+//! (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py`) and `knowledge` are not
+//! in Rust yet, so every path that reaches them is `pending`. The HTTPS
 //! transport of `api` is also pending: Python uses `http.client` with the system trust store, and a
 //! Rust TLS client is a separate decision. `request` builds the exact request Python sends.
 
@@ -552,16 +552,21 @@ fn chars(s: &str) -> usize {
 /// An owner can require actual successful check runs from named GitHub Apps.
 pub fn required_success(value: &Value) -> Result<Value, Error> {
     let ok = match value {
-        // all(isinstance(name, str) and 0 < len(name) <= 255 and name == clean(name)
-        //     and type(source) is int and 0 < source < 2**63 ...): the first entry decides
-        // whether `clean` runs.
-        Value::Object(m) if m.len() <= 100 => match m.keys().next() {
-            None => true,
-            Some(name) if 0 < chars(name) && chars(name) <= 255 => {
-                return Err(crate::pending("signals.clean"));
+        Value::Object(m) if m.len() <= 100 => {
+            let mut all = true;
+            for (name, source) in m {
+                // `clean` raises its own error for sensitive text.
+                if !(0 < chars(name)
+                    && chars(name) <= 255
+                    && super::signals::clean(&json!(name), 500)? == *name
+                    && positive_id(source))
+                {
+                    all = false;
+                    break;
+                }
             }
-            Some(_) => false,
-        },
+            all
+        }
         _ => false,
     };
     require(ok, "invalid_github_evidence", "")?;
@@ -579,21 +584,38 @@ pub fn required_steps(value: &Value, protection: &Value) -> Result<Value, Error>
     let map = value.as_object().cloned().unwrap_or_default();
     for steps in map.values() {
         let ok = match steps {
-            // all(isinstance(s, str) and 0 < len(s) <= 255 and clean(s) == s ...): the first step
-            // decides whether `clean` runs.
-            Value::Array(list) if !list.is_empty() && list.len() <= 24 => match list[0].as_str() {
-                Some(s) if 0 < chars(s) && chars(s) <= 255 => {
-                    return Err(crate::pending("signals.clean"));
+            Value::Array(list) if !list.is_empty() && list.len() <= 24 => {
+                let mut all = true;
+                for step in list {
+                    let fine = match step.as_str() {
+                        Some(s) if 0 < chars(s) && chars(s) <= 255 => {
+                            super::signals::clean(step, 500)? == s
+                        }
+                        _ => false,
+                    };
+                    if !fine {
+                        all = false;
+                        break;
+                    }
                 }
-                _ => false,
-            },
+                let mut unique: Vec<&Value> = list.iter().collect();
+                unique.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+                unique.dedup();
+                all && unique.len() == list.len()
+            }
             _ => false,
         };
         require(ok, "invalid_github_evidence", "")?;
     }
-    // {name: sorted(value[name]) for name in sorted(value)}: unreachable with any entry until
-    // signals.clean is ported, so the result is always empty here.
-    Ok(json!({}))
+    let mut names: Vec<&String> = map.keys().collect();
+    names.sort();
+    let mut out = Map::new();
+    for name in names {
+        let mut steps: Vec<Value> = map[name.as_str()].as_array().cloned().unwrap_or_default();
+        steps.sort_by(|a, b| a.as_str().cmp(&b.as_str()));
+        out.insert(name.clone(), Value::Array(steps));
+    }
+    Ok(Value::Object(out))
 }
 
 /// Use the same authorization preview in registration and controller setup.
@@ -952,7 +974,38 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
         enabled.sort();
     }
     if !enabled.is_empty() || c.get("route", &ident)?.is_some_and(|r| py::truthy(&r)) {
-        return Err(crate::pending("signals.save_route"));
+        let hosted = get(app, "hosted", &Value::Bool(false))?.clone();
+        if py::truthy(&hosted) {
+            let project = c.need_value("project", item(app, "project")?)?;
+            let tracker = get(&project, "tracker", &Value::Null)?.clone();
+            if !py::eq(&tracker, &json!(ident)) {
+                require(!py::truthy(&tracker), "authority_conflict", "")?;
+                // The project page check and `curate` read and write the knowledge repository.
+                return Err(crate::pending("knowledge.page_text"));
+            }
+            // A previous selection or installation cannot attest the new primary queue.
+            c.put(
+                "sync",
+                &ident,
+                json!({"complete": false, "reason": "tracker_binding_changed"})
+                    .as_object()
+                    .unwrap_or(&Map::new()),
+                None,
+            )?;
+        }
+        let mut route = py::merge(
+            &base,
+            json!({"id": ident, "provider": "github", "actions": enabled, "auth": "github-app",
+                   "enabled": !enabled.is_empty(), "origin": ORIGIN,
+                   "target": item(app, "repository")?}),
+        );
+        route = py::merge(&route, Value::Object(intake(app)?));
+        route = py::merge(
+            &route,
+            json!({"creator": "tracker", "owned": true, "delay": "manual", "cost": "unknown",
+                   "hosted": hosted, "disclosure": "Only approved repository operations"}),
+        );
+        super::signals::save_route(c, &route, &Value::Null)?;
     }
     Ok(())
 }

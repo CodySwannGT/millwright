@@ -56,6 +56,7 @@ pub mod report_writer;
 pub mod response_edits;
 pub mod review_protocol;
 pub mod scopes;
+pub mod signals;
 pub mod standing;
 #[cfg(test)]
 pub mod testkit;
@@ -83,6 +84,7 @@ pub const OWNERS: &[Owner] = &[
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,
+    signals::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

@@ -162,7 +162,7 @@ fn stamp_with(value: &Value, now: Clock) -> Value {
 
 /// CPython's C `datetime.fromisoformat`: `Ok(Some(us))` for an aware result (UTC microseconds since
 /// the epoch), `Ok(None)` for a valid naive one, `Err(())` where Python raises ValueError.
-fn fromisoformat(s: &str) -> Result<Option<i64>, ()> {
+pub fn fromisoformat(s: &str) -> Result<Option<i64>, ()> {
     let mut chars: Vec<char> = s.chars().collect();
     if chars.len() < 7 {
         return Err(());
