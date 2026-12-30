@@ -253,17 +253,28 @@ class Answers(Case):
         self.commit(**{"scan.yml": lint})
         self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
 
+    def test_a_setting_under_another_heading_is_not_the_cited_one(self):
+        self.start()
+        self.commit(**{"tool.toml": "[tests]\nstrict = true\n"})
+        self.answer(evidence=[self.cite(path="tool.toml")])
+        self.commit(**{"tool.toml": "[docs]\nstrict = true\n\n[tests]\nstrict = true\n"})
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["evidence"][0]["line"]), ("covered", 5))
+        self.commit(**{"tool.toml": "[docs]\nstrict = true\n"})
+        self.assertEqual(self.question("security.attack")["reason"], "evidence_gone")
+
     def test_a_statement_is_not_proof_because_the_factory_has_some_cover(self):
         self.start()
         self.answer("secrets.new", evidence=[self.said()])
         found = self.question("secrets.new")
         self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
 
-    def test_a_damaged_mirror_spoils_only_its_own_evidence(self):
+    def test_a_damaged_file_spoils_only_its_own_evidence(self):
         self.start()
-        self.commit(**{"scan.yml": WORKFLOW})
+        self.commit(**{"scan.yml": WORKFLOW, "other.yml": "steps:\n  - run: another check\n"})
         self.answer(evidence=[self.cite()])
         self.answer("load.speed", evidence=[self.said()])
+        self.answer("load.capacity", evidence=[self.cite(path="other.yml")])
         mirror = Path(self.project()["mirrors"]["src"])
         blob = git(mirror, "rev-parse", "main:scan.yml")
         stored = mirror / git(mirror, "rev-parse", "--git-path", f"objects/{blob[:2]}/{blob[2:]}")
@@ -271,7 +282,8 @@ class Answers(Case):
         stored.unlink()
         view = self.view()
         self.assertEqual(self.question("security.attack", view)["reason"], "evidence_unavailable")
-        self.assertEqual(self.question("load.speed", view)["state"], "covered")
+        for question in ("load.speed", "load.capacity"):
+            self.assertEqual(self.question(question, view)["state"], "covered")
 
     def test_an_answer_needs_a_current_scan(self):
         self.start()
@@ -384,8 +396,14 @@ class PlantedFaults(Case):
         self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
         self.cases("a", "renamed")
         self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases()
+        self.assertEqual(self.state()[:3], ("partial", "missed_fault", "recheck"))
+        self.cases("a", "renamed")
         self.baseline("detected", "detected", cases=("a", "renamed"))
         self.assertEqual(self.state(), ("covered", "recorded", None, True))
+        # A case that has never run is unproven. It does not bring back a miss that was already fixed.
+        self.cases("a", "renamed", "added")
+        self.assertEqual(self.state()[:3], ("covered", "recorded", None))
 
     def test_inconclusive_runs_do_not_push_a_miss_out_of_sight(self):
         self.cited("covered")

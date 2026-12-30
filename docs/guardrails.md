@@ -64,7 +64,7 @@ Add a question with an ID in one of the areas and its text in `ask`, such as `be
 
 `next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
 
-A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming the case does not clear it. A check that missed can support at most a `partial` answer.
+A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming or removing the case does not clear it. A check that missed can support at most a `partial` answer.
 
 To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). An area can show one row for a person and one for an agent. Otherwise readiness is unaffected.
 

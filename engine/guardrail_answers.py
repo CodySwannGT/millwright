@@ -53,15 +53,22 @@ def _pins(p):
 def _lines(p, pins, cited):
     """Read only the cited blobs at the pinned commit. A link or private file is never evidence.
 
-    One damaged mirror makes its own citations unavailable and leaves the rest of the report readable.
+    A damaged file makes its own citations unavailable and leaves the rest of the report readable.
     """
     found, unreadable = {}, set()
     for repo in sorted({repo for repo, _ in cited}):
+        paths = sorted(path for name, path in cited if name == repo)
+        if repo not in pins:
+            unreadable.update((repo, path) for path in paths)
+            continue
         try:
-            require(repo in pins, "source_unavailable")
-            found.update(_blobs(p, pins, repo, sorted(path for name, path in cited if name == repo)))
+            found.update(_blobs(p, pins, repo, paths))
         except UNREADABLE:
-            unreadable.add(repo)
+            for path in paths:
+                try:
+                    found.update(_blobs(p, pins, repo, [path]))
+                except UNREADABLE:
+                    unreadable.add((repo, path))
     return found, unreadable
 
 
@@ -101,12 +108,14 @@ def _rows(body):
             continue
         wide = raw.expandtabs()
         indent = len(wide) - len(wide.lstrip())
-        while above and above[-1][0] >= indent:
+        table = indent == 0 and re.fullmatch(rb"\[[^\[\]]+\]|\[\[[^\[\]]+\]\]", line)
+        while above and above[-1][0] >= (-1 if table else indent):
             above.pop()
         mark = digest((above[-1][1] if above else "").encode() + b"\n" + line)
         rows.append((line, mark))
         if re.search(rb"\w", line) and not line.startswith((b"#", b"//")):
-            above.append((indent, mark))
+            # A TOML or INI heading encloses the lines after it without indenting them.
+            above.append((-1 if table else indent, mark))
     return rows
 
 
@@ -129,32 +138,39 @@ def _survivors(c, p):
     import assurance
     import delivery_cases
 
-    pending = {name: set(spec["cases"]) for name, spec in assurance.local_checks(p["policy"]).items()
-               if spec.get("cases")}
-    required, outcomes = dict(pending), defaultdict(dict)
+    required = {name: set(spec.get("cases", [])) for name, spec in assurance.local_checks(p["policy"]).items()}
+    pending, outcomes, missed = set(required), defaultdict(dict), set()
     for row in c.db.execute("""SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
                                AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%')
                                ORDER BY rowid DESC LIMIT 24""", (p["id"],)).fetchall():
         if not pending:
             break
         baseline = c.need("check_baseline", row[0])
-        for name in list(pending):
+        for name in sorted(pending):
             test = delivery_cases.single(baseline, name)
             if not test or test.get("cached"):
                 continue
             try:
-                cases = sorted(required[name] | set(test.get("expected", [])))
+                measured = set(test.get("expected", []))
+                cases = sorted(required[name] | measured)
                 seen = delivery_cases.observe(baseline, dict(check=name, cases=cases))
             except (Error, KeyError, TypeError, ValueError):
                 continue
             for item in seen:
                 if item["mutation"] in ("survived", "detected"):
                     outcomes[name].setdefault(item["case"], item["mutation"])
-            if required[name] <= outcomes[name].keys():
-                pending.pop(name)
-    # A renamed case has yet to prove anything. Until it does, the miss under the old name stands.
-    return {name for name, found in outcomes.items()
-            if "survived" in (found.values() if name in pending else map(found.get, required[name]))}
+            known = outcomes[name]
+            if required[name] and required[name] <= known.keys():
+                pending.discard(name)
+                if "survived" in map(known.get, required[name]):
+                    missed.add(name)
+            elif measured and all(i["mutation"] == "detected" for i in seen if i["case"] in measured):
+                # Every case caught its fault here, so nothing older is still owed.
+                pending.discard(name)
+                if "survived" in known.values():
+                    missed.add(name)
+    # A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
+    return missed | {name for name in pending if "survived" in outcomes[name].values()}
 
 
 def _private(path):
@@ -173,7 +189,8 @@ def _evidence(c, p, pins, items):
         if kind == "source":
             path = _text(item["path"], 400, "invalid_evidence")
             require(isinstance(item["repo"], str) and item["repo"] in p["mirrors"]
-                    and type(item["line"]) is int and item["line"] > 0 and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
+                    and type(item["line"]) is int and item["line"] > 0
+                    and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
                     "invalid_evidence")
             require(not _private(path)
                     and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
@@ -220,7 +237,7 @@ def _observe(item, pins, lines, registered, controls, missed):
     if kind == "source":
         found, unreadable = lines
         matches = found.get((item["repo"], item["path"]), {}).get(item["mark"], [])
-        if item["repo"] in unreadable:
+        if (item["repo"], item["path"]) in unreadable:
             status = "unavailable"
         # Losing one of several identical lines could mean losing the one that was cited.
         elif len(matches) < item["copies"]:
