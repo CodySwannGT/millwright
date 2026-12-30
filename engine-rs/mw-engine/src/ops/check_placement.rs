@@ -396,7 +396,9 @@ pub fn measured(c: &Store, observation: Option<&Value>) -> Result<(&'static str,
     }
     let rc = get(observation, "rc")?;
     let observed = get(evidence, "observed")?;
-    let positive_int = |v: &Value| v.as_i64().is_some_and(|i| i > 0) || v.is_u64();
+    // `type(x) is int and x > 0`: serde_json also calls 0 a u64, so only integers beyond i64 count
+    // through the u64 branch.
+    let positive_int = |v: &Value| v.as_i64().map_or_else(|| v.is_u64(), |i| i > 0);
     if state == json!("passed")
         && py::eq(&rc, &json!(0))
         && (observed.is_i64() || observed.is_u64())
@@ -1265,5 +1267,49 @@ mod tests {
             *ok = timeless(ok.take());
         }
         v
+    }
+}
+
+#[cfg(test)]
+mod measured_tests {
+    use super::*;
+    use crate::ops::twin::{Twin, show};
+
+    /// Zero, negative, bool, float and too-wide counts and exit codes give the same credit as Python.
+    #[test]
+    fn measured_matches_python_at_the_integer_edges() {
+        let twin = Twin::new();
+        let c = twin.store();
+        let log = c.blob(b"log").expect("blob");
+        let values = [
+            json!(0),
+            json!(1),
+            json!(-1),
+            json!(true),
+            json!(false),
+            json!(1.0),
+            json!(18446744073709551615u64),
+            json!(125),
+            json!(null),
+        ];
+        let mut cases = Vec::new();
+        for v in &values {
+            cases.push(json!({"log_ref": log, "state": "passed", "rc": 0,
+                              "evidence": {"observed": v, "missing": [], "elapsed": 3}}));
+            cases.push(json!({"log_ref": log, "state": "failed", "rc": v, "elapsed": 4}));
+        }
+        let rust: Vec<Value> = cases
+            .iter()
+            .map(|o| show(measured(&c, Some(o)).map(|(s, v)| json!([s, v]))))
+            .collect();
+        // Python opens the home next; release this request's write lock first.
+        c.commit().expect("commit");
+        drop(c);
+        let python = twin.python(&format!(
+            "import json, check_placement\nc = Context(home, 'twin-request')\n\
+             for o in json.loads({:?}):\n    show(lambda: list(check_placement.measured(c, o)))",
+            serde_json::to_string(&cases).expect("json")
+        ));
+        assert_eq!(rust, python);
     }
 }

@@ -1,0 +1,7 @@
+{"op": "capability.inventory", "schema": 1, "args": {"project": "demo"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "demo"}, "request": "inv-1"}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "demo"}, "request": "inv-1"}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "other"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "oddpolicy"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "nope"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "demo", "extra": 1}}

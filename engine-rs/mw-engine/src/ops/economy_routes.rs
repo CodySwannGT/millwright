@@ -702,8 +702,8 @@ pub fn time_floors(rows: &[Value], profiles: &Map<String, Value>) -> Result<Valu
 }
 
 /// `economy_trials.fingerprint()`.
-fn fingerprint() -> Result<Value, Error> {
-    Err(crate::pending("economy_trials.fingerprint"))
+fn fingerprint(c: &Store) -> Result<Value, Error> {
+    super::economy_trials::fingerprint(&c.root).map(Value::from)
 }
 
 /// Only charge for a demonstrated disadvantage. Never confer a new preference.
@@ -732,7 +732,7 @@ pub fn adjustments(
             || order(item(reverted, "until")?, &json!(now()))? != Ordering::Greater
             || !py::eq(
                 get(&evaluation, "evaluator", &Value::Null)?,
-                &fingerprint()?,
+                &fingerprint(c)?,
             )
         {
             return none();
@@ -932,7 +932,7 @@ pub fn monitor(c: &Store, choice: &Value) -> Result<Value, Error> {
     let mut reason = Value::Null;
     if !py::eq(
         get(&evaluation, "evaluator", &Value::Null)?,
-        &fingerprint()?,
+        &fingerprint(c)?,
     ) {
         reason = json!("changed_evaluator");
     } else if !py::eq(&Value::Object(revisions), item(choice, "pins")?) {
