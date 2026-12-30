@@ -21,7 +21,7 @@ import warnings
 
 JOBS = "MW_ACCEPT_JOBS"
 AFTER = "MW_ACCEPT_EXCLUSIVE_AFTER"  # a path written when concurrent host work has finished
-PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it before running anyway, recorded
+PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it; if it never appears the exclusive modules fail as not run
 
 
 def inventory(test):
