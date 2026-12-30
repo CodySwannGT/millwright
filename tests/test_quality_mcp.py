@@ -57,7 +57,7 @@ class QualityTools(unittest.TestCase):
             "ticket_refinement", "metrics_timeline", "metrics_score", "metrics_reconcile",
             "metrics_catalog", "metrics_query", "metrics_compare", "metrics_explain", "improvement_next",
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
-            "quality_catalog", "evaluate_rule", "mission_status", "github_inventory",
+            "quality_catalog", "evaluate_rule", "mission_status", "github_inventory", "quality_guardrails",
         ])
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])

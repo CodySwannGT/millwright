@@ -453,11 +453,15 @@ def handle(c, op, a):
     p = c.need("project", safe(a.get("project")))
     project = p["id"]
     if op == "mission.status":
-        require(set(a) <= {"project", "id"}, "invalid_mission")
+        require(set(a) <= {"project", "id", "guardrails"} and type(a.get("guardrails", False)) is bool,
+                "invalid_mission")
         from delivery_transport import announcement_readbacks
         result = report(c, p, safe(a["id"]) if "id" in a else None)[0]
         if "id" not in a:
             result["announcement_readbacks"] = announcement_readbacks(c, project)
+        if a.get("guardrails"):
+            import guardrails
+            result["guardrails"] = guardrails.report(c, p)
         return result
     if op == "mission.scan":
         require(set(a) == {"project"}, "invalid_mission")
