@@ -306,34 +306,31 @@ pub fn prune(db: &Connection, at: i64, floor: i64) -> Result<i64, Error> {
 
 /// `time.process_time()`.
 fn process_time() -> f64 {
-    let mut t = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes one timespec into `t`.
-    #[allow(unsafe_code)]
-    let ok = unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &mut t) } == 0;
-    if ok {
-        t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
-    } else {
-        0.0
-    }
+    mw_store::process_time()
 }
 
 /// `sorted(set(metric_events.KINDS) | {"metric_batch"})`.
 fn kinds() -> Result<Vec<String>, Error> {
-    Err(crate::pending("metric_events.KINDS"))
+    let mut out: Vec<String> = super::metric_events::kinds()
+        .into_iter()
+        .map(String::from)
+        .collect();
+    out.push("metric_batch".into());
+    out.sort();
+    out.dedup();
+    Ok(out)
 }
 
-/// `metric_events.facts(c, event)` for one journal row.
+/// `metric_events.facts(c, event)` for one journal row: the facts Python's generator yields, and
+/// the exception it raises after them, if any.
 fn facts(
-    _snapshot: &Connection,
+    snapshot: &Connection,
     _instance: &str,
     _home: &Path,
-    _projection: &Connection,
-    _event: &Map<String, Value>,
-) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("metric_events.facts"))
+    projection: &Connection,
+    event: &Map<String, Value>,
+) -> super::metric_events::Projected {
+    super::metric_events::facts(snapshot, Some(projection), event)
 }
 
 /// The committed journal `refresh` reads: a read-only snapshot of `state.db`, with the instance and
@@ -475,8 +472,9 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
                 projected += 1;
             }
         } else {
-            let found = facts(c.db, c.instance, c.home, db, event)?;
-            for (index, fact) in found.iter().enumerate() {
+            let found = facts(c.db, c.instance, c.home, db, event);
+            let mut stopped = false;
+            for (index, fact) in found.facts.iter().enumerate() {
                 let index = index as i64;
                 if let Some(p) = &partial
                     && seq == int(&p["seq"])
@@ -491,6 +489,7 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
                         &[Sql::Integer(seq), Sql::Integer(index)],
                     )?;
                     high = seq - 1;
+                    stopped = true;
                     break;
                 }
                 let recent = py::cmp(item(fact, "at")?, &json!(at - SUMMARY))
@@ -500,6 +499,10 @@ pub fn refresh(c: &Journal, db: &Connection, definition: &Value) -> Result<Value
                     materialize(db, "", "controller", fact, seq, &json!(seq))?;
                 }
                 projected += 1;
+            }
+            // Python's generator raises only when asked for the fact after the last one consumed.
+            if !stopped && let Some(e) = found.error {
+                return Err(e);
             }
             if high < seq {
                 break;
@@ -567,7 +570,7 @@ pub struct Opened {
 }
 
 /// `shutil.disk_usage(path).free`.
-fn free_bytes(path: &Path) -> Result<u128, Error> {
+pub(crate) fn free_bytes(path: &Path) -> Result<u128, Error> {
     use std::os::unix::ffi::OsStrExt;
     let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
         .map_err(|_| Error::raised("ValueError"))?;
@@ -585,8 +588,6 @@ fn free_bytes(path: &Path) -> Result<u128, Error> {
 }
 
 pub fn opened(c: &Store, definition: &Value) -> Result<Opened, Error> {
-    // metric_events is not in Rust yet: send the request to Python before creating any file.
-    kinds()?;
     let path = c.home.join("observations.sqlite");
     let symlink = path
         .symlink_metadata()

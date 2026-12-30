@@ -681,7 +681,25 @@ fn checkout_floor(c: &Store, t: &Value) -> Result<Value, Error> {
         || truthy(&get(&get_or(&p, "policy", json!({}))?, "omit_private")?)
     {
         // Use the same path, mode and object checks as sparse checkout.
-        return Err(crate::pending("delivery_inputs.entries"));
+        let Value::Object(mirrors) = item(&p, "mirrors")? else {
+            return Err(Error::new(FALLBACK, "mirrors outside a dict"));
+        };
+        let mut pins = Map::new();
+        for name in mirrors.keys() {
+            let Value::String(branch) = item(&p, "branch")? else {
+                return Err(Error::raised("TypeError"));
+            };
+            pins.insert(name.clone(), json!(format!("refs/heads/{branch}")));
+        }
+        let mut git = |_: &Value, _: &[Value], _: Option<&[u8]>| -> Result<Vec<u8>, Error> {
+            Err(crate::pending("knowledge.git"))
+        };
+        let mut size = 0i64;
+        super::delivery_inputs::entries(&p, &Value::Object(pins), &mut git, &mut |_, row| {
+            size += row.4;
+            Ok(())
+        })?;
+        return Ok(json!(size));
     }
     let mirrors = get_or(&p, "mirrors", json!({}))?;
     let Value::Object(mirrors) = mirrors else {

@@ -1,11 +1,8 @@
 //! Port of `engine/execution.py`: controller verification providers. Policy filters before
 //! preference, independently of inference.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery_inputs.limits`,
-//! `delivery_checks.image`/`test_command`, `execution_firecracker.seal`/`host`/`launch`,
-//! `execution_docker.launch`, `execution_study.idle`/`compare` and `work.current`. A firecracker
-//! configuration is sent to Python before this request releases its writer, so no receipt is
-//! committed ahead of a fallback.
+//! Calls into modules not in Rust yet are `pending`: `execution_study.idle`/`compare` and
+//! `work.current`.
 
 use super::Owner;
 use crate::py;
@@ -278,10 +275,82 @@ pub fn preview(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "worker": worker, "implementation": implementation,
         "minimum_reader": version.max(3),
     });
+    let mut scope = scope;
     if has(&providers_of(&settings)?, "firecracker") {
-        return Err(crate::pending("execution_firecracker.seal"));
+        let kit = match super::execution_firecracker::seal() {
+            Ok(kit) => kit,
+            Err(e) if py::raised(&e, "OSError") => {
+                return Err(Error::new(
+                    "executor_unavailable",
+                    "install the offline kit on a qualified Linux host",
+                ));
+            }
+            Err(e) => return Err(e),
+        };
+        scope["kit"] = kit;
+        scope["qualification_seconds"] = json!(90);
+        scope["guest_memory_mib"] = json!(1536);
+        scope["guest_vcpus"] = json!(1);
     }
     Ok(scope)
+}
+
+/// The qualification boot of a firecracker `configure`: a fresh guest must prove its isolation and
+/// echo a one-time challenge. Returns the guest's evidence.
+fn qualify(c: &mut Store, scope: &Value) -> Result<Value, Error> {
+    use super::delivery_checks as checks;
+    use super::execution_firecracker as fc;
+    let tmp = fc::temporary_directory("tmp")?;
+    let package = c.root.clone();
+    let body = (|| -> Result<Value, Error> {
+        let path = tmp.join("input.tar");
+        let challenge = mw_store::uid();
+        let archive = checks::tar(&[("probe".to_string(), 0o444, challenge.as_bytes().to_vec())])?;
+        std::fs::write(&path, archive).map_err(|e| os_error(&e))?;
+        let argv = json!([
+            "python3",
+            "-ISc",
+            "import os,pathlib,socket\n\
+             assert os.getuid()==65534 and os.statvfs('/').f_flag & os.ST_RDONLY\n\
+             assert [n for _,n in socket.if_nameindex()]==['lo']\n\
+             assert not pathlib.Path('/var/run/docker.sock').exists()\n\
+             root = pathlib.Path('/sys/fs/cgroup')\n\
+             assert (root/'pids.max').read_text().strip()=='64'\n\
+             assert (root/'memory.max').read_text().strip()=='536870912'\n\
+             quota,period=map(int,(root/'cpu.max').read_text().split())\n\
+             assert quota==period and quota>0\n\
+             print('MW_OK ' + open('probe').read())"
+        ]);
+        let mut guard = |_artifact: &str| -> Result<(), Error> {
+            let ok = !busy(c)?
+                && py::eq(item(scope, "worker")?, &json!(local(c)?))
+                && py::eq(item(scope, "expected")?, item(&config(c)?, "rev")?)
+                && py::eq(item(scope, "implementation")?, &json!(implementation(c)?));
+            require(ok, "superseded", "")
+        };
+        let (rc, text, probe) = fc::launch(
+            &package,
+            item(scope, "kit")?,
+            &path,
+            &json!({}),
+            &argv,
+            &json!("."),
+            b"",
+            Instant::now() + std::time::Duration::from_secs(90),
+            Some(&mut guard),
+        )?;
+        let lines = py::splitlines(&text);
+        let last = lines.last().copied();
+        require(
+            rc == 0 && last == Some(format!("MW_OK {challenge}").as_str()),
+            "qualification_failed",
+            "",
+        )?;
+        Ok(probe)
+    })();
+    // TemporaryDirectory's cleanup runs last; its failure replaces any earlier outcome.
+    std::fs::remove_dir_all(&tmp).map_err(|e| os_error(&e))?;
+    body
 }
 
 pub fn busy(c: &Store) -> Result<bool, Error> {
@@ -302,19 +371,14 @@ pub fn busy(c: &Store) -> Result<bool, Error> {
 }
 
 pub fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    let settings = requested(c, a)?;
-    // A firecracker preview seals the guest kit (not in Rust yet) after the writer is released.
-    // Send it to Python before this request commits anything.
-    if has(&providers_of(&settings)?, "firecracker") {
-        return Err(crate::pending("execution_firecracker.seal"));
-    }
+    requested(c, a)?;
     let approving = has(a, "approve");
     if approving {
         require(!busy(c)?, "busy", "")?;
     }
     // Avoid retaining the controller writer while hashing the guest image or booting.
     c.unlock()?;
-    let unlocked = (|| -> Result<Result<Value, Value>, Error> {
+    let unlocked = (|| -> Result<Result<(Value, Value), Value>, Error> {
         let scope = preview(c, a)?;
         let sha = dig(&scope)?;
         if !approving {
@@ -323,15 +387,19 @@ pub fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             ));
         }
         require(py::eq(&a["approve"], &json!(sha)), "approval_changed", "")?;
-        // "kit" in scope only for firecracker, which went to Python above.
-        Ok(Ok(scope))
+        let probe = if has(&scope, "kit") {
+            qualify(c, &scope)?
+        } else {
+            json!({})
+        };
+        Ok(Ok((scope, probe)))
     })();
     // finally: c.lock()
     let relocked = c.lock();
-    let scope = match unlocked {
-        Ok(Ok(scope)) => {
+    let (scope, probe) = match unlocked {
+        Ok(Ok(done)) => {
             relocked?;
-            scope
+            done
         }
         Ok(Err(preview)) => {
             relocked?;
@@ -342,12 +410,19 @@ pub fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             return Err(e);
         }
     };
-    let probe = json!({});
     let same = py::eq(&scope["worker"], &json!(local(c)?))
         && py::eq(&scope["implementation"], &json!(implementation(c)?))
         && py::eq(&scope["expected"], item(&config(c)?, "rev")?);
     require(same, "superseded", "")?;
     require(!busy(c)?, "busy", "")?;
+    if has(&scope, "kit") {
+        let host = super::execution_firecracker::host()?;
+        require(
+            json!(host) == *item(item(&scope, "kit")?, "host")?,
+            "superseded",
+            "",
+        )?;
+    }
     protect(c)?;
     let record = py::merge(&scope, json!({"approval": a["approve"], "probe": probe}));
     let expected = a["expected"]
@@ -362,8 +437,8 @@ pub fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
 }
 
 /// `delivery_inputs.limits(policy)`: source bytes, memory MiB and scratch MiB.
-fn limits(_policy: &Value) -> Result<(i64, i64, i64), Error> {
-    Err(crate::pending("delivery_inputs.limits"))
+fn limits(policy: &Value) -> Result<(i64, i64, i64), Error> {
+    super::delivery_inputs::limits(policy)
 }
 
 /// `delivery_checks.image(policy) != delivery_checks.PYTHON`.
@@ -551,7 +626,8 @@ pub fn available(c: &mut Store, registration: &Value) -> Result<bool, Error> {
         ) {
             return Ok(false);
         }
-        Err(crate::pending("execution_firecracker.host"))
+        let host = super::execution_firecracker::host()?;
+        Ok(json!(host) == *item(item(registration, "kit")?, "host")?)
     })();
     match attempt {
         // except (Error, OSError): core.Error and OSError subclasses read as unavailable.
@@ -633,13 +709,30 @@ pub fn current(c: &mut Store, decision: &Value) -> Result<(Value, Option<Value>)
     Ok((p, t))
 }
 
-/// Installed code only. Policy cannot name a plugin, path or shell.
-fn adapter_launch(name: &str) -> Result<(), Error> {
+/// `adapter(name)`: installed code only. Policy cannot name a plugin, path or shell.
+fn adapter(name: &str) -> Result<(), Error> {
     match name {
-        "docker" => Err(crate::pending("execution_docker.launch")),
-        "firecracker" => Err(crate::pending("execution_firecracker.launch")),
+        "docker" | "firecracker" => Ok(()),
         _ => Err(Error::new("execution_requirements", "")),
     }
+}
+
+/// `dispatch`'s `guard(artifact)`: the same artifact, decision, study idleness and budget.
+fn guard(
+    c: &mut Store,
+    choice: &Value,
+    expected: &str,
+    study: Option<&Study>,
+    until: f64,
+    artifact: &str,
+) -> Result<(), Error> {
+    require(artifact == expected, "artifact_changed", "")?;
+    current(c, choice)?;
+    if study.is_some() {
+        let ok = !busy(c)? && !py::truthy(item(&c.need("system", "instance")?, "paused")?);
+        require(ok, "busy", "")?;
+    }
+    require(monotonic() < until, "budget_exhausted", "")
 }
 
 /// `time.monotonic()`: seconds on a clock that never goes back.
@@ -669,11 +762,11 @@ pub fn dispatch(
     choice: &Value,
     path: &Path,
     policy: &Value,
-    _argv: &[String],
-    _cwd: &str,
-    _stdin: &[u8],
+    argv: &Value,
+    cwd: &Value,
+    stdin: &[u8],
     study: Option<&Study>,
-) -> Result<(Value, String, Value), Error> {
+) -> Result<(i64, String, Value), Error> {
     let (project, ticket) = current(c, choice)?;
     let provider = match study {
         None => py::str(item(choice, "selected")?),
@@ -714,23 +807,66 @@ pub fn dispatch(
     } else {
         sha256_hex(&std::fs::read(path).map_err(|e| os_error(&e))?)
     };
-    let receipt = json!({"provider": provider, "decision": dig(choice)?, "artifact": expected,
-                         "request": mw_store::uid(), "at": mw_store::now()});
-    // guard(receipt["artifact"])
-    current(c, choice)?;
-    if study.is_some() {
-        let paused = py::truthy(item(&c.need("system", "instance")?, "paused")?);
-        require(!busy(c)? && !paused, "busy", "")?;
-    }
-    require(monotonic() < until, "budget_exhausted", "")?;
+    let mut receipt = json!({"provider": provider, "decision": dig(choice)?, "artifact": expected,
+                             "request": mw_store::uid(), "at": mw_store::now()});
+    guard(c, choice, &expected, study, until, &expected)?;
     let registration = config(c)?;
     require(
-        dig(&registration)? == py::str(item(choice, "registration")?),
+        py::eq(&json!(dig(&registration)?), item(choice, "registration")?),
         "superseded",
         "",
     )?;
-    adapter_launch(&provider)?;
-    Ok((json!(0), String::new(), receipt))
+    let kit = if provider == "firecracker" {
+        item(&registration, "kit")?.clone()
+    } else {
+        Value::Null
+    };
+    adapter(&provider)?;
+    let deadline =
+        Instant::now() + std::time::Duration::from_secs_f64((until - monotonic()).max(0.0));
+    let package = c.root.clone();
+    let (rc, log, mut details) = {
+        let mut check = |artifact: &str| guard(c, choice, &expected, study, until, artifact);
+        if provider == "docker" {
+            super::execution_docker::launch(
+                &kit,
+                path,
+                policy,
+                argv,
+                cwd,
+                stdin,
+                deadline,
+                Some(&mut check),
+            )?
+        } else {
+            super::execution_firecracker::launch(
+                &package,
+                &kit,
+                path,
+                policy,
+                argv,
+                cwd,
+                stdin,
+                deadline,
+                Some(&mut check),
+            )?
+        }
+    };
+    if let Some(stderr) = details
+        .as_object_mut()
+        .and_then(|m| m.shift_remove("stderr"))
+    {
+        receipt["stderr"] = stderr;
+    }
+    if provider == "firecracker" {
+        receipt["guest"] = details;
+    } else {
+        receipt["engine"] = item(&details, "engine")?.clone();
+    }
+    guard(c, choice, &expected, study, until, &expected)?;
+    receipt["elapsed"] = json!(monotonic() - started);
+    receipt["clean"] = json!(true);
+    Ok((rc, log, receipt))
 }
 
 /// Run one registered check through the selected provider, or the default runner without a choice.
@@ -742,7 +878,7 @@ pub fn run(
     check: &Value,
     study: Option<&Study>,
 ) -> Result<Value, Error> {
-    use super::delivery_checks::test_command;
+    use super::delivery_checks as checks;
     let none = Value::Null;
     let choice = get(spec, "execution", &none)?.clone();
     let package = c.root.clone();
@@ -752,31 +888,19 @@ pub fn run(
             "superseded",
             "",
         )?;
-        return test_command(&package, path, policy, check, None);
+        return checks::test_command(&package, path, policy, check, None);
     }
     let mut receipt = Map::new();
-    let mut execute = |argv: &Value, cwd: &Value| -> Result<(i64, String), Error> {
-        let words = match argv {
-            Value::Array(items) => items
-                .iter()
-                .map(|w| w.as_str().map(str::to_string))
-                .collect::<Option<Vec<_>>>(),
-            _ => None,
+    let result = {
+        let mut execute = |argv: &Value, cwd: &Value| -> Result<(i64, String), Error> {
+            let (rc, log, evidence) = dispatch(c, &choice, path, policy, argv, cwd, b"", study)?;
+            if let Value::Object(m) = evidence {
+                receipt.extend(m);
+            }
+            Ok((rc, log))
         };
-        let (Some(words), Some(cwd)) = (words, cwd.as_str()) else {
-            return Err(Error::new(FALLBACK, "command outside the executor's types"));
-        };
-        let (rc, log, evidence) = dispatch(c, &choice, path, policy, &words, cwd, b"", study)?;
-        match evidence {
-            Value::Object(m) => receipt.extend(m),
-            _ => return Err(Error::raised("TypeError")),
-        }
-        let rc = rc
-            .as_i64()
-            .ok_or_else(|| Error::new(FALLBACK, "non-integer return code"))?;
-        Ok((rc, log))
+        checks::test_command(&package, path, policy, check, Some(&mut execute))?
     };
-    let result = test_command(&package, path, policy, check, Some(&mut execute))?;
     Ok(py::merge(&result, json!({"execution": receipt})))
 }
 

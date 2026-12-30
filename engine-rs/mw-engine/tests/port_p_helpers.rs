@@ -410,6 +410,29 @@ for i, (state, started, last, dest) in enumerate([
         ("pending", "late", "absent", "news")]):
     c.put("delivery_effect", f"e{i}", dict(project="demo", action="announce", state=state, started=started,
                                           last_readback=last, destination=dest))
+import hashlib, hmac
+(c.home / "keys").mkdir(exist_ok=True)
+(c.home / "keys" / "tel.key").write_text("telemetry-key\n")
+(c.home / "keys" / "tel.key").chmod(0o600)
+c.put("project", "tele", dict(branch="main", repos={}, mirrors={}, dependencies={}, policy=dict(
+    telemetry=dict(source="obs", credential="g-off"))))
+c.put("project", "lost", dict(branch="main", repos={}, mirrors={}, dependencies={}, policy=dict(
+    telemetry=dict(source="obs", credential="g-lost"))))
+tel = dict(project="demo", action="telemetry:obs", actors=["owner"], enabled=True, expires=1767999999, file="tel.key")
+c.put("grant", "g-tel", tel)
+c.put("grant", "g-off", dict(tel, project="tele", enabled=False))
+c.put("grant", "g-lost", dict(tel, project="lost", file="gone.key"))
+def signed(project, key=b"telemetry-key", **sample):
+    sample = dict(dict(source="obs", at=1766999990, sequence=1, cohort=5), **sample)
+    message = canonical(["millwright.telemetry.v1", c.instance, project, sample])
+    return dict(sample, signature=hmac.new(key, message.encode(), hashlib.sha256).hexdigest())
+c.put("fixture", "good", dict(request=signed("demo")))
+c.put("fixture", "next", dict(request=signed("demo", sequence=2, at=1766999995)))
+c.put("fixture", "wrong", dict(request=signed("demo", key=b"other")))
+c.put("fixture", "cohort", dict(request=signed("demo", cohort=6, sequence=9)))
+c.put("fixture", "old", dict(request=signed("demo", at=1, sequence=9)))
+c.put("fixture", "off", dict(request=signed("tele")))
+c.put("fixture", "lost", dict(request=signed("lost")))
 c.put("delivery_effect", "eci", dict(project="demo", action="ci", state="pending", started=1, destination="news"))
 "#;
     let mut t = Twins::new("transport", seed);
@@ -497,6 +520,16 @@ c.put("delivery_effect", "eci", dict(project="demo", action="ci", state="pending
             |c| delivery_transport::deliver(c, &json!("demo"), &tv, "ci", &json!({}), false, &Value::Null),
         );
     }
+    // An approved receiver whose grant is out of scope: ops.secret audits and refuses.
+    for action in ["ci", "announce"] {
+        t.step(
+            &format!("delivery_transport.deliver(c, 'demo', {{'origin': 'https://notes.example', 'credential': 'g-notes'}}, {action:?}, {{}})"),
+            |c| {
+                let tv = target("https://notes.example", "g-notes");
+                delivery_transport::deliver(c, &json!("demo"), &tv, action, &json!({}), false, &Value::Null)
+            },
+        );
+    }
     t.step(
         "delivery_transport.deliver(c, 'demo', {'origin': 5, 'credential': 'g-notes'}, 'ci', {})",
         |c| {
@@ -530,6 +563,26 @@ c.put("delivery_effect", "eci", dict(project="demo", action="ci", state="pending
         t.step(
             &format!("delivery_transport.attest(c, c.need('project', 'demo'), json.loads({spec:?}), json.loads({manifest:?}))"),
             |c| delivery_transport::attest(c, &need(c, "project", "demo")?, &sv, &mv, false),
+        );
+    }
+    // Through ops.secret: the scoped key, its audit event, then freshness and the cursor.
+    for (project, fixture) in [
+        ("demo", "good"),
+        ("demo", "good"),
+        ("demo", "wrong"),
+        ("demo", "cohort"),
+        ("demo", "old"),
+        ("demo", "next"),
+        ("tele", "off"),
+        ("lost", "lost"),
+    ] {
+        t.step(
+            &format!("delivery_transport.authenticate_sample(c, c.need('project', {project:?}), c.need('release', 'rel-1'), c.need('fixture', {fixture:?})['request'])"),
+            |c| {
+                let (p, r) = (need(c, "project", project)?, need(c, "release", "rel-1")?);
+                let request = need(c, "fixture", fixture)?["request"].clone();
+                delivery_transport::authenticate_sample(c, &p, &r, &request).map(|_| Value::Null)
+            },
         );
     }
     for (project, request) in [

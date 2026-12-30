@@ -141,12 +141,12 @@ pub fn announcement_readbacks(c: &Store, project: &Value) -> Result<Vec<Value>, 
 
 /// `ops.secret(c, ref, action, project)`.
 fn ops_secret(
-    _c: &mut Store,
-    _reference: &Value,
-    _action: &Value,
-    _project: &Value,
+    c: &mut Store,
+    reference: &Value,
+    action: &Value,
+    project: &Value,
 ) -> Result<String, Error> {
-    Err(crate::pending("ops.secret"))
+    super::ops::secret(c, reference, action, project, &Value::Null, false)
 }
 
 /// One answer from the receiver, as urllib's opener returns it: a 2xx body with its signature

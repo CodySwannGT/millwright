@@ -17,7 +17,7 @@ use crate::pylib::printable::isprintable;
 use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, require, safe};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 pub const OWNER: Owner = Owner {
     module: "code_review",
@@ -178,15 +178,18 @@ type Files = Vec<(String, i64, Vec<u8>)>;
 
 /// `delivery_inputs.source(project, pins, delivery.git, include=include)`.
 fn delivery_inputs_source(
-    _project: &Value,
-    _pins: &Value,
-    _include: &BTreeSet<String>,
+    project: &Value,
+    pins: &Value,
+    include: &BTreeSet<String>,
 ) -> Result<Files, Error> {
-    Err(crate::pending("delivery_inputs.source"))
+    let include: HashSet<String> = include.iter().cloned().collect();
+    let mut git =
+        |root: &Value, args: &[Value], data: Option<&[u8]>| delivery_git(root, args, data);
+    super::delivery_inputs::source(project, pins, &mut git, Some(&include))
 }
 
-/// `delivery.git(root, *args, binary=True)`.
-fn delivery_git(_root: &Value, _args: &[Value]) -> Result<Vec<u8>, Error> {
+/// `delivery.git(root, *args, binary=True, data=data)`.
+fn delivery_git(_root: &Value, _args: &[Value], _data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
     Err(crate::pending("delivery.git"))
 }
 
@@ -286,7 +289,7 @@ pub fn material(
             pin.clone(),
             json!("--"),
         ]);
-        let observed = delivery_git(root, &names_args)?;
+        let observed = delivery_git(root, &names_args, None)?;
         require(observed.ends_with(b"\0"), "review_scope", "")?;
         let parts: Vec<&[u8]> = observed.split(|b| *b == 0).collect();
         let mut names = Vec::new();
@@ -321,7 +324,7 @@ pub fn material(
                 json!("--"),
                 json!(format!(":(literal){name}")),
             ]);
-            let raw = delivery_git(root, &diff_args)?;
+            let raw = delivery_git(root, &diff_args, None)?;
             require(!raw.is_empty(), "review_scope", "")?;
             diffs.insert(path, json!(text(&raw)?));
         }

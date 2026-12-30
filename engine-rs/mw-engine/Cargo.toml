@@ -25,8 +25,10 @@ libc = "=0.2.192"
 regex = "=1.13.1"
 serde = "=1.0.230"
 toml = { version = "=0.8.23", features = ["preserve_order"] }
-# Signed receipts over HTTP(S) as `urllib.request` sends them (delivery_transport), with rustls and
-# the platform's roots (PORTING.md "HTTPS client"); the same pins as the credential broker in ops.
+# Streaming SHA-256 of kit files and archives up to gigabytes (`hashlib.file_digest`; execution_firecracker, ops).
+sha2 = "=0.10.9"
+# The credential broker's GET (`urllib.request` in ops.py) and delivery_transport's signed receipts,
+# over rustls with the platform's roots (PORTING.md "HTTPS client").
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 rustls-native-certs = "=0.8.5"
 
