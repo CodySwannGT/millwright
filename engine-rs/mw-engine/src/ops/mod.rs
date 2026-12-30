@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod agents;
 pub mod assurance;
 pub mod backup_reader;
 pub mod backup_snapshot;
@@ -38,7 +39,10 @@ pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
 pub mod friction;
+pub mod github_actions;
 pub mod github_app;
+pub mod github_attempt;
+pub mod github_reports;
 pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
@@ -116,6 +120,8 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    agents::OWNER,
+    github_actions::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

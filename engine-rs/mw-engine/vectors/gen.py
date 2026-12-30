@@ -609,13 +609,16 @@ def response_edits_vectors():
 
 
 def publisher_recovery_vectors():
-    import github_actions
+    import github_app
     import publication
     import publisher_recovery as pr
 
+    def unreachable(*args, **kwargs):
+        # As github_actions' Rust tests answer a request with no canned reply.
+        raise Error("github_unreachable")
+
     publication.head = pending("publication.head")
-    github_actions.confirm_comment = pending("github_actions.confirm_comment")
-    github_actions.reconcile = pending("github_actions.reconcile")
+    github_app.api = unreachable
     cases = []
     remote = {"project": "p1", "repo": "app", "url": "u", "actions": ["fetch", "publish"], "rev": 3}
     sha, ref = "f" * 40, "refs/heads/agent/t1"
