@@ -161,7 +161,15 @@ fn report_writer_matches_python() {
     let (py, rs) = (dir.join("py").join("home"), dir.join("rs").join("home"));
     for twin in [&py, &rs] {
         std::fs::create_dir_all(twin.parent().unwrap()).unwrap();
-        assert!(Command::new("cp").arg("-R").arg(&home).arg(twin).status().unwrap().success());
+        assert!(
+            Command::new("cp")
+                .arg("-R")
+                .arg(&home)
+                .arg(twin)
+                .status()
+                .unwrap()
+                .success()
+        );
     }
     let expected: Value = serde_json::from_str(&entry(&py, &["-c", SCRIPT], None)).unwrap();
     let journal = base.join(".mw-fences/reports-42");
@@ -174,7 +182,8 @@ fn report_writer_matches_python() {
     let steps: Vec<Step> = vec![
         Box::new(|c| report_writer::registration(c, &app(9))),
         Box::new(|c| {
-            report_writer::register(c, &app(9), &json!({"owner": "x", "create": true})).map(|_| Value::Null)
+            report_writer::register(c, &app(9), &json!({"owner": "x", "create": true}))
+                .map(|_| Value::Null)
         }),
         Box::new(|c| {
             let plan = report_writer::registration(c, &app(9))?;
@@ -188,19 +197,28 @@ fn report_writer_matches_python() {
         Box::new(|c| report_writer::registration(c, &app(10))),
         Box::new(|c| {
             report_writer::journal(c, &app(9), |c, j| {
-                for e in [json!({"key": "k1", "n": 1}), json!({"key": "k2"}), json!({"key": "k1", "n": 2})] {
+                for e in [
+                    json!({"key": "k1", "n": 1}),
+                    json!({"key": "k2"}),
+                    json!({"key": "k1", "n": 2}),
+                ] {
                     j.append(c, &e)?;
                 }
                 Ok(Value::Object(j.state.clone()))
             })
         }),
         Box::new(read),
-        Box::new(|c| report_writer::location(c, &json!({"id": "gh"})).map(|(_, owner)| json!(owner))),
+        Box::new(|c| {
+            report_writer::location(c, &json!({"id": "gh"})).map(|(_, owner)| json!(owner))
+        }),
         Box::new({
             let journal = journal.clone();
             move |_| {
                 use std::io::Write;
-                let mut f = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+                let mut f = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(&journal)
+                    .unwrap();
                 f.write_all(b"[\"x\", \"y\"]\n").unwrap();
                 Ok(Value::Null)
             }

@@ -1,8 +1,8 @@
 //! Port of `engine/assurance.py`: the client quality policy (which checks block a release), the
 //! debt ledger of deferred checks, and periodic verification against deployed releases.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery_rollout.enabled`,
-//! `delivery.resolved_plan`, `delivery_baseline.run_at`, `work.submit` and `check_placement`.
+//! Calls into modules that are not in Rust yet are `pending`: `delivery.resolved_plan`,
+//! `delivery_baseline.run_at` and `work.submit`.
 //! `check.periodic` commits between steps, so a request whose traces would run a check goes to
 //! Python before its first write (`measures`), never after a commit.
 
@@ -143,8 +143,10 @@ pub const PENDING: [&str; 3] = ["installing", "canary", "paused"];
 /// `PRESETS[tier]`, in Python's key order.
 fn preset(tier: &str) -> Option<Value> {
     Some(match tier {
-        "prototype" => json!({"max_unverified_severity": "medium", "rollback_objective_seconds": 3600,
-            "first_exposure_percent": 100, "obligations": [], "deferral": {"days": 14, "deploys": 50}}),
+        "prototype" => {
+            json!({"max_unverified_severity": "medium", "rollback_objective_seconds": 3600,
+            "first_exposure_percent": 100, "obligations": [], "deferral": {"days": 14, "deploys": 50}})
+        }
         "standard" => json!({"max_unverified_severity": "low", "rollback_objective_seconds": 900,
             "first_exposure_percent": 25, "obligations": [], "deferral": {"days": 7, "deploys": 20}}),
         "regulated" => json!({"max_unverified_severity": "none", "rollback_objective_seconds": 300,
@@ -324,14 +326,23 @@ const OS_ERRORS: &[&str] = &[
     "TimeoutError",
 ];
 
-fn put(c: &Store, kind: &str, id: &Value, data: &Value, expected: Option<&Value>) -> Result<Value, Error> {
+fn put(
+    c: &Store,
+    kind: &str,
+    id: &Value,
+    data: &Value,
+    expected: Option<&Value>,
+) -> Result<Value, Error> {
     let id = mw_store::id_text(id)?.ok_or_else(|| Error::new(FALLBACK, "null record key"))?;
     let Value::Object(m) = data else {
         return Err(raised("TypeError"));
     };
     let expected = match expected {
         None => None,
-        Some(v) => Some(v.as_i64().ok_or_else(|| Error::new(FALLBACK, "non-integer revision"))?),
+        Some(v) => Some(
+            v.as_i64()
+                .ok_or_else(|| Error::new(FALLBACK, "non-integer revision"))?,
+        ),
     };
     c.put(kind, &id, m, expected)
 }
@@ -348,15 +359,20 @@ fn get_record_or_empty(c: &Store, kind: &str, id: &Value) -> Result<Value, Error
 // ---- Calls into modules that are not in Rust yet -------------------------------------------------
 
 /// `delivery_rollout.enabled(policy)`.
-fn rollout_enabled(_policy: &Value) -> Result<bool, Error> {
-    Err(crate::pending("delivery_rollout.enabled"))
+fn rollout_enabled(policy: &Value) -> Result<bool, Error> {
+    super::delivery_rollout::enabled(policy)
 }
 
 /// `delivery_rollout.CONTROL`.
-const CONTROL: &str = "millwright.progressive";
+const CONTROL: &str = super::delivery_rollout::CONTROL;
 
 /// `delivery_baseline.run_at(c, p, pins, checks)`: runs checks in containers.
-fn run_at(_c: &mut Store, _p: &Value, _pins: &Value, _checks: &[Value]) -> Result<Vec<Value>, Error> {
+fn run_at(
+    _c: &mut Store,
+    _p: &Value,
+    _pins: &Value,
+    _checks: &[Value],
+) -> Result<Vec<Value>, Error> {
     Err(crate::pending("delivery_baseline.run_at"))
 }
 
@@ -369,7 +385,8 @@ fn work_submit(_c: &mut Store, _a: &Value, _incident: &Value) -> Result<Value, E
 
 /// `implementation()`: the digest of this module's Python source, as `Path(__file__).read_bytes()`.
 pub fn implementation(c: &Store) -> Result<String, Error> {
-    let bytes = std::fs::read(c.root.join("engine/assurance.py")).map_err(|e| value::os_error(&e))?;
+    let bytes =
+        std::fs::read(c.root.join("engine/assurance.py")).map_err(|e| value::os_error(&e))?;
     Ok(mw_core::sha256_hex(&bytes))
 }
 
@@ -433,7 +450,11 @@ pub fn effective(settings: &Value) -> Result<Value, Error> {
             let mut all: Vec<String> = classes
                 .get(name)
                 .and_then(Value::as_array)
-                .map(|a| a.iter().filter_map(|g| g.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|g| g.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             for g in globs.as_array().into_iter().flatten() {
                 all.push(text::lower(g.as_str().unwrap_or_default()));
@@ -580,12 +601,20 @@ pub fn named(obligation: &str, check: &str) -> bool {
     starts.into_iter().any(|i| {
         hay[i..].starts_with(needle.as_str())
             && !hay[..i].chars().next_back().is_some_and(text::is_word)
-            && !hay[i + needle.len()..].chars().next().is_some_and(text::is_word)
+            && !hay[i + needle.len()..]
+                .chars()
+                .next()
+                .is_some_and(text::is_word)
     })
 }
 
 /// `constraints(policy, eff, check, item)`: why a non-blocking placement is not allowed.
-pub fn constraints(policy: &Value, eff: &Value, check: &str, item: &Value) -> Result<Vec<String>, Error> {
+pub fn constraints(
+    policy: &Value,
+    eff: &Value,
+    check: &str,
+    item: &Value,
+) -> Result<Vec<String>, Error> {
     let mut reasons = Vec::new();
     let key = json!(check);
     if !local_checks(policy)?.contains_key(check) {
@@ -664,7 +693,11 @@ pub fn validate(settings: &Value, policy: &Value) -> Result<Value, Error> {
     for (check, item) in placement_items(&eff) {
         let mode = item["mode"].as_str().unwrap_or_default().to_string();
         if mode == "blocking" {
-            require(local_checks(policy)?.contains_key(&check), "unknown_check", &check)?;
+            require(
+                local_checks(policy)?.contains_key(&check),
+                "unknown_check",
+                &check,
+            )?;
             continue;
         }
         let reasons = constraints(policy, &eff, &check, &item)?;
@@ -796,7 +829,9 @@ pub fn classify(c: &Store, p: &Value, eff: &Value, paths: &[String]) -> Result<V
     } else {
         json!([])
     };
-    if !py::eq(&Value::Array(migrations(c, p)?), &previous) && !found.iter().any(|x| x == "migration") {
+    if !py::eq(&Value::Array(migrations(c, p)?), &previous)
+        && !found.iter().any(|x| x == "migration")
+    {
         found.push("migration".into());
     }
     found.sort();
@@ -837,8 +872,10 @@ pub fn calibration(c: &Store, project: &Value) -> Result<Value, Error> {
     let unresolved = escapes(c, project, Some("open"))?.len();
     let raw = 1.0 - PENALTY * unresolved as f64;
     let score = py::round(if raw > 0.0 { raw } else { 0.0 }, 2);
-    Ok(json!({"score": score, "floor": FLOOR, "penalty": PENALTY, "unresolved_escapes": unresolved,
-              "below_floor": score < FLOOR}))
+    Ok(
+        json!({"score": score, "floor": FLOOR, "penalty": PENALTY, "unresolved_escapes": unresolved,
+              "below_floor": score < FLOOR}),
+    )
 }
 
 /// `position(release)`.
@@ -925,7 +962,8 @@ pub fn ledger(c: &Store, p: &Value) -> Result<Vec<Value>, Error> {
             let release = release.as_ref().expect("visible release");
             let here = position(release)?;
             for newer in &later {
-                if py::cmp(&position(newer)?, &here).ok_or_else(|| raised("TypeError"))? == Ordering::Greater
+                if py::cmp(&position(newer)?, &here).ok_or_else(|| raised("TypeError"))?
+                    == Ordering::Greater
                     && py::eq(at(at(newer, "manifest")?, "pins")?, at(&row, "pins")?)
                 {
                     let nid = at(newer, "id")?.as_str().unwrap_or_default().to_string();
@@ -976,7 +1014,11 @@ pub fn debt(rows: &[Value], check: Option<&Value>) -> Result<Vec<Value>, Error> 
 /// `budget(eff, rows, at)`: whether one more deferral fits.
 pub fn budget(eff: &Value, rows: &[Value], at_: i64) -> Result<Value, Error> {
     let limits = at(eff, "deferral")?;
-    let releases = set_of(rows.iter().map(|r| at(r, "release").cloned()).collect::<Result<Vec<_>, _>>()?)?;
+    let releases = set_of(
+        rows.iter()
+            .map(|r| at(r, "release").cloned())
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
     let mut oldest = json!(at_);
     let mut first = true;
     for r in rows {
@@ -988,13 +1030,18 @@ pub fn budget(eff: &Value, rows: &[Value], at_: i64) -> Result<Value, Error> {
     }
     let mut reasons = Vec::new();
     let next = json!(releases.len() + 1);
-    if py::cmp(&next, at(limits, "deploys")?).ok_or_else(|| raised("TypeError"))? == Ordering::Greater {
+    if py::cmp(&next, at(limits, "deploys")?).ok_or_else(|| raised("TypeError"))?
+        == Ordering::Greater
+    {
         reasons.push("deferral_budget_deploys");
     }
     let days = at(limits, "days")?;
     if py::eq(days, &json!(0))
-        || py::cmp(&py::sub(&json!(at_), &oldest)?, &py::mul(days, &json!(86400))?)
-            .ok_or_else(|| raised("TypeError"))?
+        || py::cmp(
+            &py::sub(&json!(at_), &oldest)?,
+            &py::mul(days, &json!(86400))?,
+        )
+        .ok_or_else(|| raised("TypeError"))?
             != Ordering::Less
     {
         reasons.push("deferral_budget_days");
@@ -1045,8 +1092,12 @@ pub fn decide(
                 for x in rp.iter().chain(&rc) {
                     value::hashable(x)?;
                 }
-                if rp.iter().any(|x| x.as_str().is_some_and(|x| paths.iter().any(|p| p == x)))
-                    || rc.iter().any(|x| x.as_str().is_some_and(|x| classes.iter().any(|k| k == x)))
+                if rp
+                    .iter()
+                    .any(|x| x.as_str().is_some_and(|x| paths.iter().any(|p| p == x)))
+                    || rc
+                        .iter()
+                        .any(|x| x.as_str().is_some_and(|x| classes.iter().any(|k| k == x)))
                 {
                     hit = true;
                     break;
@@ -1074,14 +1125,22 @@ pub fn decide(
             .map(|e| at(e, "check").cloned())
             .collect::<Result<Vec<_>, _>>()?,
     )?;
-    let rows = if eff.is_some() { ledger(c, p)? } else { Vec::new() };
+    let rows = if eff.is_some() {
+        ledger(c, p)?
+    } else {
+        Vec::new()
+    };
     let at_ = now();
     let mut deferred: Vec<Value> = Vec::new();
     let policy = at(p, "policy")?;
     for check in ids {
         let k = check.as_str().unwrap_or_default();
         let item = match &eff {
-            Some(e) => get_or(&get_or(e, "placement", json!({}))?, k, json!({"mode": "blocking"}))?,
+            Some(e) => get_or(
+                &get_or(e, "placement", json!({}))?,
+                k,
+                json!({"mode": "blocking"}),
+            )?,
             None => json!({"mode": "blocking"}),
         };
         let mut why: Vec<Value> = reasons[k].as_array().cloned().unwrap_or_default();
@@ -1101,15 +1160,19 @@ pub fn decide(
             if mode == "post_deploy" {
                 let command = local_checks(policy)?.get(k).cloned().unwrap_or(json!({}));
                 let builtin = py::truthy(&get_none(&command, "builtin")?);
-                let inputs = command
-                    .as_object()
-                    .is_some_and(|m| m.contains_key("components") || m.contains_key("compare_paths"));
+                let inputs = command.as_object().is_some_and(|m| {
+                    m.contains_key("components") || m.contains_key("compare_paths")
+                });
                 if builtin || inputs {
                     why.push(json!("requires_pre_deploy_input"));
                 }
             }
             why.extend(common.iter().map(|x| json!(x)));
-            why.extend(constraints(policy, eff, k, &item)?.into_iter().map(Value::String));
+            why.extend(
+                constraints(policy, eff, k, &item)?
+                    .into_iter()
+                    .map(Value::String),
+            );
             if value::member(required, check)? {
                 why.push(json!("acceptance"));
             }
@@ -1157,9 +1220,11 @@ pub fn decide(
         Some(e) => get_none(e, "tier")?,
         None => Value::Null,
     };
-    Ok(json!({"tier": tier, "approved": eff.is_some() && !common.contains(&"approval_stale"),
+    Ok(
+        json!({"tier": tier, "approved": eff.is_some() && !common.contains(&"approval_stale"),
               "impact": if paths.is_none() { "unknown" } else { "known" }, "classes": classes,
-              "deferred": deferred, "blocking": blocking, "reasons": sorted_reasons}))
+              "deferred": deferred, "blocking": blocking, "reasons": sorted_reasons}),
+    )
 }
 
 /// `acceptance_checks(spec)`.
@@ -1192,7 +1257,9 @@ pub fn recorded(c: &Store, candidate: &Value) -> Result<Option<Value>, Error> {
         return Ok(None);
     }
     for r in c.all("release")? {
-        if py::eq(&get_none(at(&r, "manifest")?, "candidate")?, &cid) && one_of(at(&r, "state")?, &PENDING) {
+        if py::eq(&get_none(at(&r, "manifest")?, "candidate")?, &cid)
+            && one_of(at(&r, "state")?, &PENDING)
+        {
             return Ok(Some(r));
         }
     }
@@ -1216,7 +1283,13 @@ fn split(commands: &[Value], deferred: &Value) -> Result<(Vec<Value>, Vec<Value>
 }
 
 /// `apply(c, p, t, candidate, spec)`: split resolved commands, in place.
-pub fn apply(c: &Store, p: &Value, t: &Value, candidate: &Value, spec: &mut Value) -> Result<(), Error> {
+pub fn apply(
+    c: &Store,
+    p: &Value,
+    t: &Value,
+    candidate: &Value,
+    spec: &mut Value,
+) -> Result<(), Error> {
     let commands = iterate(at(spec, "commands")?)?;
     if let Some(release) = recorded(c, candidate)? {
         // Resuming a release reuses the placement it was created with, so the proof key is stable.
@@ -1253,10 +1326,15 @@ pub fn apply(c: &Store, p: &Value, t: &Value, candidate: &Value, spec: &mut Valu
     spec["commands"] = json!(keep);
     spec["deferred"] = json!(moved);
     let mut summary = Map::new();
-    for k in ["tier", "approved", "impact", "classes", "deferred", "blocking", "reasons"] {
+    for k in [
+        "tier", "approved", "impact", "classes", "deferred", "blocking", "reasons",
+    ] {
         summary.insert(k.into(), decision[k].clone());
     }
-    summary.insert("settings".into(), json!(dig(&get_none(&entry, "settings")?)?));
+    summary.insert(
+        "settings".into(),
+        json!(dig(&get_none(&entry, "settings")?)?),
+    );
     summary.insert(
         "approval".into(),
         get_none(&or_empty(&get_none(&entry, "approval")?), "digest")?,
@@ -1332,7 +1410,11 @@ pub fn widen(
     let mut classes: Vec<String> = iterate(at(&summary, "classes")?)?
         .into_iter()
         .chain(iterate(&decision["classes"])?)
-        .map(|x| x.as_str().map(String::from).ok_or_else(|| Error::new(FALLBACK, "class")))
+        .map(|x| {
+            x.as_str()
+                .map(String::from)
+                .ok_or_else(|| Error::new(FALLBACK, "class"))
+        })
         .collect::<Result<_, _>>()?;
     classes.sort();
     classes.dedup();
@@ -1416,7 +1498,10 @@ fn scope_of(
     } else {
         json!(dig(&placed(policy, settings)?)?)
     };
-    let ids: Vec<Value> = history.iter().map(|e| at(e, "id").cloned()).collect::<Result<_, _>>()?;
+    let ids: Vec<Value> = history
+        .iter()
+        .map(|e| at(e, "id").cloned())
+        .collect::<Result<_, _>>()?;
     let mut scope = json!({"project": pid, "expected": get_or(&or_empty(entry), "rev", json!(0))?,
         "project_revision": at(p, "rev")?, "settings": settings, "effective": eff,
         "placed": placed_digest, "current": entry, "implementation": implementation(c)?,
@@ -1427,19 +1512,31 @@ fn scope_of(
     let rows = ledger(c, p)?;
     let mut shown = Vec::new();
     for e in &history {
-        shown.push(json!({"id": at(e, "id")?, "check": at(e, "check")?, "release": at(e, "release")?,
+        shown.push(
+            json!({"id": at(e, "id")?, "check": at(e, "check")?, "release": at(e, "release")?,
             "version": get_none(e, "version")?, "state": get_or(e, "state", json!("open"))?,
             "ticket": get_none(e, "ticket")?, "incident": get_none(e, "incident")?,
-            "risk": get_none(e, "risk")?, "classes": get_or(e, "classes", json!([]))?}));
+            "risk": get_none(e, "risk")?, "classes": get_or(e, "classes", json!([]))?}),
+        );
     }
     let mut kept = Vec::new();
     for r in ratchets(c, pid, Some("active"))? {
-        kept.push(json!({"id": at(&r, "id")?, "check": at(&r, "check")?, "release": at(&r, "release")?,
-            "paths": at(&r, "paths")?, "classes": at(&r, "classes")?}));
+        kept.push(
+            json!({"id": at(&r, "id")?, "check": at(&r, "check")?, "release": at(&r, "release")?,
+            "paths": at(&r, "paths")?, "classes": at(&r, "classes")?}),
+        );
     }
     let owed = debt(&rows, None)?;
-    let releases = set_of(owed.iter().map(|r| at(r, "release").cloned()).collect::<Result<Vec<_>, _>>()?)?;
-    let checks = set_of(owed.iter().map(|r| at(r, "check").cloned()).collect::<Result<Vec<_>, _>>()?)?;
+    let releases = set_of(
+        owed.iter()
+            .map(|r| at(r, "release").cloned())
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
+    let checks = set_of(
+        owed.iter()
+            .map(|r| at(r, "check").cloned())
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
     let review = json!({"escapes": shown, "ratchets": kept, "calibration": calibration(c, pid)?,
         "debt": {"records": owed.len(), "releases": releases.len(), "checks": sorted_strings(&checks)?}});
     Ok((scope, review))
@@ -1448,16 +1545,23 @@ fn scope_of(
 /// `configure(c, a)`: preview or approve the client quality policy.
 fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let keys_ok = a.as_object().is_some_and(|m| {
-        m.keys()
-            .all(|k| matches!(k.as_str(), "project" | "expected" | "settings" | "approve" | "clear"))
-            && m.contains_key("settings")
+        m.keys().all(|k| {
+            matches!(
+                k.as_str(),
+                "project" | "expected" | "settings" | "approve" | "clear"
+            )
+        }) && m.contains_key("settings")
     });
     require(keys_ok, "invalid_assurance", "")?;
     let p = c.need_value("project", at(a, "project")?)?;
     let entry = stored(c, &p)?.unwrap_or(Value::Null);
     let rev = get_or(&or_empty(&entry), "rev", json!(0))?;
     let expected = a.get("expected").cloned().unwrap_or(Value::Null);
-    require(is_int(&expected) && py::eq(&expected, &rev), "stale_revision", "")?;
+    require(
+        is_int(&expected) && py::eq(&expected, &rev),
+        "stale_revision",
+        "",
+    )?;
     let settings = at(a, "settings")?.clone();
     let policy = at(&p, "policy")?.clone();
     if !settings.is_null() {
@@ -1483,7 +1587,8 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let ok = match &clear {
         Value::Array(items) => {
             let distinct = set_of(items.iter().cloned())?;
-            distinct.len() == items.len() && distinct.iter().all(|x| open.iter().any(|o| py::eq(o, x)))
+            distinct.len() == items.len()
+                && distinct.iter().all(|x| open.iter().any(|o| py::eq(o, x)))
         }
         _ => false,
     };
@@ -1504,7 +1609,9 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     )?;
     let (scope, review) = scope_of(c, &p, &entry, &settings, &clear)?;
     let Some(approve) = a.get("approve").cloned() else {
-        return Ok(json!({"scope": scope, "review": review, "approve": dig(&scope)?, "applied": false}));
+        return Ok(
+            json!({"scope": scope, "review": review, "approve": dig(&scope)?, "applied": false}),
+        );
     };
     if !py::eq(&approve, &json!(dig(&scope)?)) {
         let history: Vec<Value> = escapes(c, &pid, None)?
@@ -1526,21 +1633,49 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     }
     for eid in &clear {
         let item = c.need_value("escape", eid)?;
-        put(c, "escape", eid, &py::merge(&item, json!({"state": "cleared", "cleared_by": approve, "cleared_at": now()})), None)?;
+        put(
+            c,
+            "escape",
+            eid,
+            &py::merge(
+                &item,
+                json!({"state": "cleared", "cleared_by": approve, "cleared_at": now()}),
+            ),
+            None,
+        )?;
         // Acknowledging this specific escape retires its debt without inventing a passing run.
-        let key = py::slice(&dig(&json!([at(&item, "release")?, at(&item, "check")?]))?, None, Some(32));
+        let key = py::slice(
+            &dig(&json!([at(&item, "release")?, at(&item, "check")?]))?,
+            None,
+            Some(32),
+        );
         if let Some(row) = get_record(c, "deferral", &json!(key))?
             && py::truthy(&row)
             && py::eq(&get_none(&row, "escape")?, eid)
             && at(&row, "state")? == "escaped"
         {
-            put(c, "deferral", at(&row, "id")?, &py::merge(&row, json!({"state": "cleared", "cleared_at": now()})), None)?;
+            put(
+                c,
+                "deferral",
+                at(&row, "id")?,
+                &py::merge(&row, json!({"state": "cleared", "cleared_at": now()})),
+                None,
+            )?;
         }
         if let Some(ratchet) = get_record(c, "assurance_ratchet", eid)?
             && py::truthy(&ratchet)
         {
-            put(c, "assurance_ratchet", eid, &py::merge(&ratchet, json!({"state": "cleared",
-                "cleared_by": approve, "cleared_at": now()})), None)?;
+            put(
+                c,
+                "assurance_ratchet",
+                eid,
+                &py::merge(
+                    &ratchet,
+                    json!({"state": "cleared",
+                "cleared_by": approve, "cleared_at": now()}),
+                ),
+                None,
+            )?;
         }
     }
     let result = if settings.is_null() {
@@ -1591,7 +1726,11 @@ fn view(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let entry = stored(c, &p)?;
     let rows = ledger(c, &p)?;
     let owed = debt(&rows, None)?;
-    let releases = set_of(owed.iter().map(|r| at(r, "release").cloned()).collect::<Result<Vec<_>, _>>()?)?;
+    let releases = set_of(
+        owed.iter()
+            .map(|r| at(r, "release").cloned())
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
     let mut out = json!({"project": pid, "configured": entry.is_some(),
         "revision": match &entry { Some(e) => get_or(e, "rev", json!(0))?, None => json!(0) },
         "calibration": calibration(c, &pid)?, "ratchets": ratchets(c, &pid, Some("active"))?,
@@ -1599,11 +1738,17 @@ fn view(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "debt": {"releases": releases.len(), "records": owed.len()},
         "trace": running(c, &pid)?});
     let Some(entry) = entry else {
-        return Ok(py::merge(&out, json!({"tier": null, "effective": null, "placement": {},
-            "note": "No client quality policy. Every registered check blocks release."})));
+        return Ok(py::merge(
+            &out,
+            json!({"tier": null, "effective": null, "placement": {},
+            "note": "No client quality policy. Every registered check blocks release."}),
+        ));
     };
     let Some(eff) = settings_of(c, &p)? else {
-        return Ok(py::merge(&out, json!({"tier": null, "effective": null, "placement": {}, "invalid": true})));
+        return Ok(py::merge(
+            &out,
+            json!({"tier": null, "effective": null, "placement": {}, "invalid": true}),
+        ));
     };
     let at_ = now();
     let policy = at(&p, "policy")?.clone();
@@ -1641,10 +1786,18 @@ fn view(c: &mut Store, a: &Value) -> Result<Value, Error> {
         && py::truthy(t)
     {
         let attempt = get_none(t, "attempt")?;
-        let attempt = if py::truthy(&attempt) { attempt } else { json!("") };
+        let attempt = if py::truthy(&attempt) {
+            attempt
+        } else {
+            json!("")
+        };
         let workspace = get_record_or_empty(c, "workspace", &attempt)?;
         let cid = get_none(&workspace, "candidate")?;
-        let cid = if py::truthy(&cid) { cid } else { get_none(t, "candidate")? };
+        let cid = if py::truthy(&cid) {
+            cid
+        } else {
+            get_none(t, "candidate")?
+        };
         let _candidate = if py::truthy(&cid) {
             get_record(c, "candidate", &cid)?
         } else {
@@ -1668,7 +1821,11 @@ fn debt_view(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let mut result = json!({"project": pid, "records": rows, "outstanding": owed,
                             "trace": running(c, &pid)?});
     if let Some(eff) = settings_of(c, &p)? {
-        let checks = set_of(rows.iter().map(|r| at(r, "check").cloned()).collect::<Result<Vec<_>, _>>()?)?;
+        let checks = set_of(
+            rows.iter()
+                .map(|r| at(r, "check").cloned())
+                .collect::<Result<Vec<_>, _>>()?,
+        )?;
         let mut budgets = Map::new();
         for check in sorted_strings(&checks)? {
             let b = budget(&eff, &debt(&rows, Some(&check))?, now())?;
@@ -1695,7 +1852,9 @@ pub fn unfinished(c: &Store, project: Option<&Value>) -> Result<Vec<Value>, Erro
         .map_err(|e| Error::new("storage", e.to_string()))?;
     let mut traces = Vec::new();
     for r in rows {
-        traces.push(mw_store::stored(&r.map_err(|e| Error::new("storage", e.to_string()))?)?);
+        traces.push(mw_store::stored(
+            &r.map_err(|e| Error::new("storage", e.to_string()))?,
+        )?);
     }
     let traces = sorted_by(traces, |x| Ok(json!([at(x, "started")?, at(x, "id")?])))?;
     let mut out = Vec::new();
@@ -1722,7 +1881,10 @@ pub fn trace_revision(trace: &Value) -> Result<Value, Error> {
 }
 
 fn with_revision(trace: &Value) -> Result<Value, Error> {
-    Ok(py::merge(trace, json!({"revision": trace_revision(trace)?})))
+    Ok(py::merge(
+        trace,
+        json!({"revision": trace_revision(trace)?}),
+    ))
 }
 
 /// `running(c, project)`.
@@ -1738,7 +1900,10 @@ pub fn owes(c: &Store) -> Result<Vec<Value>, Error> {
     let sql = "select distinct json_extract(data, '$.project') from records where kind='deferral' \
                and json_extract(data, '$.state') in ('outstanding','escaped') \
                and json_extract(data, '$.mode') is not 'post_deploy'";
-    let mut stmt = c.db().prepare(sql).map_err(|e| Error::new("storage", e.to_string()))?;
+    let mut stmt = c
+        .db()
+        .prepare(sql)
+        .map_err(|e| Error::new("storage", e.to_string()))?;
     let rows = stmt
         .query_map([], |r| {
             Ok(match r.get_ref(0)? {
@@ -1787,7 +1952,11 @@ pub fn leased(trace: &Value, holder: &str) -> Result<bool, Error> {
 
 /// The holder a trace's lease names, with `default` when it names none.
 fn lease_holder(trace: &Value, default: &str) -> Result<Value, Error> {
-    get_or(&or_empty(&get_none(trace, "lease")?), "holder", json!(default))
+    get_or(
+        &or_empty(&get_none(trace, "lease")?),
+        "holder",
+        json!(default),
+    )
 }
 
 /// `take(c, trace, holder, p)`.
@@ -1826,12 +1995,16 @@ pub fn start(c: &Store, p: &Value, check: &Value, holder: &str) -> Result<Value,
     let here = position(&active)?;
     let (mut before, mut after) = (Vec::new(), Vec::new());
     for r in &rows {
-        if py::cmp(at(r, "position")?, &here).ok_or_else(|| raised("TypeError"))? != Ordering::Greater {
+        if py::cmp(at(r, "position")?, &here).ok_or_else(|| raised("TypeError"))?
+            != Ordering::Greater
+        {
             before.push(r.clone());
         }
     }
     for r in &rows {
-        if py::cmp(at(r, "position")?, &here).ok_or_else(|| raised("TypeError"))? == Ordering::Greater {
+        if py::cmp(at(r, "position")?, &here).ok_or_else(|| raised("TypeError"))?
+            == Ordering::Greater
+        {
             after.push(r.clone());
         }
     }
@@ -1850,14 +2023,19 @@ pub fn start(c: &Store, p: &Value, check: &Value, holder: &str) -> Result<Value,
     let baseline = if before.is_empty() {
         Value::Null
     } else {
-        get_none(at(&c.need_value("release", &chain[0])?, "manifest")?, "previous")?
+        get_none(
+            at(&c.need_value("release", &chain[0])?, "manifest")?,
+            "previous",
+        )?
     };
     let watch = c
         .get_value("assurance_watch", pid)?
         .unwrap_or_else(|| json!({"checks": {}}));
     let checks = at(&watch, "checks")?;
     let mark = get_none(checks, check.as_str().unwrap_or_default())?;
-    let ids = |rows: &[Value]| -> Result<Vec<Value>, Error> { rows.iter().map(|r| at(r, "id").cloned()).collect() };
+    let ids = |rows: &[Value]| -> Result<Vec<Value>, Error> {
+        rows.iter().map(|r| at(r, "id").cloned()).collect()
+    };
     let trace = json!({"project": pid, "check": check, "state": "running", "active": active_id,
         "revision": {"project": at(p, "rev")?, "format": 2}, "deferrals": ids(&before)?, "chain": chain,
         "baseline": baseline, "phase": "active", "rolled_back": ids(&after)?, "lo": 0,
@@ -1867,12 +2045,23 @@ pub fn start(c: &Store, p: &Value, check: &Value, holder: &str) -> Result<Value,
         return Err(raised("TypeError"));
     };
     let marks = py::merge(checks, json!({name.as_str(): now()}));
-    put(c, "assurance_watch", pid, &py::merge(&watch, json!({"checks": marks})), None)?;
+    put(
+        c,
+        "assurance_watch",
+        pid,
+        &py::merge(&watch, json!({"checks": marks})),
+        None,
+    )?;
     put(c, "assurance_trace", &json!(uid()), &trace, None)
 }
 
 /// `measure(c, p, release_id, check)`: one check against one release's deployed source pins.
-pub fn measure(c: &mut Store, p: &Value, release_id: &Value, check: &Value) -> Result<Value, Error> {
+pub fn measure(
+    c: &mut Store,
+    p: &Value,
+    release_id: &Value,
+    check: &Value,
+) -> Result<Value, Error> {
     let release = c.need_value("release", release_id)?;
     let pins = at(at(&release, "manifest")?, "pins")?.clone();
     let tests = match run_at(c, p, &pins, std::slice::from_ref(check)) {
@@ -1881,7 +2070,9 @@ pub fn measure(c: &mut Store, p: &Value, release_id: &Value, check: &Value) -> R
             if e.code == "superseded" {
                 return Err(e);
             }
-            return Ok(json!({"release": release_id, "state": "unavailable", "reason": e.code, "at": now()}));
+            return Ok(
+                json!({"release": release_id, "state": "unavailable", "reason": e.code, "at": now()}),
+            );
         }
         Err(e) => return Err(e),
     };
@@ -1935,7 +2126,10 @@ pub fn current_trace(c: &Store, trace: &Value) -> Result<bool, Error> {
         return Ok(false);
     }
     let deployment = get_record_or_empty(c, "deployment", project)?;
-    Ok(py::eq(&get_none(&deployment, "active")?, at(trace, "active")?))
+    Ok(py::eq(
+        &get_none(&deployment, "active")?,
+        at(trace, "active")?,
+    ))
 }
 
 /// Whether `step` would run a check for this trace, read without writing: it is current and its
@@ -1960,7 +2154,9 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
         "another holder is tracing this project",
     )?;
     let p = c.need_value("project", at(&trace, "project")?)?;
-    if !current_trace(c, &trace)? || !has_key(&local_checks(at(&p, "policy")?)?, at(&trace, "check")?)? {
+    if !current_trace(c, &trace)?
+        || !has_key(&local_checks(at(&p, "policy")?)?, at(&trace, "check")?)?
+    {
         return finish(c, &trace, "superseded", None);
     }
     let target = target_of(&trace)?;
@@ -1970,8 +2166,10 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
     let check = at(&trace, "check")?.clone();
     let result = measure(c, &p, &target, &check)?;
     let trace = c.need_value("assurance_trace", trace_id)?;
-    if !py::eq(&get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?, &json!(holder))
-        || at(&trace, "state")? != "running"
+    if !py::eq(
+        &get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?,
+        &json!(holder),
+    ) || at(&trace, "state")? != "running"
     {
         return Ok(trace); // Another holder took over after the lease expired. Its result stands.
     }
@@ -2058,7 +2256,9 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
             }
         }
     }
-    if py::cmp(at(&trace, "lo")?, at(&trace, "hi")?).ok_or_else(|| raised("TypeError"))? != Ordering::Less {
+    if py::cmp(at(&trace, "lo")?, at(&trace, "hi")?).ok_or_else(|| raised("TypeError"))?
+        != Ordering::Less
+    {
         let lo = at(&trace, "lo")?.clone();
         let failed = index(at(&trace, "chain")?, &lo)?;
         return attribute(c, &trace, &failed);
@@ -2073,14 +2273,26 @@ pub fn step(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Erro
 pub fn history(c: &mut Store, trace: &Value, remaining: Vec<Value>) -> Result<Value, Error> {
     let runs = iterate(at(trace, "runs")?)?;
     if !remaining.is_empty() && runs.len() < MAX_RUNS {
-        return save(c, &py::merge(trace, json!({"phase": "history", "remaining": remaining})));
+        return save(
+            c,
+            &py::merge(trace, json!({"phase": "history", "remaining": remaining})),
+        );
     }
     for run in &runs {
         if at(run, "state")? == "unavailable" {
             return finish(c, trace, "inconclusive", None);
         }
     }
-    finish(c, trace, if remaining.is_empty() { "passed" } else { "partial" }, None)
+    finish(
+        c,
+        trace,
+        if remaining.is_empty() {
+            "passed"
+        } else {
+            "partial"
+        },
+        None,
+    )
 }
 
 /// `attribute(c, trace, failed)`: confirm the predecessor before naming a responsible release.
@@ -2102,9 +2314,18 @@ pub fn attribute(c: &mut Store, trace: &Value, failed: &Value) -> Result<Value, 
         }
     }
     value::hashable(&previous)?;
-    let seen = observed.iter().find(|(k, _)| py::eq(k, &previous)).map(|(_, v)| v.clone());
+    let seen = observed
+        .iter()
+        .find(|(k, _)| py::eq(k, &previous))
+        .map(|(_, v)| v.clone());
     if seen.is_none() && runs.len() < MAX_RUNS {
-        return save(c, &py::merge(trace, json!({"phase": "predecessor", "previous": previous, "failed": failed})));
+        return save(
+            c,
+            &py::merge(
+                trace,
+                json!({"phase": "predecessor", "previous": previous, "failed": failed}),
+            ),
+        );
     }
     let seen = seen.unwrap_or(Value::Null);
     if seen == "failed" {
@@ -2119,11 +2340,22 @@ pub fn attribute(c: &mut Store, trace: &Value, failed: &Value) -> Result<Value, 
 /// `save(c, trace)`: also protect the next phase of a trace resumed from a legacy revision.
 pub fn save(c: &mut Store, trace: &Value) -> Result<Value, Error> {
     let revision = json!({"project": trace_revision(trace)?, "format": 2});
-    put(c, "assurance_trace", at(trace, "id")?, &py::merge(trace, json!({"revision": revision})), None)
+    put(
+        c,
+        "assurance_trace",
+        at(trace, "id")?,
+        &py::merge(trace, json!({"revision": revision})),
+        None,
+    )
 }
 
 /// `finish(c, trace, outcome, responsible)`.
-pub fn finish(c: &mut Store, trace: &Value, outcome: &str, responsible: Option<&Value>) -> Result<Value, Error> {
+pub fn finish(
+    c: &mut Store,
+    trace: &Value,
+    outcome: &str,
+    responsible: Option<&Value>,
+) -> Result<Value, Error> {
     let p = c.need_value("project", at(trace, "project")?)?;
     let check = at(trace, "check")?.clone();
     let responsible = responsible.cloned().unwrap_or(Value::Null);
@@ -2150,7 +2382,8 @@ pub fn finish(c: &mut Store, trace: &Value, outcome: &str, responsible: Option<&
     if outcome == "escape" && !py::truthy(&row) {
         outcome = "no_debt".into();
     }
-    let mut report = json!({"outcome": outcome, "finished": now(), "revision": trace_revision(trace)?});
+    let mut report =
+        json!({"outcome": outcome, "finished": now(), "revision": trace_revision(trace)?});
     if outcome != "superseded" {
         let runs = iterate(at(trace, "runs")?)?;
         let mut passed: Map<String, Value> = Map::new();
@@ -2169,21 +2402,32 @@ pub fn finish(c: &mut Store, trace: &Value, outcome: &str, responsible: Option<&
             if at(r, "status")? == "outstanding" {
                 let key = at(r, "release")?;
                 value::hashable(key)?;
-                let got = key.as_str().and_then(|k| passed.get(k)).cloned().unwrap_or(Value::Null);
+                let got = key
+                    .as_str()
+                    .and_then(|k| passed.get(k))
+                    .cloned()
+                    .unwrap_or(Value::Null);
                 if py::eq(&got, at(r, "pins")?) {
                     verified.push(r.clone());
                 }
             }
         }
         let first = index(&Value::Array(runs), &json!(0))?;
-        let how = if at(&first, "state")? == "failed" { "bisection" } else { "periodic" };
+        let how = if at(&first, "state")? == "failed" {
+            "bisection"
+        } else {
+            "periodic"
+        };
         report["verified"] = json!(clear(c, &verified, how)?);
     }
     if outcome == "escape" {
         report["responsible"] = responsible.clone();
         let release = c.need_value("release", &responsible)?;
         report["escape"] = escape(c, &p, &check, &release, &row, trace)?;
-    } else if matches!(outcome.as_str(), "no_debt" | "baseline_failing" | "inconclusive") {
+    } else if matches!(
+        outcome.as_str(),
+        "no_debt" | "baseline_failing" | "inconclusive"
+    ) {
         // No ratchet and no escape: the evidence cannot name a deferred change.
         report["incident"] = incident(c, &p, &check, trace, &outcome)?;
     } else if matches!(outcome.as_str(), "superseded" | "partial") {
@@ -2207,9 +2451,19 @@ pub fn finish(c: &mut Store, trace: &Value, outcome: &str, responsible: Option<&
         } else {
             marks.shift_remove(&name);
         }
-        put(c, "assurance_watch", pid, &py::merge(&watch, json!({"checks": marks})), None)?;
+        put(
+            c,
+            "assurance_watch",
+            pid,
+            &py::merge(&watch, json!({"checks": marks})),
+            None,
+        )?;
     }
-    let state = if outcome == "superseded" { "superseded" } else { "finished" };
+    let state = if outcome == "superseded" {
+        "superseded"
+    } else {
+        "finished"
+    };
     let mut data = py::merge(trace, report);
     data = py::merge(&data, json!({"state": state, "lease": null}));
     put(c, "assurance_trace", at(trace, "id")?, &data, None)
@@ -2222,8 +2476,17 @@ pub fn clear(c: &Store, rows: &[Value], how: &str) -> Result<Vec<Value>, Error> 
         let id = at(row, "id")?;
         let current = c.need_value("deferral", id)?;
         if at(&current, "state")? != "verified" {
-            put(c, "deferral", id, &py::merge(&current, json!({"state": "verified", "verified_by": how,
-                "verified_at": now()})), None)?;
+            put(
+                c,
+                "deferral",
+                id,
+                &py::merge(
+                    &current,
+                    json!({"state": "verified", "verified_by": how,
+                "verified_at": now()}),
+                ),
+                None,
+            )?;
             verified.push(id.clone());
         }
     }
@@ -2231,7 +2494,13 @@ pub fn clear(c: &Store, rows: &[Value], how: &str) -> Result<Vec<Value>, Error> 
 }
 
 /// `incident(c, p, check, trace, kind)`: a ticket for a failure no deferred change explains.
-pub fn incident(c: &mut Store, p: &Value, check: &Value, trace: &Value, kind: &str) -> Result<Value, Error> {
+pub fn incident(
+    c: &mut Store,
+    p: &Value,
+    check: &Value,
+    trace: &Value,
+    kind: &str,
+) -> Result<Value, Error> {
     let active = at(trace, "active")?;
     let release = c.need_value("release", active)?;
     let key = dig(&json!([at(p, "id")?, check, kind, active]))?;
@@ -2300,33 +2569,59 @@ pub fn escape(
         Some(e) if py::truthy(&paths) => {
             let path_list: Vec<String> = iterate(&paths)?
                 .into_iter()
-                .map(|x| x.as_str().map(String::from).ok_or_else(|| raised("AttributeError")))
+                .map(|x| {
+                    x.as_str()
+                        .map(String::from)
+                        .ok_or_else(|| raised("AttributeError"))
+                })
                 .collect::<Result<_, _>>()?;
             json!(classify(c, p, e, &path_list)?)
         }
         _ => json!([]),
     };
     // Record the judgment as it was made; the classes it matches under today's globs are recorded too.
-    let entry = put(c, "escape", &key, &json!({"project": pid, "check": check, "release": at(release, "id")?,
+    let entry = put(
+        c,
+        "escape",
+        &key,
+        &json!({"project": pid, "check": check, "release": at(release, "id")?,
         "version": at(manifest, "version")?, "pins": at(manifest, "pins")?,
         "ticket": get_none(&row_or, "ticket")?, "risk": get_none(&row_or, "risk")?,
         "classes": get_or(&row_or, "classes", json!([]))?, "classes_now": classes_now, "paths": paths,
         "incident": at(&ticket, "id")?, "runs": at(trace, "runs")?, "trace": at(trace, "id")?,
-        "recorded": now(), "state": "open"}), None)?;
+        "recorded": now(), "state": "open"}),
+        None,
+    )?;
     if py::truthy(row) {
         let current = c.need_value("deferral", at(row, "id")?)?;
-        put(c, "deferral", at(row, "id")?, &py::merge(&current, json!({"state": "escaped", "escape": key})), None)?;
+        put(
+            c,
+            "deferral",
+            at(row, "id")?,
+            &py::merge(&current, json!({"state": "escaped", "escape": key})),
+            None,
+        )?;
     }
     let mut classes: Vec<String> = iterate(at(&entry, "classes")?)?
         .into_iter()
         .chain(iterate(at(&entry, "classes_now")?)?)
-        .map(|x| x.as_str().map(String::from).ok_or_else(|| Error::new(FALLBACK, "class")))
+        .map(|x| {
+            x.as_str()
+                .map(String::from)
+                .ok_or_else(|| Error::new(FALLBACK, "class"))
+        })
         .collect::<Result<_, _>>()?;
     classes.sort();
     classes.dedup();
-    put(c, "assurance_ratchet", &key, &json!({"project": pid, "escape": key, "check": check,
+    put(
+        c,
+        "assurance_ratchet",
+        &key,
+        &json!({"project": pid, "escape": key, "check": check,
         "release": at(release, "id")?, "paths": paths, "classes": classes, "state": "active",
-        "created": now()}), None)?;
+        "created": now()}),
+        None,
+    )?;
     Ok(entry)
 }
 
@@ -2340,15 +2635,27 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let p = c.need_value("project", at(a, "project")?)?;
     let pid = at(&p, "id")?.clone();
     let deployment = get_record_or_empty(c, "deployment", &pid)?;
-    require(py::truthy(&get_none(&deployment, "active")?), "no_active_release", "")?;
+    require(
+        py::truthy(&get_none(&deployment, "active")?),
+        "no_active_release",
+        "",
+    )?;
     let holder = format!(
         "rpc:{}",
-        if c.request.is_empty() { uid() } else { c.request.clone() }
+        if c.request.is_empty() {
+            uid()
+        } else {
+            c.request.clone()
+        }
     );
     let policy = at(&p, "policy")?.clone();
     let mut selected: Vec<Value> = match a.get("check") {
         Some(check) => {
-            require(has_key(&local_checks(&policy)?, check)?, "unknown_check", "")?;
+            require(
+                has_key(&local_checks(&policy)?, check)?,
+                "unknown_check",
+                "",
+            )?;
             vec![check.clone()]
         }
         None => {
@@ -2384,7 +2691,10 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
         results.push(complete(c, at(&trace, "id")?, &holder)?);
     }
     let active = at(&c.need_value("deployment", &pid)?, "active")?.clone();
-    let results: Vec<Value> = results.iter().map(with_revision).collect::<Result<_, _>>()?;
+    let results: Vec<Value> = results
+        .iter()
+        .map(with_revision)
+        .collect::<Result<_, _>>()?;
     Ok(json!({"project": pid, "release": active, "results": results}))
 }
 
@@ -2415,7 +2725,9 @@ fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<
 pub fn complete(c: &mut Store, trace_id: &Value, holder: &str) -> Result<Value, Error> {
     let mut trace = c.need_value("assurance_trace", trace_id)?;
     let outcome = (|| -> Result<Value, Error> {
-        while at(&trace, "state")? == "running" && py::eq(&lease_holder(&trace, holder)?, &json!(holder)) {
+        while at(&trace, "state")? == "running"
+            && py::eq(&lease_holder(&trace, holder)?, &json!(holder))
+        {
             trace = step(c, trace_id, holder)?;
             c.checkpoint()?;
         }
@@ -2436,9 +2748,18 @@ pub fn release(c: &mut Store, trace_id: &Value, holder: &str) -> Result<(), Erro
     c.lock()?;
     if let Some(trace) = get_record(c, "assurance_trace", trace_id)?
         && py::truthy(&trace)
-        && py::eq(&get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?, &json!(holder))
+        && py::eq(
+            &get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?,
+            &json!(holder),
+        )
     {
-        put(c, "assurance_trace", trace_id, &py::merge(&trace, json!({"lease": null})), None)?;
+        put(
+            c,
+            "assurance_trace",
+            trace_id,
+            &py::merge(&trace, json!({"lease": null})),
+            None,
+        )?;
     }
     c.checkpoint()
 }
@@ -2447,14 +2768,22 @@ pub fn release(c: &mut Store, trace_id: &Value, holder: &str) -> Result<(), Erro
 pub fn due(c: &Store, p: &Value) -> Result<Option<(Value, Value)>, Error> {
     let eff = settings_of(c, p)?;
     let pid = at(p, "id")?;
-    let watch = get_or(&get_record_or_empty(c, "assurance_watch", pid)?, "checks", json!({}))?;
+    let watch = get_or(
+        &get_record_or_empty(c, "assurance_watch", pid)?,
+        "checks",
+        json!({}),
+    )?;
     let mut rows = Vec::new();
     for r in debt(&ledger(c, p)?, None)? {
         if get_none(&r, "mode")? != "post_deploy" {
             rows.push(r);
         }
     }
-    let owed = set_of(rows.iter().map(|r| at(r, "check").cloned()).collect::<Result<Vec<_>, _>>()?)?;
+    let owed = set_of(
+        rows.iter()
+            .map(|r| at(r, "check").cloned())
+            .collect::<Result<Vec<_>, _>>()?,
+    )?;
     let known = local_checks(at(p, "policy")?)?;
     let both: Vec<Value> = owed
         .into_iter()
@@ -2467,7 +2796,11 @@ pub fn due(c: &Store, p: &Value) -> Result<Option<(Value, Value)>, Error> {
             Some(e) => get_or(e, "placement", json!({}))?,
             None => json!({}),
         };
-        let cadence = get_or(&get_or(&placement, k, json!({}))?, "cadence_seconds", json!(DEFAULT_CADENCE))?;
+        let cadence = get_or(
+            &get_or(&placement, k, json!({}))?,
+            "cadence_seconds",
+            json!(DEFAULT_CADENCE),
+        )?;
         let mut since = get_none(&watch, k)?;
         if since.is_null() {
             let mut first = true;
@@ -2495,7 +2828,13 @@ pub fn due(c: &Store, p: &Value) -> Result<Option<(Value, Value)>, Error> {
 
 /// The exceptions `schedule` catches: core errors, OSError, ValueError, TypeError and KeyError.
 fn scheduling_error(e: &Error) -> bool {
-    let mut names = vec!["ValueError", "TypeError", "KeyError", "JSONDecodeError", "UnicodeDecodeError"];
+    let mut names = vec![
+        "ValueError",
+        "TypeError",
+        "KeyError",
+        "JSONDecodeError",
+        "UnicodeDecodeError",
+    ];
     names.extend_from_slice(OS_ERRORS);
     caught(e, true, &names)
 }
@@ -2525,7 +2864,11 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
         Ok(x) => x,
         Err(e) if scheduling_error(&e) => {
             savepoint(c, "ROLLBACK TO assurance_watch")?;
-            let logged = c.event("assurance.deferred", "schedule", &json!({"reason": reason_of(&e)}));
+            let logged = c.event(
+                "assurance.deferred",
+                "schedule",
+                &json!({"reason": reason_of(&e)}),
+            );
             savepoint(c, "RELEASE assurance_watch")?;
             logged?;
             None
@@ -2551,10 +2894,19 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
     let stepped = (|| -> Result<(), Error> {
         let trace = step(c, &trace_id, &holder)?;
         if at(&trace, "state")? == "running"
-            && py::eq(&get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?, &json!(holder))
+            && py::eq(
+                &get_none(&or_empty(&get_none(&trace, "lease")?), "holder")?,
+                &json!(holder),
+            )
         {
             // The tick holds the lease for one step only. The next tick continues at once.
-            put(c, "assurance_trace", &trace_id, &py::merge(&trace, json!({"lease": null})), None)?;
+            put(
+                c,
+                "assurance_trace",
+                &trace_id,
+                &py::merge(&trace, json!({"lease": null})),
+                None,
+            )?;
             c.wake_by(now());
         }
         Ok(())
@@ -2562,15 +2914,20 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
     match stepped {
         Err(e) if scheduling_error(&e) => {
             release(c, &trace_id, &holder)?;
-            c.event("assurance.deferred", &py::str(&project),
-                &json!({"trace": trace_id, "reason": reason_of(&e)}))
+            c.event(
+                "assurance.deferred",
+                &py::str(&project),
+                &json!({"trace": trace_id, "reason": reason_of(&e)}),
+            )
         }
         other => other,
     }
 }
 
 fn savepoint(c: &Store, q: &str) -> Result<(), Error> {
-    c.db().execute_batch(q).map_err(|e| Error::new("storage", e.to_string()))
+    c.db()
+        .execute_batch(q)
+        .map_err(|e| Error::new("storage", e.to_string()))
 }
 
 /// The guarded part of `schedule`: pick the trace to resume or the check to start.
@@ -2608,7 +2965,12 @@ fn choose(
                 }
             }
             match free {
-                Some(x) => items.push((json!(0), project.clone(), at(&x, "id")?.clone(), Value::Null)),
+                Some(x) => items.push((
+                    json!(0),
+                    project.clone(),
+                    at(&x, "id")?.clone(),
+                    Value::Null,
+                )),
                 None => {
                     let mut soonest: Option<Value> = None;
                     for x in &open {
@@ -2676,8 +3038,8 @@ fn choose(
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match op {
-        "check.predict" => Err(crate::pending("check_placement.predict")),
-        "check.calibration" => Err(crate::pending("check_placement.calibration")),
+        "check.predict" => super::check_placement::predict(c, a),
+        "check.calibration" => super::check_placement::calibration(c, a),
         "assurance.plan" => view(c, a),
         "check.debt" => debt_view(c, a),
         "assurance.configure" => {

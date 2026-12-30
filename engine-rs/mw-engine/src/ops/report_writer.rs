@@ -206,7 +206,10 @@ pub fn journal<R>(
             let parsed = match pyjson::loads(line) {
                 Ok(v) => v,
                 Err(pyjson::Loads::Unrepresentable) => {
-                    return Err(Error::new(FALLBACK, "journal line outside Rust's exact range"));
+                    return Err(Error::new(
+                        FALLBACK,
+                        "journal line outside Rust's exact range",
+                    ));
                 }
                 Err(pyjson::Loads::Invalid(_)) => return Err(history()),
             };
@@ -250,7 +253,10 @@ pub fn journal<R>(
 /// `registration(c, app)`: whether the journal must be created, for the setup plan.
 pub fn registration(c: &mut Store, app: &Value) -> Result<Value, Error> {
     let (path, owner) = location(c, app)?;
-    let known = c.get("report_writer", &py::str(value::getitem(app, "repository_id")?))?;
+    let known = c.get(
+        "report_writer",
+        &py::str(value::getitem(app, "repository_id")?),
+    )?;
     let known = known.filter(py::truthy);
     if let Some(k) = &known {
         require(
@@ -279,16 +285,21 @@ pub fn register(c: &mut Store, app: &Value, plan: &Value) -> Result<(), Error> {
     }
     journal(c, app, |c, _| {
         // Also cover a retry after the file was linked but before the directory was synced.
-        let dir = File::open(path.parent().unwrap_or(Path::new("")))
-            .map_err(|e| value::os_error(&e))?;
+        let dir =
+            File::open(path.parent().unwrap_or(Path::new(""))).map_err(|e| value::os_error(&e))?;
         fsync(&dir)?;
         drop(dir);
         let repository = py::str(value::getitem(app, "repository_id")?);
-        if !c.get("report_writer", &repository)?.is_some_and(|r| py::truthy(&r)) {
+        if !c
+            .get("report_writer", &repository)?
+            .is_some_and(|r| py::truthy(&r))
+        {
             c.put(
                 "report_writer",
                 &repository,
-                json!({"owner": owner, "tip": owner}).as_object().expect("dict"),
+                json!({"owner": owner, "tip": owner})
+                    .as_object()
+                    .expect("dict"),
                 None,
             )?;
         }

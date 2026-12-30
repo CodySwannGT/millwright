@@ -1,7 +1,5 @@
 //! Port of `engine/review_protocol.py`: one bounded document for an isolated reviewer, and the
 //! check of the reviewer's signed answer. No execution, identity or policy from the diff.
-//!
-//! The final secret scan uses `delivery_checks.SECRET`, which is not in Rust yet (`pending`).
 
 use crate::py::{self, value};
 use crate::pylib::{printable::isprintable, text};
@@ -36,7 +34,8 @@ pub fn packet(scope: &Value, rules: &Value, diffs: &Value) -> Result<Value, Erro
         return Err(Error::new(mw_store::FALLBACK, "scope is not a dict"));
     };
     let bound = py::merge(scope, json!({"files": files, "rules": digest(rules)?}));
-    let result = json!({"scope": bound, "request": digest(&bound)?, "rules": rules, "diffs": diffs});
+    let result =
+        json!({"scope": bound, "request": digest(&bound)?, "rules": rules, "diffs": diffs});
     // canonical() escapes every non-ASCII character, so its length in characters is its length in bytes.
     require(
         !files_in.is_empty() && files_in.len() <= 256 && canonical(&result)?.len() <= 1 << 20,
@@ -66,7 +65,14 @@ fn at<'a>(d: &'a Value, key: &str) -> Result<&'a Value, Error> {
 pub fn validate(packet: &Value, data: &Value) -> Result<(), Error> {
     let scope = at(packet, "scope")?;
     const KEYS: [&str; 8] = [
-        "request", "provider", "effort", "pins", "coverage", "verdict", "findings", "reference",
+        "request",
+        "provider",
+        "effort",
+        "pins",
+        "coverage",
+        "verdict",
+        "findings",
+        "reference",
     ];
     let shaped = data
         .as_object()
@@ -91,11 +97,17 @@ pub fn validate(packet: &Value, data: &Value) -> Result<(), Error> {
     } else {
         "approved"
     };
-    let ok = matches!(findings, Value::Array(f) if f.len() <= 64) && *at(data, "verdict")? == verdict;
+    let ok =
+        matches!(findings, Value::Array(f) if f.len() <= 64) && *at(data, "verdict")? == verdict;
     require(ok, ERROR, "")?;
     for f in findings.as_array().into_iter().flatten() {
         let ok = match f {
-            Value::Object(m) if m.len() == 3 && ["path", "line", "summary"].iter().all(|k| m.contains_key(*k)) => {
+            Value::Object(m)
+                if m.len() == 3
+                    && ["path", "line", "summary"]
+                        .iter()
+                        .all(|k| m.contains_key(*k)) =>
+            {
                 let path_ok = match &m["path"] {
                     Value::String(p) => match at(scope, "files")? {
                         Value::Object(files) => files.contains_key(p),
@@ -119,8 +131,12 @@ pub fn validate(packet: &Value, data: &Value) -> Result<(), Error> {
         };
         require(ok, ERROR, "")?;
     }
-    canonical(data)?;
-    Err(crate::pending("delivery_checks.SECRET"))
+    let text = canonical(data)?;
+    require(
+        !super::delivery_checks::SECRET.is_match(text.as_bytes()),
+        ERROR,
+        "",
+    )
 }
 
 #[cfg(test)]
@@ -131,16 +147,21 @@ mod tests {
         match v {
             Value::Object(m) if m.len() == 1 && m.contains_key("__repeat__") => {
                 let r = &m["__repeat__"];
-                json!(r[0].as_str().unwrap().repeat(r[1].as_u64().unwrap() as usize))
+                json!(
+                    r[0].as_str()
+                        .unwrap()
+                        .repeat(r[1].as_u64().unwrap() as usize)
+                )
             }
-            Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), expand(x))).collect()),
+            Value::Object(m) => {
+                Value::Object(m.iter().map(|(k, x)| (k.clone(), expand(x))).collect())
+            }
             Value::Array(a) => Value::Array(a.iter().map(expand).collect()),
             _ => v.clone(),
         }
     }
 
-    /// Outcomes recorded from Python by `vectors/review_protocol.py`. Until `delivery_checks.SECRET`
-    /// is in Rust, a case that reached Python's final secret scan must fall back here.
+    /// Outcomes recorded from Python by `vectors/review_protocol.py`.
     #[test]
     fn matches_python_vectors() {
         let cases: Value =
@@ -153,11 +174,6 @@ mod tests {
                     .map(|v| json!(mw_core::digest(&v).unwrap())),
                 _ => validate(&args[0], &args[1]).map(|_| Value::Null),
             };
-            if expect["secret_scan"] == true {
-                let e = got.expect_err("secret scan is pending");
-                assert_eq!(e.code, mw_store::FALLBACK, "{case}");
-                continue;
-            }
             let got = match got {
                 Ok(v) => json!({"ok": v}),
                 Err(e) => match e.exception {

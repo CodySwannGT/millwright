@@ -1,4 +1,5 @@
-"""Generate src/pylib/printable.rs. Run: python3 -I -B vectors/printable.py > src/pylib/printable.rs"""
+"""Generate src/pylib/printable.rs (then `cargo fmt`). Run from engine-rs/mw-engine:
+python3 -I -B vectors/printable.py > src/pylib/printable.rs"""
 import sys, unicodedata
 out, start = [], None
 for c in range(0x110000):

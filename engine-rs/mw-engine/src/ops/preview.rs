@@ -4,13 +4,12 @@
 //!
 //! The HTTP layer reproduces what `http.server.BaseHTTPRequestHandler` sends for this handler: an
 //! HTTP/1.0 status line, `Server` and `Date` headers, its error page and one request per connection.
-//! The `Server` header names this implementation instead of a Python version. Fetching the page
-//! from the container (`delivery_checks.response`) is not in Rust yet (`pending`); when it is reached
-//! the connection closes without a response, as Python does when the handler raises.
+//! The `Server` header names this implementation instead of a Python version. Where Python's
+//! handler raises, the connection closes without a response, as it does in Python.
 
 use mw_store::{Error, Open, Store, uid};
 use serde_json::Value;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -20,27 +19,167 @@ const SERVER: &str = "BaseHTTP/0.6 millwright";
 /// `http.server.DEFAULT_ERROR_MESSAGE` of Python 3.14.
 const ERROR_PAGE: &str = "<!DOCTYPE HTML>\n<html lang=\"en\">\n    <head>\n        <meta charset=\"utf-8\">\n        <style type=\"text/css\">\n            :root {\n                color-scheme: light dark;\n            }\n        </style>\n        <title>Error response</title>\n    </head>\n    <body>\n        <h1>Error response</h1>\n        <p>Error code: {code}</p>\n        <p>Message: {message}.</p>\n        <p>Error code explanation: {code} - {explain}.</p>\n    </body>\n</html>\n";
 
-/// `BaseHTTPRequestHandler.responses` for the codes this server sends.
-fn reason(code: u16) -> (&'static str, &'static str) {
+/// `BaseHTTPRequestHandler.responses` (Python 3.14): the short and long text of each status.
+fn reason(code: i64) -> (&'static str, &'static str) {
     match code {
+        100 => ("Continue", "Request received, please continue"),
+        101 => (
+            "Switching Protocols",
+            "Switching to new protocol; obey Upgrade header",
+        ),
+        102 => ("Processing", "Server is processing the request"),
+        103 => ("Early Hints", "Headers sent to prepare for the response"),
+        200 => ("OK", "Request fulfilled, document follows"),
+        201 => ("Created", "Document created, URL follows"),
+        202 => (
+            "Accepted",
+            "Request accepted, processing continues off-line",
+        ),
+        203 => (
+            "Non-Authoritative Information",
+            "Request fulfilled from cache",
+        ),
+        204 => ("No Content", "Request fulfilled, nothing follows"),
+        205 => ("Reset Content", "Clear input form for further input"),
+        206 => ("Partial Content", "Partial content follows"),
+        207 => (
+            "Multi-Status",
+            "Response contains multiple statuses in the body",
+        ),
+        208 => ("Already Reported", "Operation has already been reported"),
+        226 => ("IM Used", "Request completed using instance manipulations"),
+        300 => (
+            "Multiple Choices",
+            "Object has several resources -- see URI list",
+        ),
+        301 => (
+            "Moved Permanently",
+            "Object moved permanently -- see URI list",
+        ),
+        302 => ("Found", "Object moved temporarily -- see URI list"),
         303 => ("See Other", "Object moved -- see Method and URL list"),
+        304 => ("Not Modified", "Document has not changed since given time"),
+        305 => (
+            "Use Proxy",
+            "You must use proxy specified in Location to access this resource",
+        ),
+        307 => (
+            "Temporary Redirect",
+            "Object moved temporarily -- see URI list",
+        ),
+        308 => (
+            "Permanent Redirect",
+            "Object moved permanently -- see URI list",
+        ),
         400 => ("Bad Request", "Bad request syntax or unsupported method"),
+        401 => ("Unauthorized", "No permission -- see authorization schemes"),
+        402 => ("Payment Required", "No payment -- see charging schemes"),
         403 => (
             "Forbidden",
             "Request forbidden -- authorization will not help",
         ),
         404 => ("Not Found", "Nothing matches the given URI"),
+        405 => (
+            "Method Not Allowed",
+            "Specified method is invalid for this resource",
+        ),
+        406 => ("Not Acceptable", "URI not available in preferred format"),
+        407 => (
+            "Proxy Authentication Required",
+            "You must authenticate with this proxy before proceeding",
+        ),
+        408 => ("Request Timeout", "Request timed out; try again later"),
+        409 => ("Conflict", "Request conflict"),
         410 => (
             "Gone",
             "URI no longer exists and has been permanently removed",
         ),
+        411 => ("Length Required", "Client must specify Content-Length"),
+        412 => ("Precondition Failed", "Precondition in headers is false"),
+        413 => ("Content Too Large", "Content is too large"),
         414 => ("URI Too Long", "URI is too long"),
+        415 => (
+            "Unsupported Media Type",
+            "Entity body in unsupported format",
+        ),
+        416 => ("Range Not Satisfiable", "Cannot satisfy request range"),
+        417 => (
+            "Expectation Failed",
+            "Expect condition could not be satisfied",
+        ),
+        418 => (
+            "I'm a Teapot",
+            "Server refuses to brew coffee because it is a teapot",
+        ),
+        421 => (
+            "Misdirected Request",
+            "Server is not able to produce a response",
+        ),
+        422 => (
+            "Unprocessable Content",
+            "Server is not able to process the contained instructions",
+        ),
+        423 => ("Locked", "Resource of a method is locked"),
+        424 => (
+            "Failed Dependency",
+            "Dependent action of the request failed",
+        ),
+        425 => (
+            "Too Early",
+            "Server refuses to process a request that might be replayed",
+        ),
+        426 => (
+            "Upgrade Required",
+            "Server refuses to perform the request using the current protocol",
+        ),
+        428 => (
+            "Precondition Required",
+            "The origin server requires the request to be conditional",
+        ),
+        429 => (
+            "Too Many Requests",
+            "The user has sent too many requests in a given amount of time (\"rate limiting\")",
+        ),
         431 => (
             "Request Header Fields Too Large",
             "The server is unwilling to process the request because its header fields are too large",
         ),
+        451 => (
+            "Unavailable For Legal Reasons",
+            "The server is denying access to the resource as a consequence of a legal demand",
+        ),
+        500 => ("Internal Server Error", "Server got itself in trouble"),
         501 => ("Not Implemented", "Server does not support this operation"),
+        502 => ("Bad Gateway", "Invalid responses from another server/proxy"),
+        503 => (
+            "Service Unavailable",
+            "The server cannot process the request due to a high load",
+        ),
+        504 => (
+            "Gateway Timeout",
+            "The gateway server did not receive a timely response",
+        ),
         505 => ("HTTP Version Not Supported", "Cannot fulfill request"),
+        506 => (
+            "Variant Also Negotiates",
+            "Server has an internal configuration error",
+        ),
+        507 => (
+            "Insufficient Storage",
+            "Server is not able to store the representation",
+        ),
+        508 => (
+            "Loop Detected",
+            "Server encountered an infinite loop while processing a request",
+        ),
+        510 => (
+            "Not Extended",
+            "Request does not meet the resource access policy",
+        ),
+        511 => (
+            "Network Authentication Required",
+            "The client needs to authenticate to gain network access",
+        ),
         _ => ("", ""),
     }
 }
@@ -135,12 +274,12 @@ impl Request {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Reply {
     Response {
-        code: u16,
+        code: i64,
         headers: Vec<(String, String)>,
         body: Vec<u8>,
     },
     Error {
-        code: u16,
+        code: i64,
         message: Option<String>,
     },
     Nothing,
@@ -244,15 +383,47 @@ impl Preview {
                 message: None,
             };
         }
-        // `checks.response(e["container"], self.path)` runs `docker exec` in the environment.
-        let _ = crate::pending("delivery_checks.response");
-        Reply::Nothing
+        // `res = checks.response(e["container"], self.path)`: one GET inside the container. An
+        // error escapes the handler before anything is sent.
+        let Some(Value::String(container)) = e.get("container") else {
+            return Reply::Nothing;
+        };
+        let Ok(res) = super::delivery_checks::response(container, &q.path) else {
+            return Reply::Nothing;
+        };
+        let Some(code) = res.get("status").and_then(Value::as_i64) else {
+            return Reply::Nothing;
+        };
+        let kind = if q.path.ends_with(".js") {
+            "application/javascript"
+        } else {
+            "text/html"
+        };
+        // The headers are sent before the content is decoded; a bad body ends the response there.
+        let body = match res.get("content") {
+            Some(Value::String(content)) => {
+                super::delivery_checks::b64decode(content).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        Reply::Response {
+            code,
+            headers: vec![
+                ("Cache-Control".into(), "no-store".into()),
+                (
+                    "Content-Security-Policy".into(),
+                    "default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; frame-ancestors 'none'".into(),
+                ),
+                ("Content-Type".into(), kind.into()),
+            ],
+            body,
+        }
     }
 
     /// The environment record under a fresh request, or the reply for a refused grant. `Err` for
     /// what Python's handler maps to 410 (core.Error, sqlite3.Error, OSError).
     fn state(&self, home: &Path) -> Result<Result<serde_json::Map<String, Value>, Reply>, Error> {
-        let mut c = match Store::open(home, &self.root, &uid(), false) {
+        let c = match Store::open(home, &self.root, &uid(), false) {
             Open::Ready(c) => c,
             Open::Failed(e) => return Err(e),
             // A home only Python opens: the request is not served here.
@@ -282,7 +453,10 @@ impl Preview {
                     if !crate::py::truthy(worker.get("enabled")?) {
                         return Some(true);
                     }
-                    Some(!crate::py::eq(g.get("generation")?, worker.get("generation")?))
+                    Some(!crate::py::eq(
+                        g.get("generation")?,
+                        worker.get("generation")?,
+                    ))
                 };
                 match refused() {
                     None => return Ok(Err(Reply::Nothing)),
@@ -327,10 +501,14 @@ fn handle(preview: &Preview, stream: TcpStream) {
     };
     if line.len() > 65536 {
         q.version = String::new();
-        return send(&mut out, &q, Reply::Error {
-            code: 414,
-            message: None,
-        });
+        return send(
+            &mut out,
+            &q,
+            Reply::Error {
+                code: 414,
+                message: None,
+            },
+        );
     }
     if line.is_empty() {
         return;
@@ -353,33 +531,49 @@ fn handle(preview: &Preview, stream: TcpStream) {
                 })
         });
         if !valid {
-            return send(&mut out, &q, Reply::Error {
-                code: 400,
-                message: Some(format!("Bad request version ({})", repr(version))),
-            });
+            return send(
+                &mut out,
+                &q,
+                Reply::Error {
+                    code: 400,
+                    message: Some(format!("Bad request version ({})", repr(version))),
+                },
+            );
         }
         let n = numbers.unwrap_or_default();
         let major: u64 = n[0].parse().unwrap_or(0);
         if major >= 2 {
-            return send(&mut out, &q, Reply::Error {
-                code: 505,
-                message: Some(format!("Invalid HTTP version ({})", &version[5..])),
-            });
+            return send(
+                &mut out,
+                &q,
+                Reply::Error {
+                    code: 505,
+                    message: Some(format!("Invalid HTTP version ({})", &version[5..])),
+                },
+            );
         }
         q.version = version.to_string();
     }
     if !(2..=3).contains(&words.len()) {
-        return send(&mut out, &q, Reply::Error {
-            code: 400,
-            message: Some(format!("Bad request syntax ({})", repr(text))),
-        });
+        return send(
+            &mut out,
+            &q,
+            Reply::Error {
+                code: 400,
+                message: Some(format!("Bad request syntax ({})", repr(text))),
+            },
+        );
     }
     let (command, path) = (words[0], words[1]);
     if words.len() == 2 && command != "GET" {
-        return send(&mut out, &q, Reply::Error {
-            code: 400,
-            message: Some(format!("Bad HTTP/0.9 request type ({})", repr(command))),
-        });
+        return send(
+            &mut out,
+            &q,
+            Reply::Error {
+                code: 400,
+                message: Some(format!("Bad HTTP/0.9 request type ({})", repr(command))),
+            },
+        );
     }
     q.command = command.to_string();
     q.path = if path.starts_with("//") {
@@ -400,33 +594,47 @@ fn handle(preview: &Preview, stream: TcpStream) {
                 return;
             }
             if h.len() > 65536 {
-                return send(&mut out, &q, Reply::Error {
-                    code: 431,
-                    message: Some("Line too long".into()),
-                });
+                return send(
+                    &mut out,
+                    &q,
+                    Reply::Error {
+                        code: 431,
+                        message: Some("Line too long".into()),
+                    },
+                );
             }
             if h.is_empty() || h == b"\r\n" || h == b"\n" {
                 break;
             }
             if q.headers.len() >= 100 {
-                return send(&mut out, &q, Reply::Error {
-                    code: 431,
-                    message: Some("Too many headers".into()),
-                });
+                return send(
+                    &mut out,
+                    &q,
+                    Reply::Error {
+                        code: 431,
+                        message: Some("Too many headers".into()),
+                    },
+                );
             }
             let text: String = h.iter().map(|&b| b as char).collect();
             if let Some((name, value)) = text.split_once(':') {
-                let value = value.trim_start_matches([' ', '\t']).trim_end_matches(['\r', '\n']);
+                let value = value
+                    .trim_start_matches([' ', '\t'])
+                    .trim_end_matches(['\r', '\n']);
                 q.headers.push((name.to_string(), value.to_string()));
             }
         }
     }
     if q.command != "GET" {
         let message = format!("Unsupported method ({})", repr(&q.command));
-        return send(&mut out, &q, Reply::Error {
-            code: 501,
-            message: Some(message),
-        });
+        return send(
+            &mut out,
+            &q,
+            Reply::Error {
+                code: 501,
+                message: Some(message),
+            },
+        );
     }
     let reply = preview.get(&q);
     send(&mut out, &q, reply);
@@ -478,7 +686,12 @@ fn send(out: &mut TcpStream, q: &Request, reply: Reply) {
 
 /// `preview.py` as a program: `args` are `env, generation, expires, grant`; `token` is the line read
 /// from standard input. Prints the port, then serves until `expires`.
-pub fn main(root: &Path, args: &[String], token: &str, stdout: &mut impl Write) -> Result<(), Error> {
+pub fn main(
+    root: &Path,
+    args: &[String],
+    token: &str,
+    stdout: &mut impl Write,
+) -> Result<(), Error> {
     let [env, generation, expires_text, grant] = args else {
         return Err(Error::raised("ValueError"));
     };

@@ -880,8 +880,8 @@ fn delivery_preflight(_c: &mut Store, _cand: &Value) -> Result<Preflight, Error>
     Err(crate::pending("delivery.preflight"))
 }
 
-fn assurance_changed(_cand: &Value) -> Result<Value, Error> {
-    Err(crate::pending("assurance.changed"))
+fn assurance_changed(cand: &Value) -> Result<Value, Error> {
+    Ok(crate::ops::assurance::changed(cand)?.map_or(Value::Null, |paths| serde_json::json!(paths)))
 }
 
 #[cfg(test)]

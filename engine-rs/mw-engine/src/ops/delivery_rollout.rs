@@ -972,35 +972,35 @@ fn ops_secret(
     Err(crate::pending("ops.secret"))
 }
 
-fn assurance_stored(_c: &mut Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("assurance.stored"))
+fn assurance_stored(c: &mut Store, p: &Value) -> Result<Value, Error> {
+    Ok(crate::ops::assurance::stored(c, p)?.unwrap_or(Value::Null))
 }
 
-fn assurance_settings_of(_c: &mut Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("assurance.settings_of"))
+fn assurance_settings_of(c: &mut Store, p: &Value) -> Result<Value, Error> {
+    Ok(crate::ops::assurance::settings_of(c, p)?.unwrap_or(Value::Null))
 }
 
-fn assurance_approval_valid(_p: &Value, _entry: &Value) -> Result<bool, Error> {
-    Err(crate::pending("assurance.approval_valid"))
+fn assurance_approval_valid(p: &Value, entry: &Value) -> Result<bool, Error> {
+    crate::ops::assurance::approval_valid(p, entry)
 }
 
-fn assurance_lease_seconds(_p: &Value) -> Result<i64, Error> {
-    Err(crate::pending("assurance.lease_seconds"))
+fn assurance_lease_seconds(p: &Value) -> Result<i64, Error> {
+    crate::ops::assurance::lease_seconds(p)
 }
 
-fn assurance_clear(_c: &mut Store, _rows: &[Value], _how: &str) -> Result<Value, Error> {
-    Err(crate::pending("assurance.clear"))
+fn assurance_clear(c: &mut Store, rows: &[Value], how: &str) -> Result<Value, Error> {
+    Ok(Value::Array(crate::ops::assurance::clear(c, rows, how)?))
 }
 
 fn assurance_escape(
-    _c: &mut Store,
-    _p: &Value,
-    _check: &str,
-    _release: &Value,
-    _row: &Value,
-    _trace: &Value,
+    c: &mut Store,
+    p: &Value,
+    check: &str,
+    release: &Value,
+    row: &Value,
+    trace: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("assurance.escape"))
+    crate::ops::assurance::escape(c, p, &Value::String(check.into()), release, row, trace)
 }
 
 fn work_blockers(_c: &mut Store, _t: &Value, _strict: bool) -> Result<Value, Error> {

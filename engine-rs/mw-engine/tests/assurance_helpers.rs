@@ -68,7 +68,10 @@ fn home(dir: &Path, extra: &str) -> PathBuf {
         std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     }
     controller(&home, r#"{"op":"setup","schema":1,"args":{}}"#);
-    controller(&home, r#"{"op":"health","schema":1,"args":{},"request":"fresh-home"}"#);
+    controller(
+        &home,
+        r#"{"op":"health","schema":1,"args":{},"request":"fresh-home"}"#,
+    );
     let seed = root().join("engine-rs/shadow/assurance/seed.py");
     let root_text = root().display().to_string();
     python(&home, &["--script", seed.to_str().unwrap(), &root_text]);
@@ -266,8 +269,14 @@ fn assurance_helpers_match_python() {
     }
     // widen after apply, with reconciliation paths and companions' acceptance.
     for (cand, material) in [
-        (json!({"id": "cand-x", "changed": {"app": ["src/x.py"]}}), json!(["db/migrations/1.sql"])),
-        (json!({"id": "cand-x", "changed": {"app": ["src/x.py"]}}), json!([])),
+        (
+            json!({"id": "cand-x", "changed": {"app": ["src/x.py"]}}),
+            json!(["db/migrations/1.sql"]),
+        ),
+        (
+            json!({"id": "cand-x", "changed": {"app": ["src/x.py"]}}),
+            json!([]),
+        ),
         (json!(null), json!(["a"])),
     ] {
         let expr = format!(
@@ -275,8 +284,10 @@ fn assurance_helpers_match_python() {
              assurance.widen(c, c.need('project', 'demo'), None, cand, s, dict(material=json.loads({:?}))), s)[2])\
              (json.loads({:?}), json.loads({:?}))",
             text(&material),
-            text(&json!({"commands": [{"id": "unit"}, {"id": "e2e"}, {"id": "lint"}],
-                         "companions": {"x": {"policy_checks": ["e2e"]}}})),
+            text(
+                &json!({"commands": [{"id": "unit"}, {"id": "e2e"}, {"id": "lint"}],
+                         "companions": {"x": {"policy_checks": ["e2e"]}}})
+            ),
             text(&cand)
         );
         t.step(&expr, |c| {
@@ -284,7 +295,14 @@ fn assurance_helpers_match_python() {
             let mut s = json!({"commands": [{"id": "unit"}, {"id": "e2e"}, {"id": "lint"}],
                                "companions": {"x": {"policy_checks": ["e2e"]}}});
             assurance::apply(c, &p, &Value::Null, &cand, &mut s)?;
-            assurance::widen(c, &p, &Value::Null, &cand, &mut s, &json!({"material": material}))?;
+            assurance::widen(
+                c,
+                &p,
+                &Value::Null,
+                &cand,
+                &mut s,
+                &json!({"material": material}),
+            )?;
             Ok(s)
         });
     }
@@ -293,9 +311,10 @@ fn assurance_helpers_match_python() {
         json!({"assurance": {"settings": "x", "deferred": [], "blocking": [], "reasons": {}}}),
         json!({"assurance": {"settings": "x"}}),
     ] {
-        t.step(&format!("assurance.keyed(json.loads({:?}))", text(&s)), |_| {
-            assurance::keyed(&s)
-        });
+        t.step(
+            &format!("assurance.keyed(json.loads({:?}))", text(&s)),
+            |_| assurance::keyed(&s),
+        );
     }
     // Debt recording for created releases, twice (the second finds the records).
     for rid in ["r9", "r10", "r10", "r2"] {
@@ -308,16 +327,20 @@ fn assurance_helpers_match_python() {
         );
     }
     for pid in ["demo", "tp", "bare", "busy"] {
-        t.step(&format!("assurance.due(c, c.need('project', {pid:?}))"), |c| {
-            let p = project(c, pid);
-            Ok(match assurance::due(c, &p)? {
-                Some((when, check)) => json!([when, check]),
-                None => Value::Null,
-            })
-        });
-        t.step(&format!("assurance.lease_seconds(c.need('project', {pid:?}))"), |c| {
-            assurance::lease_seconds(&project(c, pid)).map(Value::from)
-        });
+        t.step(
+            &format!("assurance.due(c, c.need('project', {pid:?}))"),
+            |c| {
+                let p = project(c, pid);
+                Ok(match assurance::due(c, &p)? {
+                    Some((when, check)) => json!([when, check]),
+                    None => Value::Null,
+                })
+            },
+        );
+        t.step(
+            &format!("assurance.lease_seconds(c.need('project', {pid:?}))"),
+            |c| assurance::lease_seconds(&project(c, pid)).map(Value::from),
+        );
     }
     t.step("sorted(assurance.owes(c))", |c| {
         let mut v = assurance::owes(c)?;
@@ -325,13 +348,17 @@ fn assurance_helpers_match_python() {
         Ok(Value::Array(v))
     });
     for trace in ["trace-d", "trace-e", "trace-f", "trace-a", "trace-busy"] {
-        t.step(&format!("assurance.target_of(c.need('assurance_trace', {trace:?}))"), |c| {
-            assurance::target_of(&c.need("assurance_trace", trace)?)
-        });
-        t.step(&format!("assurance.current_trace(c, c.need('assurance_trace', {trace:?}))"), |c| {
-            let tr = c.need("assurance_trace", trace)?;
-            assurance::current_trace(c, &tr).map(Value::from)
-        });
+        t.step(
+            &format!("assurance.target_of(c.need('assurance_trace', {trace:?}))"),
+            |c| assurance::target_of(&c.need("assurance_trace", trace)?),
+        );
+        t.step(
+            &format!("assurance.current_trace(c, c.need('assurance_trace', {trace:?}))"),
+            |c| {
+                let tr = c.need("assurance_trace", trace)?;
+                assurance::current_trace(c, &tr).map(Value::from)
+            },
+        );
         for holder in ["me", "other"] {
             t.step(
                 &format!("assurance.leased(c.need('assurance_trace', {trace:?}), {holder:?})"),
@@ -347,22 +374,34 @@ fn assurance_helpers_match_python() {
         let tr = c.need("assurance_trace", "trace-d")?;
         assurance::take(c, &tr, "other", &project(c, "demo"))
     });
-    t.step("assurance.take(c, c.need('assurance_trace', 'trace-d'), 'me', c.need('project', 'demo'))", |c| {
-        let tr = c.need("assurance_trace", "trace-d")?;
-        assurance::take(c, &tr, "me", &project(c, "demo"))
-    });
-    t.step("assurance.save(c, c.need('assurance_trace', 'trace-e'))", |c| {
-        let tr = c.need("assurance_trace", "trace-e")?;
-        assurance::save(c, &tr)
-    });
-    t.step("assurance.history(c, c.need('assurance_trace', 'trace-e'), ['r0'])", |c| {
-        let tr = c.need("assurance_trace", "trace-e")?;
-        assurance::history(c, &tr, vec![json!("r0")])
-    });
-    t.step("assurance.attribute(c, c.need('assurance_trace', 'trace-e'), 'r2')", |c| {
-        let tr = c.need("assurance_trace", "trace-e")?;
-        assurance::attribute(c, &tr, &json!("r2"))
-    });
+    t.step(
+        "assurance.take(c, c.need('assurance_trace', 'trace-d'), 'me', c.need('project', 'demo'))",
+        |c| {
+            let tr = c.need("assurance_trace", "trace-d")?;
+            assurance::take(c, &tr, "me", &project(c, "demo"))
+        },
+    );
+    t.step(
+        "assurance.save(c, c.need('assurance_trace', 'trace-e'))",
+        |c| {
+            let tr = c.need("assurance_trace", "trace-e")?;
+            assurance::save(c, &tr)
+        },
+    );
+    t.step(
+        "assurance.history(c, c.need('assurance_trace', 'trace-e'), ['r0'])",
+        |c| {
+            let tr = c.need("assurance_trace", "trace-e")?;
+            assurance::history(c, &tr, vec![json!("r0")])
+        },
+    );
+    t.step(
+        "assurance.attribute(c, c.need('assurance_trace', 'trace-e'), 'r2')",
+        |c| {
+            let tr = c.need("assurance_trace", "trace-e")?;
+            assurance::attribute(c, &tr, &json!("r2"))
+        },
+    );
     for (trace, outcome) in [
         ("trace-d", "passed"),
         ("trace-g", "partial"),
@@ -378,20 +417,30 @@ fn assurance_helpers_match_python() {
             },
         );
     }
-    t.step("assurance.history(c, c.need('assurance_trace', 'trace-e'), [])", |c| {
-        let tr = c.need("assurance_trace", "trace-e")?;
-        assurance::history(c, &tr, vec![])
-    });
-    t.step("assurance.start(c, c.need('project', 'demo'), 'e2e', 'holder-1')", |c| {
-        assurance::start(c, &project(c, "demo"), &json!("e2e"), "holder-1")
-    });
-    t.step("assurance.start(c, c.need('project', 'demo'), 'e2e', 'holder-2')", |c| {
-        assurance::start(c, &project(c, "demo"), &json!("e2e"), "holder-2")
-    });
-    for (trace, holder) in [("trace-busy", "me"), ("trace-h", "other"), ("trace-h", "me")] {
-        t.step(&format!("assurance.release(c, {trace:?}, {holder:?})"), |c| {
-            assurance::release(c, &json!(trace), holder).map(|_| Value::Null)
-        });
+    t.step(
+        "assurance.history(c, c.need('assurance_trace', 'trace-e'), [])",
+        |c| {
+            let tr = c.need("assurance_trace", "trace-e")?;
+            assurance::history(c, &tr, vec![])
+        },
+    );
+    t.step(
+        "assurance.start(c, c.need('project', 'demo'), 'e2e', 'holder-1')",
+        |c| assurance::start(c, &project(c, "demo"), &json!("e2e"), "holder-1"),
+    );
+    t.step(
+        "assurance.start(c, c.need('project', 'demo'), 'e2e', 'holder-2')",
+        |c| assurance::start(c, &project(c, "demo"), &json!("e2e"), "holder-2"),
+    );
+    for (trace, holder) in [
+        ("trace-busy", "me"),
+        ("trace-h", "other"),
+        ("trace-h", "me"),
+    ] {
+        t.step(
+            &format!("assurance.release(c, {trace:?}, {holder:?})"),
+            |c| assurance::release(c, &json!(trace), holder).map(|_| Value::Null),
+        );
     }
     // One tick: the tp trace that is no longer current is superseded; nothing is measured.
     t.step("(assurance.schedule(c), c.recheck)", |c| {

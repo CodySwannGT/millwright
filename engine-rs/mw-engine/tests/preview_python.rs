@@ -58,7 +58,8 @@ c.close()
 fn ask(port: u16, raw: &str) -> String {
     let mut s = TcpStream::connect(("127.0.0.1", port)).unwrap();
     s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
-    s.write_all(raw.replace("{port}", &port.to_string()).as_bytes()).unwrap();
+    s.write_all(raw.replace("{port}", &port.to_string()).as_bytes())
+        .unwrap();
     let _ = s.shutdown(std::net::Shutdown::Write);
     let mut out = Vec::new();
     let _ = s.read_to_end(&mut out);
@@ -93,7 +94,9 @@ fn python_port(home: &Path, args: &[&str]) -> (std::process::Child, u16) {
         .expect("python3");
     p.stdin.take().unwrap().write_all(b"tok\n").unwrap();
     let mut line = String::new();
-    BufReader::new(p.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    BufReader::new(p.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
     (p, line.trim().parse().unwrap())
 }
 
@@ -117,7 +120,11 @@ fn preview_matches_python() {
         std::fs::set_permissions(d, std::os::unix::fs::PermissionsExt::from_mode(0o700)).unwrap();
     }
     entry(&home, &[], r#"{"op":"setup","schema":1,"args":{}}"#);
-    entry(&home, &[], r#"{"op":"health","schema":1,"args":{},"request":"fresh-home"}"#);
+    entry(
+        &home,
+        &[],
+        r#"{"op":"health","schema":1,"args":{},"request":"fresh-home"}"#,
+    );
     entry(&home, &["-c", SEED], "");
     // SAFETY: the only test in this binary; set before the Rust server reads it.
     #[allow(unsafe_code)]
@@ -159,8 +166,14 @@ fn preview_matches_python() {
         (vec!["e1", "3", &expires, "g-old"], requests[..1].to_vec()),
         (vec!["e1", "3", &expires, "g-gen"], requests[..1].to_vec()),
         (vec!["e1", "3", &expires, "g-off"], requests[..1].to_vec()),
-        (vec!["e1", "3", &expires, "g-noattempt"], requests[..1].to_vec()),
-        (vec!["e1", "3", &expires, "g-missing"], requests[..1].to_vec()),
+        (
+            vec!["e1", "3", &expires, "g-noattempt"],
+            requests[..1].to_vec(),
+        ),
+        (
+            vec!["e1", "3", &expires, "g-missing"],
+            requests[..1].to_vec(),
+        ),
         (vec!["e1", "3", "1", ""], vec![]),
     ];
     for (args, reqs) in cases {

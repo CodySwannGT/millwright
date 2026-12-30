@@ -2,8 +2,8 @@
 //! Owner operations only.
 //!
 //! Never contacts GitHub without a credential from the gateway. The gateway exchange
-//! (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py`), `signals`, `knowledge` and
-//! `report_writer` are not in Rust yet, so every path that reaches them is `pending`. The HTTPS
+//! (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py`), `signals` and `knowledge`
+//! are not in Rust yet, so every path that reaches them is `pending`. The HTTPS
 //! transport of `api` is also pending: Python uses `http.client` with the system trust store, and a
 //! Rust TLS client is a separate decision. `request` builds the exact request Python sends.
 
@@ -882,7 +882,7 @@ pub fn plan(c: &mut Store, a: &Value) -> Result<(Value, Value), Error> {
         proposal["previous_required_success"] = previous;
     }
     if has(&app["actions"], "reports")? {
-        return Err(crate::pending("report_writer.registration"));
+        proposal["report_writer"] = super::report_writer::registration(c, &app)?;
     }
     if !py::eq(&steps, &prior_steps) {
         proposal["previous_required_steps"] = prior_steps;
@@ -1032,6 +1032,9 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             expected,
         )?;
         bind(c, &saved)?;
+        if let Some(plan) = proposal.get("report_writer") {
+            super::report_writer::register(c, &saved, plan)?;
+        }
     } else {
         let current = c.need("github_app", &ident)?;
         require(
