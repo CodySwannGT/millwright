@@ -55,6 +55,33 @@ c.put("verification", "run-5", dict(state="passed", candidate="cp-5", key="other
                                     project="calib", passed=True))
 c.put("release", "rel-c", dict(project="calib", state="active", manifest=dict(run="run-1")))
 c.put("escape", "esc-c", dict(project="calib", release="rel-c", check="lint", state="open"))
+# A proof that matches its trial, signed release and recorded evidence: a blocking pass, a
+# post-deploy failure and a periodic pass, each read from its own record.
+log = c.blob(b"retained check log")
+prediction("cp-7", {"unit": forecast("blocking", 0.1, 0.1, 5), "lint": forecast("periodic", 0.4, 0.2, 9),
+                    "e2e": forecast("periodic", 0.02, 0.3, 60)},
+           {"unit": "blocking", "lint": "post_deploy", "e2e": "periodic"},
+           {"unit": "blocking", "lint": "post_deploy", "e2e": "periodic"}, tier="product")
+c.put("prediction_trial", "cp-7", dict(project="calib", scope="s-cp-7", run="run-7", state="matched"))
+signed = dict(candidate="cp-7", project="calib", ticket="t-demo", pins=pins, artifact="art-7")
+c.put("verification", "run-7", dict(state="passed", passed=True, candidate="cp-7", key="k-cp-7", verifier=c.instance,
+                                    project="calib", ticket="t-demo", run="run-7", manifest=signed, evidence=[log],
+                                    tests=[dict(rule="unit", state="passed", rc=0, observed=3, missing=[],
+                                                elapsed=4, log_ref=log)]))
+c.put("release", "rel-7", dict(project="calib", state="active", manifest=dict(signed, run="run-7",
+                                                                             verifier=c.instance)))
+c.put("post_deploy", "rel-7", dict(project="calib", artifact="art-7", runs=[
+    dict(rule="lint", state="failed", rc=1, release="rel-7", artifact="art-7", log_ref=log,
+         evidence=dict(elapsed=3))]))
+c.put("assurance_trace", "tr-7", dict(project="calib", check="e2e", revision=1, state="finished", started=1,
+                                      runs=[dict(release="rel-7", pins=pins, state="passed", rc=0, log_ref=log,
+                                                 evidence=dict(observed=1, missing=[], elapsed=20))]))
+# The same proof shape bound to another ticket: superseded.
+prediction("cp-8", {"unit": forecast("blocking", 0.1, 0.1, 5)}, {"unit": "blocking"}, {})
+c.put("prediction_trial", "cp-8", dict(project="calib", scope="s-cp-8", run="run-8", state="matched"))
+c.put("verification", "run-8", dict(state="passed", passed=True, candidate="cp-8", key="k-cp-8", verifier=c.instance,
+                                    project="calib", ticket="t-other", run="run-8", evidence=[log],
+                                    manifest=dict(signed, candidate="cp-8"), tests=[]))
 # A prediction sealed by someone else, for the sealed replies.
 prediction("cp-6", {"unit": forecast("blocking", 0.3, 0.2, 10)}, {"unit": "blocking"}, {}, actor="other")
 c.unlock()

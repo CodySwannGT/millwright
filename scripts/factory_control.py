@@ -153,10 +153,8 @@ def observe(path, c):
     if c["provider"] == "aws":
         if (path / "recovery-storage.json").exists():
             import factory_recovery
-            ok, cause = factory_recovery.archive_status(path, c, receipt)
-            add("backups", ok, cause or "offsite_archive_unverified", factory_recovery.STEPS.get(
-                cause, "Check the recovery timer, role and latest S3 version. Rehearse restoration separately."),
-                state="partial", kind="s3")
+            ok, cause, step = factory_recovery.archive_report(path, c, receipt)
+            add("backups", ok, cause or "offsite_archive_unverified", step, state="partial", kind="s3")
             add("restore", **factory_recovery.drill_status(path, receipt))
         from factory_access import readiness
         data.update(readiness(path, c, receipt))

@@ -16,6 +16,46 @@ The first command only reads the state. A factory with updates turned off stays 
 
 These commands talk to the updater itself, so they also work after a rollback to a release before 1.40 or when the controller is down. An update that is already being installed finishes. One that is still downloading or waiting stops.
 
+## Hold new releases on one factory
+
+Use an eligibility hold when just this factory needs time to recover. Work continues under the existing decisions. The hold changes neither the update timer nor a manual pause, a rollback pin, a priority reservation or any worker grant. It also delays fixes, including security fixes. A possible release defect still needs a stop across the release lane.
+
+```sh
+millwright factory updates forge --hold --reason "Waiting for a verified backup"
+millwright factory updates forge --hold --reason "Waiting for a verified backup" --approve HOLD_DIGEST
+millwright factory updates forge
+millwright factory updates forge --release-hold
+millwright factory updates forge --release-hold --approve RELEASE_DIGEST
+```
+
+Review the proposal before applying its digest. Include the same options on both calls. Approval is specific to the deployment, previous decision, workstation operator and exact request. Use a short reason safe for the operator log, with no secrets or customer data. The operator field records the account and numeric user ID on the workstation. People sharing an account have the same identity here.
+
+Choose one end condition when creating the hold. With no option it stays until an approved `--release-hold`. A deadline such as `--until 2027-01-15T18:00:00Z` uses the factory's UTC clock. With `--until-healthy`, a fresh `health --controller` must find no alerts and an unpaused factory, with the same controller instance and revision before and after. Both automatic conditions wait for a full update check on a settled installation. A status read cannot end a hold. A stopped timer, updates turned off or a priority job can delay that check. An explicit release is always a separate decision and never turns updates on.
+
+Read `updates.eligibility`. The nested state and the result of the last update check answer different questions.
+
+| State | What to do |
+| --- | --- |
+| `pending` | Keep treating the factory as exposed to a release. Check `waiting`. A download can stop before pausing, but an already admitted installation may finish. Read again after settlement. |
+| `held` | Check the exact serving digest in `active`, the request in `action` and the decision revision. Only this state confirms the hold. The newest signed offer declined under the same decision appears in `declined` when observed. |
+| `released` | Check `ended` on a completed decision. Ordinary update rules, pauses and pins still apply. No eligibility row on an older host proves nothing about coverage. |
+
+Confirmation requires both the updater and installer to be idle, the installed, healthy, current and serving versions to agree, and no outstanding update work. The responding controller must match the deployment. The updater on disk must match the active release and any available automatic rollback release must also support the hold. This control applies to the managed Linux updater. Use just one update path on each installation.
+
+**First upgrade.** If `waiting` says `rollback_updater`, the current updater can decline every new release while an automatic rollback could still restore a program that ignores the hold. Waiting alone cannot resolve this. Keep distribution stopped if this factory must be protected. After recovery, review ending the pending hold, complete the next compatible upgrade under normal safeguards and check both copies before relying on a new hold. Keep the rollback copy. Older operator tools may report ready or omit the decision entirely. Use a current operator and verify the nested state directly.
+
+After a lost reply, read first. A `confirmation` wait can follow an interrupted save. Repeating the exact approved command completes the same decision. A newer decision invalidates that approval. Preserve an unreadable record and its receipt for inspection. Never delete it or use `--on` as a substitute for releasing a hold. Recheck before relying on the result during publication, including whether the end condition can occur during delivery.
+
+### Operator RPC
+
+```sh
+printf '%s' '{"schema":1,"op":"updates.eligibility","args":{}}' | millwright factory updates forge --rpc
+printf '%s' '{"schema":1,"op":"updates.hold","args":{"reason":"Verify the next normal cycle","until_healthy":true}}' | millwright factory updates forge --rpc
+printf '%s' '{"schema":1,"op":"updates.release","args":{}}' | millwright factory updates forge --rpc
+```
+
+The workstation supplies the name and any `--approve DIGEST` on the command line. The input accepts one request up to 8 KiB. Only `updates.hold` takes parameters. It requires a printable `reason` of 1–240 characters without leading or trailing whitespace, with optional `until` or `until_healthy`. The ordinary worker RPC has no such authority. For the separately enabled MCP tools see [the operator guide](operator-agent.md#scoped-update-holds). Run `PYTHONPATH=tests python3 -B -m unittest -v test_update_holds` with a built launcher for the offline checks.
+
 ## Reserve time for recovery jobs
 
 A managed Linux factory can give priority to a scheduled archive or recovery rehearsal. By default there are no reservations. This setting affects automatic Millwright updates only. It never launches a job, changes a pin or turns updates on. Continue coordinating manual upgrades, operator maintenance and emergency recovery separately.
@@ -113,6 +153,7 @@ If a manual rollback changes the installation during a restart, `supervisor_chan
 | --- | --- |
 | `ready` | On and checking. `detail` says whether the factory is current, just updated, waiting for work, draining before an update or switching |
 | `off` | Turned off, or a host this does not support. It never affects readiness |
+| `restricted` | An eligibility hold was confirmed. Local work keeps its own readiness checks |
 | `partial` | Something holds the update back, no check has finished for a day, or an update has waited for two days. The row names the reason and the next step |
 
 A factory on a release before 1.40 reports `unsupported_release`. It needs one last upgrade by hand.

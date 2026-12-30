@@ -85,15 +85,16 @@ c.put("assurance_ratchet", "esc2", dict(project="demo", escape="esc2", check="li
 c.put("assurance", "broken", dict(project="broken", settings={"tier": "bogus"}))
 c.put("assurance", "stale", dict(project="stale", settings={"tier": "regulated"},
                                  approval=dict(digest="x", settings="y", placed="z")))
-# Traces on tp: one not current (superseded when stepped), one leased by an expired other holder
-# (resumed only by that holder), one for an unregistered check.
+# Traces on tp: one not current (superseded when stepped), one leased by another holder (a busy
+# project; since #230 an expired lease is taken over and measured, which no fixture here can run),
+# one for an unregistered check.
 trace = dict(project="tp", check="unit", state="running", active="tr0", revision=1, deferrals=[], chain=["tr0"],
              baseline=None, phase="active", rolled_back=[], lo=0, hi=0, runs=[], started=1766999000,
              cadence_mark=None, lease=None)
 c.put("assurance_trace", "trace-a", trace)
 c.put("assurance_trace", "trace-b", dict(trace, check="lint", active="tr1", revision={"project": 1, "format": 2},
                                          started=1766999001, cadence_mark=1766000000,
-                                         lease={"holder": "someone", "expires": 5}))
+                                         lease={"holder": "someone", "expires": 1867000000}))
 c.put("assurance_trace", "trace-c", dict(trace, check="gone", active="tr1", revision={"project": 1, "format": 2},
                                          started=1766999002))
 c.put("assurance_trace", "trace-done", dict(trace, state="finished"))
