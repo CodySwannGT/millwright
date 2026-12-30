@@ -8,6 +8,12 @@
 use crate::Handler;
 
 pub mod core;
+pub mod economy_routes;
+pub mod execution;
+pub mod friction;
+pub mod github_app;
+pub mod metric_ci;
+pub mod outcome_evidence;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -18,7 +24,12 @@ pub struct Owner {
 }
 
 /// Every ported owner. One line per module.
-pub const OWNERS: &[Owner] = &[core::OWNER];
+pub const OWNERS: &[Owner] = &[
+    core::OWNER,
+    execution::OWNER,
+    friction::OWNER,
+    github_app::OWNER,
+];
 
 pub fn handler(op: &str) -> Option<Handler> {
     OWNERS
