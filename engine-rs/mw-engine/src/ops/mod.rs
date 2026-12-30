@@ -9,13 +9,19 @@ use crate::Handler;
 
 pub mod bitwarden;
 pub mod capabilities;
+pub mod check_placement;
 pub mod checkpoint_context;
 pub mod ci_timing;
 pub mod commission_history;
 pub mod core;
+pub mod delivery_checks;
+pub mod delivery_rollout;
 pub mod ebs;
 pub mod economy_routes;
 pub mod economy_trials;
+pub mod embedded;
+pub mod embedded_context;
+pub mod enroll_inventory;
 pub mod execution;
 pub mod friction;
 pub mod github_app;
@@ -37,6 +43,8 @@ pub mod response_edits;
 pub mod scopes;
 #[cfg(test)]
 pub mod testkit;
+#[cfg(test)]
+pub mod twin;
 pub mod worker_io;
 pub mod worker_policy;
 
