@@ -36,6 +36,7 @@
  "engine/guidance_patterns.py": "d412b2353b7db7eff2eac8c500878d0d434bf01f9a69f0b394bcfad57a74983d",
  "engine/index_rows.py": "419ffaaef3318d1d719a28a07a2b802b9405cc2321d3f70d61ded6677d9f288f",
  "engine/intent_sources.py": "0604076447675d82f48590d84b6112beea3dd63c5f636c776726f940ce0da9fd",
+ "engine/knowledge.py": "aeaef634cc106c1d0cd6f5e41f65b03d2a8dee08c5f538c5b1443a81de48051a",
  "engine/metric_ci.py": "e1f6b367247c149888a1137326851086fabddce944124f61f88b106439e78007",
  "engine/metric_events.py": "5d10dfcacf56da7619b1ea068ba9508e9a26740315cce61fa7236c71f3c11f85",
  "engine/metric_outcomes.py": "b9b58c68dac2d01afa4598fb3a17d341002ad8194dec5abf15588918bf520976",

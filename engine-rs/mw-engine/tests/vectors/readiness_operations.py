@@ -13,7 +13,7 @@ import readiness_operations as ro  # noqa: E402
 from core import digest  # noqa: E402
 
 PENDING = ("delivery_readiness.contract", "delivery_rollout.enabled", "assurance.stored",
-           "assurance.approval_valid", "code_review.binding", "delivery.heads", "knowledge.pins")
+           "assurance.approval_valid", "code_review.binding", "delivery.heads")
 cases = Cases("readiness_operations")
 
 CALLS = {

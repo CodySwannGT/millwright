@@ -2,12 +2,10 @@
 //! transfer. Helper module of `ops` (`project.migrate`, `migration.callback`); it owns no
 //! operations in `operations.py`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `knowledge.git`, `knowledge.inspect`,
-//! `knowledge.curate`, `knowledge.index` (`mirror_state`, `align`, `source_ready`) and
-//! `work.submit` (the migration ticket). `project.adopt` goes through `crate::call`, which hands
-//! the request to Python while `knowledge` is not ported. Every `reconcile` reaches
-//! `mirror_state` before its first effect outside the database, so `apply`, `resume` and
-//! `rollback` of a prepared plan go to Python before any effect until `knowledge` lands.
+//! `knowledge` is in Rust, but its `index` is not all ported (`knowledge::index_ready`): `align`
+//! hands the request to Python before its fetch, ref update and page commit when it would
+//! reindex. `work.submit` (the migration ticket) is `pending`. `project.adopt` goes through
+//! `crate::call`, which hands the request to Python while adoption's own calls are pending.
 //!
 //! Differences that only a concurrent change can show: Python reads a file of the checkout again
 //! each time the quality inventory or the version evidence asks for it (`ProjectInputs`); Rust
@@ -1699,22 +1697,22 @@ fn readback(m: &Value, p: &str, rollback: bool) -> Result<(), Error> {
     Ok(())
 }
 
-// ---- knowledge, not in Rust yet ---------------------------------------------------------------
+// ---- knowledge ---------------------------------------------------------------------------------
 
-fn knowledge_git(_path: &str, _args: &[&str]) -> Result<String, Error> {
-    Err(crate::pending("knowledge.git"))
+fn knowledge_git(path: &str, args: &[&str]) -> Result<String, Error> {
+    super::knowledge::git(std::path::Path::new(path), args)
 }
 
-fn knowledge_inspect(_path: &str, _branch: &str) -> Result<Value, Error> {
-    Err(crate::pending("knowledge.inspect"))
+fn knowledge_inspect(path: &str, branch: &str) -> Result<Value, Error> {
+    super::knowledge::inspect(&json!(path), &json!(branch))
 }
 
-fn knowledge_curate(_c: &mut Store, _kind: &str, _obj: &Value) -> Result<(), Error> {
-    Err(crate::pending("knowledge.curate"))
+fn knowledge_curate(c: &mut Store, kind: &str, obj: &Value) -> Result<(), Error> {
+    super::knowledge::curate(c, kind, obj, None).map(|_| ())
 }
 
-fn knowledge_index(_c: &mut Store, _project: &Value) -> Result<(), Error> {
-    Err(crate::pending("knowledge.index"))
+fn knowledge_index(c: &mut Store, project: &Value) -> Result<(), Error> {
+    super::knowledge::index(c, project).map(|_| ())
 }
 
 /// `mirror_state(c, m)`: the application checkout and the bare repository used by workers are
@@ -1775,6 +1773,16 @@ fn align(c: &mut Store, m: &Value, rollback: bool) -> Result<String, Error> {
         str_of(m, "commit")?.to_string()
     };
     let root = str_of(m, "root")?.to_string();
+    // `knowledge.index` below is not all in Rust yet: when this alignment would reach it, hand
+    // the request to Python before the fetch, ref update and page commit that precede it.
+    let id = str_of(&project, "id")?.to_string();
+    let indexed = c
+        .get("index", &id)?
+        .and_then(|i| i.get("sources").cloned())
+        .unwrap_or(Value::Null);
+    if !py::eq(&indexed, &json!({"app": goal})) {
+        super::knowledge::index_ready(&project)?;
+    }
     let view = knowledge_inspect(&root, str_of(&project, "branch")?)?;
     require(
         py::eq(py::item(&view, "head")?, &json!(goal)),

@@ -43,6 +43,7 @@ pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod index_rows;
 pub mod intent_sources;
+pub mod knowledge;
 pub mod metric_ci;
 pub mod metric_events;
 pub mod metric_outcomes;
@@ -109,6 +110,7 @@ pub const OWNERS: &[Owner] = &[
     metrics::OWNER,
     quality::OWNER,
     metric_outcomes::OWNER,
+    knowledge::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

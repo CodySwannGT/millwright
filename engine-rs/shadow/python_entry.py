@@ -8,6 +8,7 @@ Reads MW_SHADOW_CLOCK (seconds) and MW_SHADOW_SEED from the environment.
 import hashlib
 import os
 import runpy
+import subprocess
 import sys
 import time
 
@@ -33,6 +34,20 @@ core.now, core.uid = now, uid
 # CPU time is never reproducible (metric_store's page budget and progress report): both sides read
 # 0.0 in comparisons, as mw_store::process_time does in shadow builds.
 time.process_time = lambda: 0.0
+# Git commit dates follow the same clock (mw_store::shadow_clock on the Rust side), so both twins
+# write identical commits: only for `git` commands run with an explicit environment.
+_run = subprocess.run
+
+
+def _run_with_git_dates(args, *rest, **kw):
+    env = kw.get("env")
+    if env is not None and isinstance(args, (list, tuple)) and args and args[0] == "git":
+        stamp = f"@{os.environ['MW_SHADOW_CLOCK']} +0000"
+        kw["env"] = dict(env, GIT_AUTHOR_DATE=stamp, GIT_COMMITTER_DATE=stamp)
+    return _run(args, *rest, **kw)
+
+
+subprocess.run = _run_with_git_dates
 if sys.argv[1:2] == ["-c"]:
     # Inline code, as python3 -c, with the same clock and IDs: python_entry.py ENGINE -c CODE
     code = sys.argv[2]

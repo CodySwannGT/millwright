@@ -334,8 +334,8 @@ fn heads(_project: &Value) -> Result<Map<String, Value>, Error> {
 }
 
 /// `knowledge.mandate(c)`.
-fn mandate(_c: &Store) -> Result<String, Error> {
-    Err(crate::pending("knowledge.mandate"))
+fn mandate(c: &Store) -> Result<String, Error> {
+    super::knowledge::mandate(c)
 }
 
 /// `quality.portfolio(c, project)`.

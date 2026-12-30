@@ -1,6 +1,7 @@
 //! Python standard-library behavior the engine's text analyzers depend on: `re` patterns, `str`
 //! methods, `posixpath`, `json.loads`, `tomllib.loads` and `math.fsum`, each with Python's exact results.
 
+pub mod casefold;
 pub mod decimal;
 pub mod json;
 pub mod path;

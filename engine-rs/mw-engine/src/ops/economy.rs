@@ -687,10 +687,37 @@ fn checkout_floor(c: &Store, t: &Value) -> Result<Value, Error> {
     let Value::Object(mirrors) = mirrors else {
         return Err(Error::raised("AttributeError"));
     };
-    if !mirrors.is_empty() {
-        return Err(crate::pending("knowledge.git"));
+    let mut size: i64 = 0;
+    for mirror in mirrors.values() {
+        let branch = item(&p, "branch")?
+            .as_str()
+            .ok_or_else(|| Error::raised("TypeError"))?;
+        let reference = format!("refs/heads/{branch}");
+        let tree = super::knowledge::run_git(
+            std::path::Path::new(&py::str(mirror)),
+            &["ls-tree", "-rzl", reference.as_str()],
+        )?;
+        for line in tree.split(|b| *b == 0) {
+            if line.is_empty() {
+                continue;
+            }
+            let head = line.split(|b| *b == b'\t').next().unwrap_or(line);
+            let length = head
+                .split(|b| b.is_ascii_whitespace() || *b == 0x0b)
+                .rfind(|w| !w.is_empty())
+                .ok_or_else(|| Error::raised("IndexError"))?;
+            if length.iter().all(u8::is_ascii_digit) {
+                let n: i64 = std::str::from_utf8(length)
+                    .ok()
+                    .and_then(|t| t.parse().ok())
+                    .ok_or_else(|| Error::new(FALLBACK, "object size beyond 64 bits"))?;
+                size = size
+                    .checked_add(n)
+                    .ok_or_else(|| Error::new(FALLBACK, "size beyond 64 bits"))?;
+            }
+        }
     }
-    Ok(json!(0))
+    Ok(json!(size))
 }
 
 /// `_bytes(paths)`: the apparent size of every file under the paths, links not followed.

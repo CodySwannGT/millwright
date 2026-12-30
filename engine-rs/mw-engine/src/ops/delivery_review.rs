@@ -1,8 +1,8 @@
 //! Port of `engine/delivery_review.py`: independent product-level review. All expected results stay
 //! on the verifier. Helper only: `delivery` calls `resolve`, `evaluate`, `record` and `close`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `knowledge.conforms`, `work.submit`,
-//! `work.transition`, `delivery_readiness.wrap` and `delivery_readiness.unwrap`.
+//! Calls into modules not in Rust yet are `pending`: `work.submit`, `work.transition`,
+//! `delivery_readiness.wrap` and `delivery_readiness.unwrap`.
 //!
 //! Application output is parsed as Python's `json.loads(output, object_pairs_hook=unique_keys)`
 //! with `pylib::json` (exact integers, lone surrogates, repeated keys) and compared through
@@ -272,8 +272,8 @@ pub fn suite(project: &Value, prd: &Value) -> Result<Vec<Value>, Error> {
 }
 
 /// `knowledge.conforms(child, prd)`.
-fn knowledge_conforms(_child: &Value, _prd: &Value) -> Result<bool, Error> {
-    Err(crate::pending("knowledge.conforms"))
+fn knowledge_conforms(child: &Value, prd: &Value) -> Result<bool, Error> {
+    super::knowledge::conforms(child, prd)
 }
 
 /// A PRD key used as a dict key in `groups`. Python would allow other hashable keys; those go to
@@ -1150,20 +1150,38 @@ mod tests {
                 "{prev} {rec}"
             );
         }
-        // A ticket bound to a PRD needs knowledge.conforms, which is still Python's.
-        let mut c = twin.store();
-        let bound = json!({"id": "t-y", "prd": "prd-1"});
-        let err = resolve(
-            &mut c,
-            &project(),
-            &bound,
-            &Value::Null,
-            &json!({"companions": []}),
-            &Value::Null,
-        )
-        .unwrap_err();
-        assert_eq!(err.code, FALLBACK);
-        drop(c);
+        // Tickets bound to a PRD: `knowledge.conforms` decides, as in Python.
+        let bound = [
+            json!({"id": "t-y", "prd": "prd-1"}),
+            json!({"id": "t-y", "prd": "prd-1", "project": "p", "prd_revision": 1,
+                   "scope": ["s"], "requirements": ["r1"]}),
+            json!({"id": "t-y", "prd": "prd-1", "project": "p", "prd_revision": 2,
+                   "scope": ["s"], "requirements": ["r1"]}),
+            json!({"id": "t-y", "prd": "prd-1", "project": "p", "prd_revision": 1,
+                   "scope": ["s"], "requirements": ["r9"]}),
+        ];
+        let code = format!(
+            "import delivery_review\nfor t in {}:\n    show(delivery_review.resolve, Context(home, 'r'), {}, t, None, {{'companions': []}}, None)",
+            serde_json::to_string(&bound).unwrap(),
+            serde_json::to_string(&project())
+                .unwrap()
+                .replace("true", "True"),
+        );
+        let python = twin.python(&code);
+        assert_eq!(python.len(), bound.len());
+        for (t, want) in bound.iter().zip(&python) {
+            let mut c = twin.store();
+            let got = crate::ops::twin::show(resolve(
+                &mut c,
+                &project(),
+                t,
+                &Value::Null,
+                &json!({"companions": []}),
+                &Value::Null,
+            ));
+            assert_eq!(canonical(&got).unwrap(), canonical(want).unwrap(), "{t}");
+            drop(c);
+        }
 
         // close: both engines resolve the same counterexamples; none reaches work.transition.
         let py_twin = Twin::new();

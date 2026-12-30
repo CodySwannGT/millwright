@@ -5,8 +5,6 @@
 //! The probe (`engine/economy_probe.py`) and its peer (`engine/economy_peer.py`) run inside the
 //! containers: they are payloads and stay Python, read and shipped as files.
 //!
-//! `knowledge.git` (`snapshot`) is not in Rust yet and is `pending`.
-//!
 //! `reproduce` records `seconds` from the monotonic clock, as Python's `time.monotonic()`.
 //! Probe output that Python parses but Rust cannot hold exactly (`NaN`, `Infinity`, integers beyond
 //! 64 bits, nesting beyond the recursion limit) counts as an invalid sample: the containers have
@@ -83,7 +81,7 @@ fn commit_like(v: &Value) -> Result<bool, Error> {
     Ok((40..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
 }
 
-// ---- Calls into other modules (`knowledge` is not in Rust yet).
+// ---- Calls into other modules.
 
 /// `replay_bundle.export(c, a)`.
 fn bundle_export(c: &mut Store, a: &Value) -> Result<Value, Error> {
@@ -111,8 +109,14 @@ fn bundle_threshold() -> Result<Value, Error> {
 }
 
 /// `knowledge.git(path, *args, binary=...)`.
-fn knowledge_git(_path: &Value, _args: &[&str], _binary: bool) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("knowledge.git"))
+fn knowledge_git(path: &Value, args: &[&str], binary: bool) -> Result<Vec<u8>, Error> {
+    let path = py::str(path);
+    let path = std::path::Path::new(&path);
+    if binary {
+        super::knowledge::run_git(path, args)
+    } else {
+        super::knowledge::git(path, args).map(String::into_bytes)
+    }
 }
 
 // ---- The module.
