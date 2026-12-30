@@ -507,19 +507,68 @@ impl Store {
         }
     }
 
-    /// `core.read_artifact`: a stored blob, checked against its name.
+    /// `Context.read`: a stored blob, checked against its name.
     pub fn read_artifact(&self, hash: &str) -> Result<Vec<u8>, Error> {
-        let ok = hash.len() == 64
-            && hash
-                .bytes()
-                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-        require(ok, "digest", "")?;
-        let path = self.home.join("artifacts").join(hash);
-        require(path.is_file(), "missing_artifact", "")?;
-        let bytes = fs::read(&path).map_err(|_| Error::new("missing_artifact", ""))?;
-        require(mw_core::sha256_hex(&bytes) == hash, "artifact_corrupt", "")?;
-        Ok(bytes)
+        read_artifact(&self.home, hash)
     }
+
+    /// `Context.get(kind, id)` where `id` is a value from stored data: SQLite compares the bound
+    /// value with the TEXT column as text, so integers and booleans find the record named by their
+    /// digits, `None` finds nothing, and lists or dicts cannot be bound.
+    pub fn get_value(&self, kind: &str, id: &Value) -> Result<Option<Value>, Error> {
+        match id_text(id)? {
+            Some(id) => self.get(kind, &id),
+            None => Ok(None),
+        }
+    }
+
+    /// `Context.need(kind, id)` for a value `id`, with Python's `f"{kind} {id} not found"`.
+    pub fn need_value(&self, kind: &str, id: &Value) -> Result<Value, Error> {
+        let text = id_text(id)?;
+        let found = match &text {
+            Some(id) => self.get(kind, id)?,
+            None => None,
+        };
+        found.ok_or_else(|| {
+            let shown = match id {
+                Value::Null => "None".to_string(),
+                Value::Bool(true) => "True".to_string(),
+                Value::Bool(false) => "False".to_string(),
+                _ => text.unwrap_or_default(),
+            };
+            Error::new("missing", format!("{kind} {shown} not found"))
+        })
+    }
+}
+
+/// The text SQLite compares with a TEXT column for a bound Python value, `None` for NULL.
+pub fn id_text(id: &Value) -> Result<Option<String>, Error> {
+    match id {
+        Value::String(s) => Ok(Some(s.clone())),
+        Value::Null => Ok(None),
+        Value::Bool(b) => Ok(Some(if *b { "1" } else { "0" }.to_string())),
+        Value::Number(n) => match (n.as_i64(), n.as_u64()) {
+            (Some(i), _) => Ok(Some(i.to_string())),
+            (None, Some(_)) => Err(Error::raised("OverflowError")),
+            // SQLite renders REAL values its own way; leave them to Python.
+            _ => Err(Error::new(FALLBACK, "real-valued record key")),
+        },
+        _ => Err(Error::raised("ProgrammingError")),
+    }
+}
+
+/// `core.read_artifact(home, h)`: a stored blob under any home, checked against its name.
+pub fn read_artifact(home: &Path, hash: &str) -> Result<Vec<u8>, Error> {
+    let ok = hash.chars().count() == 64
+        && hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    require(ok, "digest", "")?;
+    let path = home.join("artifacts").join(hash);
+    require(path.is_file(), "missing_artifact", "")?;
+    let bytes = fs::read(&path).map_err(|_| Error::new("missing_artifact", ""))?;
+    require(mw_core::sha256_hex(&bytes) == hash, "artifact_corrupt", "")?;
+    Ok(bytes)
 }
 
 fn column(v: ValueRef) -> Value {

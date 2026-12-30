@@ -10,3 +10,9 @@ description = "Millwright operations in Rust, served in place of the Python engi
 mw-core = { path = "../../crates/mw-core" }
 mw-store = { path = "../mw-store" }
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
+# zlib streams for packed source indexes (index_rows.py uses Python's zlib).
+miniz_oxide = "=0.8.9"
+
+[dev-dependencies]
+# Unit tests build disposable homes with the schema before a Store can open them.
+rusqlite = { version = "=0.44.0", features = ["bundled"] }

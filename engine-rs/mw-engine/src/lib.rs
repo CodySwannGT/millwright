@@ -72,8 +72,9 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
         return None;
     }
     // Restricted callers (workers, inspectors, enrollment) and token checks are still Python's.
+    // `help` is answered before any of that, for every caller.
     let restricted = q.get("restricted").is_some_and(py::truthy) || q.get("token").is_some();
-    if restricted
+    if (restricted && op != "help")
         || matches!(
             op,
             "health" | "tick" | "worker.capacity" | "worker.chunk" | "setup"
@@ -102,6 +103,11 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
         "schema": 1, "request": req, "target": op, "ok": true, "reason": "ok", "next": null,
         "evidence": [], "revision": 0, "instance": null,
     });
+    if op == "help" {
+        let mut r = base;
+        r["result"] = ops::operations::help(root);
+        return Some(r);
+    }
     let has_request = q.get("request").is_some();
     let storage_preview = op == "workspace.storage" && a.get("approve").is_none();
     let snapshot =

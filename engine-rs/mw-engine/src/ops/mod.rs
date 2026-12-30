@@ -7,7 +7,23 @@
 
 use crate::Handler;
 
+pub mod bitwarden;
+pub mod checkpoint_context;
+pub mod ci_timing;
+pub mod commission_history;
 pub mod core;
+pub mod ebs;
+pub mod index_rows;
+pub mod offline;
+pub mod operations;
+pub mod outcome_samples;
+pub mod publisher_recovery;
+pub mod quality_assets;
+pub mod response_edits;
+pub mod scopes;
+#[cfg(test)]
+pub mod testkit;
+pub mod worker_policy;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -18,7 +34,7 @@ pub struct Owner {
 }
 
 /// Every ported owner. One line per module.
-pub const OWNERS: &[Owner] = &[core::OWNER];
+pub const OWNERS: &[Owner] = &[core::OWNER, operations::OWNER];
 
 pub fn handler(op: &str) -> Option<Handler> {
     OWNERS
@@ -70,7 +86,10 @@ mod tests {
             "/../../engine/operations.py"
         ))
         .expect("engine/operations.py");
-        for o in OWNERS.iter().filter(|o| o.module != "core") {
+        for o in OWNERS
+            .iter()
+            .filter(|o| !matches!(o.module, "core" | "operations"))
+        {
             for op in o.ops {
                 assert!(
                     catalog.contains(&format!("\"{op}\"")),
