@@ -1,0 +1,79 @@
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order total"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}, "request": "put-order"}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}, "request": "put-order"}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "changed", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}, "request": "put-order"}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "customer", "meaning": "Buyer of an Order", "scope": ["app/**"], "aliases": [], "links": ["order", "nowhere"], "source": "docs", "expected": 0}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "A customer order with ünïcode Straße", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs", "expected": 1}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs", "expected": 1}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "order", "meaning": "", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "ontology.put", "schema": 1, "args": {"id": "x", "meaning": "m", "scope": ["a"], "source": "s"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "nope", "id": "order", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "../x", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": 5, "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "meaning": "Anonymous term", "scope": ["x"], "source": "s", "links": ["order"]}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "other", "id": "order", "meaning": "A customer order", "scope": ["app/**"], "aliases": ["purchase", "Basket_Item"], "links": ["customer"], "source": "docs"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "other", "id": "ledger", "meaning": "Other ledger", "scope": ["y"], "source": "s", "expected": null}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "refund", "meaning": "Money back", "scope": ["app/**"], "aliases": ["chargeback"], "links": [], "source": "s", "expected": null}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "weird", "meaning": "w", "scope": {"x": 1}, "aliases": "zz-top", "links": "ab", "source": "s"}}
+{"op": "ontology.put", "schema": 1, "args": {"project": "demo", "id": "badmeaning", "meaning": ["list"], "scope": ["x"], "source": "s"}}
+{"op": "claim.record", "schema": 1, "args": {"project": "demo", "id": "c1", "rule": "refund-window", "scope": ["app/**"], "value": 30, "source": "doc", "confidence": "high"}}
+{"op": "claim.record", "schema": 1, "args": {"project": "demo", "id": "c2", "rule": "refund-window", "scope": ["app/**"], "source": "doc", "confidence": "low"}}
+{"op": "claim.record", "schema": 1, "args": {"project": "demo", "id": "c3", "rule": "order", "scope": ["app/**"], "value": 1.5, "source": "doc"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-1", "problem": "Orders get lost", "success": "None lost", "requirements": ["r1", "r2"], "scope": ["app/**", "web/**"], "acceptance": ["a1"], "recovery": "rollback"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-2", "problem": "p", "success": "s", "requirements": [1], "scope": ["app/**"], "acceptance": ["a"], "recovery": "r"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-2", "problem": "p", "success": "s", "requirements": [], "scope": ["app/**"], "acceptance": ["a"], "recovery": "r"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-2", "problem": "p", "success": "s", "requirements": ["x"], "scope": ["app/**"], "acceptance": ["a"], "recovery": "r", "exclusions": [""]}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-2", "problem": "p", "success": "s", "requirements": ["x"], "scope": "app/**", "acceptance": ["a"], "recovery": "r"}}
+{"op": "prd.put", "schema": 1, "args": {"project": "demo", "id": "prd-3", "problem": "p", "success": "s", "requirements": ["x"], "scope": ["app/**"], "acceptance": ["a"], "recovery": "r", "exclusions": ["e1"], "expected": 0}}
+{"op": "prd.coverage", "schema": 1, "args": {"id": "prd-1"}}
+{"op": "prd.coverage", "schema": 1, "args": {"id": "prd-3"}}
+{"op": "prd.coverage", "schema": 1, "args": {"id": "nope"}}
+{"op": "prd.coverage", "schema": 1, "args": {}}
+{"op": "ontology.validate", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.validate", "schema": 1, "args": {"project": "other"}}
+{"op": "ontology.validate", "schema": 1, "args": {}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo", "id": "order"}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo", "id": "nowhere"}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo", "id": "lonely"}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo", "id": ["x"]}}
+{"op": "ontology.impact", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "purchase"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "basket item"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "refund window"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "Order", "scope": ["app/**"]}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": 1}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": 0}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": 200}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": -1}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": 1.5}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order", "limit": true}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": [1, "Order", {"b": "Customer", "a": null}]}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "STRASSE ﬃ ünïcode"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "version schema 2"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "guide"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "zz top"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "nothing-matches-here"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "other", "query": "ledger"}}
+{"op": "ontology.search", "schema": 1, "args": {"query": "x"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "dependencies"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "schemas", "offset": 1}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "documentation"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "automation"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "docs", "kind": "automation"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "schemas", "offset": -1}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "schemas", "offset": 1.0}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app", "kind": "bogus"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "lost", "kind": "schemas"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": "app"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "demo", "repo": ["app"], "kind": "schemas"}}
+{"op": "project.inventory", "schema": 1, "args": {"project": "other", "repo": "app", "kind": "schemas"}}
+{"op": "discover", "schema": 1, "args": {"paths": ["<<0:result.repos.app>>", "<<0:result.repos.lost>>", "<<0:result.mirrors.app>>"]}}
+{"op": "discover", "schema": 1, "args": {"paths": ["<<0:result.repos.docs>>"], "branch": "nope"}}
+{"op": "discover", "schema": 1, "args": {"paths": []}}
+{"op": "discover", "schema": 1, "args": {"paths": [5]}}
+{"op": "discover", "schema": 1, "args": {}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order"}, "request": "search-1"}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "order"}, "request": "search-1"}
+{"op": "ontology.search", "schema": 1, "args": {"project": "demo", "query": "orders"}, "request": "search-1"}

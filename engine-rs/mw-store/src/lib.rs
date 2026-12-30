@@ -110,6 +110,20 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+/// The comparison clock of shadow builds (MW_SHADOW_CLOCK); `None` in shipped builds. Helpers use
+/// it where `engine-rs/shadow/python_entry.py` pins another clock for Python, such as Git commit
+/// dates, so both twins write the same bytes.
+pub fn shadow_clock() -> Option<i64> {
+    #[cfg(feature = "shadow")]
+    if let Some(clock) = std::env::var("MW_SHADOW_CLOCK")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return Some(clock);
+    }
+    None
+}
+
 /// `time.process_time()`: this process's CPU seconds. Shadow builds with MW_SHADOW_CLOCK read 0.0,
 /// as `engine-rs/shadow/python_entry.py` makes Python's, since CPU time is never reproducible.
 pub fn process_time() -> f64 {

@@ -2,8 +2,8 @@
 //! possible access dependencies. Helper only: `knowledge` builds the observations, `capabilities`
 //! and `readiness` read them.
 //!
-//! Calls into modules not in Rust yet are `pending`: `knowledge.git` (`inspect`) and
-//! `delivery.heads` (`_current`, once a stored observation matches this platform and its pins).
+//! Calls into modules not in Rust yet are `pending`: `delivery.heads` (`_current`, once a stored
+//! observation matches this platform and its pins).
 //! A stored observation Rust cannot hold exactly goes to Python; these readers have no effects.
 
 use super::embedded::{self as guides, Files};
@@ -78,8 +78,8 @@ pub fn start(root: &Path) -> Result<Value, Error> {
 }
 
 /// `knowledge.git(path, *args)`.
-fn knowledge_git(_path: &str, _args: &[&str]) -> Result<String, Error> {
-    Err(crate::pending("knowledge.git"))
+fn knowledge_git(path: &str, args: &[&str]) -> Result<String, Error> {
+    super::knowledge::git(Path::new(path), args)
 }
 
 /// `d[key] += n` for an integer counter.

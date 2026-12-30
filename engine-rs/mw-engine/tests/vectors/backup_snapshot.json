@@ -1853,7 +1853,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"63cf30f05c5b2e26faa7a273653b94fd5506ca7a83045f76b868e4514f1aff04\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"baf8dbdac7244f7ffa06e38f62c9766dafa3842a9aede3a2382fdab47b6fdcd1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2039,7 +2039,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"0c04fcddb89daa2d46c19f663d088e9a3139b8fb35066f3f45a89364e18f7f25\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"19efc255b433611c716c294360006d5037b5aa5dca9093a2f55e6edf9cd93dfb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2140,7 +2140,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"cceaae7547fdcc22de404cd614252bd57f47cefd9ed58c2a8658964537da0ab1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"27a1cb08dd6fe4a708b6afe7ea47f5a115d075518f3419a594756282668622f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2241,7 +2241,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"715e08da1584c0eac59792107ddac1a9d54b79a62a42a7aefedef7e383b2f6b0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"a747fefa8671e7fa85f6f304a1efc36bcc5f08a445bf3696551dc4b46aca76fc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2339,7 +2339,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"50c3b2298ce6a3a23722740ba132aca4512ec4d76910d7c8ec125d1772859459\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"433f0f678e8b617b2b2a5d283334c9e59b15e8961f2d367c26809144813ea2bd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2399,7 +2399,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"c8944feb5ffe0a93ddd6e8eca88bf41e948b9da53697d4b6a096862ecb539404\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"b158576584e57c26c1958ed7597b2e9334b345ac4fab34fb141fb1064ac3580a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2456,7 +2456,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"8618d7733346f83772ca773292adf7580fbe5a7cd1ba549cd9821e119cfa3d41\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"a6f0df99ee05f25d2dc6f16d958ab86d767fe92a0fa2d6c5f3034bb0ce8e2ced\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2513,7 +2513,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"8f4c76857c851cc73e4fc9b52465be44c9ba67eb617ddd95c5d5c613af0e97ab\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"1edbefed78e7b6643016d56ef7d6b5cc84627b82eac560327fb31f240f5fed35\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2523,7 +2523,10 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.git"
+"error": [
+"git_failed",
+"config"
+]
 },
 "after": null
 },
@@ -2573,7 +2576,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"526dff505085027d570348b49881f5a99342c0720b7400d18cf454b429285acd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"dc5566cf7ec72c8d39bc70af437d40b5ef08ddb6ce638d0e47954d999f978816\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2583,7 +2586,9 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.page_text"
+"ok": [
+"p1"
+]
 },
 "after": null
 },
@@ -2633,7 +2638,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"ed9ceb25e2d84bee4a51280ffcfbc9f3396a33d3530d279e2f148c63b0582d2c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"919332a6d57226de92d7e6f5ac201bd31e614e9442b68fb9da0c777b1d5dd821\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2643,7 +2648,9 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.page_text"
+"ok": [
+"p1"
+]
 },
 "after": null
 },
@@ -2689,7 +2696,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"5f860785493c6f6a721079a3cffe7c9717e91c0616347aa360ebc15db32e4ae2\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"701cef2cdecd957a90e3aef92babbe56894db96b1095bab7314788baf5189513\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2699,7 +2706,9 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.page_text"
+"ok": [
+"p1"
+]
 },
 "after": null
 },
@@ -2749,7 +2758,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"f251db57eef381ae86a829ac5ca413021e3640eadce24ad6649a48328810e401\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"c7be7bd4a4482431cb124109f4e803d33255f3299b75831b7e9e98bf017694f0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2759,7 +2768,9 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.page_text"
+"ok": [
+"p1"
+]
 },
 "after": null
 },
@@ -2807,7 +2818,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"b92f24b752ad3b2b749ae510bd3f45d346bdf4849e12a73ea3a87b87cb003f65\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"7e8adde7124275a3e8abd879476a2130d5b9a820ee45e80bbf748f2956290d43\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2863,7 +2874,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"472ecbc6ac8453df9ac40ff60f06432e40e2d7c2c010122bb0f6b1f7983f058c\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"ef6b07dfc576f70270a966d095383d0f8a46c813e80320e5e7151cd90e6d6df6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2873,7 +2884,9 @@ true,
 ]
 ],
 "expect": {
-"pending": "knowledge.page_text"
+"ok": [
+"p1"
+]
 },
 "after": null
 }

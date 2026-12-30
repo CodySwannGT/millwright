@@ -1,6 +1,6 @@
 """Vectors for engine/backup_snapshot.py: FrozenTar parts (with small part sizes, as an instance may
 set them), drain_file, inventory, expand and relocate_projects on directories built from
-declarative steps. Calls into `knowledge` are recorded as pending, as Rust reports them.
+declarative steps. `knowledge` runs as ported (its git, page_text and curate are in Rust).
 Run: python3 -I -B engine-rs/mw-engine/tests/vectors/backup_snapshot.py"""
 
 import io
@@ -18,7 +18,7 @@ from common import CLOCK, make_home, outcome, patch, unpatch  # noqa: E402
 import backup_snapshot as b  # noqa: E402
 import core  # noqa: E402
 
-PENDING = ("knowledge.git", "knowledge.page_text", "knowledge.curate")
+PENDING = ()
 
 
 def setup(root, steps):

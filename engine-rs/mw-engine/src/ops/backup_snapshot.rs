@@ -289,18 +289,22 @@ pub fn expand(directory: &Path, meta: &Value) -> Result<(), Error> {
     Ok(())
 }
 
-// Calls into `knowledge`, not in Rust yet.
+// Calls into `knowledge`.
 
-fn knowledge_git(_root: &Path, _args: &[&str], _binary: bool) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("knowledge.git"))
+fn knowledge_git(root: &Path, args: &[&str], binary: bool) -> Result<Vec<u8>, Error> {
+    if binary {
+        super::knowledge::run_git(root, args)
+    } else {
+        Ok(super::knowledge::git(root, args)?.into_bytes())
+    }
 }
 
-fn knowledge_page_text(_kind: &str, _row: &Value) -> Result<String, Error> {
-    Err(crate::pending("knowledge.page_text"))
+fn knowledge_page_text(kind: &str, row: &Value) -> Result<String, Error> {
+    super::knowledge::page_text(kind, row)
 }
 
-fn knowledge_curate(_c: &Store, _kind: &str, _row: &Value, _root: &Path) -> Result<(), Error> {
-    Err(crate::pending("knowledge.curate"))
+fn knowledge_curate(c: &Store, kind: &str, row: &Value, root: &Path) -> Result<(), Error> {
+    super::knowledge::curate(c, kind, row, Some(root)).map(|_| ())
 }
 
 /// `core.safe(s)` for a value of any type.
