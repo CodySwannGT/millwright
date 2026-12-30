@@ -10,7 +10,7 @@ The installer and the supervisor are copied beside the releases too. A copy that
 existing factory on the recovery code of its first installation, so this program replaces both with the copies of the
 release that runs healthy here, and restarts the supervisor while new work is paused and nothing runs."""
 
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 import fcntl
 import hashlib
 import json
@@ -134,6 +134,279 @@ def write(path, data):
 def store(path, value):
     write(path, json.dumps(value, sort_keys=True).encode())
 
+
+# millwright-update-hold-v1
+def hold_revision(previous, action):
+    """Validate the same request at the operator and at the standalone updater."""
+    if previous is not None and not (isinstance(previous, str) and re.fullmatch("[0-9a-f]{64}", previous)):
+        raise ValueError("invalid hold revision")
+    if not isinstance(action, dict) or set(action) != {"controller", "operator", "reason", "until", "healthy"}:
+        raise ValueError("invalid hold action")
+    for name in ("controller", "operator"):
+        if not isinstance(action[name], str) or not re.fullmatch(r"[a-zA-Z0-9_.@:-]{1,128}", action[name]):
+            raise ValueError("invalid hold identity")
+    reason, until, healthy = action["reason"], action["until"], action["healthy"]
+    if (reason is not None and (not isinstance(reason, str) or not reason.isprintable()
+                                or not 0 < len(reason) <= 240 or reason != reason.strip())
+            or type(healthy) is not bool or reason is None and (healthy or until is not None)
+            or until is not None and (healthy or type(until) is not int or not 0 < until < 253402300800)):
+        raise ValueError("invalid hold condition")
+    return checksum(json.dumps([previous, action], sort_keys=True).encode())
+
+
+def sealed_choice(row):
+    return checksum(json.dumps(row, sort_keys=True).encode())
+
+
+@contextmanager
+def choice_lock(prefix, mode):
+    # A directory lock lets even the first preview read without creating anything.
+    fd = os.open(prefix, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, mode)
+        yield fd
+    finally:
+        os.close(fd)
+
+
+def read_choice(prefix):
+    """The last decision is retained after release so an old approval cannot create the same hold again."""
+    path = prefix / "eligibility.json"
+    try:
+        private(path)
+    except FileNotFoundError:
+        try:
+            private(prefix / ".eligibility-used")
+        except FileNotFoundError:
+            return dict(revision=None)
+        raise ValueError("missing eligibility decision") from None
+    row = json.loads(path.read_bytes())
+    if not isinstance(row, dict) or row.pop("digest", None) != sealed_choice(row):
+        raise ValueError("unreadable eligibility decision")
+    if set(row) != {"previous", "revision", "action", "at", "ended"}:
+        raise ValueError("invalid eligibility decision")
+    validate_decision(row)
+    return row
+
+
+def validate_decision(row):
+    if (row["revision"] != hold_revision(row["previous"], row["action"])
+            or type(row["at"]) is not int or row["at"] <= 0):
+        raise ValueError("invalid eligibility decision")
+    action, ended = row["action"], row["ended"]
+    if action["until"] is not None and action["until"] <= row["at"]:
+        raise ValueError("invalid hold deadline")
+    if ended is not None and (type(ended) is not int or ended < row["at"]):
+        raise ValueError("invalid release of hold")
+    if action["reason"] is None:
+        if not row["previous"] or ended != row["at"]:
+            raise ValueError("invalid explicit release")
+    elif ended is not None and not action["healthy"]:
+        if action["until"] is None or ended < action["until"]:
+            raise ValueError("invalid timed release")
+
+
+def eligibility(prefix):
+    """Neither an approval nor a release is confirmed by a rename alone, including after a crash."""
+    with choice_lock(prefix, fcntl.LOCK_SH) as fd:
+        row = read_choice(prefix)
+        if row["revision"] is not None:
+            private(prefix / ".eligibility-used")
+            os.fsync(fd)
+        return row
+
+
+def holding(row):
+    return row["revision"] is not None and row["ended"] is None
+
+
+def set_eligibility(prefix, previous, action, *, complete=False):
+    """Serialize choices without waiting for an admitted installer. Only a full check may complete a condition."""
+    revision = hold_revision(previous, action)
+    # The updater can be downloading or switching. Never acquire its locks while holding this one.
+    with choice_lock(prefix, fcntl.LOCK_EX) as fd:
+        row = read_choice(prefix)
+        now = int(time.time())
+        path = prefix / "eligibility.json"
+        if complete:
+            if row["revision"] != revision or not holding(row):
+                return row  # An operator made a newer decision during the health read.
+            if now < row["at"] or not (action["healthy"] or action["until"] and now >= action["until"]):
+                return row
+            row["ended"] = now
+            store(path, dict(row, digest=sealed_choice(row)))
+        elif row["revision"] != revision:
+            if previous != row["revision"] or holding(row) != (action["reason"] is None):
+                raise ValueError("hold changed")
+            if holding(row) and row["action"]["controller"] != action["controller"]:
+                raise ValueError("controller changed")
+            if action["until"] is not None and action["until"] <= now:
+                raise ValueError("hold deadline passed")
+            row = dict(previous=previous, revision=revision, action=action, at=now,
+                       ended=now if action["reason"] is None else None)
+            store(path, dict(row, digest=sealed_choice(row)))
+        if holding(row):
+            # Read-only status must not have to create its own lock files.
+            for name in (".updates.lock", ".lock"):
+                (prefix / name).open("a").close()
+        # A lost acknowledgement can follow a successful rename but precede the directory sync.
+        try:
+            private(prefix / ".eligibility-used")
+        except FileNotFoundError:
+            write(prefix / ".eligibility-used", b"1")
+        os.fsync(fd)
+        if read_choice(prefix) != row:
+            raise ValueError("hold not confirmed")
+        return row
+
+
+def settled_release(prefix):
+    install = load(prefix / "install.json", {})
+    active = install.get("active")
+    if (not isinstance(active, str) or not re.fullmatch("[0-9a-f]{64}", active)
+            or install.get("switch") or install.get("healthy") != active
+            or (prefix / "current").resolve(strict=True) != prefix / "versions" / active
+            or serving(prefix) != active or load(prefix / "install.json", {}) != install):
+        return None
+    return active
+
+
+def settlement(prefix, *, confirm=False):
+    active = settled_release(prefix)
+    if not active:
+        return None, "serving"
+    seen = history(prefix)
+    if owes(seen, active) or seen.get("supervisor", {}).get("starting"):
+        return None, "settlement"
+    if not confirm:
+        return active, None
+    # On restart even a rollback controller can replace the updater beside the releases.
+    install = load(prefix / "install.json", {})
+    sources = [(prefix / "update.py", "updater_copy"),
+               (prefix / "current/scripts/update_host.py", "current_updater")]
+    if not install.get("pinned") and install.get("previous"):
+        if not re.fullmatch("[a-f0-9]{64}", install["previous"]):
+            return None, "rollback_updater"
+        sources.append((prefix / "versions" / install["previous"] / "scripts/update_host.py", "rollback_updater"))
+    copies = []
+    for path, why in sources:
+        if path.is_symlink() or not path.is_file():
+            return None, why
+        copies.append(path.read_bytes())
+        if b"# millwright-update-hold-v1" not in copies[-1].splitlines():
+            return None, why
+    if copies[0] != copies[1]:
+        return None, "updater_copy"
+    return active, None
+
+
+def eligible_again(prefix, row):
+    """Called under both locks. Never clear a rollback pin, request a resume or refresh health."""
+    a = row["action"]
+    # A healthy installer receipt by itself says nothing about the controller's current alerts.
+    try:
+        active, _ = settlement(prefix)
+        if not active:
+            return False
+        if not a["healthy"]:
+            return True
+        start = int(time.time())
+        instance = ask(prefix, *INSTANCE)
+        if instance["uuid"] != a["controller"] or instance["paused"]:
+            return False
+        report = ask(prefix, "health", "--controller")
+        return (report["alerts"] == [] and report["storage"]["paused"] is False
+                and type(report["time"]) is int
+                and row["at"] <= start <= report["time"] <= int(time.time())
+                and ask(prefix, *INSTANCE) == instance and settled_release(prefix) == active)
+    except FAILED:
+        return False
+
+
+def check_condition(prefix):
+    try:
+        row = eligibility(prefix)
+        if not holding(row):
+            return
+        action = row["action"]
+        if not action["healthy"] and (action["until"] is None or time.time() < action["until"]):
+            return
+        with (prefix / ".lock").open("rb") as lock:
+            try:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            if eligible_again(prefix, row):
+                set_eligibility(prefix, row["previous"], action, complete=True)
+    except FAILED:
+        raise Held("unreadable_hold") from None
+
+
+def hold_readback(prefix, row=None):
+    """A choice is pending until the updater and installer are both idle on one known, serving release."""
+    try:
+        current = eligibility(prefix)
+    except FAILED:
+        # A loss between the first decision and its marker needs the original approval for replay.
+        # Expose the decision, never a confirmation, while sync or marker completion is outstanding.
+        try:
+            with choice_lock(prefix, fcntl.LOCK_SH):
+                current = read_choice(prefix)
+            if current["revision"] is not None:
+                return dict(current, state="pending", waiting="confirmation")
+        except FAILED:
+            pass
+        return dict(state="pending", waiting="unreadable")
+    if row is not None and current != row:
+        return dict(state="pending", waiting="changed")
+    row = current
+    result = dict(row, state="released")
+    if not holding(row):
+        return result
+    try:
+        with ExitStack() as held:
+            for name, reason in ((".updates.lock", "updater"), (".lock", "installer")):
+                lock = held.enter_context((prefix / name).open("rb"))
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return dict(result, state="pending", waiting=reason)
+            active, why = settlement(prefix, confirm=True)
+            if not active:
+                return dict(result, state="pending", waiting=why)
+            if ask(prefix, *INSTANCE, timeout=5)["uuid"] != row["action"]["controller"]:
+                return dict(result, state="pending", waiting="controller")
+            if settled_release(prefix) != active:
+                return dict(result, state="pending", waiting="serving")
+            if eligibility(prefix) != row:
+                return dict(state="pending", waiting="changed")
+            result.update(state="held", active=active)
+            declined = history(prefix).get("declined", {})
+            if declined.get("revision") == row["revision"]:
+                result["declined"] = declined
+            return result
+    except FAILED:
+        return dict(result, state="pending", waiting="unknown")
+
+
+def declined(prefix, seen, install, m):
+    """Record signed offers only, separately from failures and from an unverified tag look."""
+    try:
+        row = eligibility(prefix)
+    except FAILED:
+        raise Held("unreadable_hold") from None
+    if not holding(row):
+        return False
+    for key in ("waiting_for", "behind", "interruption"):
+        seen.pop(key, None)  # Time on a deliberate hold must not count toward a forced drain.
+    old = seen.get("declined", {})
+    if (m["sequence"] > install["versions"][install["active"]].get("sequence", 0)
+            and m["sha256"] != install["active"] and m["expires"] > time.time()
+            and (old.get("revision") != row["revision"] or m["sequence"] >= old["sequence"])
+            and m.get("version") == "millwright " + seen["latest"]):
+        seen["declined"] = dict(at=int(time.time()), revision=row["revision"], release=m["sha256"],
+                                sequence=m["sequence"], version=seen["latest"])
+    return True
 
 # millwright-update-windows-v1
 def validate_windows(jobs):
@@ -1112,7 +1385,7 @@ def tried(seen, digest):
     return last["tries"] if last.get("release") == digest and last["at"] > time.time() - RETRY else 0
 
 
-def judge(prefix, install, m, seen):
+def judge(prefix, install, m, seen, *, on_hold=False):
     """Return whether this factory should take the release. Raise Held when it should and may not."""
     digest, failure = m["sha256"], install.get("failure", {})
     if failure.get("release") == install["active"]:
@@ -1132,6 +1405,8 @@ def judge(prefix, install, m, seen):
         raise Held("pinned_by_rollback")
     if tried(seen, digest) > 1:
         raise Held("release_refused")
+    if on_hold:
+        return False
     if shutil.disk_usage(prefix).free < FREE:
         raise Held("disk_low")
     if not protected(prefix, seen):
@@ -1196,6 +1471,12 @@ def update_wait(prefix, seen, install, target):
     decision = dict(installation=place(install), choice=settings(prefix).get("at"))
     previous = seen.pop("waiting_for", None)
     gap = seen.pop("interruption", None)
+    # A hold can start and end entirely during a feed outage. Never charge that time to running work.
+    choice = eligibility(prefix)
+    if choice["revision"] is not None:
+        decision["eligibility"] = [choice["revision"], choice["ended"]]
+        if not previous or previous["decision"].get("eligibility") != decision["eligibility"]:
+            seen.pop("behind", None)
     if target is None:
         since = seen.pop("behind", None)
         if previous and previous["decision"] == decision and since is not None and since <= now:
@@ -1215,6 +1496,7 @@ def advance(prefix, seen, window, lock):
         raise Held("switch_in_progress")
     if serving(prefix) not in (None, install["active"]):
         return "switching"
+    check_condition(prefix)
     # Restore a known-good program before a feed outage or another release can
     # strand a refused one on disk. The feed still gets its own check and result.
     state = seen.get("supervisor", {})
@@ -1226,7 +1508,12 @@ def advance(prefix, seen, window, lock):
             local = e
     released(prefix, install, seen)
     base, m, meta, signature = newest(install, seen)
-    eligible = judge(prefix, install, m, seen)
+    on_hold = declined(prefix, seen, install, m)
+    eligible = judge(prefix, install, m, seen, on_hold=on_hold)
+    if on_hold and not state.get("starting"):
+        if isinstance(local, Held):
+            raise local
+        return "waiting"
     if not eligible or (local and checksum(supervisor_copy(prefix / "supervise.py")) in state.get("refused", [])):
         if isinstance(local, Held):
             raise local
@@ -1242,6 +1529,9 @@ def advance(prefix, seen, window, lock):
     package = fetch(base + digest + ".tar.gz", LIMIT)[1]
     if hashlib.sha256(package).hexdigest() != digest:
         raise OSError("incomplete download")
+    # A choice during a slow download need not cause even a momentary pause.
+    if declined(prefix, seen, install, m):
+        return "waiting"
     window.check()
     if not pause(prefix, seen):
         return "waiting"
@@ -1252,6 +1542,8 @@ def advance(prefix, seen, window, lock):
     if not settings(prefix)["enabled"]:
         return "off"
     if load(prefix / "install.json", {}) != install:
+        return "waiting"
+    if declined(prefix, seen, install, m):
         return "waiting"
     window.check()
     if state.get("starting"):
@@ -1269,6 +1561,9 @@ def advance(prefix, seen, window, lock):
         options, fds = window.installer()
         if options and b"# millwright-update-windows-v1" not in (prefix / "recovery.py").read_bytes().splitlines():
             raise Held("programs_edited")
+        # An operator request after admission stays pending through the installer and settlement.
+        if declined(prefix, seen, install, m):
+            return "waiting"
         previous = seen.get("refused")
         # Record the attempt first. A release that hangs the installer must not be tried again every few minutes.
         seen["refused"] = dict(release=digest, at=int(time.time()), tries=tried(seen, digest) + 1)
@@ -1366,7 +1661,13 @@ def run(prefix):
             # Only checks that miss the same answer one after another show a broken controller.
             asked = seen.pop("asked", {})
             seen["silent"] = {q: since for q, since in seen.get("silent", {}).items() if q in asked}
-            finish(prefix, seen, result, work=True, window=window)
+            # A passive hold creates no work. An earlier update or rollback must still finish its own.
+            try:
+                held = holding(eligibility(prefix))
+            except FAILED:
+                held = True
+            work = not held or owes(seen, load(prefix / "install.json", {}).get("active"))
+            finish(prefix, seen, result, work=work, window=window)
         except Deferred as e:
             seen.pop("asked", None)
             seen["deferred"] = dict(e.detail, at=int(time.time()), id=os.urandom(16).hex())
@@ -1441,6 +1742,9 @@ def status(prefix):
     choice = settings(prefix)
     seen = history(prefix)
     row = dict(observe(prefix, choice, seen), enabled=choice["enabled"])
+    decision = hold_readback(prefix)
+    if decision.get("revision") or decision["state"] == "pending":
+        row["eligibility"] = decision
     if os.path.lexists(prefix / "priority") or seen.get("windows_set"):
         try:
             row["windows"] = windows(prefix)
@@ -1563,6 +1867,11 @@ def main(action):
         sys.exit("This is not a managed Linux factory.")
     if action == "windows":
         return windows(here)
+    if action == "eligibility":
+        return hold_readback(here)
+    if action == "set-eligibility":
+        data = json.loads(bytes.fromhex(sys.argv[2]))
+        return hold_readback(here, set_eligibility(here, data["previous"], data["action"]))
     if action == "set-windows":
         data = json.loads(bytes.fromhex(sys.argv[2]))
         return configure_windows(here, data["previous"], data["jobs"])
