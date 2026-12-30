@@ -1,5 +1,7 @@
 """Bounded observations of properties, collected alongside the existing quality inventory.
 
+These are leads for an agent. A tool name missing from this list proves nothing.
+
 Never run project code or export commands, matched text, arguments or rule settings.
 The source index establishes declarations only. Verification belongs to the controller.
 """
@@ -138,11 +140,13 @@ def capture(files, report, repository=None, native=None):
     evidence = defaultdict(list)
     totals, weak, zero_floors = Counter(), Counter(), Counter()
     languages = set()
+    tools = defaultdict(set)
     paths = set()
     unknown = len(report["gaps"]) + len(report["skipped"])
 
     def add(prop, path, line, tool, *, threshold=None, setting=None, zero=False, nonblocking=False):
         totals[prop] += 1
+        tools[prop].add(tool)
         if zero:
             zero_floors[prop] += 1
         if zero or nonblocking:
@@ -234,6 +238,7 @@ def capture(files, report, repository=None, native=None):
             unknown += 1
     return dict(schema=SCHEMA, parser=parser(), revision=report["revision"], hints=sorted(paths), unresolved=unknown,
                 sources=dict(evidence), counts=dict(totals), weak=dict(weak),
+                tools={prop: sorted(names) for prop, names in tools.items()},
                 languages=sorted(languages), native=sorted(applicable), zero_floors=dict(zero_floors))
 
 
