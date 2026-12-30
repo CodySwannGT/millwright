@@ -292,6 +292,11 @@ impl Store {
         self._writer_lock = Some(file);
     }
 
+    /// `c._writer_lock = None`: give up the held fence (closing it releases the lock).
+    pub fn take_writer_lock(&mut self) -> Option<File> {
+        self._writer_lock.take()
+    }
+
     pub fn get(&self, kind: &str, id: &str) -> Result<Option<Value>, Error> {
         let row: Option<String> = self
             .db
