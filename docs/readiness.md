@@ -8,6 +8,8 @@ millwright mission portfolio --owner agent
 millwright mission status --project garden
 ```
 
+Add `--guardrails` to `mission status` for [evidence of which project checks work](guardrails.md). The extra report does not change mission readiness.
+
 These owner queries read current controller records. Each check reports a state, reason, evidence, who acts next and what to do. Shared gaps list affected missions. The [project-scoped MCP tool and skill](../skills/millwright-readiness/SKILL.md) omit mission titles and underlying evidence. They cannot change a mission, read another project or open work.
 
 The owner status includes `environment` even when no mission requires it. Use `environment.plan` to see the available starting conditions. A supported plan stays unproven until the controller checks the actual candidate and the verified revision lands. A missing capability or failed setup blocks that proof. `mission.scan` can propose work for the gap without authorizing it. An explicit opt-out reports a restriction. A successful check can still miss a dependency the project has never declared.

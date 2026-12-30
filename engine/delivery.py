@@ -1337,7 +1337,7 @@ def authenticate(c, r):
     return c.home / "artifacts" / m["artifact"]
 
 
-def remote(c, r, target, send=False, recovery=None, promotion=None, before_promotion=None):
+def remote(c, r, target, send=False, recovery=None, promotion=None, before_write=None):
     import hmac
     import urllib.error
     import urllib.request
@@ -1391,8 +1391,8 @@ def remote(c, r, target, send=False, recovery=None, promotion=None, before_promo
     if promotion:
         if send and receipt is None:
             require(now() < promotion["payload"]["expires"], "stale_release")
-            require(callable(before_promotion), "promotion_pending")
-            before_promotion()
+            require(callable(before_write), "promotion_pending")
+            before_write()
             request("PUT", canonical(promotion["payload"]).encode())
             receipt = request("GET")
         expected = dict(promotion["payload"], effect=effect, applied=True)
@@ -1400,11 +1400,14 @@ def remote(c, r, target, send=False, recovery=None, promotion=None, before_promo
             type(receipt[k]) is type(v) and receipt[k] == v for k, v in expected.items()), "deployment_uncertain")
         return receipt
     if recovery is not None:
-        if receipt is None:
+        if send and receipt is None:
+            require(callable(before_write), "rollback_uncertain")
+            before_write()
             request("PUT", canonical(recovery["payload"]).encode())
             receipt = request("GET")
         require(
             receipt
+            and {"active", "artifact"} <= receipt.keys()
             and receipt.get("expected") == r["id"]
             and receipt.get("active") == recovery["payload"]["restore"]
             and receipt.get("artifact") == recovery["payload"]["artifact"]
@@ -1428,7 +1431,7 @@ def remote(c, r, target, send=False, recovery=None, promotion=None, before_promo
         receipt
         and receipt.get("release") == r["id"]
         and receipt.get("artifact") == r["manifest"]["artifact"]
-        and (receipt.get("healthy") is True or canary and receipt.get("healthy") is False),
+        and type(receipt.get("healthy")) is bool,
         "deployment_uncertain",
     )
     result = {k: receipt[k] for k in ("release", "artifact", "healthy")}
@@ -1440,6 +1443,10 @@ def remote(c, r, target, send=False, recovery=None, promotion=None, before_promo
         result.update(expected)
     elif spec:
         require(type(receipt.get("exposure")) is int and receipt["exposure"] == 100, "deployment_uncertain")
+    if not canary and not result["healthy"]:
+        # Act on an explicit negative only after authenticating this exact target and exposure.
+        observed = target.get("progressive") is True and r["state"] in ("active", "retired")
+        raise Error("target_unhealthy" if observed else "deployment_uncertain")
     return result
 
 
@@ -1481,6 +1488,7 @@ def readback(c, r):
     import readiness_operations as readiness
 
     require(c.role == c.actor == "owner", "denied")
+    require(r["state"] != "withdrawing", "pending_release")
     d = c.get("deployment", r["project"], {})
     if r["state"] != "active" or d.get("active") != r["id"] or d.get("pending"):
         return production(c, r)
@@ -1511,6 +1519,8 @@ def activate(c, r):
     require(d.get("pending") == r["id"] and d.get("active") == r["manifest"]["previous"], "stale_activation")
     if d.get("active"):
         prior = c.need("release", d["active"])
+        if r["manifest"].get("rollout") and "remote_target" not in c.need("project", r["project"])["policy"]:
+            rollout.check_predecessor(c, r)
         c.put("release", prior["id"], dict(prior, state="retired"))
     c.put("deployment", r["project"], dict(d, active=r["id"], pending=None))
     from work import transition
@@ -1541,6 +1551,7 @@ def review_remote(c, project, proof):
 def promote(c, a):
     cid = a["candidate"]
     existing = next((r for r in c.all("release") if r["manifest"]["candidate"] == cid), None)
+    require(not existing or not existing.get("restoring"), "pending_release")
     if existing and existing["state"] != "installing":
         if existing["state"] in ("active", "canary", "paused"):
             require(production(c, existing) == existing["receipt"], "target_mismatch")
@@ -1611,16 +1622,30 @@ def promote(c, a):
     require(
         preflight(c, cand)[-1] == key
         and heads(p) == cand["pins"]
-        and c.need("deployment", p["id"]).get("pending") == rid,
+        and c.need("deployment", p["id"]).get("pending") == rid
+        and c.need("release", rid)["rev"] == r["rev"],
         "stale_candidate",
     )
     delivery_readiness.confirm_staging(proof, r["staging"])
     if r.get("container"):
         review_remote(c, p, proof)
     if exposure := r["manifest"].get("rollout"):
-        prior = c.need("release", r["manifest"]["previous"])
-        require(production(c, prior) == prior["receipt"], "rollback_target_unavailable")
+        try:
+            rollout.before_install(c, r)
+        except Error as exc:
+            if (not existing and exc.code == "deployment_uncertain" and "remote_target" in p["policy"]
+                    and "canary_until" not in r and c.need("release", rid)["rev"] == r["rev"]):
+                # Only this initial writer knows the receiver was never asked to install.
+                # A failed withdrawal may have changed both releases during before_install.
+                import delivery_recovery as recovery
+
+                marker = recovery.unsent(c, p, r, cand, suspending=True)
+                # work.finish commits the refusal together with the suspended attempt.
+                c.put("release", rid, dict(r, install_refusal=marker), r["rev"])
+                raise Error("predecessor_unconfirmed") from exc
+            raise
         if "canary_until" not in r:
+            r.pop("install_refusal", None)
             r = c.put("release", rid, dict(r, canary_until=now()+exposure["ttl_seconds"]), r["rev"])
             c.commit()
             require(preflight(c, cand)[-1] == key and c.need("release", rid)["rev"] == r["rev"],
@@ -1659,6 +1684,8 @@ def reconcile_delivery(c, a):
     import work
     r = c.need("release", a["release"])
     require(c.role == c.actor == "owner" and (not r["canary"] or r["manifest"].get("rollout")), "denied")
+    require(r["state"] != "withdrawing", "pending_release")
+    require(not r.get("install_refusal"), "installation_uncertain")
     if r["state"] == "active":
         require(production(c, r) == r["receipt"], "target_mismatch")
         return r
@@ -1669,7 +1696,8 @@ def reconcile_delivery(c, a):
     p = c.need("project", r["project"])
     if r.get("activating") and r["state"] in ("canary", "paused"):
         active = rollout.activate_remote(c, r, reconcile=True)
-        work.transition(c, t, "completed", "promotion reconciled", release=r["id"])
+        if active["state"] == "active":
+            work.transition(c, t, "completed", "promotion reconciled", release=r["id"])
         return active
     if r["state"] in ("canary", "paused") and not r.get("restoring"):
         rollout.current(c, r)
@@ -1692,6 +1720,9 @@ def reconcile_delivery(c, a):
     require(proof["run"] == m["run"], "proof_required")
     review_remote(c, p, proof)
     require(code_review.gate(c, p, cand).get("code_review") == m.get("code_review"), "review_changed")
+    if "rollout" in m:
+        rollout.before_install(c, r)
+        require("canary_until" in r, "installation_uncertain")
     receipt = production(c, r)
     result = installed(c, p, t, d, r, receipt)
     work.transition(c, t, "observing" if r["canary"] else "completed", "delivery reconciled", release=r["id"])
@@ -1745,10 +1776,18 @@ def cancel_stale_install(c, r, reason):
                  cancelled_before_install=True, reason=reason), r["rev"])
 
 
-def rollback(c, r, reason):
+def rollback(c, r, reason, *, regression=False):
+    import delivery_recovery as recovery
+
     if r["state"] == "installing" or r.get("cancelled_before_install"):
         return cancel_stale_install(c, r, reason)
     d = c.need("deployment", r["project"])
+    if r["state"] == "withdrawing":
+        return recovery.resume(c, d, r)
+    if regression and r["id"] == d.get("active") and d.get("pending"):
+        pending = c.need("release", d["pending"])
+        if pending["manifest"].get("rollout"):
+            return recovery.both(c, d, r, pending, reason)
     require(
         r["state"] in ("active", "paused", "canary") and r["id"] == (d.get("pending") or d.get("active")),
         "stale_release",
@@ -1758,26 +1797,24 @@ def rollback(c, r, reason):
         r = rollout.begin_restore(c, r, reason)
         reason = r["restoring"]["reason"]
         require(c.need("deployment", r["project"])["rev"] == d["rev"], "stale_release")
-    p = c.need("project", r["project"])
-    target = p["policy"].get("remote_target")
-    if target:
-        old = c.need("release", previous) if previous else None
-        if old:
-            authenticate(c, old)
-        payload = dict(
-            expected=r["id"], restore=previous, artifact=old["manifest"]["artifact"] if old else None
-        )
-        effect = digest([c.instance, r["project"], "rollback", payload])
-        record = c.put("rollback", effect, dict(state="pending", payload=payload, project=r["project"]))
-        c.commit()
-        require(c.need("deployment", r["project"])["rev"] == d["rev"], "stale_release")
-        receipt = remote(c, r, target, recovery=record)
-        c.put("rollback", effect, dict(record, state="confirmed", receipt=receipt))
-    if previous:
-        old = c.need("release", previous)
-        c.put("release", previous, dict(old, state="active", receipt=production(c, old, not target)))
-    c.put("deployment", r["project"], dict(d, active=previous, pending=None))
+    try:
+        recovery.restore(c, d, r, previous)
+    except Error as exc:
+        if (exc.code != "target_unhealthy" or not r["manifest"].get("rollout")
+                or d.get("pending") != r["id"] or d.get("active") != previous):
+            raise
+        recovery.both(c, d, c.need("release", previous), r, "unhealthy predecessor on readback")
+        return c.need("release", r["id"])
+    result = withdrawn(c, r, previous, reason)
+    c.commit()
+    checks.remove(r.get("container"))
+    return result
+
+
+def withdrawn(c, r, previous, reason):
     r = rollout.restored(r)
+    if not previous and r.get("restoration"):
+        r["restoration"].update(met=False, available=False)
     c.put(
         "incident",
         r["id"],
@@ -1796,8 +1833,6 @@ def rollback(c, r, reason):
         ticket = c.need("ticket", tid)
         if ticket.get("release") == r["id"] and ticket["state"] in ("completed", "observing"):
             transition(c, ticket, "suspended", "withdrawn: " + reason)
-    c.commit()
-    checks.remove(r.get("container"))
     return result
 
 
@@ -1872,15 +1907,16 @@ def observe(c, a):
     if r.get("flag") and now() >= r["flag"]["expires"]:
         return rollback(c, r, "expired canary")
     if outcome == "regression":
-        return rollback(c, r, "checkout regression")
+        return rollback(c, r, "checkout regression", regression=True)
     if (
         a.get("healthy") is False
         or a.get("duplicates", 0) > 0
         or (complete and a["samples"] > 0 and (a["errors"] / a["samples"] > 0.02 or a["p95"] > 1000))
-        or ("rollout" in r["manifest"] and (a.get("p95", 0) > 1000 or
+        or (("rollout" in r["manifest"] or rollout.CONTROL in p["policy"].get("required", []))
+            and (a.get("p95", 0) > 1000 or
             a.get("samples", 0) > 0 and a.get("errors", 0) * 100 > 2 * a["samples"]))
     ):
-        return rollback(c, r, "health regression")
+        return rollback(c, r, "health regression", regression=True)
     if r["state"] == "active":
         return r
     if "remote_target" in p["policy"] and "rollout" in r["manifest"] and (
@@ -1907,9 +1943,7 @@ def observe(c, a):
         if not rollout.complete(c, r):
             return dict(r, reason="post-deploy checks pending")
         if "telemetry" in p["policy"]:
-            last = c.get("post_deploy", r["id"], {}).get("runs", [])
-            require(a["at"] >= max([r["exposed_at"], *[test["finished"] for test in last]]),
-                    "stale_telemetry")
+            rollout.after_checks(c, r, a)
     require(
         r["manifest"]["intent"] == knowledge.pins(c, t) and not work.blockers(c, t, False)
         and scope["acceptance"] == ticket_refinement.fingerprint(t), "stale_intent"
@@ -2125,6 +2159,10 @@ def handle(c, op, a):
         return observe(c, a)
     if op == "release.rollback":
         return rollback(c, c.need("release", a["release"]), a.get("reason", "operator rollback"))
+    if op == "release.cancel_unsent":
+        import delivery_recovery
+
+        return delivery_recovery.cancel_unsent(c, a)
     if op == "release.list":
         return [r for r in c.all("release") if r["project"] == a["project"]]
     if op == "release.readback":

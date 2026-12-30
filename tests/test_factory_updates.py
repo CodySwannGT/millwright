@@ -45,7 +45,7 @@ state["versions"][m["sha256"]] = m
 '''
 
 
-class Host(unittest.TestCase):
+class UpdateFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -133,8 +133,11 @@ class Host(unittest.TestCase):
         file, names = self.prefix / "calls", {NEW: "new", NEXT: "next", LATER: "later"}
         return [names[x] for x in (file.read_text().split() if file.exists() else [])]
 
-    def published(self, name="new", version="2.0.0", sequence=2, change=None, package=None, during=None, **values):
+    def published(self, name="new", version="2.0.0", sequence=2, change=None, package=None, during=None,
+                  signed_version=None, **values):
         digest = hashlib.sha256(name.encode()).hexdigest()
+        if signed_version is not None:
+            values["version"] = signed_version
         meta = json.dumps(dict(dict(sha256=digest, sequence=sequence, signer=self.signer, expires=host.time.time() + 999),
                                **values)).encode()
         (self.path / "meta").write_bytes(meta)
@@ -155,6 +158,14 @@ class Host(unittest.TestCase):
             result = host.run(self.prefix)
         return result["reason"] or result["state"]
 
+    def busy_check(self, when, name="new", sequence=2):
+        self.rows["attempt"] = [dict(state="active")]
+        with patch.object(host.time, "time", return_value=when), patch.object(host, "DRAIN", 0), \
+                self.published(name, sequence=sequence):
+            return self.outcome()
+
+
+class Host(UpdateFixture):
     def test_installs_a_new_release_and_then_rests(self):
         (self.prefix / "update-left").mkdir()
         with self.published():
@@ -222,12 +233,6 @@ class Host(unittest.TestCase):
             self.rows["attempt"] = []
             self.assertEqual((self.outcome(), self.calls()), ("updated", ["new"]))
         self.assertEqual((self.trace, self.instance["paused"]), (["pause", "resume"], False))
-
-    def busy_check(self, when, name="new", sequence=2):
-        self.rows["attempt"] = [dict(state="active")]
-        with patch.object(host.time, "time", return_value=when), patch.object(host, "DRAIN", 0), \
-                self.published(name, sequence=sequence):
-            return self.outcome()
 
     def test_a_single_old_reply_does_not_cost_a_busy_factory_another_twelve_hours(self):
         start = int(time.time())
@@ -2124,7 +2129,7 @@ program.supervise({str(prefix)!r})
             self.assertTrue(Path(tmp, "replaced").exists())
 
 
-class Operator(unittest.TestCase):
+class OperatorFixture(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -2133,6 +2138,8 @@ class Operator(unittest.TestCase):
         save(self.path / "deployment.json", dict(name="forge", config=sha(encode(self.config)), controller="one",
                                                  instance="i-1"))
 
+
+class Operator(OperatorFixture):
     def call(self, reported, on=False, off=False, approve=None):
         sent = []
 
@@ -2224,7 +2231,7 @@ class Operator(unittest.TestCase):
 
 
 
-class InstalledRelease(unittest.TestCase):
+class SignedFeed(unittest.TestCase):
     """Real signed feeds and installer transitions, with a small fixture replacing the worker probe."""
 
     def setUp(self):
@@ -2281,6 +2288,8 @@ class InstalledRelease(unittest.TestCase):
                      "-out", self.root / "stable.sig")
         return digest, files
 
+
+class InstalledRelease(SignedFeed):
     def test_patch_then_offline_rollback_without_changing_review(self):
         old, a = self.feed(1)
         state = self.apply()
