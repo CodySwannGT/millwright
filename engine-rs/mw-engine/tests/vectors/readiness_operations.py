@@ -12,7 +12,7 @@ from common import CLOCK, Cases  # noqa: E402
 import readiness_operations as ro  # noqa: E402
 from core import digest  # noqa: E402
 
-PENDING = ("delivery_readiness.contract", "delivery.heads")
+PENDING = ("delivery.heads",)
 cases = Cases("readiness_operations")
 
 CALLS = {

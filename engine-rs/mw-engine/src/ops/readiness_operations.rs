@@ -883,12 +883,12 @@ pub fn readback_scope(c: &Store, p: &Value, d: &Value, r: &Value) -> Result<Stri
 
 // Calls into modules that are not in Rust yet.
 
-fn readiness_contract(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_readiness.contract"))
+fn readiness_contract(policy: &Value) -> Result<Value, Error> {
+    super::delivery_readiness::contract(policy)
 }
 
 fn readiness_control() -> Result<&'static str, Error> {
-    Err(crate::pending("delivery_readiness.CONTROL"))
+    Ok(super::delivery_readiness::CONTROL)
 }
 
 fn rollout_control() -> Result<&'static str, Error> {

@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod access;
 pub mod assurance;
 pub mod backup_reader;
 pub mod backup_snapshot;
@@ -23,6 +24,7 @@ pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
 pub mod delivery_inputs;
+pub mod delivery_readiness;
 pub mod delivery_review;
 pub mod delivery_rollout;
 pub mod delivery_transport;
@@ -61,8 +63,10 @@ pub mod operations;
 #[allow(clippy::module_inception)]
 pub mod ops;
 pub mod ops_controls;
+pub mod ops_health;
 pub mod ops_lisa;
 pub mod ops_lisa_versions;
+pub mod ops_retirement;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
@@ -82,16 +86,17 @@ pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
 pub mod review_protocol;
+pub mod route_study;
 pub mod scopes;
 pub mod signals;
 pub mod standing;
-#[cfg(test)]
-pub mod testkit;
 pub mod ticket_investigation;
-#[cfg(test)]
-pub mod twin;
 pub mod worker_io;
 pub mod worker_policy;
+#[cfg(test)]
+pub mod testkit;
+#[cfg(test)]
+pub mod twin;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -116,6 +121,8 @@ pub const OWNERS: &[Owner] = &[
     delivery_environment::OWNER,
     capabilities::OWNER,
     signals::OWNER,
+    access::OWNER,
+    route_study::OWNER,
     metrics::OWNER,
     quality::OWNER,
     metric_outcomes::OWNER,
