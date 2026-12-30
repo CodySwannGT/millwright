@@ -1,0 +1,80 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "exchange"}}
+{"op": "metrics.identity", "schema": 1, "args": {}}
+{"op": "metrics.identity", "schema": 1, "args": {}, "request": "id-1"}
+{"op": "metrics.identity", "schema": 1, "args": {}, "request": "id-1"}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}, "request": "trust-1"}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}, "request": "trust-1"}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 1}, "request": "trust-1"}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 1, "freshness": 3600}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["ticket.created"], "expected": 2}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "-----BEGIN PUBLIC KEY-----\nnope\n-----END PUBLIC KEY-----\n", "metrics": ["attempt.started"], "expected": 2}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"]}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": "2"}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": true}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "enabled": "yes"}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "<<1:result.producer>>", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "bad id", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "freshness": 10}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "freshness": 2592001}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "freshness": 60.0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["host.load"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": [], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": "attempt.started", "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["nope.metric"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "bogus": 1}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0, "source": "billing"}}
+{"op": "metrics.trust", "schema": 1, "args": {"producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "nowhere", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": 5, "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "ciA", "public": "<<0:result.public>>", "source": "github-actions", "repository_id": 0, "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "ciA", "public": "<<0:result.public>>", "source": "github-actions", "repository_id": true, "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "ciA", "public": "<<0:result.public>>", "source": "github-actions", "repository_id": 77, "expected": 0, "metrics": ["ci.job_seconds"]}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "ciA", "public": "<<0:result.public>>", "source": "github-actions", "repository_id": 77, "expected": 0}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "obs", "public": "<<0:result.public>>", "source": "evidence", "expected": 0, "freshness": 600}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerB", "public": "<<0:result.public>>\n", "metrics": ["attempt.started"], "expected": 0}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.unsigned>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.short>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.bad>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.skipped>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.foreign>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e1>>"}, "request": "imp-1"}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e1>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e1>>"}, "request": "imp-1"}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.foreign>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.undeclared>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.future>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.extra>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e2>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.wrong_repo>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.actions>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.evidence>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "other", "envelope": "<<0:result.e1>>"}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": {"payload": {"producer": "peerA"}}}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": []}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e1>>", "extra": 1}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": {"payload": {"producer": 5}, "signature": "x"}}}
+{"op": "metrics.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "metrics": ["attempt.started", "intervention.minutes"], "expected": 0}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "metrics": ["attempt.started", "intervention.minutes"], "expected": 0, "public": "x"}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client2", "metrics": null, "expected": 0, "source": "github-actions", "repository_id": 5}}
+{"op": "metrics.record", "schema": 1, "args": {"project": "demo", "source": "operator", "events": [{"project": "demo", "metric": "intervention.minutes", "id": "op-1", "at": 1766999000, "amount": 5, "tags": {"actor": "human", "ticket": "t1"}}, {"project": "demo", "metric": "intervention.minutes", "id": "op-2", "at": 1766999100, "amount": 2.5, "tags": {"actor": "agent"}}]}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1"}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1"}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "ack": "wrong"}}
+{"op": "record", "schema": 1, "args": {"kind": "metric_out", "id": "<<0:result.share_key>>"}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "ack": "<<64:result.receipt>>"}, "request": "exp-2"}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "ack": "<<64:result.receipt>>"}, "request": "exp-2"}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client9"}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "extra": 1}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "expected": 1, "enabled": false}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1"}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "nobody", "expected": 0, "enabled": false}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "expected": 2, "enabled": false, "metrics": ["x"]}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.older>>"}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "expected": 4, "enabled": false}}
+{"op": "metrics.import", "schema": 1, "args": {"project": "demo", "envelope": "<<0:result.e2>>"}}
+{"op": "metrics.trust", "schema": 1, "args": {"project": "demo", "producer": "peerA", "public": "<<0:result.public>>", "metrics": ["attempt.started"], "expected": 5, "freshness": 3600}}
+{"op": "metrics.share", "schema": 1, "args": {"project": "demo", "recipient": "client1", "metrics": ["attempt.started", "intervention.minutes"], "expected": 2}}
+{"op": "metrics.export", "schema": 1, "args": {"project": "demo", "recipient": "client1", "ack": "<<64:result.receipt>>"}}
+{"op": "metrics.identity", "schema": 1, "args": {"anything": 1}}
