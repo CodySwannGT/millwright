@@ -5,6 +5,7 @@
 
 pub mod ops;
 pub mod py;
+pub mod pylib;
 
 use mw_core::{canonical, digest};
 use mw_store::{Error, FALLBACK, Open, Store, require, safe, stored, uid};

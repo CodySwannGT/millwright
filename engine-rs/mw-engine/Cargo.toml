@@ -9,4 +9,6 @@ description = "Millwright operations in Rust, served in place of the Python engi
 [dependencies]
 mw-core = { path = "../../crates/mw-core" }
 mw-store = { path = "../mw-store" }
+# Python `re` semantics need look-around and backtracking (src/pylib/re.rs).
+fancy-regex = "=0.22.0"
 serde_json = { version = "=1.0.151", features = ["float_roundtrip", "preserve_order"] }
