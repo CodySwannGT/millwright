@@ -8,31 +8,7 @@ use mw_core::digest;
 use mw_store::{Error, FALLBACK, Store, now, require, safe};
 use serde_json::{Map, Value, json};
 
-/// `engine/feedback.py` is not in Rust yet: each call sends the request back to Python.
-mod feedback {
-    use mw_store::{Error, Store};
-    use serde_json::Value;
-
-    pub fn identity(_mark: &Value) -> Result<(), Error> {
-        Err(crate::pending("feedback.identity"))
-    }
-
-    pub fn counter(_row: &Value) -> Result<Value, Error> {
-        Err(crate::pending("feedback.counter"))
-    }
-
-    pub fn native_streams(_c: &Store) -> Result<Vec<String>, Error> {
-        Err(crate::pending("feedback.native_streams"))
-    }
-
-    pub fn usage(_c: &Store, _t: &Value, _a: &Value, _metered: bool) -> Result<Value, Error> {
-        Err(crate::pending("feedback.usage"))
-    }
-
-    pub fn packet(_c: &Store, _t: &Value) -> Result<Value, Error> {
-        Err(crate::pending("feedback.packet"))
-    }
-}
+use super::feedback;
 
 pub const OWNER: Owner = Owner {
     module: "prospective",

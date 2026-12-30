@@ -975,13 +975,33 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
     }
     if !enabled.is_empty() || c.get("route", &ident)?.is_some_and(|r| py::truthy(&r)) {
         let hosted = get(app, "hosted", &Value::Bool(false))?.clone();
+        let mut updated = None;
         if py::truthy(&hosted) {
             let project = c.need_value("project", item(app, "project")?)?;
             let tracker = get(&project, "tracker", &Value::Null)?.clone();
             if !py::eq(&tracker, &json!(ident)) {
                 require(!py::truthy(&tracker), "authority_conflict", "")?;
-                // The project page check and `curate` read and write the knowledge repository.
-                return Err(crate::pending("knowledge.page_text"));
+                let Value::String(pid) = item(&project, "id")? else {
+                    return Err(Error::raised("TypeError"));
+                };
+                let root = c.home.join("intelligence");
+                let rel = format!("{pid}/project/{pid}.md");
+                let page = root.join(&rel);
+                let verified = !page.is_symlink()
+                    && page.is_file()
+                    && page_read_text(&page)? == super::knowledge::page_text("project", &project)?
+                    && super::knowledge::git(
+                        &root,
+                        &["status", "--porcelain", "--", rel.as_str()],
+                    )?
+                    .is_empty();
+                require(verified, "unverified_manifest", "")?;
+                let rev = item(&project, "rev")?.as_i64().ok_or_else(|| {
+                    Error::new(mw_store::FALLBACK, "non-integer project revision")
+                })?;
+                let data = py::merge(&project, json!({"tracker": ident}));
+                let data = data.as_object().cloned().unwrap_or_default();
+                updated = Some(c.put("project", pid, &data, Some(rev))?);
             }
             // A previous selection or installation cannot attest the new primary queue.
             c.put(
@@ -1006,8 +1026,18 @@ pub fn bind(c: &mut Store, app: &Value) -> Result<(), Error> {
                    "hosted": hosted, "disclosure": "Only approved repository operations"}),
         );
         super::signals::save_route(c, &route, &Value::Null)?;
+        if let Some(updated) = updated.filter(py::truthy) {
+            super::knowledge::curate(c, "project", &updated, None)?;
+        }
     }
     Ok(())
+}
+
+/// `Path.read_text()`: UTF-8 with universal newlines.
+fn page_read_text(page: &std::path::Path) -> Result<String, Error> {
+    let raw = std::fs::read(page).map_err(|e| py::os_error(&e))?;
+    let text = String::from_utf8(raw).map_err(|_| Error::raised("UnicodeDecodeError"))?;
+    Ok(text.replace("\r\n", "\n").replace('\r', "\n"))
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {

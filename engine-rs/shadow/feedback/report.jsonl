@@ -1,0 +1,23 @@
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo"}, "request": "r-1"}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo"}, "request": "r-1"}
+{"op": "feedback.report", "schema": 1, "args": {"project": "other"}, "request": "r-1"}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "other"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "empty"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-a"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-b"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-h"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-j"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-k"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-n"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "t-x"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "nope"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "ticket": "bad id"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "nope"}}
+{"op": "feedback.report", "schema": 1, "args": {"project": 5}}
+{"op": "feedback.report", "schema": 1, "args": {}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "feedback.report", "schema": 1, "args": {"ticket": "t-a"}}
+{"op": "feedback.usage", "schema": 1, "args": {"ticket": "t-a", "stream": "9999999999999999999999999999999999999999999999999999999999999999", "stage": "implement", "model": "claude-x", "start": {"input": 0, "output": 0}, "end": {"input": 100, "output": 10}}}
+{"op": "handoff.note", "schema": 1, "args": {"ticket": "t-a", "revision": 1, "kind": "decision", "summary": "Chose the small fix.", "session": "sess-1", "evidence": ["ev-1", "ev.2"], "share": true}}
+{"op": "feedback.report", "schema": 1, "args": {"project": "demo"}}

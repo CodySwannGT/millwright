@@ -52,7 +52,7 @@ const MODES: &[(&str, [f64; 3])] = &[
     ("adaptive", [1.0, 0.15, 0.15]),
     ("custom", [1.0, 0.1, 0.1]),
 ];
-const KINDS: [&str; 4] = ["input", "output", "read", "write"];
+pub const KINDS: [&str; 4] = ["input", "output", "read", "write"];
 const LIMIT_KEYS: [&str; 6] = [
     "cash",
     "seconds",
@@ -656,7 +656,30 @@ fn checkout_floor(c: &Store, t: &Value) -> Result<Value, Error> {
         || truthy(&get(&get_or(&p, "policy", json!({}))?, "omit_private")?)
     {
         // Use the same path, mode and object checks as sparse checkout.
-        return Err(crate::pending("delivery_inputs.entries"));
+        let Value::Object(mirrors) = item(&p, "mirrors")? else {
+            return Err(Error::new(FALLBACK, "mirrors outside a dict"));
+        };
+        let mut pins = Map::new();
+        for name in mirrors.keys() {
+            let Value::String(branch) = item(&p, "branch")? else {
+                return Err(Error::raised("TypeError"));
+            };
+            pins.insert(name.clone(), json!(format!("refs/heads/{branch}")));
+        }
+        // `knowledge.git(root, *args, binary=True)`.
+        let mut git = |root: &Value, args: &[Value], _: Option<&[u8]>| -> Result<Vec<u8>, Error> {
+            let args: Vec<&str> = args
+                .iter()
+                .map(|a| a.as_str().ok_or_else(|| Error::raised("TypeError")))
+                .collect::<Result<_, _>>()?;
+            super::knowledge::run_git(std::path::Path::new(&py::str(root)), &args)
+        };
+        let mut size = 0i64;
+        super::delivery_inputs::entries(&p, &Value::Object(pins), &mut git, &mut |_, row| {
+            size += row.4;
+            Ok(())
+        })?;
+        return Ok(json!(size));
     }
     let mirrors = get_or(&p, "mirrors", json!({}))?;
     let Value::Object(mirrors) = mirrors else {
@@ -1177,13 +1200,16 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
 }
 
 /// `feedback.prediction(c, t)`.
-fn feedback_prediction(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("feedback.prediction"))
+fn feedback_prediction(c: &Store, t: &Value) -> Result<Value, Error> {
+    super::feedback::prediction(c, t)
 }
 
 /// `feedback.external(c, tickets)`.
-fn feedback_external(_c: &Store, _tickets: &[Value]) -> Result<Value, Error> {
-    Err(crate::pending("feedback.external"))
+fn feedback_external(c: &Store, tickets: &[Value]) -> Result<Value, Error> {
+    for t in tickets {
+        py::value::hashable(t)?;
+    }
+    super::feedback::external(c, tickets)
 }
 
 /// `int(x)` for a number: truncation toward zero.
