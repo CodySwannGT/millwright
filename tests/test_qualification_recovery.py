@@ -396,13 +396,22 @@ class TrialOutput(unittest.TestCase):
             return 0, b"[0,1]"
 
         case = {"input": [[1, 0], [2, 0]]}
+        run = lambda metric="distance", **kw: trials.execute({"argv": ["solver"]}, case if metric != "elapsed"
+                                                              else {"input": 1, "expected": 1}, metric, [], {}, **kw)
         with patch.object(trials.checks, "cmd", child), patch.object(trials, "now", return_value=1000):
-            self.assertTrue(trials.execute({"argv": ["solver"]}, case, "distance", [], {}, deadline=1030)["accepted"])
-            trials.execute({"argv": ["solver"]}, case, "distance", [], {}, deadline=1006)
-            trials.execute({"argv": ["solver"]}, {"input": 1, "expected": 1}, "elapsed", [], {}, deadline=1030)
-            trials.execute({"argv": ["solver"]}, case, "distance", [], {})
-        # The slow start may use the rest of the lease, never less than before and never past it.
-        self.assertEqual(limits, [29, 5, 5, 5])
+            self.assertTrue(run(deadline=1031)["accepted"])
+            run(deadline=1031, share=3)
+            run(deadline=1031, share=100)
+            run(deadline=1006)
+            run("elapsed", deadline=1031)
+            run()
+            # Time spent before launch counts: too little left is refused, even for elapsed.
+            for metric in ("distance", "elapsed"):
+                with self.assertRaises(Error) as refused:
+                    run(metric, deadline=1005)
+                self.assertEqual(refused.exception.code, "trial_budget")
+        # The whole remainder, an equal share, the old floor, the floor at the deadline, elapsed, no deadline.
+        self.assertEqual(limits, [30, 10, 5, 5, 5, 5])
 
     def test_runtime_warning_does_not_change_the_score(self):
         quiet = self.evaluate("[0,1]", "")
