@@ -268,7 +268,7 @@ def score(case, metric, answer, length, elapsed):
     return elapsed if metric == "elapsed" else length
 
 
-def execute(profile, case, metric, guidance, parameter):
+def execute(profile, case, metric, guidance, parameter, deadline=None):
     # Do not mount host folders. No sibling cases, targets, verdicts or costs are sent.
     prompt = canonical(dict(work=case["input"], guidance=guidance, parameters=parameter)).encode()
     name = "mw-" + uid()
@@ -277,6 +277,9 @@ def execute(profile, case, metric, guidance, parameter):
         "context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5, "discovery": DISCOVERY_LIMIT,
     }[metric]
     diagnostics = {}
+    # Only the elapsed metric races the clock. Elsewhere a slow container start on a busy host
+    # may use the rest of the reserved time, but never more, instead of losing a correct answer.
+    wall = 5 if metric == "elapsed" or deadline is None else max(5, deadline - now() - 1)
     started = time.monotonic()
     try:
         rc, out = checks.cmd(
@@ -293,7 +296,7 @@ def execute(profile, case, metric, guidance, parameter):
             stdin=prompt,
             diagnostics=diagnostics,
             check=False,
-            timeout=5,
+            timeout=wall,
         )
     except Error:
         checks.remove(name)
@@ -421,6 +424,7 @@ def run(c, s, judge_only=False, before_launch=None):
                             s["metric"],
                             optional if i == 0 else [],
                             parameter if i == 1 else {},
+                            deadline=min(lease["expires"], s["until"]),
                         )
                     except Error as exc:
                         if exc.code == "executor_unavailable":

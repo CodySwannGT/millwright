@@ -387,6 +387,23 @@ class TrialOutput(unittest.TestCase):
             self.evaluate("[0,1]", "warning", 125)
         self.assertEqual(failure.exception.code, "instrument_unavailable")
 
+    def test_slow_start_uses_reserved_time_only(self):
+        trials = exchange.economy_trials
+        limits = []
+
+        def child(*args, **options):
+            limits.append(options["timeout"])
+            return 0, b"[0,1]"
+
+        case = {"input": [[1, 0], [2, 0]]}
+        with patch.object(trials.checks, "cmd", child), patch.object(trials, "now", return_value=1000):
+            self.assertTrue(trials.execute({"argv": ["solver"]}, case, "distance", [], {}, deadline=1030)["accepted"])
+            trials.execute({"argv": ["solver"]}, case, "distance", [], {}, deadline=1006)
+            trials.execute({"argv": ["solver"]}, {"input": 1, "expected": 1}, "elapsed", [], {}, deadline=1030)
+            trials.execute({"argv": ["solver"]}, case, "distance", [], {})
+        # The slow start may use the rest of the lease, never less than before and never past it.
+        self.assertEqual(limits, [29, 5, 5, 5])
+
     def test_runtime_warning_does_not_change_the_score(self):
         quiet = self.evaluate("[0,1]", "")
         warning = "example diagnostic\n"
