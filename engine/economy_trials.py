@@ -284,8 +284,9 @@ def execute(profile, case, metric, guidance, parameter, deadline=None, share=1):
         require(left >= wall, "trial_budget")
         if metric != "elapsed":
             # Only the elapsed metric races the clock. Elsewhere a slow container start on a busy
-            # host may take an equal share of the time left for the remaining calls, so neither
-            # arm can starve the other, and never more than the deadline allows.
+            # host may use an equal share of the time left for the remaining calls, never less
+            # than 5 seconds and never past the deadline. When under 5 seconds per call remain,
+            # a later call is refused with trial_budget as before.
             wall = max(wall, left // max(1, share))
     started = time.monotonic()
     try:

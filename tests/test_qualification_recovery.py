@@ -125,7 +125,7 @@ class QualificationRace(unittest.TestCase):
         self.addCleanup(c.db.close)
         return c
 
-    def child(self, profile, case, *_):
+    def child(self, profile, case, *_, **__):
         if not self.entered:
             self.entered = True
             peer = self.connection("peer")
@@ -321,7 +321,7 @@ class QualificationRace(unittest.TestCase):
         for detail, cause in (("timeout", subprocess.TimeoutExpired(["private"], 5)),
                               ("os_error", OSError("private"))):
             with self.subTest(detail=detail):
-                def stop(profile, case, *_):
+                def stop(profile, case, *_, **__):
                     if self.execute.call_count == 4:
                         raise Error("executor_unavailable", "private") from cause
                     return dict(accepted=True, guardrails=True, regression=False, inputs=digest(case["input"]),
