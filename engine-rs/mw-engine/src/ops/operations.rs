@@ -1375,12 +1375,26 @@ mod tests {
 
     #[test]
     fn owners_match_the_catalog() {
-        // Every ported operation (outside the controller and core) belongs to its module's table.
+        // Every ported operation (outside the controller and core) belongs to its module's table,
+        // or to the table of a handler module that passes it on unchanged (`delivery.handle` calls
+        // `delivery_environment.handle(c, op, a)` for the operations it spreads in).
+        let delegates = |handler: &str, module: &str| {
+            std::fs::read_to_string(format!(
+                "{}/../../engine/{handler}.py",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .is_ok_and(|s| s.contains(&format!("return {module}.handle(c, op, a)")))
+        };
         for o in super::super::OWNERS
             .iter()
             .filter(|o| !matches!(o.module, "core" | "operations"))
         {
-            let table = HANDLERS.iter().find(|(m, _)| *m == o.module);
+            let table = HANDLERS.iter().find(|(m, _)| *m == o.module).or_else(|| {
+                HANDLERS.iter().find(|(m, commands)| {
+                    o.ops.iter().all(|op| commands.iter().any(|(c, _)| c == op))
+                        && delegates(m, o.module)
+                })
+            });
             let (_, commands) = table.unwrap_or_else(|| panic!("{} owns no table", o.module));
             for op in o.ops {
                 assert!(
@@ -1394,17 +1408,30 @@ mod tests {
 
     #[test]
     fn tables_match_operations_py() {
-        // Each table key and description appears in the Python source as a string literal.
-        let source = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../engine/operations.py"
-        ))
-        .unwrap();
-        for (module, commands) in HANDLERS {
-            assert!(source.contains(&format!("\"{module}\": ")), "{module}");
-            for (op, _) in *commands {
-                assert!(source.contains(&format!("\"{op}\": ")), "{op}");
-            }
-        }
+        // Both directions, in order: every module, operation and description of Python's HANDLERS,
+        // and nothing more, so an added command or a changed help line fails until it is ported.
+        let out = std::process::Command::new("python3")
+            .args(["-I", "-B", "-c"])
+            .arg(
+                "import json, sys; sys.path.insert(0, sys.argv[1]); import operations; \
+                 print(json.dumps([[m, list(t.items())] for m, t in operations.HANDLERS.items()]))",
+            )
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/../../engine"))
+            .output()
+            .expect("python3");
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let python: serde_json::Value = serde_json::from_slice(&out.stdout).expect("json");
+        let rust: serde_json::Value = HANDLERS
+            .iter()
+            .map(|(m, t)| serde_json::json!([m, t.iter().map(|(o, d)| [o, d]).collect::<Vec<_>>()]))
+            .collect();
+        assert_eq!(
+            rust, python,
+            "engine-rs operations.rs differs from engine/operations.py"
+        );
     }
 }

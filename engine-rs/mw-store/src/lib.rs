@@ -171,6 +171,8 @@ pub struct Store {
     pub observe_storage: bool,
     db: Connection,
     _writer_lock: Option<File>,
+    /// The path the writer fence was opened from (Python's `c._writer_lock.name`).
+    writer_path: Option<PathBuf>,
 }
 
 impl Store {
@@ -218,6 +220,7 @@ impl Store {
             snapshot: false,
             db,
             _writer_lock: None,
+            writer_path: None,
         };
         match store.begin(snapshot) {
             Ok(None) => Open::Ready(Box::new(store)),
@@ -284,7 +287,30 @@ impl Store {
         let want = digest(&token).map_err(|_| Error::new("WRITER_FENCED", ""))?;
         require(held == want, "WRITER_FENCED", "")?;
         self._writer_lock = Some(file);
+        self.writer_path = Some(path);
         Ok(())
+    }
+
+    /// `c._writer_lock`: the shared writer fence this request holds, if any.
+    pub fn writer_lock(&self) -> Option<&File> {
+        self._writer_lock.as_ref()
+    }
+
+    /// `c._writer_lock = open(path)`, for `ops_writer.fence`: the file and the path it was opened from.
+    pub fn hold_writer_lock(&mut self, file: File, path: PathBuf) {
+        self._writer_lock = Some(file);
+        self.writer_path = Some(path);
+    }
+
+    /// `c._writer_lock = None`: give up the held fence (closing it releases the lock).
+    pub fn take_writer_lock(&mut self) -> Option<File> {
+        self.writer_path = None;
+        self._writer_lock.take()
+    }
+
+    /// `Path(c._writer_lock.name)`: the shared writer fence this request holds, if any.
+    pub fn writer_lock_name(&self) -> Option<&Path> {
+        self.writer_path.as_deref()
     }
 
     pub fn get(&self, kind: &str, id: &str) -> Result<Option<Value>, Error> {

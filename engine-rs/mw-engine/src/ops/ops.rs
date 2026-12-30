@@ -2,11 +2,20 @@
 //! here. Storage-sensitive: the same records, events, receipts, files and file modes as Python.
 //!
 //! Calls into modules not in Rust yet are `pending`: `ops_lisa.handle` (`project.migrate`,
-//! `migration.callback`), `ops_health.monitor` (`schedule.record`, `health*`), and the archive
-//! machinery of `backup`, `backup.staged`, `offboard`, `restore` and `restore.checked`
-//! (`backup_storage`, `backup_snapshot`, `backup_reader`, `ops_retirement`, `ops_writer`'s fence
-//! transfer, `agents`, `delivery`, `workspace_storage`, `work`). Those operations validate their
-//! arguments here and hand the request to Python before the first effect outside the database.
+//! `migration.callback`), `ops_health.monitor` (`schedule.record`, `health*`) and
+//! `ops_retirement.plan` (`offboard`).
+//!
+//! `backup` and `backup.staged` check their arguments, destinations or scratch plan and the writer
+//! record here; `restore` and `restore.checked` check the audit boundary, the fresh instance and
+//! the recovery identity. The archive work after those checks (`ops.seal_snapshot`,
+//! `ops.restore`) stays with Python for now:
+//! - an export's receipt carries the digest of age ciphertext, which differs on every run, so no
+//!   comparison can prove a Rust export; its `bytes` also depend on CPython's zlib stream, and
+//!   `capture_workspaces` needs `agents`, `delivery` and `workspace_storage`;
+//! - whether a restore needs `agents`, `delivery`, `workspace_storage`, `work` or
+//!   `ops_retirement` is known only after `age` has decrypted the archive, an effect no fallback
+//!   may follow.
+//!
 //! `capture_workspaces`, `relocate_workspaces`, `seal_snapshot`, `pending_publications` and
 //! `invalidate` serve only those paths and stay Python's with them.
 //!
@@ -28,14 +37,15 @@ use super::bitwarden;
 use super::ebs;
 use super::embedded::{os_error, realpath_with};
 use super::execution_firecracker::{uname, uuid_str};
+use super::ops_writer::{private, write};
 use crate::py;
 use crate::pylib::re::Regex;
 use mw_core::{canonical, digest, sha256_hex};
 use mw_store::{Error, FALLBACK, Store, current_uid, now, require, safe, uid};
 use serde_json::{Map, Value, json};
 use std::fs;
-use std::io::{Read, Write};
-use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
+use std::io::Read;
+use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -153,85 +163,6 @@ fn token_hex32() -> Result<String, Error> {
         .and_then(|mut f| f.read_exact(&mut bytes))
         .map_err(|e| os_error(&e, None))?;
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
-}
-
-/// `tempfile.NamedTemporaryFile(dir=directory, delete=False)`: a new 0600 file named `tmp` and
-/// eight random characters. Names come from the OS, never from `core.uid`.
-fn named_temporary(directory: &Path) -> Result<(fs::File, PathBuf), Error> {
-    const NAMES: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
-    let mut random = fs::File::open("/dev/urandom").map_err(|e| os_error(&e, None))?;
-    for _ in 0..10000 {
-        let mut bytes = [0u8; 8];
-        random
-            .read_exact(&mut bytes)
-            .map_err(|e| os_error(&e, None))?;
-        let name: String = bytes
-            .iter()
-            .map(|b| NAMES[usize::from(*b) % NAMES.len()] as char)
-            .collect();
-        let path = directory.join(format!("tmp{name}"));
-        match fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .mode(0o600)
-            .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC)
-            .open(&path)
-        {
-            Ok(f) => return Ok((f, path)),
-            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(e) => return Err(os_error(&e, Some(&path))),
-        }
-    }
-    Err(Error::raised("FileExistsError"))
-}
-
-/// `ops_writer.write(path, data, exclusive)`: stage beside the target, fsync, then replace it, or
-/// link it into place when the target must not exist yet.
-pub fn write(path: &Path, data: &[u8], exclusive: bool) -> Result<(), Error> {
-    let parent = match path.parent() {
-        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
-        _ => PathBuf::from("."),
-    };
-    let (mut staged, name) = named_temporary(&parent)?;
-    let mut moved = false;
-    let result = (|| -> Result<(), Error> {
-        staged
-            .write_all(data)
-            .map_err(|e| os_error(&e, Some(&name)))?;
-        staged.sync_all().map_err(|e| os_error(&e, Some(&name)))?;
-        if exclusive {
-            fs::hard_link(&name, path).map_err(|e| os_error(&e, Some(&name)))?;
-        } else {
-            fs::rename(&name, path).map_err(|e| os_error(&e, Some(&name)))?;
-            moved = true;
-        }
-        Ok(())
-    })();
-    drop(staged);
-    if !moved {
-        let _ = fs::remove_file(&name);
-    }
-    result
-}
-
-/// `ops_writer.private(path)`: a small owner-only regular file with one link, stripped.
-pub fn private(path: &Path) -> Result<String, Error> {
-    let st = fs::symlink_metadata(path).map_err(|e| os_error(&e, Some(path)))?;
-    require(
-        st.file_type().is_file()
-            && st.uid() == current_uid()
-            && st.nlink() == 1
-            && st.mode() & 0o077 == 0
-            && st.len() <= 65536,
-        "UNSAFE_CREDENTIAL",
-        "",
-    )?;
-    let bytes = fs::read(path).map_err(|e| os_error(&e, Some(path)))?;
-    let text = py::decode(&bytes)?
-        .replace("\r\n", "\n")
-        .replace('\r', "\n");
-    Ok(py::strip(&text).to_string())
 }
 
 /// `identifier(s)`.
@@ -1432,9 +1363,10 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
         return Err(crate::pending("ops_retirement.plan"));
     }
     if staged {
-        return Err(crate::pending("backup_storage.check_plan"));
+        super::backup_storage::check_plan(&c.home, py::item(a, "scratch")?)?;
+    } else {
+        backup_destinations(c, a, retire)?;
     }
-    backup_destinations(c, a, retire)?;
     let auth = private(&c.home.join("writer.json"))?;
     let _auth = match py::json::loads_str(&auth) {
         Ok(v) => v,
@@ -1446,10 +1378,9 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
             ));
         }
     };
-    // The snapshot, draft capture and sealing (backup_snapshot, backup_storage, ops_writer,
-    // agents, delivery, workspace_storage) are not in Rust yet. Nothing outside the database has
-    // changed so far.
-    Err(crate::pending("backup_snapshot.inventory"))
+    // The export itself (staging, draft capture, tar, gzip and age) is not in Rust yet; see the
+    // module header. Nothing outside the database has changed so far.
+    Err(crate::pending("ops.seal_snapshot"))
 }
 
 /// `restore(c, a, checked)`: fresh host only. Arguments and the recovery identity are checked
@@ -1474,11 +1405,9 @@ fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
     require(fresh, "FRESH_INSTANCE_REQUIRED", "")?;
     let identity = pypath(py::item(a, "identity")?)?;
     private(&identity)?;
-    // Decryption (age), the archive reader, expansion, relocation and the writer transfer
-    // (backup_reader, backup_snapshot, ops_writer, index_rows.check_restore, agents, delivery,
-    // workspace_storage, ops_retirement) are not all in Rust yet. Nothing outside the database
-    // has changed so far.
-    Err(crate::pending("backup_reader.contents"))
+    // Decryption and import are not in Rust yet; see the module header. Nothing outside the
+    // database has changed so far.
+    Err(crate::pending("ops.restore"))
 }
 
 /// Python's `sys.executable`: the `python3` the controller runs on.
