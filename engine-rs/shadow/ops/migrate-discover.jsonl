@@ -1,0 +1,51 @@
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/legacy"]}, "request": "d-1"}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/legacy"]}, "request": "d-1"}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/legacy"], "summary": true}, "request": "d-1"}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/legacy"], "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "paths": ["/tmp/mw-shadow-lisa/legacy", "/tmp/mw-shadow-lisa/legacy/", "/tmp/mw-shadow-lisa/clean"], "roots": 5}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/legacy"], "controls": {"/tmp/mw-shadow-lisa/legacy": "/tmp/mw-shadow-lisa/controls/legacy.json"}, "sources": {"/private/tmp/mw-shadow-lisa/legacy": {"templates": {".husky/pre-push": "/private/tmp/mw-shadow-lisa/exports/husky", "lefthook.yml": "/private/tmp/mw-shadow-lisa/exports/other-husky"}, "plugins": "/private/tmp/mw-shadow-lisa/exports/plugins.json", "global_git": "/private/tmp/mw-shadow-lisa/exports/gitconfig", "receipt": "/private/tmp/mw-shadow-lisa/exports/receipt.json"}}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/clean.json"}}, "request": "d-6"}
+{"op": "project.migrate", "schema": 1, "args": {"status": "<<6:result.0.id>>"}}
+{"op": "project.migrate", "schema": 1, "args": {"status": "<<6:result.0.id>>", "summary": 1}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "<<6:result.0.id>>"}}
+{"op": "project.migrate", "schema": 1, "args": {"rollback": "<<6:result.0.id>>"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "<<6:result.0.id>>", "status": "<<6:result.0.id>>"}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "<<6:result.0.id>>", "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"status": "<<6:result.0.id>>", "issue_ownership": "shared"}}
+{"op": "project.migrate", "schema": 1, "args": {"status": "no-such-plan"}}
+{"op": "project.migrate", "schema": 1, "args": {"status": ["list"]}}
+{"op": "project.migrate", "schema": 1, "args": {"apply": "<<0:result.0.id>>"}}
+{"op": "project.migrate", "schema": 1, "args": {"resume": "<<0:result.0.id>>", "issue_ownership": "factory"}}
+{"op": "project.migrate", "schema": 1, "args": {}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "other", "roots": ["/tmp/mw-shadow-lisa/clean"]}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": []}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "issue_ownership": "bogus"}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "issue_ownership": "shared", "controls": {"/private/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/clean.json"}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": 5}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": [5]}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa"]}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"bogus": "x"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": "text"}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"templates": {"other": "/x"}}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"templates": []}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"plugins": "relative/plugins.json"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"plugins": "/tmp/mw-shadow-lisa/exports/plugins.json"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"plugins": "/private/tmp/mw-shadow-lisa/clean/package.json"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"receipt": "/private/tmp/mw-shadow-lisa/exports/missing"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"plugins": 5}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": []}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "sources": {"/tmp/mw-shadow-lisa/clean": {"templates": {"package.json": "/private/tmp/mw-shadow-lisa/exports/husky"}}}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/clean/checks/push"}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": {"ref": "no-grant", "project": "p"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": {"ref": "g-nourl", "project": "p"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": {"ref": "g-nourl", "project": "p", "extra": 1}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": {"project": "p"}}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": 5}}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": []}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/missing.json"}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/broken.json"}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/list.json"}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": ["/tmp/mw-shadow-lisa/clean"], "controls": {"/tmp/mw-shadow-lisa/clean": "/tmp/mw-shadow-lisa/controls/drain.json"}, "summary": true}}
+{"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "roots": "/tmp/mw-shadow-lisa/clean"}}
+{"op": "migration.callback", "schema": 1, "args": {}}
+{"op": "list", "schema": 1, "args": {"kind": "migration"}}
