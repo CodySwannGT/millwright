@@ -29,7 +29,7 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
-def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
+def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None):
     project = c.need("project", a["project"])
     worker_policy.validate(a)
     if "execution" in a:
@@ -89,6 +89,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None):
     ).split():
         if key in a:
             t[key] = a[key]
+    if embedded_refresh is not None:
+        t["embedded_refresh"] = embedded_refresh
     if instrument:
         t["instrument"] = instrument
     if release:
@@ -922,6 +924,8 @@ def handle(c, op, a):
             execution.validate(changes["execution"], ticket=True)
             execution.require_configured(c)
         allowed = "execution scope acceptance verification dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint".split()
+        if t.get("embedded_refresh"):
+            allowed.append("embedded_refresh")
         if t.get("release_request"):
             allowed = "acceptance verification dependencies rules authorized risk value recovery priority budget".split()
         elif t["role"] == "implementation" and c.actor == c.role == "owner":
