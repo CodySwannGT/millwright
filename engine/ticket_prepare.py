@@ -28,7 +28,7 @@ YES = {"yes", "yes please", "yes thanks", "yes thank you", "yep", "yeah", "y", "
 NO = {"no", "nope", "keep"}
 WHAT = dict(value="what this is for", scope="which files may change", acceptance="the result",
             verification="how to check the result", instructions="how to do it")
-SHOWN = 1500
+SHOWN = 3500
 AGENT = dict(revision=2**53, until=2**53, seconds=7200)
 
 GUIDE = """\
@@ -98,7 +98,13 @@ def _said(c, asked):
         return None
     found = knowledge.governing(c, q["rule"], q["project"]) or {}
     said = found["answer"].get("answer") if found.get("source") == q["id"] else None
-    return re.findall(r"\w+", said.casefold()) if isinstance(said, str) else []
+    return said.casefold() if isinstance(said, str) else ""
+
+
+def _yes(said):
+    """A plain yes and nothing else, also from several people. "Yes?" asks back, and "yes, but" is something else."""
+    text = " ".join(re.sub(r"[\s,.!]+", " ", said or "").split())
+    return text in YES or bool(text) and set(text.split()) <= {"yes"}
 
 
 def fields(t, row):
@@ -335,13 +341,13 @@ def record(c, p, t, data):
         # Nobody has to answer for something that would not hold up anyway. So this comes after the look at the whole.
         before = row.get("replace") or {}
         again = before.get("text") == ticket_start.text(t)
-        same = again and all(before["changes"].get(k) == changes.get(k) for k in set(theirs) | set(before["fields"]))
-        require(not (same and (_said(c, before) or [""])[0] in NO), "written_by_a_person", ", ".join(theirs))
+        same = again and all(before["changes"].get(k) == changes.get(k) for k in {*theirs, *before["shown"]})
+        require(not (same and set(re.findall(r"\w+", _said(c, before) or "")[:1]) & NO), "written_by_a_person", ", ".join(theirs))
         asked = _ask(c, p, t, [_replace(t, theirs, changes)], SHOWN)
         # The first such question about a text comes from the factory's own rule and uses up no try. Any other one does.
         c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now(), runs=row["runs"] - (not again),
-                                  replace=dict(question=asked[0], text=ticket_start.text(t), changes=changes,
-                                               fields={k: digest(t.get(k)) for k in theirs})))
+                                  replace=dict(question=asked[0], text=ticket_start.text(t), changes=changes, shown=theirs,
+                                               fields={k: digest(t.get(k)) for k in changes})))
         return dict(asked=1)
     return _fill(c, t, row, changes, whole, assumptions=assumptions)
 
@@ -375,17 +381,21 @@ def _settle(c, project):
 
     for row in c.all(KIND):
         asked = row.get("replace")
-        if row["project"] != project or row["state"] != "asked" or not asked or " ".join(_said(c, asked) or ()) not in YES:
+        if row["project"] != project or row["state"] != "asked" or not asked or not _yes(_said(c, asked)):
             continue
         t, used = c.need("ticket", row["id"]), dict(row)
         if t.get("attempt") or t["state"] not in work.CLAIMABLE:
             continue
         del used["replace"]
+        if t.get("authorized"):  # The owner said yes to what stands there now. Nobody changes that behind their back.
+            c.put(KIND, t["id"], dict(used, state="failed", why="approved_since"))
+            continue
+        # Also what the question did not show: a person may have written there since.
         if asked["text"] != ticket_start.text(t) or any(digest(t.get(k)) != mark for k, mark in asked["fields"].items()):
             c.put(KIND, t["id"], used)  # The question was about something else than what stands there now.
             continue
         try:
-            _fill(c, t, used, asked["changes"], _whole(c, t, asked["changes"]), asked["fields"])
+            _fill(c, t, used, asked["changes"], _whole(c, t, asked["changes"]), asked["shown"])
         except Error as e:
             c.put(KIND, t["id"], dict(used, state="failed", why=e.code, key=None))
 
@@ -396,6 +406,28 @@ def _told(value):
     return "; ".join(map(_told, value)) if isinstance(value, list) else str(value)
 
 
+def _code(value):
+    """Every sign as it is. A tracker would turn some of them into a list, a link or nothing at all."""
+    text = " ".join(_told(value).split())
+    ticks = "`" * (max((len(run) for run in re.findall("`+", text)), default=0) + 1)
+    space = " " if text[:1] == "`" or text[-1:] == "`" else ""
+    return ticks + space + text + space + ticks
+
+
+def _new(names, changes):
+    """All that would stand there instead. A result and how to check it stand together."""
+    checks = changes["verification"] if {"acceptance", "verification"} <= set(names) else {}
+    checks = checks if set(checks) <= set(changes.get("acceptance", ())) else {}
+    for k in names:
+        if k == "acceptance":
+            shown = "; ".join(_code(v) + (f" (check: {_code(checks[v])})" if v in checks else "") for v in changes[k])
+        elif k == "verification" and checks:
+            continue
+        else:
+            shown = _code(changes[k])
+        yield f"{WHAT[k][0].upper() + WHAT[k][1:]}: {shown}."
+
+
 def _replace(t, names, changes):
     """Ask about what a person wrote, and show all that would stand there instead.
 
@@ -403,7 +435,7 @@ def _replace(t, names, changes):
     """
     import intake
 
-    new = " ".join(f"{WHAT[k][0].upper() + WHAT[k][1:]}: \"{_told(changes[k])}\"." for k in names)
+    new = " ".join(_new(names, changes))
     text = " ".join(("The text of this ticket has changed. Before that, somebody had set " + ", ".join(WHAT[k] for k in names)
                      + ". May this stand there instead? " + new + " Only a plain yes changes it.").split())
     # Nobody can say yes to what they do not see. Then a person has to write it.
@@ -414,6 +446,8 @@ def _replace(t, names, changes):
 
 def _ask(c, p, t, rows, most=300):
     """Use the factory's own questions. They hold the ticket, reach chat and take an answer from there."""
+    import signals
+
     people = sorted({"owner"} | {who for r in c.all("route") if r["project"] == p["id"] and "chat" in r["actions"]
                                  for who in r.get("members", {}).values()})
     drafts = []
@@ -427,6 +461,12 @@ def _ask(c, p, t, rows, most=300):
             question=f"{t['title'][:80]}: {q['question'].strip()} Recommended: {q['recommendation'].strip()}",
             recommendation=q["recommendation"].strip(), evidence=[q.get("why", "").strip() or t.get("external") or t["id"]]))
     require(len({d["rule"] for d in drafts}) == len(drafts), "invalid_question")
+    for d in drafts:
+        # No chat and no tracker would take it. Then nobody would ever hear of the question.
+        try:
+            signals.clean(d["question"])
+        except Error:
+            raise Error("question_cannot_be_sent") from None
     return [c.call("decision.ask", d)["id"] for d in drafts]
 
 
