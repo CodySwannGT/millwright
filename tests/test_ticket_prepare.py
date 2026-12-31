@@ -249,6 +249,14 @@ class Prepare(Case):
         self.assertIn("held a credential", self.packets[1]["decisions"][0]["answer"])
         self.assertEqual(self.gaps(), [])
 
+    def test_a_title_that_was_left_out_goes_to_no_agent(self):
+        self.new(title="Use AK" + "IA" + "A" * 16 + ", password=x")
+        self.new("2", title="Offer a risk-free trial")
+        self.turn()
+        self.turn()
+        self.assertEqual((self.row()["why"], self.row("2")["state"]), ("ticket_holds_credential", "filled"))
+        self.assertEqual([p["title"] for p in self.packets], ["Offer a risk-free trial"])
+
     def test_the_setting_or_the_ticket_changes_while_the_agent_works(self):
         self.new()
         self.meanwhile = lambda: self.turn_on(agent=None)
