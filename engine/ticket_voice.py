@@ -27,6 +27,10 @@ STUCK = ("An agent could not work out what to change here, or how to tell that i
          "want and where it should show, in the text of this ticket.")
 SECRET = ("This ticket seems to hold a password or a key, so no agent reads it. Please take it out of the text and the "
           "comments, and replace that password or key wherever it is used.")
+# Words on the ticket would not help here. Only somebody with access to the factory can settle it.
+INSIDE = {"written_by_a_person", "approved_since", "question_cannot_be_sent"}
+LOOK = ("This cannot go on by itself, because what was set for this ticket and its text do not go together (`{}`). Somebody "
+        "who runs the factory has to look at it. There is nothing to do here.")
 TITLE = ("The title of this ticket looks as if it held a password or a key, so no agent reads the ticket. If it does hold one, "
          "please replace that password or key wherever it is used. In any case, write the title in other words.")
 # The tracker said no, and nothing was moved. Any other fault leaves open whether the ticket was moved.
@@ -240,7 +244,7 @@ def _text(c, t, pending, mine):
         return ELSEWHERE, {}
     if why := _given_up(c, t):
         if "credential" not in why:
-            return STUCK, {}
+            return LOOK.format(why) if why in INSIDE else STUCK, {}
         return TITLE if signals.stands_in(t["title"]) and t["title"] != signals.NO_TITLE else SECRET, {}
     if _stopped(c, t):
         return STOPPED.format(t["cause"]), {}

@@ -634,6 +634,36 @@ class Voice(Case):
         self.assertIn("could not work out what to change here", self.notes[self.KEY][-1]["text"])
         self.assertEqual(len(self.notes[self.KEY]), 2 * ticket_prepare.RUNS + 1)
 
+    def test_what_only_the_factory_can_settle_asks_nobody_to_rewrite_the_ticket(self):
+        self.turn_on(tell=TELL)
+        self.new(self.KEY)
+        self.turn()
+        t = self.of(self.KEY)
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(instructions="By hand.")))
+        self.new(self.KEY, body="Another text")
+        self.answers = [dict(fill=dict(instructions="Say Password: there"))]
+        self.turn()
+        self.speak(later=200)
+        note, = self.notes[self.KEY]
+        self.assertIn("(`question_cannot_be_sent`). Somebody who runs the factory has to look at it.", note["text"])
+        self.assertEqual([q for q in self.c.all("question") if q["state"] == "pending"], [])
+
+    def test_new_words_for_a_person_stand_on_the_ticket_as_they_are(self):
+        self.turn_on(tell=TELL)
+        self.new(self.KEY)
+        self.turn()
+        t = self.of(self.KEY)
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["site/about.html"])))
+        self.new(self.KEY, body="Another text")
+        self.answers = [dict(fill=dict(scope=["site/hours.html", "site/shop/**", "site/app/__init__.py"]))]
+        self.turn()
+        self.speak(later=200)
+        self.assertIn("Which files may change: `site/hours.html; site/shop/**; site/app/__init__.py`.", self.notes[self.KEY][0]["text"])
+        self.note(self.KEY, "yes")
+        self.speak(later=200)
+        self.turn()
+        self.assertEqual(self.of(self.KEY)["scope"], ["site/hours.html", "site/shop/**", "site/app/__init__.py"])
+
     def test_a_title_that_looks_like_a_key_says_what_to_do_about_it(self):
         self.turn_on(tell=TELL)
         self.new(self.KEY, title="Rotate " + "gh" + "p_" + "a1" * 18)
