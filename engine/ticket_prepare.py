@@ -205,7 +205,7 @@ def _request(c, t):
     link = ticket_start.link(c, t)
     found = signals.read_ticket(c, c.need("route", link["route"]), t["external"].split("/", 1)[1])
     require(signals.heading(found["title"]) == t["title"] and digest(found["text"]) == link["body_hash"], "ticket_changed")
-    require(not t["title"].startswith(signals.LEFT_OUT), "ticket_holds_credential")
+    require(not signals.stands_in(t["title"]) or t["title"] == signals.NO_TITLE, "ticket_holds_credential")
     # A key in a comment goes to no agent. The rest of the ticket can still be worked on.
     kept = [n for n in found["comments"] if _clean(n["text"])]
     return dict(text=found["text"], comments=kept, comments_with_a_credential=len(found["comments"]) - len(kept))
