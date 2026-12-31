@@ -6,6 +6,11 @@
 //! Usage: mw-shadow --root CHECKOUT --home DISPOSABLE_HOME --requests FILE.jsonl
 //! Exit 0 only if every request was served by Rust and nothing differs. Reports name operations and
 //! ordinals, never stored values. A request may quote an earlier response with `"<<N:path>>"`.
+//!
+//! Operations that write outside the factory get the same path on both sides: `"<<OUT:name>>"`
+//! names `name` in a scratch folder, and `"<<HOME>>/rest"` a file under the home as given, such as a
+//! report the seed wrote. What a request creates at an `<<OUT:...>>` path is moved aside after each
+//! side runs and compared (names, permissions, bytes); Python's copy then goes back in place.
 use mw_core::canonical;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde_json::{Value, json};
@@ -129,6 +134,9 @@ fn earlier(q: Value, responses: &[Option<Value>]) -> Option<Value> {
                 return Some(Value::String(s));
             };
             let (n, path) = inner.split_once(':')?;
+            if n == "OUT" {
+                return Some(Value::String(s));
+            }
             let mut v = responses.get(n.parse::<usize>().ok()?)?.as_ref()?;
             for part in path.split('.') {
                 v = match part.parse::<usize>() {
@@ -149,6 +157,84 @@ fn earlier(q: Value, responses: &[Option<Value>]) -> Option<Value> {
             .collect::<Option<serde_json::Map<_, _>>>()
             .map(Value::Object),
         other => Some(other),
+    }
+}
+
+/// Resolve `<<OUT:name>>` and `<<HOME>>/...` strings, collecting the output paths.
+fn outside(q: Value, out: &Path, home: &Path, outputs: &mut Vec<PathBuf>) -> Value {
+    match q {
+        Value::String(s) => {
+            if let Some(name) = s.strip_prefix("<<OUT:").and_then(|r| r.strip_suffix(">>")) {
+                let path = out.join(name);
+                outputs.push(path.clone());
+                Value::String(path.to_string_lossy().into_owned())
+            } else if let Some(rest) = s.strip_prefix("<<HOME>>") {
+                Value::String(format!("{}{rest}", home.display()))
+            } else {
+                Value::String(s)
+            }
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .into_iter()
+                .map(|x| outside(x, out, home, outputs))
+                .collect(),
+        ),
+        Value::Object(m) => Value::Object(
+            m.into_iter()
+                .map(|(k, v)| (k, outside(v, out, home, outputs)))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
+/// Every entry under `path`: relative name, kind, permission bits and contents.
+fn tree(path: &Path) -> Vec<(String, String, u32, Vec<u8>)> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut found = Vec::new();
+    let mut stack = vec![PathBuf::new()];
+    while let Some(rel) = stack.pop() {
+        let full = path.join(&rel);
+        let Ok(meta) = std::fs::symlink_metadata(&full) else {
+            continue;
+        };
+        let mode = meta.permissions().mode() & 0o7777;
+        let name = rel.to_string_lossy().into_owned();
+        if meta.is_dir() {
+            found.push((name, "dir".into(), mode, Vec::new()));
+            if let Ok(entries) = std::fs::read_dir(&full) {
+                for e in entries.flatten() {
+                    stack.push(rel.join(e.file_name()));
+                }
+            }
+        } else if meta.file_type().is_symlink() {
+            let target = std::fs::read_link(&full).unwrap_or_default();
+            found.push((
+                name,
+                "link".into(),
+                mode,
+                target.as_os_str().as_encoded_bytes().to_vec(),
+            ));
+        } else {
+            found.push((
+                name,
+                "file".into(),
+                mode,
+                std::fs::read(&full).unwrap_or_default(),
+            ));
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Move what a request created at `path` to `aside`, if anything.
+fn set_aside(path: &Path, aside: &Path) {
+    let _ = std::fs::remove_dir_all(aside);
+    let _ = std::fs::remove_file(aside);
+    if std::fs::symlink_metadata(path).is_ok() {
+        let _ = std::fs::rename(path, aside);
     }
 }
 
@@ -200,6 +286,15 @@ fn main() -> ExitCode {
         eprintln!("could not copy the home");
         return ExitCode::FAILURE;
     }
+    let out = work.join("out");
+    let (py_aside, rs_aside) = (work.join("aside-python"), work.join("aside-rust"));
+    if [&out, &py_aside, &rs_aside]
+        .iter()
+        .any(|d| std::fs::create_dir_all(d).is_err())
+    {
+        eprintln!("could not make the output folder");
+        return ExitCode::FAILURE;
+    }
     let text = std::fs::read_to_string(&requests).unwrap_or_default();
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
@@ -231,19 +326,26 @@ fn main() -> ExitCode {
         false
     };
     for (ordinal, line) in text.lines().filter(|l| !l.trim().is_empty()).enumerate() {
+        let mut outputs = Vec::new();
         let Some(q) = serde_json::from_str::<Value>(line)
             .ok()
             .and_then(|q| earlier(q, &responses))
+            .map(|q| outside(q, &out, &home, &mut outputs))
         else {
             differ.push(json!({"ordinal": ordinal, "problem": "bad request line"}));
             responses.push(None);
             continue;
         };
+        // Only what this request creates is compared; an existing path is left for both sides.
+        outputs.retain(|p| std::fs::symlink_metadata(p).is_err());
         let op = q["op"].as_str().unwrap_or("").to_string();
         // Same clock and IDs on both sides; Python children inherit them.
         reproducible(ordinal);
         let expected = python(&root, &py_home, &q);
         responses.push(expected.clone());
+        for (i, p) in outputs.iter().enumerate() {
+            set_aside(p, &py_aside.join(i.to_string()));
+        }
         let actual = mw_engine::invoke(&q, &root, &rs_home, false);
         match (expected, actual) {
             (Some(e), Some(a)) => {
@@ -276,6 +378,18 @@ fn main() -> ExitCode {
             }
             (None, Some(_)) => differ
                 .push(json!({"ordinal": ordinal, "op": op, "problem": "python gave no response"})),
+        }
+        for (i, p) in outputs.iter().enumerate() {
+            let (py_copy, rs_copy) = (py_aside.join(i.to_string()), rs_aside.join(i.to_string()));
+            set_aside(p, &rs_copy);
+            if tree(&py_copy) != tree(&rs_copy) {
+                differ.push(json!({"ordinal": ordinal, "op": op, "problem": "output differs"}));
+            }
+            if std::fs::symlink_metadata(&py_copy).is_ok() {
+                let _ = std::fs::rename(&py_copy, p);
+            }
+            let _ = std::fs::remove_dir_all(&rs_copy);
+            let _ = std::fs::remove_file(&rs_copy);
         }
         if flag("--step") && !compare(&mut differ, Some(ordinal)) {
             state_same = false;

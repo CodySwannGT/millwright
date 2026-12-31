@@ -1,0 +1,5 @@
+{"op": "intake.propose", "schema": 1, "args": {"project": "demo", "output": "<<OUT:c1>>"}}
+{"op": "intake.begin", "schema": 1, "args": {"project": "demo", "session": "s-x", "output": "<<OUT:c2>>"}}
+{"op": "intake.settle", "schema": 1, "args": {"project": "demo", "files": ["app/docs/theirs.md"], "why": "Theirs holds.", "checked": true}}
+{"op": "intake.propose", "schema": 1, "args": {"project": "demo", "output": "<<OUT:c3>>"}}
+{"op": "intake.status", "schema": 1, "args": {"project": "demo"}}

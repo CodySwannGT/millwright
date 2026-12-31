@@ -56,6 +56,20 @@ AREAS = {
         "alarms": ("Would we know if it broke in production?", ["monitoring", "alerting"]),
         "recovery": ("Could we get the data back, and has anyone tried?", ["backups", "restore drills"]),
     }),
+    "context": ("Would an agent new to this project know what it needs to?", {
+        "newcomer": ("Could someone new finish real work here without guessing wrong?",
+                     ["fresh sessions redoing finished work"]),
+        "purpose": ("Is it written down what the product is for and what its words mean?",
+                    ["a short product brief", "a glossary"]),
+        "limits": ("Is it written down what must never happen, and why?", ["rules with reasons", "decision records"]),
+        "operate": ("Could someone new run it, check their work and do the recurring jobs?",
+                    ["setup notes", "skills", "runbooks"]),
+        "intent": ("Can someone tell what the tricky code is meant to do?",
+                   ["comments that say why", "a comment linter"]),
+        "current": ("Would we notice when something written down stops being true?",
+                    ["checks on documentation", "a fresh session now and then"]),
+        "noise": ("Is anything written down getting in the way?", ["a review of instructions"]),
+    }),
 }
 QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
              for area, (_, items) in AREAS.items() for key, (ask, examples) in items.items()}
@@ -84,6 +98,7 @@ LEADS = {
     "shipping.undo": ("recovery",),
     "running.alarms": ("monitoring",),
     "running.recovery": ("recovery",),
+    "context.intent": ("comments",),
 }
 
 # Controls the factory runs itself, by the question each one speaks to.
