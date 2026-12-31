@@ -29,8 +29,8 @@ Read it, then send the same request with the returned `approve` value. If a limi
 | `ticket_seconds` | 3600 | The most work one ticket may ask for |
 | `ticket_cash` | 0 | The most money one ticket may ask for |
 | `day_tickets` | 20 | Tickets started in any 24 hours |
-| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work |
-| `day_cash` | 0 | Money in any 24 hours |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them |
+| `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
 | `chain` | 3 | How many tickets may come out of one another |
 
 A ticket above a limit, or with a risk other than `routine`, waits for its own approval. The setting only stands in for that approval. Missing details, open questions, checks, budgets, allowed paths, credentials and the rules for production stay as they are.
