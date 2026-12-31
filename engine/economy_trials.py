@@ -268,7 +268,7 @@ def score(case, metric, answer, length, elapsed):
     return elapsed if metric == "elapsed" else length
 
 
-def execute(profile, case, metric, guidance, parameter):
+def execute(profile, case, metric, guidance, parameter, deadline=None, share=1):
     # Do not mount host folders. No sibling cases, targets, verdicts or costs are sent.
     prompt = canonical(dict(work=case["input"], guidance=guidance, parameters=parameter)).encode()
     name = "mw-" + uid()
@@ -277,6 +277,16 @@ def execute(profile, case, metric, guidance, parameter):
         "context": 2 * READ_LIMIT, "distance": 10**6, "elapsed": 5, "discovery": DISCOVERY_LIMIT,
     }[metric]
     diagnostics = {}
+    wall = 5
+    if deadline is not None:
+        # Recheck at launch: scheduling may have used time since the caller's check.
+        left = deadline - now() - 1
+        require(left >= wall, "trial_budget")
+        if metric != "elapsed":
+            # Only the elapsed metric races the clock. Elsewhere a stalled container start on a
+            # busy host may use the spare time, but every later call keeps the 5 seconds it had
+            # before, and no call runs past the deadline.
+            wall = max(wall, left - wall * (max(1, share) - 1))
     started = time.monotonic()
     try:
         rc, out = checks.cmd(
@@ -293,7 +303,7 @@ def execute(profile, case, metric, guidance, parameter):
             stdin=prompt,
             diagnostics=diagnostics,
             check=False,
-            timeout=5,
+            timeout=wall,
         )
     except Error:
         checks.remove(name)
@@ -421,6 +431,8 @@ def run(c, s, judge_only=False, before_launch=None):
                             s["metric"],
                             optional if i == 0 else [],
                             parameter if i == 1 else {},
+                            deadline=min(lease["expires"], s["until"], *(p["expires"] for p in profiles)),
+                            share=calls - attempted + 1,
                         )
                     except Error as exc:
                         if exc.code == "executor_unavailable":
