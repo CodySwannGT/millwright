@@ -88,12 +88,16 @@ def context(root: Path, query: str):
     for row in listing.split(b"\0")[:-1]:
         attrs, name = row.split(b"\t", 1)
         mode, _, oid, size = attrs.split()
-        path = name.decode("utf-8", errors="replace")
+        try:
+            path = name.decode()
+        except UnicodeDecodeError:
+            skipped += 1
+            continue
         kind = _kind(path)
         if not kind:
             continue
         if (mode not in (b"100644", b"100755") or len(name) > 240 or not path.isprintable()
-                or "\ufffd" in path or _PRIVATE.search(path) or PRIVATE.search(path) or int(size) > MAX_FILE):
+                or _PRIVATE.search(path) or PRIVATE.search(path) or int(size) > MAX_FILE):
             skipped += 1
             continue
         hits = len(terms.intersection(_words(path).split()))
