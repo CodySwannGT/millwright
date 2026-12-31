@@ -15,6 +15,7 @@ DAY = 86400
 MODES = ("ask", "chosen", "everything")
 LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28800, day_cash=0, chain=3)
 NAMES = ("ready", "hold", "authors")
+FINISHED = ("completed", "cancelled", "rejected", "integrated", "observing")
 # These carry their own approval, or are not a change that somebody asked for.
 OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
                 "embedded_refresh", "lane_source", "lane_grant")
@@ -81,10 +82,11 @@ def own(c, p, t):
     return bool(rule and rule["tickets"] == "everything")
 
 
-def observe(rule, old, title, body_hash, fact, ours=lambda marks: False):
+def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, again=False):
     """What the tracker says about one ticket. `chosen` keeps the text that somebody said yes to.
 
     Where the factory itself put the ticket says nothing new about that, neither yes nor no.
+    Whoever opens a closed issue again asks for it anew. `opened` says when that was seen.
     """
     marks = {m.strip().casefold() for m in fact["marks"]}
     before = old.get("seen", {})
@@ -100,7 +102,9 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False):
         chosen = before.get("chosen")
     elif marks & set(rule["ready"]) and not default:
         chosen = (None if before.get("placed") else before.get("chosen")) or digest([title, body_hash])
-    return dict(**({"placed": True} if placed else {}), **({"finished": True} if fact.get("finished") else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+    opened = now() if again and not placed else before.get("opened")
+    return dict(**({"placed": True} if placed else {}), **({"opened": opened} if opened else {}), **({"finished": True} if fact.get("finished") else {}),
+                names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
                 hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
 
 
@@ -156,6 +160,7 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     start = t.get("start", {})
     begun = start.get("text") == text(t)
     chosen = begun and start.get("terms") == terms(rule)
+    came = t["created"]
     if t.get("external"):
         row = link(c, t)
         seen = row.get("seen", {})
@@ -168,12 +173,12 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
             why.append("start_ready_is_default")
         elif rule["tickets"] == "chosen" and not chosen:
             why.append("start_not_chosen")
-        since = max(rule["since"], rule["routes"][row["route"]])
+        since, came = max(rule["since"], rule["routes"][row["route"]]), max(came, seen.get("opened", 0))
     else:
         if rule["tickets"] == "chosen" and not chosen:
             why.append("start_not_chosen")
         since = rule["since"]
-    if not begun and (t["created"] <= since or not chosen and t["created"] <= rule.get("everything_since", 0)):
+    if not begun and (came <= since and t["id"] not in rule.get("included", ()) or not chosen and came <= rule.get("everything_since", 0)):
         why.append("start_waiting")
     limits, budget = rule["limits"], t.get("budget") or {}
     seconds, cash = budget.get("seconds", 900), budget.get("cash", 0)
@@ -243,7 +248,7 @@ def stopped(c, rule):
     for t in c.all("ticket"):
         old = t.get("start", {}).get("terms")
         if (t["project"] != p["id"] or not old or old == new or t.get("authorized") or t["start"]["text"] != text(t)
-                or t["state"] in ("completed", "cancelled", "rejected", "integrated", "observing")
+                or t["state"] in FINISHED
                 or not (why := reasons(c, p, t, admit=False))):
             continue
         found.append(dict(ticket=t["id"], state=t["state"], stopped="terms changed", reasons=why,
@@ -329,8 +334,6 @@ def show(c, a):
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
     require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "tell", "approve", *NAMES}, "invalid_start")
-    import work
-
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -355,21 +358,24 @@ def configure(c, a):
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
     require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
     stamp, routes = now(), before.get("routes", {})
-    since = before.get("since", 0)
+    since, included = before.get("since", 0), before.get("included", [])
     if before.get("tickets", "ask") == "ask":
-        since = stamp
+        since, included = stamp, []
         routes = {r["id"]: stamp for r in c.all("route") if r["project"] == p["id"] and "sync" in r["actions"]
                   and c.get("sync", r["id"], {}).get("complete")}
     # What nobody chose while only chosen tickets could start was there before, too.
     everything = stamp if before.get("tickets") == "chosen" and a["tickets"] == "everything" else before.get("everything_since", 0)
     if a.get("waiting") == "include":
-        since, everything, routes = 0, 0, dict.fromkeys(routes, 0)
-    full = dict(rule, since=since, routes=routes, **({"everything_since": everything} if everything else {}),
+        # Only what the owner has seen on this list. Whatever else was there keeps waiting.
+        included = sorted(t["id"] for t in c.all("ticket") if t["project"] == p["id"] and ordinary(p, t)
+                          and t["state"] not in FINISHED and not t.get("external_closed"))
+        since, everything, routes = stamp, 0, dict.fromkeys(routes, stamp)
+    full = dict(rule, since=since, routes=routes, **({"included": included} if included else {}),
+                **({"everything_since": everything} if everything else {}),
                 **({"tell_since": before.get("tell_since") if before.get("tell") else stamp} if rule.get("tell") else {}))
     now_open = outlook(c, p, full) if a["tickets"] != "ask" else None
     proposal = dict(project=p["id"], revision=before.get("rev", 0), setting=rule, waiting=a.get("waiting", "leave"),
-                    included=sorted(t["id"] for t in c.all("ticket") if t["project"] == p["id"] and not t.get("authorized")
-                                    and t["state"] in work.CLAIMABLE and not t.get("external_closed")) if a.get("waiting") == "include" else [])
+                    included=included if a.get("waiting") == "include" else [])
     if found := voice_warnings(c, p["id"], rule):
         proposal["warnings"] = found
     approval = digest([c.instance, "start.set", proposal])

@@ -344,7 +344,7 @@ class Tracker(Start):
                 for k, v in self.rows.items()])
         self.query = body["query"]
         nodes = [dict(id=k, updatedAt=v["at"], title=v["title"], description=v["body"], priority=1,
-                      state=dict(name=v["status"], type="unstarted"),
+                      state=dict(name=v["status"], type="completed" if v.get("closed") else "unstarted"),
                       externalUserCreator=dict(id="x") if v["who"] == "customer" else None) for k, v in self.rows.items()]
         return dict(data=dict(team=dict(defaultIssueState=dict(name="Todo"), issues=dict(
             nodes=nodes, pageInfo=dict(hasNextPage=False, endCursor=None)))))
@@ -593,6 +593,68 @@ class Tracker(Start):
         t = self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["app/index.html"])))
         self.assertEqual(t["state"], "refined")
         self.assertEqual(self.set(waiting="include")["included"], sorted(self.of(k)["id"] for k in "12"))
+
+    def test_only_the_tickets_on_the_list_come_along(self):
+        self.connect("linear")
+        self.issue("1", closed=True)
+        self.issue("2")
+        self.issue("3")
+        self.sync()
+        t = self.of("3")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.set()
+        kept, gone = self.ticket(authorized=False), self.ticket()
+        self.c.call("ticket.cancel", dict(ticket=gone["id"], expected=gone["rev"], reason="not needed"))
+        plan = self.set(waiting="include")
+        self.assertEqual(plan["included"], sorted(self.of(key)["id"] for key in "23"))
+        self.assertEqual(self.why(kept), ["authorization"])
+        self.sync()
+        # Nobody was shown the closed one. Details that arrive later change nothing about that.
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            scope=["app/index.html"], acceptance=[CLAIM], verification={CLAIM: ["browser"]})))
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_waiting"], []))
+        self.set(limits=dict(day_tickets=5))
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_waiting"], []))
+        # New words end the approval of a ticket. It was on the list, so the owner's standing yes takes over.
+        self.issue("3", title="Issue 3, for every office")
+        self.sync()
+        self.assertFalse(self.of("3")["authorized"])
+        self.assertEqual(self.waits("3"), [])
+        # The list ends with the setting it was approved for.
+        self.set("ask")
+        self.set()
+        self.sync()
+        self.assertEqual(self.waits("2"), ["authorization", "start_waiting"])
+
+    def test_an_issue_somebody_opens_again_counts_as_new(self):
+        self.connect("linear")
+        for key, who in (("1", "MEMBER"), ("2", "customer"), ("3", "MEMBER")):
+            self.issue(key, closed=True, who=who)
+        self.sync()
+        self.set()
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_waiting"])
+        self.issue("1", closed=False)
+        self.issue("2", closed=False)
+        for _ in range(2):
+            self.sync()
+            self.assertEqual((self.waits("1"), self.waits("2")), ([], ["authorization", "start_outside"]))
+        self.assertFalse(self.of("1")["source_changed"])
+        # Opened again while every ticket needed its own approval: it was there before.
+        self.set("ask")
+        self.issue("3", closed=False)
+        self.sync()
+        self.set()
+        self.sync()
+        self.assertEqual((self.waits("1"), self.waits("3")), (["authorization", "start_waiting"],) * 2)
+
+    def test_an_issue_the_factory_itself_opens_again_is_no_new_request(self):
+        rule = dict(ready=[], hold=[], names="")
+        fact = dict(marks=["Doing"], default=False, outside=False, author=None)
+        for ours in (True, False):
+            seen = ticket_start.observe(rule, {}, "Issue 1", "", fact, lambda marks: ours, True)
+            self.assertEqual("opened" in seen, not ours)
 
     def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
         self.set(hold=["Later"])

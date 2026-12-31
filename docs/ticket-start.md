@@ -20,7 +20,9 @@ Read it, then send the same request with the returned `approve` value. If a limi
 | `chosen` | Only tickets that somebody gave one of the `ready` statuses |
 | `ask` | Nothing without its own approval |
 
-**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. The same holds when you go from `chosen` to `everything`: what nobody chose until then waits.
+**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. A closed issue is not on that list. When somebody opens it again after the setting was made, it counts as a new ticket.
+
+When you go from `chosen` to `everything`, what nobody chose until then waits too.
 
 ## Limits
 
