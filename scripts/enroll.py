@@ -15,6 +15,7 @@ from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, issue
                             run, sha, valid, validate)
 from factory_login import connection, local_home
 import enroll_github
+import enroll_placement
 
 sys.path.insert(0, str(SCRIPTS.parent / "engine"))
 from core import Error
@@ -205,6 +206,7 @@ def enroll(a):
         for name, summary in quality_assets.summary(assets).items():
             repos[name]["preserved_assets"] = summary
     observed = host(target, transport, "inspect", project, repos)
+    others = observed.pop("others", {})
     saved = observed.get("issue_ownership")
     require(not saved or not a.issue_ownership or saved == a.issue_ownership, "ownership_mismatch")
     if a.check:
@@ -218,7 +220,9 @@ def enroll(a):
         plan["issue_ownership"] = ownership
         digest = sha(encode(plan))
         if a.approve is None:
-            return dict(plan=plan, observed=observed, plan_sha256=digest)
+            # Outside the digest: who can open a project may change before the approval.
+            return dict(placement=enroll_placement.advise(project, repos, others), plan=plan, observed=observed,
+                        plan_sha256=digest)
         if observed["state"] == "enrolled":
             # A local bootstrap preview has no controller UUID. Permit only an exact readback.
             if a.approve == digest or a.local and a.approve == sha(encode(dict(plan, target=dict(target, controller=None)))):

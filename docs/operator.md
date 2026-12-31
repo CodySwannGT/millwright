@@ -17,11 +17,30 @@ The tap builds from the release tag. Alternatively use the signed package in [Gi
 
 > Use millwright-operator to plan a factory named forge for our AWS account. Use our existing private subnet, three worker slots, Claude and Codex. Include Rex and Tailscale. Show me the exact target, what will cost money and which authorizations I need to provide. Stop before provisioning.
 
-The agent can use the commands below. One factory belongs to one trust domain. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
+The agent can use the commands below. One factory belongs to one trust domain, so [decide first who may see what](#one-factory-or-several). Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
 
 For optional account creation, private networking or a separate runner fleet, see [independent deployments](aws-deployment.md).
 
 For unattended operators on multiple machines, [enroll a device for renewable AWS profiles](aws-profiles.md). The same profile name works across trusted clients without sharing a human SSO login.
+
+## One factory or several?
+
+Whoever runs a factory can see everything in it: the code, tickets and history of every project. So ask about people, not about how closely the projects are related:
+
+> May everyone who runs this factory see everything in this project?
+
+| What you have | What to set up |
+| --- | --- |
+| One product in several repositories, such as frontend, backend and infrastructure | One project with several repositories |
+| Separate products, and the answer is yes for each of them | One factory with a project for each product |
+| Separate products, and the answer is no for one of them | A separate factory for that product |
+| Different clients | A separate factory for each client |
+
+For example, a client has a customer service portal and an employee benefits portal. If the people who run the first one must not see benefits data, the benefits portal gets its own factory. A separate factory only helps on [its own machine or account](ops.md#trust-and-installation), run by its own people.
+
+Needing to do more work at once is no reason for another factory. Raise the slots of the one you have first. [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything.
+
+Decide before you add a project, because adding it copies its Git history to the factory. The [enrollment preview](#enroll-a-workload) helps with this question.
 
 ## Choose an AWS target when placement is open
 
@@ -167,6 +186,16 @@ millwright enroll github.com/example/store --factory forge
 millwright enroll github.com/example/store --factory forge --approve REVIEWED_PLAN_SHA256
 millwright enroll github.com/example/store --factory forge --check
 ```
+
+Read `result.placement` in the preview first. It helps to decide whether the project belongs in this factory or needs [its own](#one-factory-or-several):
+
+| `suggestion` | Meaning |
+| --- | --- |
+| `here` | It is the first project, or the same people can open it and every project already here |
+| `ask` | Different people can open them, or that could not be compared. `why` says which |
+| `own_factory` | It belongs to a different GitHub owner than the projects already here, so perhaps to a different client |
+
+For private GitHub repositories, the preview uses your GitHub login to ask who can open them. It reports how many people differ and never who they are. Access to code is only a clue: it does not say who runs the factory. The preview never blocks an approval. `factory adopt` shows the same question without the comparison. Get the answer from the person responsible for the project.
 
 Check the destination controller, repository ID, privacy, URL, branch and commit in the preview. Use the returned `result.plan_sha256` after authorization. A changed source or controller requires a fresh preview. The approval covers this snapshot only. Keep the plan and receipts private. A completed verification has `result.state` equal to `enrolled`.
 

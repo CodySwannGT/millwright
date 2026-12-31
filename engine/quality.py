@@ -152,6 +152,11 @@ def ingest(c, p, pins=None, reports=None):
         ),
     )
     if controls["packs"]:
+        # Inventory can describe opaque Git names, but a partial sample
+        # cannot establish allowances, scan coverage or learning evidence.
+        # Preserve any previous baseline until refresh has a complete tree.
+        if any(row["path"] is None for report in reports.values() for row in report["skipped"]):
+            return
         from delivery import source
 
         prior = c.get("quality_baseline", p["id"])

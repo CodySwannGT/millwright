@@ -90,6 +90,23 @@ class Enroll(unittest.TestCase):
         self.assertEqual(ctl("list", kind="ticket"), [])
         self.assertTrue(ctl("audit.verify"))
 
+    def test_a_second_project_asks_who_may_see_it(self):
+        first = self.command(self.src)
+        self.assertEqual((first["placement"]["suggestion"], first["placement"]["already_here"]), ("here", []))
+        self.command(self.src, "--approve", first["plan_sha256"])
+        other = self.repo("benefits", {"name": "benefits"})
+        plan = self.command(other)
+        place = plan["placement"]
+        self.assertEqual((place["suggestion"], place["already_here"]), ("ask", ["web"]))
+        self.assertEqual(place["question"], "May everyone who runs this factory see everything in benefits?")
+        self.assertIn("web", place["why"][0])
+        self.assertNotIn("others", plan["observed"])
+        # Advice never blocks a reviewed approval. The project itself does not count as a neighbor.
+        result = self.command(other, "--approve", plan["plan_sha256"])
+        self.assertEqual(result["state"], "enrolled")
+        self.assertEqual(result, self.command(other, "--check"))
+        self.assertEqual(self.command(other)["placement"]["already_here"], ["web"])
+
     def test_changed_source_and_scope(self):
         plan = self.command(self.src)
         self.git(self.src, "commit", "--allow-empty", "-qm", "next")

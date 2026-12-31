@@ -88,6 +88,17 @@ class IssueOwnership(unittest.TestCase):
         proposal, prompt = terminal(e.env, "n", *args)
         self.assertIn(b"issue triage", prompt)
         self.assertEqual(proposal["result"]["project"], dict(cfg, issue_ownership="shared"))
+        placement = proposal["result"]["placement"]
+        self.assertEqual((placement["suggestion"], placement["already_here"]), ("ask", []))
+        save(reg / "status.json", dict(checks=[
+            dict(id="host", reason="observed"), dict(id="project", reason="no_projects"),
+            dict(id="project", reason="observed", project="portal"), dict(id="project", reason="observed", project="web"),
+            dict(id="project", reason="project_missing", project="planned")]))
+        again, _ = terminal(e.env, "n", *args)
+        self.assertEqual(again["result"]["placement"]["already_here"], ["portal"])
+        self.assertIn("see everything in web?", again["result"]["placement"]["question"])
+        # Who is already here is advice, so a newer status does not void a reviewed plan.
+        self.assertEqual(again["result"]["plan_sha256"], proposal["result"]["plan_sha256"])
         save(path, dict(cfg, issue_ownership="factory"))
         refusal, prompt = terminal(e.env, "n", *args, "--approve", proposal["result"]["plan_sha256"])
         self.assertNotIn(b"issue triage", prompt)

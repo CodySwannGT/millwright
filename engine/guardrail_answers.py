@@ -20,6 +20,7 @@ STATES = ("covered", "partial", "missing", "unknown", "not_needed")
 IMPORTANCE = ("high", "medium", "low")
 # Seen by the factory, seen and reported by someone, written in the source, or only said.
 GRADES = ("verified", "observed", "declared", "stated")
+ITEMS = 8
 STEPS = ("refresh", "recheck", "approve", "choose", "offer", "ask", "look", "wait")
 OWNERS = dict(approve="human", choose="human", ask="human", wait="none")
 PEOPLE = ("human", "agent", "unknown")
@@ -194,9 +195,20 @@ def _private(path):
     return delivery_checks.PRIVATE.search(path) or quality_inventory._PRIVATE.search(path)
 
 
+def _citable(p, item):
+    """Refuse a place that can never be evidence, before anything is read from it."""
+    path = _text(item.get("path"), 400, "invalid_evidence")
+    require(isinstance(item.get("repo"), str) and item["repo"] in p["mirrors"]
+            and type(item.get("line")) is int and item["line"] > 0
+            and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
+            "invalid_evidence")
+    require(not _private(path)
+            and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
+
+
 def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
-    require(isinstance(items, list) and len(items) <= 8, "invalid_evidence")
+    require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     fields = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                   run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
     for item in items:
@@ -204,24 +216,20 @@ def _evidence(c, p, pins, items):
                 and set(item) == fields[item["kind"]] | {"kind"}, "invalid_evidence")
         kind = item["kind"]
         if kind == "source":
-            path = _text(item["path"], 400, "invalid_evidence")
-            require(isinstance(item["repo"], str) and item["repo"] in p["mirrors"]
-                    and type(item["line"]) is int and item["line"] > 0
-                    and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
-                    "invalid_evidence")
-            require(not _private(path)
-                    and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
+            _citable(p, item)
             require(item["revision"] == pins.get(item["repo"]), "stale_source", item["repo"])
         elif kind == "check":
             _text(item["id"], 200, "invalid_evidence")
         else:
             require(all(type(item[k]) is int for k in ("at", "until"))
                     and 0 < item["at"] <= now() + 30 and now() < item["until"] <= item["at"] + YEAR,
-                    "invalid_evidence_dates")
+                    "invalid_evidence_dates",
+                    "at is when it happened. until is still ahead and at most 400 days after at.")
             if kind == "run":
                 ref = _text(item["ref"], 300, "invalid_evidence")
                 require(not re.search(r"[\s@?#]", ref) and item["caught"] in ("planted", "real", "nothing"),
-                        "invalid_evidence")
+                        "invalid_evidence",
+                        "ref has no spaces, @, ? or #. caught is planted, real or nothing.")
             else:
                 _text(item["note"], 300, "invalid_evidence")
                 require(item["from"] in ("client", "vendor"), "invalid_evidence")
@@ -403,9 +411,13 @@ def _step(record, state, recheck, ticket):
     return "choose" if record.get("options") else "offer"
 
 
+def stored(c, p, name):
+    return corrections.recall(c, c.get(KIND, key(p["id"], name)))
+
+
 def view(c, p, index, records, verified, risks):
     pins = _pins(p)
-    everyone = c.all(KIND)
+    everyone = [corrections.recall(c, r) for r in c.all(KIND)]
     rows = {r["question"]: r for r in everyone if r["project"] == p["id"]}
     known = corrections.terms(everyone, p["id"])
     replaced = {r["replaces"] for r in rows.values() if r.get("replaces")}
@@ -452,7 +464,8 @@ def view(c, p, index, records, verified, risks):
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
             question = dict(
-                id=name, ask=record.get("ask") if record and name not in QUESTIONS else QUESTIONS[name]["ask"],
+                # An answer stands under the words it was given to, also when a built-in question now has its name.
+                id=name, ask=(record or {}).get("ask") or QUESTIONS[name]["ask"],
                 state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
                 # What a person said is not proof, whatever else the agent saw working.
                 seen_working=state == found_ and any(
@@ -559,7 +572,7 @@ def assess(c, p, a, context):
     area = name.partition(".")[0]
     require(area in AREAS, "unknown_area", area)
     state = a["state"]
-    prior = c.get(KIND, key(p["id"], name))
+    prior = stored(c, p, name)
     importance = a.get("importance", (prior or {}).get("importance", "medium"))
     require(state in STATES and importance in IMPORTANCE and a.get("respondent_kind", "unknown") in PEOPLE
             and type(a.get("expected", 0)) is int, "invalid_answer")
@@ -572,7 +585,7 @@ def assess(c, p, a, context):
         require(ask.endswith("?"), "question_text_required")
         starter = a["replaces"] if "replaces" in a else (prior or {}).get("replaces")
         require(starter is None or isinstance(starter, str) and QUESTIONS.get(starter, {}).get("area") == area,
-                "invalid_replacement")
+                "invalid_replacement", "Only a starting question in the same area can be replaced.")
         require(starter is None or not _replacing(c, p, starter, name), "question_replaced")
         require(prior or sum(r["project"] == p["id"] and r["question"] not in QUESTIONS for r in c.all(KIND)) < CUSTOM,
                 "question_limit")
@@ -600,14 +613,14 @@ def assess(c, p, a, context):
         if options:
             data["options"] = options
     before = (prior or {}).get("replaces")
-    old, new = (c.get(KIND, key(p["id"], q)) if q and starter != before else None for q in (before, starter))
+    old, new = (stored(c, p, q) if q and starter != before else None for q in (before, starter))
     # A starting question that comes back takes its own decision with it.
     own = None if old and old.get("choice") == (prior or {}).get("choice") else prior
     choice = _decision(c, area, state, risks, own, new)
     if choice:
         data["choice"] = choice
     # What a person said about a starting question also speaks to the one that takes its place.
-    replaced = c.get(KIND, key(p["id"], starter)) if starter else None
+    replaced = stored(c, p, starter) if starter else None
     data, spoken = corrections.carry(prior, data, replaced)
     saved = c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
     if spoken:
@@ -621,7 +634,7 @@ def choose(c, p, a, risks, areas):
                                                             "respondent_kind"}
             and type(a["expected"]) is int and a.get("respondent_kind", "unknown") in PEOPLE, "invalid_choice")
     require(isinstance(a["question"], str), "invalid_question")
-    record = c.need(KIND, key(p["id"], a["question"]))
+    record = corrections.recall(c, c.need(KIND, key(p["id"], a["question"])))
     require(record["rev"] == a["expected"], "stale_revision")
     require(not _replacing(c, p, a["question"]), "question_replaced")
     # Go by what the report shows, which includes what a person said since.

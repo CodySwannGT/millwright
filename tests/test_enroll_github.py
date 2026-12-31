@@ -12,6 +12,7 @@ from helper import ROOT
 sys.path.insert(0, str(ROOT / "scripts"))
 from factory_common import Invalid, encode, sha
 import enroll_github as github
+import enroll_placement as placement
 
 LEAK = "never-print-this-field"
 ACTOR = dict(login="Builder", id=10, type="User", email=LEAK)
@@ -209,3 +210,60 @@ class GithubEnrollment(unittest.TestCase):
         self.expect("repos/Builder/Garden", repository())
         self.assertEqual(self.create(digest, seed=False)["id"], 41)
         self.assertEqual(self.posts, [dict(name="Garden", private=True, auto_init=False)])
+
+    def access(self, repo, *ids, **reply):
+        self.expect(f"repos/{repo}/collaborators?affiliation=all&per_page=100",
+                    [dict(id=i, login=LEAK, type="User") for i in ids], **reply)
+
+    def advise(self, *others, repo="Forge/Benefits", private=True):
+        mine = dict(benefits=dict(repo=repo, private=private, url="https://github.com/" + repo + ".git"))
+        here = {f"p{n}": [r and dict(repo=r, private=True) for r in repos] for n, repos in enumerate(others)}
+        result = placement.advise("benefits", mine, here)
+        self.assertNotIn(LEAK, json.dumps(result))
+        self.assertEqual(result["question"], "May everyone who runs this factory see everything in benefits?")
+        self.assertEqual(result["already_here"], sorted(here))
+        return result["suggestion"], " ".join(result["why"])
+
+    def test_another_owner_suggests_its_own_factory_without_reading_who_has_access(self):
+        suggestion, why = self.advise(["Acme/Portal"], ["acme/Shop", None])
+        self.assertEqual(suggestion, "own_factory")
+        self.assertIn("belongs to Forge", why)
+        self.assertEqual(self.advise()[0], "here")
+
+    def test_the_same_people_fit_in_one_factory(self):
+        self.access("Forge/Benefits", 1, 2)
+        self.access("Forge/Web", 1)
+        self.access("Forge/Api", 2)
+        self.access("forge/Portal", 2, 1)
+        self.assertEqual(self.advise(["Forge/Web", "Forge/Api"], ["forge/Portal"])[0], "here")
+
+    def test_people_with_different_access_are_counted_and_never_named(self):
+        self.access("Forge/Benefits", 1, 2)
+        self.access("Forge/Portal", 1, 3, 4)
+        suggestion, why = self.advise(["Forge/Portal"])
+        self.assertEqual(suggestion, "ask")
+        self.assertIn("2 people who can open a project already here cannot open benefits.", why)
+        self.assertIn("1 person who can open benefits cannot open every project already here.", why)
+
+    def test_unknown_access_is_a_question_and_never_a_yes(self):
+        def one():
+            self.access("Forge/Benefits", 1)
+
+        for case in ("refused", "sso", "long", "broken", "local"):
+            with self.subTest(case):
+                one()
+                self.access("Forge/Portal", 1)
+                if case == "refused":
+                    self.expect("repos/Forge/Api/collaborators?affiliation=all&per_page=100",
+                                dict(message="Must have push access"), status=403)
+                elif case == "sso":
+                    self.access("Forge/Api", 1, sso=True)
+                elif case == "long":
+                    self.access("Forge/Api", *range(1, 101))
+                elif case == "broken":
+                    self.expect("repos/Forge/Api/collaborators?affiliation=all&per_page=100", ["x"])
+                suggestion, why = self.advise(["Forge/Portal"], [None if case == "local" else "Forge/Api"])
+                self.assertEqual(suggestion, "ask")
+                self.assertIn("Could not compare who can open benefits with: p1.", why)
+        # Anyone can open public code, so the list of people says nothing about the rest of the project.
+        self.assertEqual(self.advise(["Forge/Portal"], private=False)[0], "ask")
