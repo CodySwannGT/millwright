@@ -1,12 +1,64 @@
 """Black box, installed-controller exercises with real isolated baseline and candidate programs."""
 
 from concurrent.futures import ThreadPoolExecutor
+import json
+import re
+import subprocess
 import time
 import unittest
+from unittest.mock import Mock, call
 
 from helper import Factory
 
 IMAGE = "python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016"
+
+
+def interruption(factory, previous, result):
+    """Read only this step's saved evaluation before the disposable home goes away."""
+    def record(kind, ident, instance=None):
+        # Avoid tracing raw records, input or child output. Bound both diagnostic reads.
+        request = dict(op="record", args=dict(kind=kind, id=ident))
+        if instance:
+            request["target"] = instance
+        process = factory._invoke(request, timeout=10)
+        reply = json.loads(process.stdout)
+        if (process.returncode or reply["ok"] is not True or reply["reason"] != "ok"
+                or reply["target"] != "record" or not re.fullmatch("[a-f0-9]{32}", reply["instance"])
+                or (instance and reply["instance"] != instance) or reply["result"]["id"] != ident):
+            raise ValueError
+        return reply["result"], reply["instance"]
+
+    try:
+        batch = result["completed"]
+        counts = previous["completed"], previous["rev"], result["rev"], batch, result["cases"]
+        if (any(type(n) is not int for n in counts) or result["id"] != previous["id"]
+                or not re.fullmatch("[a-f0-9]{64}", result["id"])
+                or batch != previous["completed"] + 1
+                or not 1 <= batch <= result["cases"] or result["rev"] != previous["rev"] + 1):
+            return
+        plan, instance = record("improvement", result["id"])
+        if (type(plan["count"]) is not int or type(plan["rev"]) is not int
+                or any(plan[k] != result[k] for k in ("rev", "state", "reason", "score"))
+                or plan["count"] != result["cases"] or not isinstance(plan["batches"], list)
+                or len(plan["batches"]) != batch or len(set(plan["batches"])) != batch
+                or not re.fullmatch("[a-f0-9]{32}", plan["batches"][-1])):
+            return
+        evaluation, _ = record("evaluation", plan["batches"][-1], instance)
+        if (evaluation["suite"] != plan["id"] or evaluation["target"] != plan["ticket"]
+                or evaluation["metric"] != plan["score"] or evaluation["project"] != plan["project"]
+                or evaluation["result"] != dict(verdict="unavailable", reason="executor_unavailable")):
+            return
+        detail = evaluation["interruption"]
+        arm, cause = detail["arm"], detail["cause"]
+        attempted, planned = detail["attempted"], detail["planned"]
+        if (any(type(n) is not int for n in (attempted, planned, plan["repeats"], evaluation["pairs"]))
+                or not 1 <= attempted <= planned or planned != 2 * plan["repeats"] or planned not in (4, 6, 8)
+                or evaluation["pairs"] != (attempted - 1) // 2
+                or arm not in ("baseline", "candidate") or cause not in ("timeout", "os_error", "unknown")):
+            return
+        return f"batch={batch} arm={arm} cause={cause} attempted={attempted} planned={planned}"
+    except (OSError, subprocess.SubprocessError, KeyError, TypeError, ValueError, RecursionError):
+        return  # Keep the original failure even if the diagnostic read is unavailable.
 
 
 class Improvement(unittest.TestCase):
@@ -64,7 +116,12 @@ class Improvement(unittest.TestCase):
         return self.f("improvement.plan", **args, approve=preview["digest"])
 
     def step(self, p):
-        return self.f("improvement.run", id=p["id"], expected=p["rev"])
+        result = self.f("improvement.run", id=p["id"], expected=p["rev"])
+        if result["state"] == "unavailable" and result["reason"] == "executor_unavailable":
+            # A further run would hide the interruption behind a "closed" response.
+            detail = interruption(self.f, p, result) or "detail=unconfirmed"
+            self.fail(f"improvement.run unavailable executor_unavailable {detail}")
+        return result
 
     def discovery(self):
         self.profile("original", "print(json.dumps(list(range(len(work)))))")
@@ -374,3 +431,55 @@ def syntax():
         self.assertEqual(charge["ticket"], evaluation["ticket"])
         self.assertEqual(charge["status"], "settled")
         self.assertFalse(f("list", kind="choice"))
+
+
+class Interruption(unittest.TestCase):
+    def check_step(self, batch, *, change=None, error=None, expected="detail=unconfirmed"):
+        parent, instance = "a" * 64, "b" * 32
+        ids = [f"{i:032x}" for i in range(batch)]
+        previous = dict(id=parent, rev=batch, completed=batch - 1)
+        result = dict(id=parent, rev=batch + 1, state="unavailable", reason="executor_unavailable",
+                      completed=batch, cases=4, score="forecast")
+        plan = dict(result, project="local", ticket="work", repeats=2, count=4, batches=ids)
+        evaluation = dict(id=ids[-1], suite=parent, target="work", project="local", metric="forecast",
+                          result=dict(verdict="unavailable", reason="executor_unavailable"), pairs=1,
+                          interruption=dict(arm="candidate", cause="timeout", attempted=3, planned=4))
+        replies = [dict(ok=True, reason="ok", target="record", instance=instance, result=item)
+                   for item in (plan, evaluation)]
+        if change:
+            change(*replies)
+        case = Improvement("test_forecast")
+        case.f = Mock(return_value=result)
+        case.f._invoke.side_effect = error or [
+            subprocess.CompletedProcess([], 0, json.dumps(reply)) for reply in replies
+        ]
+        with self.assertRaises(AssertionError) as caught:
+            case.step(previous)
+        self.assertEqual(str(caught.exception), "improvement.run unavailable executor_unavailable " + expected)
+        case.f.assert_called_once_with("improvement.run", id=parent, expected=batch)
+        if not change and not error:
+            self.assertEqual(case.f._invoke.call_args_list, [
+                call(dict(op="record", args=dict(kind="improvement", id=parent)), timeout=10),
+                call(dict(op="record", target=instance, args=dict(kind="evaluation", id=ids[-1])), timeout=10),
+            ])
+
+    def test_early_and_last(self):
+        for batch in (1, 4):
+            self.check_step(batch, expected=f"batch={batch} arm=candidate cause=timeout attempted=3 planned=4")
+
+    def test_unconfirmed(self):
+        for error in (OSError("private"), subprocess.TimeoutExpired("private", 10)):
+            self.check_step(1, error=error)
+        for change in (
+            lambda p, e: p["result"].update(rev=1),
+            lambda p, e: p["result"].update(count=4.0),
+            lambda p, e: e.update(instance="c" * 32),
+            lambda p, e: e["result"].update(id="d" * 32),
+            lambda p, e: e["result"].update(suite="other"),
+            lambda p, e: e["result"].update(target="other"),
+            lambda p, e: e["result"].update(pairs=2),
+            lambda p, e: e["result"].pop("interruption"),
+            lambda p, e: e["result"]["interruption"].update(cause="private"),
+            lambda p, e: e["result"]["interruption"].update(attempted=True),
+        ):
+            self.check_step(4, change=change)
