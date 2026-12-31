@@ -115,6 +115,19 @@ def limits():
         ceiling = math.nan
     if not math.isfinite(ceiling) or ceiling < 0:
         raise ValueError("MW_ACCEPT_MAX_LOAD must be a finite nonnegative number")
+    if os.environ.get("MW_ACCEPT_EXCLUSIVE_AFTER"):
+        # Holding exclusive modules back until other host work ends needs the sharded runner.
+        if int(count) < 2:
+            raise ValueError("MW_ACCEPT_EXCLUSIVE_AFTER needs MW_ACCEPT_JOBS of at least 2")
+        if not Path(os.environ["MW_ACCEPT_EXCLUSIVE_AFTER"]).is_absolute():
+            raise ValueError("MW_ACCEPT_EXCLUSIVE_AFTER must be an absolute path")
+        patience = os.environ.get("MW_ACCEPT_EXCLUSIVE_PATIENCE", "1800")
+        try:
+            seconds = float(patience)
+        except ValueError:
+            seconds = math.nan
+        if not math.isfinite(seconds) or not 0 < seconds <= 86400:
+            raise ValueError("MW_ACCEPT_EXCLUSIVE_PATIENCE must be a number of seconds above 0 and at most 86400")
     return int(count), ceiling
 
 
@@ -190,6 +203,10 @@ def main():
                     )
         # Keep launcher-only settings and credentials out of the suite's environment.
         env.update(MW_ACCEPT_JOBS=str(count), MW_ACCEPT_MAX_LOAD=str(ceiling))
+        # A release that overlaps acceptance with other host work names the marker that work writes when done.
+        for name in ("MW_ACCEPT_EXCLUSIVE_AFTER", "MW_ACCEPT_EXCLUSIVE_PATIENCE"):
+            if os.environ.get(name):
+                env[name] = os.environ[name]
         execution = Path(tmp) / "execution.json"
         cases = evidence / "cases.json"
         if selection:
