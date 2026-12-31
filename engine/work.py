@@ -34,6 +34,11 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
+def counted(t):
+    """The tries that count. A stop by the owner's setting or a status in the tracker is nobody's failure."""
+    return t.get("tries", 0) - t.get("spared", 0)
+
+
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
@@ -336,7 +341,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    if t.get("tries", 0) >= t.get("max_attempts", 4):
+    if counted(t) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -802,7 +807,7 @@ def run(c, a):
                 finish(c, slot, "ready" if alternatives else "suspended", e.code,
                        checkpoint=cp, exhausted=exhausted)
             else:
-                finish(c, slot, "ready" if paused_by_owner(c, latest, e.code) else "suspended", e.code)
+                set_aside(c, latest, slot, e.code)
         c.commit()
         raise
 
@@ -822,6 +827,12 @@ def paused_by_owner(c, t, code):
             and (reasons := set(blockers(c, t, False))) and reasons <= set(ticket_start.NEXT))
 
 
+def set_aside(c, t, slot, code, **fields):
+    if paused_by_owner(c, t, code):
+        return finish(c, slot, "ready", code, spared=t.get("spared", 0) + 1, **fields)
+    return finish(c, slot, "suspended", code, **fields)
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -830,7 +841,8 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
-    retry = retry or not slot.get("launching") and paused_by_owner(c, t, code)
+    if not retry and not slot.get("launching"):
+        return set_aside(c, t, slot, code, checkpoint=checkpoint)
     return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
 
 
@@ -1004,7 +1016,7 @@ def handle(c, op, a):
                 t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
         if "max_attempts" in changes:
-            check_attempt_limit(changes["max_attempts"], t["tries"])
+            check_attempt_limit(changes["max_attempts"], counted(t))
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
             t.pop("own_approval", None)

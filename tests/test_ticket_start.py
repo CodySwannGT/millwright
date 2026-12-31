@@ -194,6 +194,21 @@ class Running(Start):
         self.assertEqual(done["state"], "verifying")
         self.assertEqual(self.c.need("candidate", done["candidate"])["ticket"], t["id"])
 
+    def test_a_stop_by_the_owner_uses_up_no_try(self):
+        for n in range(5):
+            self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+            self.set("ask")
+            self.c.call("recover", {})
+            self.set()
+            t = self.c.need("ticket", self.key["ticket"])
+            self.assertEqual((t["tries"], t["spared"], work.blockers(self.c, t)), (n + 1, n + 1, []))
+            self.c.put("ticket", t["id"], dict(t, edits=[]))
+        # Its own failures still count.
+        for _ in range(4):
+            slot = self.c.call("claim", dict(ticket=t["id"]))
+            work.finish(self.c, slot, "repair", "checks_failed")
+        self.assertEqual(work.blockers(self.c, self.c.need("ticket", t["id"])), ["attempt_limit"])
+
     def test_a_stop_while_an_agent_works(self):
         real = agents.launch
 
