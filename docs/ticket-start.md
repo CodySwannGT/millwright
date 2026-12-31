@@ -98,6 +98,7 @@ Leave out what you do not want. The tracker connection must be allowed to write 
 
 - **A question** appears as one comment, with a recommended answer. Somebody on the team answers in a comment below it, in their own words. "As recommended" is enough. An answer in chat counts too. 
 - **Whose answer counts.** Only a person whom the tracker itself names as part of the team. On GitHub that is an owner, member or collaborator, in Linear a user of the workspace, in Jira an account that is not a customer or an app. These are the people whose tickets start by themselves. `authors` lets a tool open tickets, never answer. Names, bots and everything unclear do not count. If anybody with an Atlassian account may comment in your Jira project, leave `ask` out.
+- **Give the factory an account of its own.** With a GitHub App it has one. A token may belong to a person. Then the factory's own comments are told apart only by their mark, and anything else that posts with that token can answer as that person. The preview of `start.set` and `start.show` warn about every connection where this is possible.
 - **What counts is their own words.** Quoted or copied lines of the question are left out. The answer is taken once. Changing or deleting the comment later changes nothing.
 - **The status** shows that the ticket is being worked on, needs a person or is done. After an answer the ticket goes back to where it was.
 - **When an agent gives up**, or a ticket seems to hold a password, the ticket says so once. A fault that can pass bothers nobody.

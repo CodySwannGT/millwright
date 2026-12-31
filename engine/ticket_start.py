@@ -284,6 +284,11 @@ def voice(c, project):
     return ticket_voice.summary(c, project)
 
 
+def voice_warnings(c, project, rule):
+    import ticket_voice
+    return ticket_voice.warnings(c, project, rule.get("tell"))
+
+
 def show(c, a):
     require(set(a) <= {"project"}, "invalid_start")
     p = c.need("project", a["project"])
@@ -297,7 +302,8 @@ def show(c, a):
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]),
-                tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), meaning=NEXT)
+                tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]),
+                warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
 def configure(c, a):
@@ -335,6 +341,8 @@ def configure(c, a):
     proposal = dict(project=p["id"], revision=before.get("rev", 0), setting=rule, waiting=a.get("waiting", "leave"),
                     included=sorted(t["id"] for t in c.all("ticket") if t["project"] == p["id"] and not t.get("authorized")
                                     and t["state"] == "submitted") if a.get("waiting") == "include" else [])
+    if found := voice_warnings(c, p["id"], rule):
+        proposal["warnings"] = found
     approval = digest([c.instance, "start.set", proposal])
     if "approve" not in a:
         most = rule["limits"]

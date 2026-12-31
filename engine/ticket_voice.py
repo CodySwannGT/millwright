@@ -32,6 +32,16 @@ def validate(c, project, rule, value):
     return value
 
 
+def warnings(c, project, tell):
+    """Connections that may sign in as a person. Only a GitHub App is sure to have an account of its own."""
+    routes = sorted(r["id"] for r in c.all("route") if r["project"] == project and r["enabled"] and not r.get("github_app")
+                    and {"sync", "issue"} <= set(r["actions"])) if tell and tell.get("ask") else []
+    return [dict(code="account_may_be_a_person", routes=routes, meaning=(
+        "This connection signs in with a token. If the token belongs to a person, the factory's own comments are told "
+        "apart only by their mark, and whatever else posts with that token can answer as that person. Use a GitHub App "
+        "or an account that only the factory uses."))] if routes else []
+
+
 def placed(c, t, route, marks):
     """Whether the ticket is where the factory put it. A label stands beside the others, so it hides nothing.
 

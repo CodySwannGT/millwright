@@ -242,6 +242,23 @@ class Voice(Case):
             with self.assertRaises(core.Error):
                 self.turn_on(tell=tell, **more)
 
+    def test_the_owner_is_warned_when_the_factory_may_share_a_persons_account(self):
+        plan = self.turn_on(tell=TELL)
+        warning, = plan["warnings"]
+        self.assertEqual((warning["code"], warning["routes"]), ("account_may_be_a_person", ["tracker"]))
+        self.assertEqual(self.c.call("start.show", dict(project="shop2"))["warnings"], [warning])
+        self.assertNotIn("warnings", self.turn_on(tell=dict(TELL, ask=False)))
+        route = self.c.need("route", "tracker")
+        a = dict(project="shop2", tickets="everything", expected=self.c.need("ticket_start", "shop2")["rev"], tell=TELL)
+        self.c.put("route", "tracker", dict(route, github_app="gh"))
+        plan = self.c.call("start.set", a)
+        self.assertNotIn("warnings", plan)
+        # A yes to a connection with its own account is no yes to one with a token.
+        self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), github_app=None))
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("start.set", dict(a, approve=plan["approve"]))
+        self.assertEqual(caught.exception.code, "approval_changed")
+
     def test_only_the_parts_the_owner_wants(self):
         self.asked(dict(person="Needs input"))
         self.assertEqual((self.notes, self.status()), ({}, "Needs input"))
