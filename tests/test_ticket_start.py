@@ -371,6 +371,24 @@ class Running(Start):
         self.c.lock()
         self.assertEqual(self.state(), ("ready", ["authorization"]))
 
+    def test_a_stop_before_the_work_is_finished_uses_up_no_try(self):
+        need = lambda: self.c.need("ticket", self.key["ticket"])
+        self.c.put("ticket", need()["id"], dict(need(), max_attempts=1))
+
+        def stopped(c, t, *rest, **more):
+            self.set("ask")
+            work.current(c, t["id"])
+
+        for n in range(3):
+            with patch.object(agents, "launch", side_effect=stopped), self.assertRaises(core.Error):
+                self.c.call("run", dict(self.key, until="commit"))
+            self.c.lock()
+            self.set()
+            self.assertEqual((need()["state"], need()["tries"], work.counted(need()), work.blockers(self.c, need())),
+                             ("ready", n + 1, 0, []))
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        self.assertEqual(work.counted(need()), 1)
+
     def older(self):
         """A version that does not know the setting refuses the running work and suspends it."""
         self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
