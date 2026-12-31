@@ -435,7 +435,7 @@ def search(c, a, *, at=None, given=None):
     project = a["project"]
     idx = c.need("index", project)
     phrase = words(a["query"])
-    terms = set(phrase.split())
+    terms = prose.telling(phrase.split())
     limit = a.get("limit", 12)
     require(type(limit) is int and limit >= 0, "invalid_limit")
     limit = min(100, limit)

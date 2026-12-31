@@ -160,6 +160,22 @@ class Sentences(unittest.TestCase):
         self.assertEqual(self.search(c, "consent", limit=0)["documents"], [])
         self.assertEqual(self.search(c, "quarterly")["documents"], [])
 
+    def test_a_question_without_an_answer_finds_nothing_or_says_which_words_are_missing(self):
+        c = self.project(docs__desk_md="# Desk\n\nThe morning clerk refills the greenhouse log.\n\n## Hours\n\nThe greenhouse opens at sunrise.\n",
+                         docs__boats_md="# Boats\n\nOffer a paddle only after a swim vest is fitted.\n\nA paddle is a loan, and it is due at sunset.\n",
+                         app__desk_py="def is_open(for_whom):\n    return True if for_whom else None  # the desk is open\n")
+        c.call("ontology.put", dict(project="p", id="clerk", scope="desk", meaning="The person who is at the desk", source="docs/desk.md"))
+        for query in ("Where is the skating rink?", "How much does a monthly pass cost?", "Handball", "Do you teach glassblowing?",
+                      "Wo ist die Eishalle?", "O\u00f9 est la patinoire ?"):
+            found = self.search(c, query)
+            self.assertEqual((found["documents"], found["sources"], found["facts"]), ([], [], []), query)
+        row = self.search(c, "What are the hours for canoe rentals?")["documents"][0]
+        self.assertEqual((row["text"], row["missing"]), ("The greenhouse opens at sunrise.", ["canoe", "rentals"]))
+        row = self.search(c, "When is a paddle due?")["documents"][0]
+        self.assertEqual((row["text"], row.get("missing")), ("A paddle is a loan, and it is due at sunset.", None))
+        self.assertNotIn("missing", self.search(c, "Who refills the greenhouse logs?")["documents"][0])
+        self.assertTrue(self.search(c, "is it for the")["documents"])  # A question of such words alone still means them.
+
     def test_code_and_documents_do_not_push_each_other_out(self):
         c = self.project(docs__fees_md=FEES, app__fee_py="".join(f"class Fee{n}: medicaid = {n}\n" for n in range(40)))
         found = self.search(c, "medicaid fee", limit=3)
@@ -241,6 +257,25 @@ class Sentences(unittest.TestCase):
                          [(3, f"The {word} for the harbour desk is with [\u2026] in the office."), (5, word)])
         self.assertIn("can change the meaning", kept[-1]["withheld"])
         self.assertEqual(c.need("index", "p")["withheld"], 2)
+
+    def test_a_rule_keeps_the_things_it_names_and_a_value_in_the_same_place_does_not(self):
+        import credential_text
+
+        word, usual, gap = "pass" + "word", credential_text.Ordinary(), "[\u2026]"
+        for text in (f"Never record a {word} on paper.", f"Never write a {word} on a sticky note or on the whiteboard.", f"Never leave the {word} in a drawer.",
+                     f"Never share the wifi {word} with volunteers or neighbours.", f"Keep the {word}s in an envelope at the rink.", f"{word.title()}s must not be given to volunteers.",
+                     "Do not shout the access code across the rink.", "Don\u2019t tape the PIN code under the keyboard.", f"Ask at the kiosk when you forget your {word}."):
+            self.assertTrue(credential_text.near(text) or "PIN" in text, text)
+            self.assertEqual(usual.hide(text), text)
+        for text, shown in (
+                (f"Never record a {word} on paper. The {word} is swordfish.", f"Never record a {word} on paper. The {word} is {gap}"),
+                (f"The {word} on paper is swordfish.", f"The {word} on paper is {gap}"), (f"The {word} is swordfish on paper.", f"The {word} is {gap} on {gap}"),
+                (f"Use the swordfish as the {word}.", f"Use the {gap} as the {word}."), ("The access code is called the swordfish.", f"The access code is called the {gap}"),
+                (f"Never set the {word} to swordfish.", f"Never set the {word} to {gap}"), (f"Never log in to the {word} page with swordfish.", f"Never log in to the {word} page with {gap}"),
+                (f"Change the {word} to swordfish.", f"Change the {word} to {gap}"), ("Say the new one at the desk, not swordfish.", f"Say the new one at the desk, not {gap}"),
+                ("Say the new one at the desk, never swordfish.", f"Say the new one at the desk, never {gap}"), (f"Never keep the {word} in Sw0rdfish.", f"Never keep the {word} in {gap}"),
+                (f"The {word}: the swordfish of the marlin", f"The {word}: the {gap} of the {gap}"), (f"The {word} for the desk at night swordfish", f"The {word} for the desk at night {gap}")):
+            self.assertEqual(usual.hide(text), shown)
 
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text
