@@ -1,12 +1,11 @@
 //! Port of `engine/worker_capacity.py`: owner-only, non-actuating comparison of one busy worker
 //! and a qualified spare.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `agents.qualified` and `delivery`
-//! (`heads`, `git`). `invoke` keeps `worker.capacity` with
-//! Python for now; `compare` is proven against vectors recorded with Python.
+//! `invoke` keeps `worker.capacity` with Python for now; `compare` is proven against vectors
+//! recorded with Python.
 
 use super::Owner;
-use super::{delivery_inputs, economy, work, worker_chunks};
+use super::{economy, work, worker_chunks};
 use crate::py;
 use crate::pylib::statistics;
 use mw_core::digest;
@@ -46,12 +45,12 @@ fn text(v: &Value) -> Result<&str, Error> {
     }
 }
 
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
-fn delivery_git(_root: &Value, _args: &[Value], _data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("delivery.git"))
+fn delivery_git(root: &Value, args: &[Value], data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+    super::delivery::git_fn(root, args, data)
 }
 
 /// `number(n, low=0)`: a bounded measurement.
@@ -281,13 +280,9 @@ pub fn observe(c: &mut Store, a: &Value) -> Result<Value, Error> {
             "route_unavailable",
             "",
         )?;
-        let mut rows = Vec::new();
         let mut git = delivery_git;
-        delivery_inputs::entries(&p, &pins, &mut git, &mut |_, row| {
-            rows.push(row);
-            Ok(())
-        })?;
-        let size = worker_chunks::preflight(&rows, limit, at(at(&route, "limits")?, "storage")?)?;
+        let storage = at(at(&route, "limits")?, "storage")?;
+        let size = worker_chunks::preflight_source(&p, &pins, &mut git, &json!(limit), storage)?;
         Ok((route, size))
     })();
     exec(c, "ROLLBACK TO worker_capacity")?;

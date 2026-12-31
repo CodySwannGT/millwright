@@ -2,11 +2,6 @@
 //! mature branches. Owner of the `PUBLICATION` operations (`git.connect`, `git.fetch`,
 //! `git.publish`).
 //!
-//! Not in Rust yet (`pending`): `delivery.heads`, `.preflight`, `.report`, `.guard`, `.disclosure`
-//! and `.git`, `github_actions.pull`, `work.current` and `work.finish`. So `git.fetch` goes to
-//! Python once its remote is authorized, and `git.publish` once it needs the candidate's preflight;
-//! `git.connect`, every earlier refusal and the recorded review hand-off are served here.
-//!
 //! `git.connect` reads a credential URL with a port of `urllib.parse.urlsplit`; a host part with
 //! non-ASCII text (Python checks it under NFKC) or brackets (IPv6 literals) goes to Python before
 //! any effect.
@@ -108,11 +103,11 @@ fn sha_text(s: &str) -> bool {
     (40..=64).contains(&s.len()) && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-// ---- Calls into modules not in Rust yet.
+// ---- Calls into other modules.
 
 /// `delivery.heads(project)`.
-fn delivery_heads(_project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(project: &Value) -> Result<Value, Error> {
+    super::delivery::heads(project)
 }
 
 /// What `publication` reads of `delivery.preflight(c, cand, review=True)`, which returns
@@ -120,33 +115,29 @@ fn delivery_heads(_project: &Value) -> Result<Value, Error> {
 type Preflight = (Value, Value, Value, Value);
 
 /// `delivery.preflight(c, cand, review=True)`.
-fn delivery_preflight(_c: &mut Store, _cand: &Value) -> Result<Preflight, Error> {
-    Err(crate::pending("delivery.preflight"))
+fn delivery_preflight(c: &mut Store, cand: &Value) -> Result<Preflight, Error> {
+    let (ticket, project, _, manifest, _, key) = super::delivery::preflight(c, cand, true)?;
+    Ok((ticket, project, manifest, key))
 }
 
 /// `delivery.report(c, candidate, key)`.
-fn delivery_report(_c: &mut Store, _candidate: &Value, _key: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.report"))
+fn delivery_report(c: &mut Store, candidate: &Value, key: &Value) -> Result<Value, Error> {
+    super::delivery::report(c, candidate, key)
 }
 
 /// `delivery.guard(c, ticket, attempt)`.
-fn delivery_guard(_c: &mut Store, _ticket: &Value, _attempt: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery.guard"))
+fn delivery_guard(c: &mut Store, ticket: &Value, attempt: &Value) -> Result<(), Error> {
+    super::delivery::guard(c, ticket, attempt).map(|_| ())
 }
 
 /// `delivery.disclosure(t, p, cand, proof)`.
-fn delivery_disclosure(
-    _t: &Value,
-    _p: &Value,
-    _cand: &Value,
-    _proof: &Value,
-) -> Result<Value, Error> {
-    Err(crate::pending("delivery.disclosure"))
+fn delivery_disclosure(t: &Value, p: &Value, cand: &Value, proof: &Value) -> Result<Value, Error> {
+    super::delivery::disclosure(t, p, cand, proof)
 }
 
 /// `delivery.git(path, *args, binary=True)`, as `quality_assets.verify` calls it.
-fn delivery_git(_path: &Value, _args: &[Value]) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("delivery.git"))
+fn delivery_git(path: &Value, args: &[Value]) -> Result<Vec<u8>, Error> {
+    super::delivery::git_fn(path, args, None)
 }
 
 /// `github_actions.pull(c, app, number)`.

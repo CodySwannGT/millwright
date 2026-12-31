@@ -1,9 +1,6 @@
 //! Port of `engine/delivery_baseline.py`: observe the current source without issuing a candidate,
-//! dispatch or release proof. Helper only: `delivery`, `github_actions`, `guardrails` (not in Rust
-//! yet) and `assurance` call it.
-//!
-//! Not in Rust yet (`pending`): `delivery.plan`, `delivery.inventory_controls`, `delivery.heads`,
-//! `delivery.source` and `delivery.git`.
+//! dispatch or release proof. Helper only: `delivery`, `github_actions`, `guardrails` and
+//! `assurance` call it.
 
 use super::delivery_cases;
 use super::delivery_checks as checks;
@@ -20,29 +17,30 @@ fn hash(v: &Value) -> Result<String, Error> {
     digest(v).map_err(|_| Error::raised("ValueError"))
 }
 
-/// `delivery.plan(project)`.
-fn delivery_plan(_project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.plan"))
+/// `delivery.plan(project)`, with the installed package root.
+fn delivery_plan(c: &Store, project: &Value) -> Result<Value, Error> {
+    super::delivery::plan(&c.root, project, None)
 }
 
 /// `delivery.inventory_controls(project, spec)`.
-fn inventory_controls(_project: &Value, _spec: Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.inventory_controls"))
+fn inventory_controls(project: &Value, spec: Value) -> Result<Value, Error> {
+    super::delivery::inventory_controls(project, spec)
 }
 
 /// `delivery.heads(project)`.
-fn heads(_project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn heads(project: &Value) -> Result<Value, Error> {
+    super::delivery::heads(project)
 }
 
 /// `delivery.source(project, pins)`: `{path: (mode, bytes)}` as owned files.
-fn source(_project: &Value, _pins: &Value) -> Result<Vec<File>, Error> {
-    Err(crate::pending("delivery.source"))
+fn source(project: &Value, pins: &Value) -> Result<Vec<File>, Error> {
+    super::delivery::source(project, pins)
 }
 
 /// `delivery.git(path, *args)`: decoded and stripped output.
-fn git(_path: &Value, _args: &[&str]) -> Result<String, Error> {
-    Err(crate::pending("delivery.git"))
+fn git(path: &Value, args: &[&str]) -> Result<String, Error> {
+    let path = path.as_str().ok_or_else(|| Error::raised("TypeError"))?;
+    super::delivery::git(path, args)
 }
 
 fn item<'a>(v: &'a Value, k: &str) -> Result<&'a Value, Error> {
@@ -59,9 +57,9 @@ fn map(v: &Value) -> Result<&Map<String, Value>, Error> {
 }
 
 /// `resolve(project, pins)`.
-pub fn resolve(project: &Value, pins: &Value) -> Result<Value, Error> {
+pub fn resolve(c: &Store, project: &Value, pins: &Value) -> Result<Value, Error> {
     let spec = py::merge(
-        &delivery_plan(project)?,
+        &delivery_plan(c, project)?,
         json!({"pins": pins, "version_clients": []}),
     );
     inventory_controls(project, spec)
@@ -103,7 +101,7 @@ pub fn checked(
         return Err(Error::new("upstream_baseline", ""));
     };
     let report = c.get("check_baseline", id)?.unwrap_or_else(|| json!({}));
-    let resolved = resolve(project, pins)?;
+    let resolved = resolve(c, project, pins)?;
     let plan = execution::attach(c, resolved, project, None)?;
     let ok = (|| -> Result<bool, Error> {
         let current = heads(project)?;
@@ -409,7 +407,7 @@ pub fn run_at(
     ids: &[Value],
 ) -> Result<Vec<Value>, Error> {
     require(!py::truthy(get(project, "gaps")?), "missing_sources", "")?;
-    let resolved = resolve(project, pins)?;
+    let resolved = resolve(c, project, pins)?;
     let plan = execution::attach(c, resolved, project, None)?;
     let message = first_conflicts(&plan)?;
     require(
@@ -462,7 +460,7 @@ pub fn measure(c: &mut Store, args: &Value) -> Result<Value, Error> {
     require(!py::truthy(get(&project, "gaps")?), "missing_sources", "")?;
     let pins = heads(&project)?;
     let policy = item(&project, "policy")?.clone();
-    let resolved = resolve(&project, &pins)?;
+    let resolved = resolve(c, &project, &pins)?;
     let plan = execution::attach(c, resolved, &project, None)?;
     let message = first_conflicts(&plan)?;
     require(

@@ -2,15 +2,6 @@
 //! recovery. Owner of the `DELIVERY` operations except `DELIVERY_ENVIRONMENT`, which
 //! `delivery_environment` owns (Python's `handle` forwards them there).
 //!
-//! Calls into modules not in Rust yet are `pending` (listed at the end of this file):
-//! `work` (`current`, `blockers`, `pending_check`, `finish`, `transition`, `submit`),
-//! `worker_chunks.preflight`, `workspace_storage.settled`, `ticket_refinement` (`plan`,
-//! `fingerprint`, `review`), `delivery_scope`, `delivery_baseline`, `delivery_recovery`,
-//! `publication.observed_base` and `economy_learn`. `ticket_refinement.RELEASE` is a constant,
-//! copied here until that module lands. Every path through `guard` reaches `work.current`, so
-//! `git.prepare`, `git.commit`, `git.land`, `check.run` and `release.run` (for a new release) serve
-//! only the refusals before it.
-//!
 //! Elapsed times (`prepare_seconds`, `check.edit`'s `elapsed`, a check's `seconds`) use the
 //! monotonic clock, as Python's `time.monotonic()`; comparison fixtures avoid them.
 //! `release.gateway` starts `delivery_gateway.py` with the `python3` on PATH, which is the
@@ -79,7 +70,7 @@ const READINESS_FAILURE: &str = super::delivery_readiness::FAILURE;
 /// `code_review.OPERATION` (`review_protocol.OPERATION`).
 const REVIEW_OPERATION: &str = super::review_protocol::OPERATION;
 /// `ticket_refinement.RELEASE`.
-const REFINEMENT_RELEASE: &str = "Verify the pinned sources and read back the signed release";
+const REFINEMENT_RELEASE: &str = super::ticket_refinement::RELEASE;
 
 const GIT: [&str; 13] = [
     "git",
@@ -5659,7 +5650,47 @@ fn notes(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     Ok(json!({"format": fmt, "language": language, "body": body, "id": id, "sent": false}))
 }
 
+/// The project a request names through `project`, `release` or `candidate`, where it exists.
+fn named_project(c: &Store, a: &Value) -> Option<Value> {
+    let a = a.as_object()?;
+    if let Some(id) = a.get("project") {
+        return c.get_value("project", id).ok().flatten();
+    }
+    for kind in ["release", "candidate"] {
+        if let Some(id) = a.get(kind) {
+            let row = c.get_value(kind, id).ok().flatten()?;
+            return c.get_value("project", row.get("project")?).ok().flatten();
+        }
+    }
+    None
+}
+
+/// `remote` hands a URL the two HTTP clients could read differently to Python before its first
+/// request, which can follow a committed write of the same request (a restoration clock, a pending
+/// rollback, a promotion). Its URL is the target's origin and a fixed path of hexadecimal record
+/// identities, so decide for the origin here, before any effect.
+fn remote_supported(c: &Store, a: &Value) -> Result<(), Error> {
+    let origin = named_project(c, a).and_then(|p| {
+        let target = p.get("policy")?.get("remote_target")?;
+        Some(target.get("origin")?.as_str()?.to_string())
+    });
+    let Some(origin) = origin else {
+        return Ok(());
+    };
+    let origin = crate::pylib::text::rstrip_chars(&origin, "/");
+    let sample = format!("{origin}/releases/{}", "0".repeat(64));
+    if super::ops::simple_url(&sample) {
+        Ok(())
+    } else {
+        Err(Error::new(
+            FALLBACK,
+            "remote URL outside the exact HTTP range",
+        ))
+    }
+}
+
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+    remote_supported(c, a)?;
     match op {
         "release.history" => {
             let exact = a.as_object().is_some_and(|m| {
@@ -5846,60 +5877,66 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
 }
 
-// ---- Calls into other modules: `pending` where the module is not in Rust yet.
+// ---- Calls into other modules.
 
-fn work_current(_c: &mut Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.current"))
+fn work_current(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
+    super::work::current(c, ticket)
 }
 
-fn work_blockers(_c: &mut Store, _t: &Value, _strict: bool) -> Result<bool, Error> {
-    Err(crate::pending("work.blockers"))
+/// `bool(work.blockers(c, t, admit))`, with the default `worker="local"`.
+fn work_blockers(c: &mut Store, t: &Value, admit: bool) -> Result<bool, Error> {
+    let reasons = super::work::blockers(c, t, admit, &json!("local"), false, None)?;
+    Ok(!reasons.is_empty())
 }
 
-fn work_pending_check(
-    _c: &mut Store,
-    _t: &Value,
-    _slot: &Value,
-    _cid: &Value,
-) -> Result<Value, Error> {
-    Err(crate::pending("work.pending_check"))
+fn work_pending_check(c: &mut Store, t: &Value, slot: &Value, cid: &Value) -> Result<Value, Error> {
+    Ok(super::work::pending_check(c, t, slot, cid)?.unwrap_or(Value::Null))
 }
 
+/// `work.finish(c, slot, state, why, **fields)`.
 fn work_finish(
-    _c: &mut Store,
-    _slot: &Value,
-    _state: &str,
-    _reason: &str,
-    _fields: &Value,
+    c: &mut Store,
+    slot: &Value,
+    state: &str,
+    reason: &str,
+    fields: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.finish"))
+    super::work::finish(c, slot, state, &json!(reason), fields.clone())
 }
 
+/// `work.transition(c, t, state, why, **fields)`.
 fn work_transition(
-    _c: &mut Store,
-    _t: &Value,
-    _state: &str,
-    _reason: &str,
-    _fields: &Value,
+    c: &mut Store,
+    t: &Value,
+    state: &str,
+    reason: &str,
+    fields: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(c, t, state, &json!(reason), fields.clone())
 }
 
-fn work_submit(_c: &mut Store, _fields: &Value, _release: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+/// `work.submit(c, fields, release=release)`.
+fn work_submit(c: &mut Store, fields: &Value, release: &Value) -> Result<Value, Error> {
+    let options = super::work::Submit {
+        release: release.clone(),
+        ..Default::default()
+    };
+    super::work::submit(c, fields, &options)
 }
 
+/// `worker_chunks.preflight(delivery_inputs.entries(p, pins, git), limit, storage)`.
 fn worker_chunks_preflight(
-    _p: &Value,
-    _pins: &Value,
-    _limit: &Value,
-    _storage: &Value,
+    p: &Value,
+    pins: &Value,
+    limit: &Value,
+    storage: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("worker_chunks.preflight"))
+    let size = super::worker_chunks::preflight_source(p, pins, &mut git_fn, limit, storage)?;
+    Ok(json!(size))
 }
 
-fn workspace_storage_settled(_c: &mut Store, _w: &Value) -> Result<(), Error> {
-    Err(crate::pending("workspace_storage.settled"))
+fn workspace_storage_settled(c: &mut Store, w: &Value) -> Result<(), Error> {
+    super::workspace_storage::settled(c, w).map(|_| ())
 }
 
 fn delivery_readiness_contract(policy: &Value) -> Result<Value, Error> {
@@ -5969,142 +6006,149 @@ fn delivery_transport_authenticate_sample(
     super::delivery_transport::authenticate_sample(c, p, r, sample)
 }
 
-fn ticket_refinement_plan(_c: &mut Store, _p: &Value, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.plan"))
+fn ticket_refinement_plan(c: &mut Store, p: &Value, t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::plan(c, p, t, None)
 }
 
-fn ticket_refinement_fingerprint(_t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.fingerprint"))
+fn ticket_refinement_fingerprint(t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::fingerprint(t)
 }
 
-/// `ticket_refinement.review(c, run, files, t, observed, before, authored)`.
+/// `ticket_refinement.review(c, run, files, t, observed, before, authored)`. `authored` is
+/// `{path: files.get(path)}`; `matches` treats a missing entry as absent, as Python's `None`.
 #[allow(clippy::type_complexity)]
 fn ticket_refinement_review(
-    _c: &mut Store,
-    _run: &mut Value,
-    _files: &[(String, i64, Vec<u8>)],
-    _t: &Value,
-    _observed: &[Value],
-    _before: Option<&[(String, i64, Vec<u8>)]>,
-    _authored: &[(String, Option<(i64, Vec<u8>)>)],
+    c: &mut Store,
+    run: &mut Value,
+    files: &[(String, i64, Vec<u8>)],
+    t: &Value,
+    observed: &[Value],
+    before: Option<&[(String, i64, Vec<u8>)]>,
+    authored: &[(String, Option<(i64, Vec<u8>)>)],
 ) -> Result<(), Error> {
-    Err(crate::pending("ticket_refinement.review"))
+    let authored: Vec<(String, i64, Vec<u8>)> = authored
+        .iter()
+        .filter_map(|(name, entry)| {
+            entry
+                .as_ref()
+                .map(|(mode, data)| (name.clone(), *mode, data.clone()))
+        })
+        .collect();
+    super::ticket_refinement::review(c, run, files, t, observed, before, &authored)
 }
 
-fn delivery_scope_check_documents(
-    _spec: &mut Value,
-    _t: &Value,
-    _cand: &Value,
-) -> Result<(), Error> {
-    Err(crate::pending("delivery_scope.check_documents"))
+fn delivery_scope_check_documents(spec: &mut Value, t: &Value, cand: &Value) -> Result<(), Error> {
+    super::delivery_scope::check_documents(spec, t, cand)
 }
 
+/// `delivery_scope.authorize(c, run, files, policy, fresh, sources)`. Python's `sources` is
+/// `None` only when no command compares paths, and only such a command reads it.
 fn delivery_scope_authorize(
-    _c: &mut Store,
-    _run: &mut Value,
-    _files: &[(String, i64, Vec<u8>)],
-    _policy: &Value,
-    _fresh: bool,
-    _sources: Option<&[(String, i64, Vec<u8>)]>,
-) -> Result<Value, Error> {
-    Err(crate::pending("delivery_scope.authorize"))
+    c: &mut Store,
+    run: &mut Value,
+    files: &[(String, i64, Vec<u8>)],
+    policy: &Value,
+    fresh: bool,
+    sources: Option<&[(String, i64, Vec<u8>)]>,
+) -> Result<Vec<super::delivery_scope::Planned>, Error> {
+    super::delivery_scope::authorize(c, run, files, policy, fresh, sources.unwrap_or(&[]))
 }
 
+/// `delivery_scope.execute(c, run, policy, planned, sources)`; `sources` as in `authorize`.
 fn delivery_scope_execute(
-    _c: &mut Store,
-    _run: &mut Value,
-    _policy: &Value,
-    _planned: &Value,
-    _sources: Option<&[(String, i64, Vec<u8>)]>,
+    c: &mut Store,
+    run: &mut Value,
+    policy: &Value,
+    planned: &[super::delivery_scope::Planned],
+    sources: Option<&[(String, i64, Vec<u8>)]>,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery_scope.execute"))
+    super::delivery_scope::execute(c, run, policy, planned, sources.unwrap_or(&[]))
 }
 
-fn delivery_scope_retain(_c: &mut Store, _run: &mut Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_scope.retain"))
+fn delivery_scope_retain(c: &mut Store, run: &mut Value) -> Result<(), Error> {
+    super::delivery_scope::retain(c, run)
 }
 
-fn delivery_baseline_archive(
-    _c: &mut Store,
-    _p: &Value,
-    _baseline: &Value,
-) -> Result<Value, Error> {
-    Err(crate::pending("delivery_baseline.archive"))
+fn delivery_baseline_archive(c: &mut Store, p: &Value, baseline: &Value) -> Result<Value, Error> {
+    super::delivery_baseline::archive(c, p, baseline)
 }
 
 fn delivery_baseline_approved_archive(
-    _c: &mut Store,
-    _p: &Value,
-    _history: &Value,
+    c: &mut Store,
+    p: &Value,
+    history: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_baseline.approved_archive"))
+    super::delivery_baseline::approved_archive(c, p, history)
 }
 
-fn delivery_baseline_confirm_heads(_c: &mut Store, _review: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_baseline.confirm_heads"))
+fn delivery_baseline_confirm_heads(c: &mut Store, review: &Value) -> Result<(), Error> {
+    super::delivery_baseline::confirm_heads(c, review)
 }
 
-fn delivery_baseline_measure(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_baseline.measure"))
+fn delivery_baseline_measure(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::delivery_baseline::measure(c, a)
 }
 
-fn delivery_recovery_resume(_c: &mut Store, _d: &Value, _r: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_recovery.resume"))
+fn delivery_recovery_resume(c: &mut Store, d: &Value, r: &Value) -> Result<Value, Error> {
+    super::delivery_recovery::resume(c, d, r)
 }
 
 fn delivery_recovery_both(
-    _c: &mut Store,
-    _d: &Value,
-    _active: &Value,
-    _pending: &Value,
-    _reason: &str,
+    c: &mut Store,
+    d: &Value,
+    active: &Value,
+    pending: &Value,
+    reason: &str,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_recovery.both"))
+    super::delivery_recovery::both(c, d, active, pending, reason)
 }
 
+/// `delivery_recovery.restore(c, d, r, previous)`, with the default `paired=False`.
 fn delivery_recovery_restore(
-    _c: &mut Store,
-    _d: &Value,
-    _r: &Value,
-    _previous: &Value,
+    c: &mut Store,
+    d: &Value,
+    r: &Value,
+    previous: &Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery_recovery.restore"))
+    super::delivery_recovery::restore(c, d, r, previous, false)
 }
 
 fn delivery_recovery_unsent(
-    _c: &mut Store,
-    _p: &Value,
-    _r: &Value,
-    _cand: &Value,
-    _suspending: bool,
+    c: &mut Store,
+    p: &Value,
+    r: &Value,
+    cand: &Value,
+    suspending: bool,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_recovery.unsent"))
+    super::delivery_recovery::unsent(c, p, r, cand, suspending)
 }
 
-fn delivery_recovery_cancel_unsent(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_recovery.cancel_unsent"))
+fn delivery_recovery_cancel_unsent(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::delivery_recovery::cancel_unsent(c, a)
 }
 
 fn publication_observed_base(
-    _c: &mut Store,
-    _p: &Value,
-    _repo: &str,
-    _base: &Value,
+    c: &mut Store,
+    p: &Value,
+    repo: &str,
+    base: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("publication.observed_base"))
+    super::publication::observed_base(c, p, repo, base)
 }
 
-fn economy_learn_bind_canary(_c: &mut Store, _r: &Value, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.bind_canary"))
+/// `economy_learn.bind_canary(c, r, t)`; its changes to `r` are not read afterwards.
+fn economy_learn_bind_canary(c: &mut Store, r: &Value, t: &Value) -> Result<Value, Error> {
+    let mut r = r.clone();
+    super::economy_learn::bind_canary(c, &mut r, t)
 }
 
 fn economy_learn_healthy(
-    _c: &mut Store,
-    _r: &Value,
-    _t: &Value,
-    _sample: &Value,
+    c: &mut Store,
+    r: &Value,
+    t: &Value,
+    sample: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.healthy"))
+    super::economy_learn::healthy(c, r, t, sample)
 }
 
 #[cfg(test)]

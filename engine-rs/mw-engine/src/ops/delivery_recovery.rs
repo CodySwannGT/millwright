@@ -1,9 +1,6 @@
 //! Port of `engine/delivery_recovery.py`: restore one deployment even when its active fallback
-//! fails during a canary. Helper only: `delivery` (not in Rust yet) calls `cancel_unsent`,
-//! `unsent`, `restore`, `both` and `resume`.
-//!
-//! Not in Rust yet (`pending`): `delivery.authenticate`, `delivery.remote`, `delivery.production`
-//! and `delivery.withdrawn`.
+//! fails during a canary. Helper only: `delivery` calls `cancel_unsent`, `unsent`, `restore`,
+//! `both` and `resume`.
 
 use super::delivery_checks as checks;
 use super::delivery_rollout as rollout;
@@ -18,30 +15,40 @@ fn hash(v: &Value) -> Result<String, Error> {
 }
 
 /// `delivery.authenticate(c, r)`.
-fn authenticate(_c: &mut Store, _r: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery.authenticate"))
+fn authenticate(c: &mut Store, r: &Value) -> Result<(), Error> {
+    super::delivery::authenticate(c, r).map(|_| ())
 }
 
 /// `delivery.remote(c, r, target, send=..., recovery=..., before_write=...)`.
 fn remote(
-    _c: &mut Store,
-    _r: &Value,
-    _target: &Value,
-    _send: bool,
-    _recovery: &Value,
-    _before_write: &dyn Fn(),
+    c: &mut Store,
+    r: &Value,
+    target: &Value,
+    send: bool,
+    recovery: &Value,
+    before_write: &dyn Fn(),
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery.remote"))
+    let mut before = || before_write();
+    super::delivery::remote(
+        c,
+        r,
+        target,
+        send,
+        recovery,
+        &Value::Null,
+        Some(&mut before),
+    )
 }
 
 /// `delivery.production(c, r, install=False)`.
-fn production(_c: &mut Store, _r: &Value, _install: bool) -> Result<Value, Error> {
-    Err(crate::pending("delivery.production"))
+fn production(c: &mut Store, r: &Value, install: bool) -> Result<Value, Error> {
+    super::delivery::production(c, r, install)
 }
 
-/// `delivery.withdrawn(c, r, previous, reason)`.
-fn withdrawn(_c: &mut Store, _r: &Value, _previous: &Value, _reason: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery.withdrawn"))
+/// `delivery.withdrawn(c, r, previous, reason)`. The reason is the text `rollout.progress` stored.
+fn withdrawn(c: &mut Store, r: &Value, previous: &Value, reason: &Value) -> Result<(), Error> {
+    let reason = reason.as_str().ok_or_else(|| Error::raised("TypeError"))?;
+    super::delivery::withdrawn(c, r, previous, reason).map(|_| ())
 }
 
 fn object(v: &Value) -> Result<&Map<String, Value>, Error> {
