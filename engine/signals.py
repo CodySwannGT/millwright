@@ -526,7 +526,7 @@ def sync(c, r, *, open_only=False):
                 )
             else:
                 t = c.need("ticket", old["ticket"])
-            body_hash = digest(body)
+            body_hash, again = digest(body), bool(old and t.get("external_closed") and not closed)
             if old and old["revision"] == rev:
                 require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
@@ -563,7 +563,7 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks))) if rule else {}
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
                                              external=ext, body_hash=body_hash, **noted))
