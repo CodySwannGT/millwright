@@ -75,3 +75,5 @@ The number is the most the factory may run, not what it always runs. One ticket 
 - **A long ticket holds up nothing else.** Every ticket has a process of its own, also with one slot. Recovery, signals and the other housekeeping go on meanwhile.
 
 More slots help while writing takes longer than checking. Once finished tickets are waiting for their checks, another slot adds cost and no speed.
+
+**Going back to 1.40.54 or earlier.** There, a finished draft may start a session that this version would move without one, and every attempt counts toward the limit. Let finished drafts land before you roll back, and do not raise a ticket's attempt limit to force a move there.
