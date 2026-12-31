@@ -1,6 +1,7 @@
 """Open durable work across a real upgrade and rollback, using only the two installed CLIs."""
 
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -29,15 +30,34 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def download(what, get, *args):
+    """A dropped connection says nothing about the candidate. Try again, then say plainly what could not be had."""
+    for pause in (2, 5, 15, 30, None):
+        try:
+            if found := get(*args):
+                return found
+            problem = "GitHub named no release"
+        except (OSError, http.client.HTTPException) as error:
+            problem = f"{type(error).__name__}: {error}"
+        if pause is None:
+            print(f"::error::Could not obtain the published release ({what}): {problem}. The upgrade check did not run.", flush=True)
+            sys.exit(1)
+        print(f"Download of {what} failed ({problem}). Next try in {pause} s", flush=True)
+        time.sleep(pause)
+
+
+def fetch(url, limit):
+    return download(url.rsplit("/", 1)[-1], update_host.fetch, url, limit)[1]
+
+
 def selected():
-    tag = update_host.latest_tag()
-    require(tag, "no public default release")
+    tag = download("its version", update_host.latest_tag)
     base = update_host.RELEASES + "download/" + tag + "/"
-    key = update_host.fetch(base + "trust.pem", 4096)[1]
+    key = fetch(base + "trust.pem", 4096)
     require(digest(key) == SIGNER, "unexpected release key")
     asset = {"Linux": "linux-x86_64-stable", "Darwin": "stable"}[platform.system()]
-    body = update_host.fetch(base + asset + ".json", 16384)[1]
-    signature = update_host.fetch(base + asset + ".sig", 256)[1]
+    body = fetch(base + asset + ".json", 16384)
+    signature = fetch(base + asset + ".sig", 256)
     manifest = update_host.verify(dict(keys={SIGNER: key.decode()}, revoked=[]), body, signature)
     require(manifest["version"] == "millwright " + tag[1:] and manifest["dirty"] is False, tag)
     require(re.fullmatch("[0-9a-f]{40}", manifest["revision"]), "missing source commit")
@@ -64,7 +84,7 @@ def installed(path):
 def previous(root, selection):
     base, manifest, files = selection
     tar = manifest["sha256"] + ".tar.gz"
-    package = update_host.fetch(base + tar, update_host.LIMIT)[1]
+    package = fetch(base + tar, update_host.LIMIT)
     require(digest(package) == manifest["sha256"], "package changed")
     feed = root / "feed"
     feed.mkdir()
