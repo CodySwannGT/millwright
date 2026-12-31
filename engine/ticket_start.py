@@ -89,6 +89,11 @@ def workers(c, p, t):
     return crew(c, p, cash if type(cash) in (int, float) else 0)
 
 
+def portable(c, p, t):
+    """A worker on another machine returns a change of its own. It gets no ticket that names an agent or that one here can do."""
+    return (t.get("profiles") or [t.get("profile") or "offline"]) == ["offline"] and not workers(c, p, t)
+
+
 def staffed(c, t):
     """The ticket as it goes to the router on this machine. Never to the offline worker, which would change nothing."""
     found = workers(c, c.need("project", t["project"]), t)
