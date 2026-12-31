@@ -1014,6 +1014,72 @@ class Corrections(Case):
             self.answer(*args, **extra)
         self.assertNotIn("said", self.c.need("guardrail_answer", answers.key("p", (*args, "security.attack")[0])))
 
+    def forgetful(self, *args, **extra):
+        """Answer with 1.40.48. It knows corrections but does not look for one that an older version wrote over."""
+        real = corrections.carry
+
+        def carry(*given):
+            data, spoken = real(*given)
+            return {k: v for k, v in data.items() if k != "recalled"}, spoken
+
+        with patch.object(corrections, "carry", carry), \
+                patch.object(corrections, "recall", lambda c, record: record):
+            self.answer(*args, **extra)
+
+    def test_a_correction_comes_back_when_a_version_in_between_forgot_it(self):
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.correct()
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.forgetful(state="missing", why="Looked again", respondent_kind="agent")
+        self.assertIsNone(self.c.need("guardrail_answer", answers.key("p", "security.attack"))["said"])
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["note"], found["why"], found["revision"]),
+                         ("covered", self.WORD, "Looked again", 4))
+        # The next answer keeps it, and nothing has to be looked up after that.
+        self.answer(state="missing", respondent_kind="agent")
+        self.assertEqual(self.shown(), ("covered", "person_said", None, "unconfirmed"))
+        self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+        self.assertEqual(self.question("security.attack")["said"]["note"], self.WORD)
+
+    def test_a_correction_taken_back_is_not_revived_by_the_versions_in_between(self):
+        self.correct()
+        self.correct("unknown")
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.forgetful(state="missing", respondent_kind="agent")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found.get("said")), ("missing", None))
+
+    def test_older_words_an_agent_repeated_do_not_replace_the_correction(self):
+        old = self.said(at=core.now() - 90 * DAY)
+        self.answer(evidence=[old])
+        self.correct("missing")
+        self.rolled_back(evidence=[old], respondent_kind="agent")
+        self.forgetful(state="covered", evidence=[old], respondent_kind="agent")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["note"]), ("missing", self.WORD))
+
+    def test_after_a_rollback_only_a_newer_word_from_the_person_replaces_the_correction(self):
+        day_old = self.said(at=core.now() - DAY, note="Nobody does that")
+        for speak, state in (
+                (lambda: self.forgetful(state="missing", evidence=[day_old], respondent_kind="agent"), "covered"),
+                (lambda: self.forgetful(state="missing", why="We stopped", respondent_kind="human"), "missing")):
+            with self.subTest(state):
+                self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+                self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+                self.correct()
+                self.rolled_back(state="missing", respondent_kind="agent")
+                with patch("time.time", lambda at=core.now() + 60: at):
+                    speak()
+                    self.assertIsNotNone(
+                        self.c.need("guardrail_answer", answers.key("p", "security.attack"))["said"])
+                    self.assertEqual(self.question("security.attack")["state"], state)
+
+    def test_what_was_said_about_a_deleted_answer_stays_gone(self):
+        self.correct()
+        self.c.delete("guardrail_answer", answers.key("p", "security.attack"))
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.assertNotIn("said", self.question("security.attack"))
+
     def test_a_correction_survives_a_rollback_to_a_version_that_does_not_know_it(self):
         self.correct()
         self.rolled_back(state="missing", why="Found nothing", respondent_kind="agent")
@@ -1065,7 +1131,7 @@ class Corrections(Case):
     def test_an_answer_recorded_by_an_earlier_version_is_shown_and_kept(self):
         def released(name):
             record = self.c.need("guardrail_answer", answers.key("p", name))
-            for field in ("said", "own", "seen", "heard", "checks"):
+            for field in ("said", "own", "seen", "heard", "checks", "recalled"):
                 record.pop(field, None)
             self.c.db.execute("UPDATE records SET data=? WHERE kind='guardrail_answer' AND id=?",
                               (json.dumps(record), record["id"]))

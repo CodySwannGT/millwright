@@ -101,7 +101,7 @@ def carry(prior, data, replaced=None):
     # Citing something the client said before their last answer does not make it their latest.
     if spoken and data["respondent_kind"] != "human" and last and spoken["at"] <= last["at"]:
         spoken = None
-    data = dict(data, checks=sorted(cited(prior, data)),
+    data = dict(data, recalled=True, checks=sorted(cited(prior, data)),
                 heard=sorted(_heard(prior) | _heard(data))[-HEARD:])
     if spoken:
         was = before.get("was") if before else (prior or {}).get("state")
@@ -117,30 +117,32 @@ def carry(prior, data, replaced=None):
 
 
 def recall(c, record):
-    """Put back what a person said when a version that knows no corrections has written over it.
+    """Put back what a person said when a version that does not look in the history has written over it.
 
-    Such a version leaves out what it does not know. The history still has the last answer that kept it, so the
-    later ones are taken in again on top of that. Nobody told their authors what the person said. What they found
-    still counts, but finding nothing is no look at the correction.
+    1.40.46 and older leave out what they do not know, and 1.40.48 takes such an answer to mean that nobody spoke.
+    Neither writes `recalled`, so any answer without it is held against its history once. The person's last word
+    is the latest one there, also when it took an answer back. Everything recorded since is taken in again on top.
+    Nobody told those authors what the person said. What they found still counts, but finding nothing is no look at
+    the correction.
     """
-    if not record or "said" in record or record["rev"] < 2:
+    if not record or record.get("recalled"):
         return record
-    history = "select seq, data from events where kind='guardrail_answer' and id=?"
-    last = c.db.execute(history + " and json_type(data, '$.body.said') is not null order by seq desc limit 1",
-                        (record["id"],)).fetchone()
-    if not last:
-        return record
-    held = json.loads(last["data"])["body"]
-    for row in c.db.execute(history + " and seq>? order by seq", (record["id"], last["seq"])).fetchall():
+    history = "from events where kind='guardrail_answer' and id=? and seq>?"
+    start = c.db.execute("select max(seq) " + history + " and json_extract(data, '$.body.deleted')",
+                         (record["id"], 0)).fetchone()[0] or 0
+    last = c.db.execute("select seq, data " + history + " and json_extract(data, '$.body.said.at') is not null "
+                        "order by json_extract(data, '$.body.said.at') desc, seq desc limit 1",
+                        (record["id"], start)).fetchone()
+    held = json.loads(last["data"])["body"] if last else record
+    for row in c.db.execute("select data " + history + " order by seq",
+                            (record["id"], last["seq"])).fetchall() if last else ():
         later = json.loads(row["data"])["body"]
-        if later.get("deleted"):
-            return record
         taken = carry(held, later)[0]
         if later["state"] not in ("covered", "partial"):
             looked = {k: held[k] for k in ("seen", "seen_risks") if k in held}
             taken = {k: v for k, v in taken.items() if k not in ("seen", "seen_risks")} | looked
         held = taken
-    return held
+    return dict(held, recalled=True)
 
 
 def _kept(record, said):
@@ -262,7 +264,7 @@ def correct(c, p, a, risks):
     else:
         record = prior or dict(
             project=p["id"], area=name.partition(".")[0], question=name, state="unknown", why="No agent has looked yet",
-            importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown",
+            importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown", recalled=True,
             risks=sorted(risks or ()), signals=[])
         was = before.get("was") if before else record["state"]
         said = dict(state=a["state"], note=note, at=now(), until=until, risks=None if risks is None else sorted(risks),
