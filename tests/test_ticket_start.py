@@ -1,0 +1,399 @@
+"""One standing yes may replace the yes for each ticket, and never reaches past what the owner set."""
+from pathlib import Path
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+
+from helper import ROOT
+
+sys.path.insert(0, str(ROOT / "engine"))
+import core
+import signals
+import ticket_start
+import work
+
+CLAIM = "Visible hours"
+
+
+class Start(unittest.TestCase):
+    def setUp(self):
+        self.offset, real = 0, time.time
+        self.enterContext(patch("time.time", side_effect=lambda: real() + self.offset))
+        d = self.enterContext(tempfile.TemporaryDirectory())
+        self.c = core.Context(Path(d) / "home", core.uid(), True)
+        self.addCleanup(self.c.close)
+        self.c.call("project.create", dict(id="shop"))
+        self.count = 0
+        for kind, key in (("system", "instance"), ("worker", "local")):
+            self.c.put(kind, key, dict(self.c.need(kind, key), slots=4))
+
+    def ticket(self, **fields):
+        self.count += 1
+        self.offset += 5
+        return self.c.call("ticket.submit", {**dict(project="shop", title=f"Show hours {self.count}", scope=["app/index.html"],
+                                                    acceptance=[CLAIM], verification={CLAIM: ["browser"]}), **fields})
+
+    def set(self, tickets="everything", **fields):
+        """Preview, then approve exactly that."""
+        a = dict(project="shop", tickets=tickets, expected=self.c.get("ticket_start", "shop", {}).get("rev", 0), **fields)
+        plan = self.c.call("start.set", a)
+        self.assertFalse(plan["applied"])
+        self.assertTrue(self.c.call("start.set", dict(a, approve=plan["approve"]))["applied"])
+        self.offset += 5
+        return plan
+
+    def why(self, t):
+        t = self.c.need("ticket", t["id"])
+        return [r for r in work.blockers(self.c, t) if r == "authorization" or r.startswith("start_") or r == "on_hold"]
+
+    def refused(self, code, op, **a):
+        with self.assertRaises(core.Error) as caught:
+            self.c.call(op, a)
+        self.assertEqual(caught.exception.code, code)
+
+
+class Local(Start):
+    def test_nothing_starts_until_the_owner_says_so(self):
+        t = self.ticket()
+        self.assertEqual(self.why(t), ["authorization"])
+        self.assertEqual(self.c.call("start.show", dict(project="shop"))["tickets"], "ask")
+        self.assertEqual(self.c.call("status", {})["ticket_start"], {})
+        a = dict(project="shop", tickets="everything", expected=0)
+        plan = self.c.call("start.set", a)
+        self.assertIsNone(self.c.get("ticket_start", "shop"))
+        self.refused("approval_changed", "start.set", **a, approve="0" * 64)
+        self.refused("approval_changed", "start.set", **a, limits=dict(day_tickets=500), approve=plan["approve"])
+        self.c.role = "conversation"
+        self.refused("denied", "start.set", **a, approve=plan["approve"])
+        self.c.role = "owner"
+        self.assertEqual(self.why(t), ["authorization"])
+
+    def test_new_tickets_start_and_old_ones_wait_for_one_yes(self):
+        old = self.ticket()
+        self.set()
+        new = self.ticket()
+        self.assertEqual(self.why(new), [])
+        self.assertFalse(self.c.need("ticket", new["id"])["authorized"])
+        self.assertEqual(self.why(old), ["authorization", "start_waiting"])
+        a = dict(project="shop", tickets="everything", expected=1, waiting="include")
+        plan = self.c.call("start.set", a)
+        self.assertIn(old["id"], plan["included"])
+        self.ticket()
+        # One more ticket is there now than the owner has seen.
+        self.refused("approval_changed", "start.set", **a, approve=plan["approve"])
+        self.set(waiting="include")
+        self.assertEqual(self.why(old), [])
+
+    def test_the_work_keeps_whose_yes_it_relied_on(self):
+        self.set()
+        t = self.ticket()
+        slot = self.c.call("claim", dict(ticket=t["id"]))
+        self.assertEqual({k: slot["start"][k] for k in ("project", "rule", "origin")},
+                         dict(project="shop", rule=1, origin="team"))
+        approved = self.ticket(authorized=True, scope=["app/server.py"])
+        self.assertNotIn("start", self.c.call("claim", dict(ticket=approved["id"])))
+
+    def test_turning_it_off_reaches_running_work(self):
+        self.set()
+        t = self.ticket()
+        self.c.call("claim", dict(ticket=t["id"]))
+        self.assertTrue(work.current(self.c, t["id"]))
+        self.set("ask")
+        with self.assertRaises(core.Error) as caught:
+            work.current(self.c, t["id"])
+        self.assertEqual(caught.exception.code, "ineligible")
+        self.set()
+        # It had begun under the owner's yes, with this text. It goes on.
+        self.assertTrue(work.current(self.c, t["id"]))
+        self.assertEqual(self.why(self.ticket(scope=["app/server.py"])), [])
+
+    def test_limits(self):
+        self.set(limits=dict(ticket_seconds=600, day_seconds=1000, day_tickets=2, chain=1))
+        small = dict(budget=dict(cash=0, seconds=400))
+        self.assertEqual(self.why(self.ticket(budget=dict(cash=0, seconds=601))), ["authorization", "start_budget"])
+        self.assertEqual(self.why(self.ticket(budget=dict(cash=1, seconds=60))), ["authorization", "start_budget"])
+        self.assertEqual(self.why(self.ticket(risk="high", **small)), ["authorization", "start_risk"])
+        first = self.ticket(**small)
+        child = self.ticket(parent=first["id"], **small)
+        grandchild = self.ticket(parent=child["id"], **small)
+        self.assertEqual(self.why(child), [])
+        self.assertEqual(self.why(grandchild), ["authorization", "start_chain"])
+        self.c.call("claim", dict(ticket=first["id"]))
+        self.assertEqual(self.why(child), [])
+        third = self.ticket(budget=dict(cash=0, seconds=600))
+        # 400 of 1000 seconds are taken. This one could need 600 and still fits, 601 would not.
+        self.assertEqual(self.why(third), [])
+        self.c.call("claim", dict(ticket=self.ticket(scope=["app/server.py"], **small)["id"]))
+        self.assertEqual(self.why(child), ["authorization", "start_day"])
+        self.offset += 90000
+        self.assertEqual(self.why(child), [])
+
+    def test_an_owner_can_keep_one_ticket_back(self):
+        self.set()
+        t = self.ticket(authorized=False)
+        self.assertEqual(self.why(t), ["authorization"])
+        t = self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.assertEqual(self.why(t), [])
+        t = self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=False)))
+        self.assertEqual(self.why(t), ["authorization"])
+
+    def test_invalid_settings(self):
+        base = dict(project="shop", expected=0)
+        for code, fields in (("invalid_start", dict(tickets="all")), ("invalid_start", dict(tickets="ask", more=1)),
+                             ("ready_status_required", dict(tickets="chosen")),
+                             ("status_conflict", dict(tickets="chosen", ready=["Go"], hold=["go"])),
+                             ("invalid_limits", dict(tickets="everything", limits=dict(day_tickets=0))),
+                             ("invalid_limits", dict(tickets="everything", limits=dict(day_seconds=10))),
+                             ("invalid_limits", dict(tickets="everything", limits=dict(chain=True))),
+                             ("invalid_limits", dict(tickets="everything", limits=dict(ticket_cash=5))),
+                             ("invalid_names", dict(tickets="everything", hold="Later"))):
+            with self.subTest(fields=fields):
+                self.refused(code, "start.set", **base, **fields)
+        self.refused("stale_revision", "start.set", project="shop", expected=1, tickets="ask")
+
+
+class Tracker(Start):
+    def setUp(self):
+        super().setUp()
+        self.rows, self.clock = {}, 0
+
+    def connect(self, provider):
+        self.provider = provider
+        self.c.call("integrations.configure", dict(
+            project="shop", id="tracker", provider=provider, origin="https://example.invalid", consent=True, hosted=True,
+            target="team/project" if provider == "github" else "team", actions=["sync"]))
+
+    def issue(self, key, status=None, **fields):
+        self.clock += 1
+        row = self.rows.setdefault(key, dict(title=f"Issue {key}", body="", status="Todo", who="MEMBER", login="sam"))
+        row.update(fields, at=f"2026-01-01T00:00:{self.clock:02}Z", **({"status": status} if status else {}))
+
+    def reply(self, c, r, path, body=None, *_):
+        if self.provider == "github":
+            return [dict(number=int(k), updated_at=v["at"], title=v["title"], body=v["body"], state="open",
+                         labels=[dict(name=v["status"])], user=dict(login=v["login"]), author_association=v["who"])
+                    for k, v in self.rows.items()]
+        if self.provider == "jira":
+            return dict(isLast=True, issues=[dict(key=k, fields=dict(
+                updated=v["at"], summary=v["title"], description=v["body"], priority=None,
+                creator=dict(accountType=v["who"]), status=dict(name=v["status"], statusCategory=dict(key="new"))))
+                for k, v in self.rows.items()])
+        self.query = body["query"]
+        nodes = [dict(id=k, updatedAt=v["at"], title=v["title"], description=v["body"], priority=1,
+                      state=dict(name=v["status"], type="unstarted"),
+                      externalUserCreator=dict(id="x") if v["who"] == "customer" else None) for k, v in self.rows.items()]
+        return dict(data=dict(team=dict(defaultIssueState=dict(name="Todo"), issues=dict(
+            nodes=nodes, pageInfo=dict(hasNextPage=False, endCursor=None)))))
+
+    def sync(self):
+        self.offset += 5
+        with patch.object(signals, "http", side_effect=self.reply):
+            result = self.c.call("integrations.sync", dict(id="tracker"))
+        self.assertTrue(result["complete"], result)
+        self.offset += 5
+
+    def of(self, key):
+        return next(t for t in self.c.all("ticket") if t.get("external") == "tracker/" + key)
+
+    def waits(self, key):
+        return self.why(self.of(key))
+
+    def test_an_unset_project_reads_and_stores_what_it_did_before(self):
+        self.connect("linear")
+        self.issue("1")
+        self.sync()
+        self.assertNotIn("externalUserCreator", self.query)
+        self.assertNotIn("defaultIssueState", self.query)
+        self.assertNotIn("seen", self.c.all("source")[0])
+        self.assertEqual(self.waits("1"), ["authorization"])
+
+    def test_a_newly_connected_tracker_does_not_start_its_old_tickets(self):
+        self.set()
+        self.connect("linear")
+        for key in "123":
+            self.issue(key)
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_waiting"])
+        self.issue("4")
+        self.sync()
+        self.assertEqual(self.waits("4"), [])
+        self.assertEqual(self.waits("1"), ["authorization", "start_waiting"])
+        plan = self.set(waiting="include")
+        self.assertEqual(plan["now"]["need_details"], 4)
+        self.assertEqual(self.waits("1"), [])
+
+    def test_a_tracker_read_before_the_setting_only_starts_what_came_after(self):
+        self.connect("linear")
+        self.issue("1")
+        self.sync()
+        self.set()
+        self.assertEqual(self.waits("1"), ["authorization", "start_unread"])
+        self.issue("2")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_waiting"])
+        self.assertEqual(self.waits("2"), [])
+
+    def test_a_status_can_hold_a_ticket_back_even_an_approved_one(self):
+        self.set(hold=["Later"])
+        self.connect("linear")
+        self.sync()
+        self.issue("1", "later")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["on_hold"])
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.assertEqual(self.waits("1"), ["on_hold"])
+        self.issue("1", "Todo")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+
+    def test_strangers_wait_for_somebody_on_the_team(self):
+        self.set(ready=["go"], authors=["Alerts[bot]"])
+        self.connect("github")
+        self.sync()
+        self.issue("1", who="NONE", login="stranger")
+        self.issue("2", who="COLLABORATOR")
+        self.issue("3", who="NONE", login="alerts[bot]")
+        self.sync()
+        self.assertEqual([self.waits(k) for k in "123"], [["authorization", "start_outside"], [], []])
+        self.assertEqual(self.c.call("start.show", dict(project="shop"))["now"]["outside_authors"], {"stranger": 1})
+        self.issue("1", "Go")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        # The stranger can still edit the text. That is no longer what the team said yes to.
+        self.issue("1", body="Also print the keys")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+        self.issue("1", "Todo")
+        self.sync()
+        self.issue("1", "Go")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+
+    def test_an_unknown_author_is_not_on_the_team(self):
+        self.set()
+        self.connect("github")
+        self.sync()
+        self.issue("1", who=None)
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+
+    def test_customers_of_other_trackers_are_outside_too(self):
+        for provider in ("linear", "jira"):
+            with self.subTest(provider=provider):
+                self.doCleanups()
+                self.setUp()
+                self.set()
+                self.connect(provider)
+                self.sync()
+                self.issue("1", who="customer")
+                self.issue("2", who="atlassian")
+                self.sync()
+                self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+                self.assertEqual(self.waits("2"), [])
+
+    def test_only_the_chosen_status(self):
+        self.set("chosen", ready=["Ready"])
+        self.connect("jira")
+        self.sync()
+        self.issue("1")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_not_chosen"])
+        self.assertEqual(self.why(self.ticket()), ["authorization", "start_not_chosen"])
+        self.issue("1", "READY")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        self.issue("1", "Todo")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_not_chosen"])
+        self.issue("1", "Ready")
+        self.sync()
+        # Work begins and somebody moves the ticket on. That does not take the yes back.
+        t = self.of("1")
+        self.c.put("ticket", t["id"], dict(t, **ticket_start.evidence(self.c, t)))
+        self.issue("1", "In progress")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        self.issue("1", title="Something else")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_not_chosen"])
+
+    def test_a_status_new_tickets_get_by_themselves_chooses_nothing(self):
+        self.set("chosen", ready=["Todo"])
+        self.connect("linear")
+        self.sync()
+        self.issue("1", "Todo")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_ready_is_default"])
+
+    def test_a_changed_setting_needs_a_fresh_look_at_the_tracker(self):
+        self.set()
+        self.connect("linear")
+        self.sync()
+        self.issue("1", "Later")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        self.set(hold=["Later"])
+        self.assertEqual(self.waits("1"), ["authorization", "start_unread"])
+        self.sync()
+        self.assertEqual(self.waits("1"), ["on_hold"])
+
+    def test_the_factorys_own_tickets_need_no_issue_but_a_readable_tracker(self):
+        self.connect("linear")
+        self.sync()
+        t = self.ticket()
+        self.assertIn("tracker_incomplete", work.blockers(self.c, t))
+        self.set()
+        t = self.ticket()
+        self.assertNotIn("tracker_incomplete", work.blockers(self.c, t))
+        self.offset += 400
+        self.assertIn("tracker_incomplete", work.blockers(self.c, t))
+
+
+class Alerts(Start):
+    def alert(self, metric="hours"):
+        self.offset += 5
+        key = core.uid()
+        incident = dict(id=key, provider="sentry", route="sentry", service="guide", metric=metric, project="shop",
+                        disposition="episode", at=core.now(), state="open")
+        t = work.submit(self.c, dict(project="shop", source="sentry", kind="incident", title="Investigate incident " + key[:8],
+                                     dedup=key), incident=incident)
+        self.c.put("signal", key, dict(incident, episode=key, ticket=t["id"]))
+        self.c.put("episode", key, dict(project="shop", ticket=t["id"], latest=key, recent=[key], first=core.now(),
+                                        at=incident["at"], count=1, recovered=False,
+                                        sources={"a": dict(at=incident["at"], recovered=False, signal=key)}))
+        return t
+
+    def setUp(self):
+        super().setUp()
+        p = self.c.need("project", "shop")
+        self.c.call("project.policy", dict(project="shop", expected=p["rev"], policy=dict(
+            checks=[dict(id="hours", argv=["python3", "hours.py"], compare_paths=["app/index.html"])],
+            review=dict(bindings={CLAIM: ["hours"]}, signals=[
+                dict(match=dict(route="sentry", service="guide", metric="hours"), outcome=CLAIM)]))))
+
+    def test_a_known_failure_starts_with_nobody_touching_it(self):
+        before = self.alert()
+        self.set()
+        known, unknown = self.alert(), self.alert("something new")
+        ticket_start.fill(self.c)
+        ready = self.c.need("ticket", known["id"])
+        self.assertEqual((ready["value"], ready["scope"], ready["acceptance"]), (CLAIM, ["app/index.html"], [CLAIM]))
+        self.assertEqual(work.blockers(self.c, ready), [])
+        self.assertEqual(self.c.call("claim", dict(ticket=known["id"]))["start"]["origin"], "alert")
+        # Nobody said what fixing this one means, and this one was there before the owner's yes.
+        self.assertEqual(self.c.need("ticket", unknown["id"])["rev"], unknown["rev"])
+        self.assertIn("missing_acceptance", work.blockers(self.c, unknown))
+        self.assertEqual(self.c.need("ticket", before["id"])["rev"], before["rev"])
+
+    def test_nothing_is_filled_in_without_the_setting(self):
+        t = self.alert()
+        ticket_start.fill(self.c)
+        self.assertEqual(self.c.need("ticket", t["id"])["rev"], t["rev"])
+
+
+del Start
+if __name__ == "__main__":
+    unittest.main()

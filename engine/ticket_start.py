@@ -1,0 +1,298 @@
+"""One standing yes from the owner in place of one for each ticket.
+
+The setting has its own record. A version that does not know it goes back to asking for every ticket.
+Nothing here marks a ticket as approved. The answer is worked out at admission and again while the work
+runs, so a change by the owner counts at once.
+"""
+from collections import Counter
+from functools import cached_property
+
+from core import digest, now, require
+from operations import TICKET_START as OPS
+
+KIND = "ticket_start"
+DAY = 86400
+MODES = ("ask", "chosen", "everything")
+LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28800, day_cash=0, chain=3)
+NAMES = ("ready", "hold", "authors")
+# These carry their own approval, or are not a change that somebody asked for.
+OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
+                "embedded_refresh", "lane_source", "lane_grant")
+FACTORY = ("mission.scan", "guardrail.choose", "assurance", "product verification")
+NEXT = {
+    "authorization": "ticket.revise with authorized, or let tickets start within limits with start.set",
+    "start_unread": "the next complete read of the tracker",
+    "start_waiting": "start.set with waiting include, for tickets that were there before",
+    "start_outside": "somebody on the team gives it the ready status, or start.set with this author",
+    "start_not_chosen": "the ready status, set after the last change of the text",
+    "start_ready_is_default": "start.set with a ready status that new tickets do not get by themselves",
+    "start_budget": "a smaller ticket budget, or an owner's approval for this ticket",
+    "start_risk": "an owner's approval for this ticket",
+    "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
+    "start_day": "tomorrow's allowance, or a higher limit with start.set",
+    "on_hold": "a different status in the tracker",
+}
+
+
+def active(c, project):
+    rule = c.get(KIND, project)
+    return rule if rule and rule["tickets"] != "ask" else None
+
+
+def names(rule):
+    """Tells a reading of the tracker made for these names from one made for others."""
+    return digest([rule["ready"], rule["hold"]])[:16]
+
+
+def text(t):
+    return digest([t["title"], t.get("tracker_body_hash")])
+
+
+def ordinary(p, t):
+    return not p.get("delivery_lane") and not t.get("own_approval") and t["role"] == "implementation" and not any(t.get(k) for k in OWN_APPROVAL)
+
+
+def link(c, t):
+    return c.get("source", digest([t["project"], t["external"]]), {}) if t.get("external") else {}
+
+
+def origin(c, t):
+    if t.get("external"):
+        return "outside" if link(c, t).get("seen", {}).get("outside") else "team"
+    if t.get("episode"):
+        return "alert"
+    return "agent" if t.get("parent") or t.get("source") in FACTORY else "team"
+
+
+def own(c, p, t):
+    """The factory's own tickets have no issue in the tracker. The tracker must still be readable."""
+    rule = not t.get("external") and ordinary(p, t) and active(c, p["id"])
+    return bool(rule and rule["tickets"] == "everything")
+
+
+def observe(rule, old, title, body_hash, fact):
+    """What the tracker says about one ticket. `chosen` keeps the text that somebody said yes to."""
+    marks = {m.strip().casefold() for m in fact["marks"]}
+    before = old.get("seen", {})
+    default = bool(fact.get("default") and rule["tickets"] == "chosen" and marks & set(rule["ready"]))
+    chosen = None
+    if marks & set(rule["ready"]) and not default:
+        chosen = before.get("chosen") or digest([title, body_hash])
+    return dict(names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+                hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
+
+
+def first_read(c, rule, route):
+    """Tickets that were there when a tracker was first read do not start by surprise."""
+    if route not in rule["routes"]:
+        c.put(KIND, rule["project"], dict(rule, routes=dict(rule["routes"], **{route: now()})), rule["rev"])
+
+
+class Usage:
+    """What started without a person in the last 24 hours. Read once for each scan of the queue."""
+
+    def __init__(self, c):
+        self.c = c
+
+    @cached_property
+    def projects(self):
+        found = {}
+        for a in self.c.all("attempt"):
+            if not a.get("start") or a["started"] <= now() - DAY:
+                continue
+            row = found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))
+            row["tickets"].add(a["ticket"])
+            if a["state"] == "active":
+                row["seconds"] += max(0, a["expires"] - a["started"])
+            else:
+                row["seconds"] += max(0, a.get("ended", a["expires"]) - a["started"])
+            row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
+        return found
+
+    def of(self, project):
+        return self.projects.get(project, dict(tickets=set(), seconds=0, cash=0))
+
+
+def held(c, t):
+    return bool(t.get("external") and active(c, t["project"]) and link(c, t).get("seen", {}).get("hold"))
+
+
+def reasons(c, p, t, *, admit=True, usage=None, rule=None):
+    """Empty when the owner's standing yes covers this ticket. Says nothing about whether it is complete."""
+    rule = rule or active(c, p["id"])
+    if not rule or not ordinary(p, t):
+        return ["authorization"]
+    why = []
+    begun = t.get("start", {}).get("text") == text(t)
+    chosen = begun
+    if t.get("external"):
+        row = link(c, t)
+        seen = row.get("seen", {})
+        if seen.get("names") != names(rule) or row.get("route") not in rule["routes"]:
+            return ["authorization", "start_unread"]
+        chosen = chosen or seen["chosen"] == text(t)
+        if seen["outside"] and not chosen and (seen["author"] or "").casefold() not in rule["authors"]:
+            why.append("start_outside")
+        elif seen["default"]:
+            why.append("start_ready_is_default")
+        elif rule["tickets"] == "chosen" and not chosen:
+            why.append("start_not_chosen")
+        since = max(rule["since"], rule["routes"][row["route"]])
+    else:
+        if rule["tickets"] == "chosen" and not chosen:
+            why.append("start_not_chosen")
+        since = rule["since"]
+    if t["created"] <= since and not begun:
+        why.append("start_waiting")
+    limits, budget = rule["limits"], t.get("budget") or {}
+    seconds, cash = budget.get("seconds", 900), budget.get("cash", 0)
+    if seconds > limits["ticket_seconds"] or cash > limits["ticket_cash"]:
+        why.append("start_budget")
+    if t.get("risk") != "routine":
+        why.append("start_risk")
+    if t.get("depth", 0) > limits["chain"]:
+        why.append("start_chain")
+    if admit and not why:
+        used = (usage or Usage(c)).of(p["id"])
+        if (len(used["tickets"] | {t["id"]}) > limits["day_tickets"] or used["seconds"] + seconds > limits["day_seconds"]
+                or used["cash"] + cash > limits["day_cash"]):
+            why.append("start_day")
+    return ["authorization", *why] if why else []
+
+
+def evidence(c, t):
+    """Kept with the attempt: whose yes this work relied on."""
+    if t.get("authorized"):
+        return {}
+    rule = active(c, t["project"])
+    if not rule or not ordinary(c.need("project", t["project"]), t):
+        return {}
+    return dict(start=dict(project=t["project"], rule=rule["rev"], text=text(t), origin=origin(c, t)))
+
+
+def fill(c):
+    """An alert that the project already maps to one outcome needs nobody to repeat it."""
+    import ticket_investigation
+
+    for t in c.all("ticket"):
+        if (t["state"] != "submitted" or t.get("attempt") or t.get("authorized") or t.get("hold")
+                or t["scope"] and t["acceptance"]):
+            continue
+        p = c.need("project", t["project"])
+        if (not p["policy"].get("review", {}).get("bindings") or not active(c, p["id"])
+                or reasons(c, p, t, admit=False) or held(c, t)):
+            continue
+        found = ticket_investigation.current(c, p, t)
+        if found["ready"] and found["gaps"] and set(found["gaps"]) <= set(found["proposal"]):
+            c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
+
+
+def _names(value):
+    require(isinstance(value, list) and len(value) <= 50 and all(isinstance(v, str) and v.strip() and len(v) <= 100
+                                                                 for v in value), "invalid_names")
+    return sorted({v.strip().casefold() for v in value})
+
+
+def _limits(value, before):
+    require(isinstance(value, dict) and set(value) <= set(LIMITS), "invalid_limits")
+    merged = {**before, **value}
+    for key, amount in merged.items():
+        whole = type(amount) is int
+        require((whole or "cash" in key and type(amount) is float) and 0 <= amount < 10**9, "invalid_limits", key)
+    require(0 < merged["ticket_seconds"] <= merged["day_seconds"] and merged["day_tickets"] > 0
+            and merged["ticket_cash"] <= merged["day_cash"] and merged["chain"] <= 6, "invalid_limits")
+    return merged
+
+
+def outlook(c, p, rule):
+    """Where every open ticket would stand under this setting."""
+    import work
+
+    why, starts, incomplete, outside = Counter(), [], 0, Counter()
+    total = 0
+    reads = work._QueueReads(c)
+    for t in c.all("ticket"):
+        if t["project"] != p["id"] or t["state"] not in work.CLAIMABLE or t.get("external_closed"):
+            continue
+        total += 1
+        found = [] if t.get("authorized") else reasons(c, p, t, admit=False, rule=rule)
+        why.update(r for r in found if r != "authorization" or len(found) == 1)
+        if "start_outside" in found:
+            outside[link(c, t)["seen"]["author"] or "unknown"] += 1
+        if not found:
+            gaps = [r for r in work.blockers(c, t, False, reads=reads)
+                    if r.startswith("missing_") or r in ("unverified_acceptance", "source_changed")]
+            if gaps:
+                incomplete += 1
+            else:
+                starts.append(t["id"])
+    return dict(open=total, complete=len(starts), tickets=sorted(starts)[:20], need_details=incomplete,
+                wait_for=dict(sorted(why.items())), outside_authors=dict(outside.most_common(10)))
+
+
+def show(c, a):
+    require(set(a) <= {"project"}, "invalid_start")
+    p = c.need("project", a["project"])
+    rule = c.get(KIND, p["id"])
+    if not rule:
+        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS,
+                    next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
+    used = Usage(c).of(p["id"])
+    return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
+                **{k: rule[k] for k in NAMES},
+                last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
+                now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None, meaning=NEXT)
+
+
+def configure(c, a):
+    require(c.actor == c.role == "owner", "denied")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "approve", *NAMES}, "invalid_start")
+    p = c.need("project", a["project"])
+    before = c.get(KIND, p["id"], {})
+    require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
+    require(a["tickets"] in MODES, "invalid_start")
+    require(a.get("waiting", "leave") in ("leave", "include"), "invalid_start")
+    require(not p.get("delivery_lane") or a["tickets"] == "ask", "lane_approval",
+            "Tickets on a delivery lane need their own approval.")
+    rule = dict(project=p["id"], tickets=a["tickets"], limits=_limits(a.get("limits", {}), before.get("limits", LIMITS)),
+                **{k: _names(a.get(k, before.get(k, []))) for k in NAMES})
+    require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
+    require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
+    stamp, routes = now(), before.get("routes", {})
+    since = before.get("since", 0)
+    if before.get("tickets", "ask") == "ask":
+        since = stamp
+        routes = {r["id"]: stamp for r in c.all("route") if r["project"] == p["id"] and "sync" in r["actions"]
+                  and c.get("sync", r["id"], {}).get("complete")}
+    if a.get("waiting") == "include":
+        since, routes = 0, dict.fromkeys(routes, 0)
+    full = dict(rule, since=since, routes=routes)
+    now_open = outlook(c, p, full) if a["tickets"] != "ask" else None
+    proposal = dict(project=p["id"], revision=before.get("rev", 0), setting=rule, waiting=a.get("waiting", "leave"),
+                    included=sorted(t["id"] for t in c.all("ticket") if t["project"] == p["id"] and not t.get("authorized")
+                                    and t["state"] == "submitted") if a.get("waiting") == "include" else [])
+    approval = digest([c.instance, "start.set", proposal])
+    if "approve" not in a:
+        most = rule["limits"]
+        return dict(applied=False, **proposal, now=now_open, meaning=NEXT, approve=approval,
+                    effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
+                    f"Tickets start without another approval: at most {most['day_tickets']} and "
+                    f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash.")
+    require(a["approve"] == approval, "approval_changed")
+    saved = c.put(KIND, p["id"], full, a["expected"])
+    return dict(applied=True, revision=saved["rev"], **{k: v for k, v in proposal.items() if k != "revision"})
+
+
+def brief(c, project):
+    rule = c.get(KIND, project)
+    return dict(tickets=rule["tickets"], limits=rule["limits"]) if rule else dict(tickets="ask")
+
+
+def summary(c):
+    usage = Usage(c)
+    return {r["project"]: dict(tickets=r["tickets"], limits=r["limits"],
+                               last_day_tickets=len(usage.of(r["project"])["tickets"])) for r in c.all(KIND)}
+
+
+def handle(c, op, a):
+    return show(c, a) if op == "start.show" else configure(c, a)

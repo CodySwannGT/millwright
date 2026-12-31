@@ -1,0 +1,73 @@
+# Let tickets start by themselves
+
+Without this setting, every ticket waits until the owner approves it. The owner can give one standing yes for a project instead, with limits. After that, a new ticket starts as soon as it says enough and there is room. Nobody has to move it or approve it first.
+
+It is off until the owner turns it on, for new and for existing factories. `millwright start.show '{"project":"portal"}'`, `status` and the intake row of the readiness report say which it is.
+
+## Turn it on
+
+Preview first. The preview writes nothing. It shows the limits, how many open tickets would start and what the others would wait for.
+
+```sh
+millwright start.set '{"project":"portal","expected":0,"tickets":"everything"}'
+```
+
+Read it, then send the same request with the returned `approve` value. If a limit or the list of included tickets has changed in between, the value no longer fits and the preview has to be read again.
+
+| `tickets` | What starts |
+| --- | --- |
+| `everything` | Every new ticket, unless its status holds it back |
+| `chosen` | Only tickets that somebody gave one of the `ready` statuses |
+| `ask` | Nothing without its own approval |
+
+**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed.
+
+## Limits
+
+| Name | Default | Meaning |
+| --- | --- | --- |
+| `ticket_seconds` | 3600 | The most work one ticket may ask for |
+| `ticket_cash` | 0 | The most money one ticket may ask for |
+| `day_tickets` | 20 | Tickets started in any 24 hours |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work |
+| `day_cash` | 0 | Money in any 24 hours |
+| `chain` | 3 | How many tickets may come out of one another |
+
+A ticket above a limit, or with a risk other than `routine`, waits for its own approval. The setting only stands in for that approval. Missing details, open questions, checks, budgets, allowed paths, credentials and the rules for production stay as they are.
+
+## Whose tickets start
+
+- **The team's.** In Linear and Jira that is everybody except external users and customers. On GitHub it is owners, members and collaborators.
+- **Tools and bots** that open issues on GitHub, when their login is listed in `authors`, for example `["alerts[bot]"]`. `start.show` lists who is waiting outside.
+- **Alerts and the factory's own tickets.** They need no issue in the tracker, but the tracker must be readable.
+- **Not a stranger's.** Somebody on the team can take one over by giving it a `ready` label. That yes holds for the text at that moment. If the text changes, the label has to be removed and set again.
+
+On GitHub, an issue template can set labels by itself. Do not use a label from a template in `ready`.
+
+## Statuses
+
+`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops and is kept.
+
+With `chosen`, the status that new tickets get by default chooses nothing. For Linear the factory notices this and says `start_ready_is_default`. In Jira, check it yourself.
+
+A changed setting counts after the next read of the tracker.
+
+## Keep one ticket back
+
+Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":false`. A ticket submitted with `"authorized":false` waits as well.
+
+## Alerts
+
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody to say what fixing it means.
+
+## Turn it off
+
+Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes stops at its next step and is kept.
+
+## For maintainers
+
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+
+An older version ignores the record. After a rollback every ticket needs its own approval again, and running work that relied on the setting stops and is kept. After the next update the setting counts again.
+
+Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.
