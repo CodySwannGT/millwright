@@ -2,6 +2,15 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.46", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-231", "title": "Let a slow trial container start use the reserved time", "body": "Outside the elapsed metric, a trial's docker run (start and execution) may use its share of the spare time before the lease, the suite's until or a profile expires, and can still time out. A launch needs 5 usable seconds after a one-second guard or is refused with trial_budget; elapsed keeps its 5-second race. The evaluator fingerprint changes: a direct suite run returns evaluator_changed, stale guidance registrations lose coverage and are skipped by the scheduler, and a prepared improvement closes as unavailable with environment_changed. Register and evaluate them again."},
+        {"id": "test-improvement-diagnostic", "title": "Report why an improvement trial was unavailable", "body": "For executor_unavailable in manual improvement.run steps, test_improvement reports the matching saved interruption (cause, arm, attempts) when it can be confirmed. Tests only."},
+        {"id": "release-1.40.45", "title": "1.40.45 failed public verification", "body": "1.40.45 was published, but its public readback on the downloaded Mac package failed test_improvement.Improvement.test_forecast with an unavailable trial, so it never became the default; automatic latest selection stayed on 1.40.42. This release replaces it and carries its changes."}
+      ]
+    },
+    {
       "version":"1.40.45", "date":"2026-12-30",
       "audience":"operators",
       "changes":[
