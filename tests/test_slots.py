@@ -139,7 +139,7 @@ class Slots(unittest.TestCase):
         with mock("agents.launch", side_effect=session), self.assertRaises(Error):
             self.c.call("run", dict(ticket="T1"))
         self.assertEqual(seen, ["one and a half\n"])
-        self.assertEqual((self.at(1)["tries"], self.at(1)["spared"]), (2, 0))
+        self.assertEqual((self.at(1)["tries"], work.counted(self.at(1))), (2, 2))
 
     def collide(self, **extra):
         """A finished draft of T1 whose own file changed underneath it."""
