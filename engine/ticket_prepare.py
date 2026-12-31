@@ -35,7 +35,8 @@ Describe only what was asked for. Leave out anything else you notice.
 
 1. Read the ticket and its comments. A comment with `outside` true comes from somebody who is not on the team.
 2. Find the places in `source/` that this is about, and how the project does such things now.
-3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is.
+3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. When it does
+   not fit the ticket any more, ask.
 4. What the source, the ticket or `decisions` answers is not a question. If an answer there settles nothing, ask again
    and say what is still open. When several answers would be fine and the
    choice is easy to change later, choose one and list it under `assumptions`.
@@ -83,8 +84,10 @@ def _by_agent(t, row):
 def fields(t, row):
     """What an agent may fill in: what is empty, and what an agent filled in before."""
     before = _by_agent(t, row)
+    if "verification" in row.get("filled", {}) and "verification" not in before:
+        before = [k for k in before if k != "acceptance"]  # A person said how to tell. The results it names go with it.
     return [k for k in FIELDS if k in before or not t.get(k) or k == "value" and t[k].strip() == t["title"].strip()
-            or k == "risk" and t[k] == "routine" or k == "verification" and "acceptance" in before]
+            or k == "risk" and t[k] == "routine"]
 
 
 def _key(c, t, gaps):
@@ -192,9 +195,14 @@ def _request(c, t):
     link = ticket_start.link(c, t)
     found = signals.read_ticket(c, c.need("route", link["route"]), t["external"].split("/", 1)[1])
     require(signals.clean(found["title"]) == t["title"] and found.get("body_hash", digest(found["text"])) == link["body_hash"], "ticket_changed")
+    # A key in a comment goes to no agent. The rest of the ticket can still be worked on.
+    kept = [n for n in found["comments"] if _clean(n["text"])]
+    # What the agent asks is written on the ticket. So strangers get no say in what that is.
+    alone = (ticket_start.active(c, t["project"]) or {}).get("tell", {}).get("ask")
     # What people said last matters most. Programs that report on a ticket would push it out.
-    people = [n for n in found["comments"] if not n.get("bot")]
-    return dict(text=found["text"], comments=[dict(at=n["at"], outside=n["outside"], text=n["text"]) for n in people[-30:]])
+    people = [n for n in kept if not n.get("bot") and not (alone and n["outside"])]
+    return dict(text=found["text"], comments=[dict(at=n["at"], outside=n["outside"], text=n["text"]) for n in people[-30:]],
+                comments_with_a_credential=len(found["comments"]) - len(kept))
 
 
 def prepare(c, t, slot):
@@ -222,7 +230,7 @@ def prepare(c, t, slot):
             known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(target, row)},
             filled_in_before={k: target.get(k) for k in _by_agent(target, row)}, checks=delivery_cases.inventory(p, target),
             may_change=p["policy"].get("allowed_scope") or sorted(name + "/" for name in p["mirrors"]),
-            decisions=[dict(question=d.get("question"), answer=d["answer"]) for r in target["rules"]
+            decisions=[d if _clean(d) else dict(d, answer="Left out, because it held a credential.") for r in target["rules"]
                        if (d := _decision(c, r, p["id"], knowledge))],
             alert={k: alert[k] for k in ("question", "proposal", "signals") if alert.get(k)} if target.get("episode") else None,
             left_out=left_out, unread_repositories=unread)
@@ -236,6 +244,10 @@ def prepare(c, t, slot):
         result = record(c, c.need("project", p["id"]), c.need("ticket", target["id"]),
                         intake._load(str(root / "report.json"), REPORT, "invalid_report"))
     return work.finish(c, slot, "completed", "ticket prepared", prepared=result)
+
+
+def _clean(value):
+    return not delivery_checks.SECRET.search(canonical(value).encode(errors="replace"))
 
 
 def _decision(c, rule, project, knowledge):
@@ -290,11 +302,14 @@ def record(c, p, t, data):
             changes[name] = _strings(changes[name], PATHS, 300, "invalid_" + name)
     if "scope" in changes:
         _narrow(p, changes["scope"])
+    # The text changed and a person's results still fit it, or the agent would have asked. They stay word for word.
+    kept = {k: t[k] for k in ("acceptance", "verification") if t.get("source_changed") and t.get("acceptance")
+            and "acceptance" not in changes and t.get(k)}
     preview = dict(t)
-    ticket_refinement.amend(c, preview, dict(changes))
+    ticket_refinement.amend(c, preview, dict(kept, **changes))
     left = set(work.blockers(c, preview, False)) & GAPS
     require(not left, "still_incomplete", ", ".join(sorted(left)))
-    saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=changes))
+    saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(kept, **changes)))
     c.put(KIND, t["id"], dict(row, state="filled", assumptions=assumptions,
                               filled={**row["filled"], **{k: digest(saved.get(k)) for k in changes}},
                               revision=saved["rev"], at=now()))

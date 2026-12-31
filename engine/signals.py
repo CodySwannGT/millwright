@@ -234,7 +234,7 @@ def tracked(c, r, *, facts=False):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
-                        *([dict(marks=[item["name"] for item in x["labels"]], author=x["user"]["login"],
+                        *([dict(marks=[item["name"] for item in x["labels"]], author=x["user"]["login"], default=False,
                                 outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
                           if facts else []),
                     )
@@ -280,7 +280,7 @@ def tracked(c, r, *, facts=False):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description", *(["creator"] if facts else [])],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -300,8 +300,9 @@ def tracked(c, r, *, facts=False):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
-                        *([dict(marks=[f["status"]["name"]], author=None,
-                                outside=(f.get("creator") or {}).get("accountType") == "customer")] if facts else []),
+                        *([dict(marks=[f["status"]["name"]], author=None, default=None,
+                                outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
+                          if facts else []),
                     )
                 )
             if data.get("isLast") is True:
@@ -365,10 +366,21 @@ def read_ticket(c, r, key):
         return dict(title=x["title"], text=x.get("description") or "", comments=sorted(rows, key=lambda n: n["at"]))
     require(r["provider"] == "jira" and re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", key), "invalid_ticket")
     f = http(c, r, f"/rest/api/3/issue/{key}?fields=summary,description,comment")["fields"]
+    notes = f.get("comment") or {}
+    rows = notes.get("comments", [])
+    if notes.get("total", len(rows)) > len(rows):
+        rows = []
+        for page in range(10):
+            more = http(c, r, f"/rest/api/3/issue/{key}/comment?maxResults=100&startAt={len(rows)}")
+            rows += more["comments"]
+            if len(rows) >= more["total"] or not more["comments"]:
+                break
+        else:
+            raise Error("page_budget")
     rows = [dict(at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
                  bot=who.get("accountType") == "app", by=who.get("accountId"), text=plain(n["body"]).strip())
-            for n in (f.get("comment") or {}).get("comments", [])]
-    return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=rows,
+            for n in rows]
+    return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=sorted(rows, key=lambda n: n["at"]),
                 body_hash=digest(canonical(f.get("description"))))
 
 
@@ -376,7 +388,7 @@ def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
-        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|sk-|@everyone|<!)", text),
+        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)", text),
         "sensitive",
     )
     return " ".join(text.split())[:limit]
@@ -455,7 +467,7 @@ def handoff(c, r, a):
 def sync(c, r, *, open_only=False):
     require("sync" in r["actions"] and r["enabled"], "denied")
     snapshot = False
-    rule = ticket_start.active(c, r["project"])
+    rule = ticket_start.watched(c, r["project"])
     try:
         rows = tracked(c, r, facts=bool(rule))
         c.db.execute("SAVEPOINT tracker_snapshot")
@@ -547,7 +559,7 @@ def sync(c, r, *, open_only=False):
                 if link and link["route"] == r["id"] and link["external"] in seen:
                     ticket_investigation.linked(c, c.put("signal", signal["id"], dict(
                         signal, ticket=link["ticket"], disposition="linked", pending_source=None)))
-        if rule:
+        if rule and rule["tickets"] != "ask":
             ticket_start.first_read(c, rule, r["id"])
         c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))

@@ -211,6 +211,33 @@ class Prepare(Case):
         self.assertEqual(self.row()["why"], "written_by_a_person")
         self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
 
+    def test_how_to_tell_that_it_worked_stays_as_a_person_corrected_it(self):
+        self.new()
+        self.turn()
+        t, mine = self.of("1"), {DONE: dict(path="site/hours.html", contains="Saturday 9:00-13:00")}
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(verification=mine)))
+        self.new(body=BODY + " Until 14 in summer.")
+        rest = {k: v for k, v in FILL.items() if k not in ("acceptance", "verification")}
+        self.answers = [dict(fill=dict(rest, instructions="Add two rows."))]
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.packets[1]["known"], dict(acceptance=[DONE], verification=mine))
+        t = self.of("1")
+        self.assertEqual((t["verification"], t["instructions"], self.gaps()), (mine, "Add two rows.", []))
+
+    def test_a_key_in_a_comment_or_an_answer_goes_to_no_agent(self):
+        token = "AK" + "IA" + "A" * 16
+        self.comments = [dict(created_at="2026-01-01T00:00:00Z", body=text, author_association="MEMBER") for text in ("Use " + token, "See the footer")]
+        self.answers = [dict(fill={}, ask=[dict(question="Which feed?", recommendation="Ours")])]
+        self.new()
+        self.turn()
+        self.assertEqual(([n["text"] for n in self.packets[0]["comments"]], self.packets[0]["comments_with_a_credential"]), (["See the footer"], 1))
+        q, = self.c.all("question")
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="The one with " + token)))
+        self.assertEqual(self.turn(), 2)
+        self.assertNotIn(token, json.dumps(self.packets))
+        self.assertIn("held a credential", self.packets[1]["decisions"][0]["answer"])
+        self.assertEqual(self.gaps(), [])
+
     def test_the_setting_or_the_ticket_changes_while_the_agent_works(self):
         self.new()
         self.meanwhile = lambda: self.turn_on(agent=None)

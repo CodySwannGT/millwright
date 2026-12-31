@@ -302,7 +302,7 @@ class Tracker(Start):
         if self.provider == "jira":
             return dict(isLast=True, issues=[dict(key=k, fields=dict(
                 updated=v["at"], summary=v["title"], description=v["body"], priority=None,
-                creator=dict(accountType=v["who"]), status=dict(name=v["status"], statusCategory=dict(key="new"))))
+                creator=dict(accountType=v["who"]), reporter=dict(accountType=v.get("reporter", v["who"])), status=dict(name=v["status"], statusCategory=dict(key="new"))))
                 for k, v in self.rows.items()])
         self.query = body["query"]
         nodes = [dict(id=k, updatedAt=v["at"], title=v["title"], description=v["body"], priority=1,
@@ -467,6 +467,94 @@ class Tracker(Start):
         self.issue("1", "Todo")
         self.sync()
         self.assertEqual(self.waits("1"), ["authorization", "start_ready_is_default"])
+
+    def test_a_strangers_ticket_in_the_status_of_new_tickets_waits(self):
+        for provider in ("linear", "jira"):
+            with self.subTest(provider=provider):
+                self.doCleanups()
+                self.setUp()
+                self.set(ready=["Todo"])
+                self.connect(provider)
+                self.sync()
+                self.issue("1", who="customer")
+                self.issue("2", who="atlassian")
+                for _ in range(2):
+                    self.sync()
+                    self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_outside"], []))
+                self.set(ready=["Todo", "Ready"])
+                self.sync()
+                self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+                self.issue("1", "Later")
+                self.sync()
+                self.issue("1", "Ready")
+                self.sync()
+                self.assertEqual(self.waits("1"), [])
+                # The yes stays when the owner changes something else.
+                self.set(ready=["Todo", "Ready"], hold=["Never"])
+                self.sync()
+                self.assertEqual(self.waits("1"), [])
+
+    def test_a_request_somebody_filed_for_a_customer_is_a_strangers(self):
+        self.set()
+        self.connect("jira")
+        self.sync()
+        self.issue("1", who="app", reporter="customer")
+        self.sync()
+        self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+
+    def test_what_nobody_chose_does_not_start_when_everything_may(self):
+        self.set("chosen", ready=["Ready"])
+        self.connect("linear")
+        self.sync()
+        self.issue("1")
+        self.issue("2", "Ready")
+        self.sync()
+        own = self.ticket()
+        plan = self.set(ready=["Ready"])
+        self.sync()
+        self.assertEqual(plan["now"]["wait_for"], dict(start_waiting=2))
+        self.assertEqual((self.waits("1"), self.waits("2"), self.why(own)), (["authorization", "start_waiting"], [], ["authorization", "start_waiting"]))
+        self.issue("3")
+        self.sync()
+        self.assertEqual(self.waits("3"), [])
+        self.set(ready=["Ready"], waiting="include")
+        self.sync()
+        self.assertEqual((self.waits("1"), self.why(own)), ([], []))
+
+    def test_the_preview_lists_every_ticket_it_takes_along(self):
+        self.connect("linear")
+        self.issue("1")
+        self.issue("2")
+        self.sync()
+        t = self.of("1")
+        t = self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["app/index.html"])))
+        self.assertEqual(t["state"], "refined")
+        self.assertEqual(self.set(waiting="include")["included"], sorted(self.of(k)["id"] for k in "12"))
+
+    def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
+        self.set(hold=["Later"])
+        self.connect("linear")
+        self.sync()
+        self.issue("1", "Later")
+        self.sync()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.set("ask", hold=["Later"])
+        for _ in range(2):
+            self.assertEqual(self.waits("1"), ["on_hold"])
+            self.sync()
+        self.issue("1", "Todo")
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        self.assertEqual(self.c.need("ticket_start", "shop")["rev"], 3)
+
+    def test_one_ticket_with_a_broken_budget_stops_no_other(self):
+        self.set()
+        bad = self.ticket()
+        self.c.put("ticket", bad["id"], dict(bad, budget=dict(seconds="900", cash=0)))
+        self.assertEqual(self.why(bad), ["authorization", "start_budget"])
+        self.assertEqual(self.why(self.ticket(scope=["app/server.py"])), [])
+        self.c.call("status", {})
 
     def test_a_changed_setting_needs_a_fresh_look_at_the_tracker(self):
         self.set()

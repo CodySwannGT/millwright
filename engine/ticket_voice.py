@@ -5,6 +5,7 @@ for people. When the factory moves a ticket, that is nobody's yes.
 """
 import re
 
+import delivery_checks
 import signals
 import ticket_start
 from core import Error, digest, now, require
@@ -12,7 +13,11 @@ from core import Error, digest, now, require
 KIND = "ticket_voice"
 STATES = ("working", "person", "done")
 MARK = re.compile(r"mw-(?:comment-)?[0-9a-f]{64}")
-EACH, WAIT, LISTEN = 5, 300, 120
+EACH, WAIT, LISTEN, SETTLED = 5, 300, 120, 300
+REFUSED = ("The answer seems to hold a password or a key, so it was not taken. Please take it out of the comment, replace that "
+           "password or key wherever it is used, and answer without it.")
+ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
+STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it."
 WORKING = ("planning", "implementing", "verifying", "integrating", "integrated", "observing")
 STUCK = ("An agent could not work out what to change here, or how to tell that it worked. Please describe the result you "
          "want and where it should show, in the text of this ticket.")
@@ -43,12 +48,18 @@ def warnings(c, project, tell):
 
 
 def placed(c, t, route, marks):
-    """Whether the ticket is where the factory put it. A label stands beside the others, so it hides nothing.
+    """Whether the ticket is where the factory put it, or meant to. A label stands beside the others, so it hides nothing.
 
     Once somebody moves it elsewhere, where it is and where it goes next is their word.
     """
     row = c.get(KIND, t["id"], {})
-    if route["provider"] == "github" or not row.get("status"):
+    if route["provider"] == "github":
+        return False
+    if row.get("moving") and row["moving"].casefold() in marks:
+        # The reply was lost. Now it is clear that the move arrived.
+        _arrived(c, t, row["moving"], row["origin"])
+        return True
+    if not row.get("status"):
         return False
     if row["status"].casefold() in marks:
         return True
@@ -56,8 +67,20 @@ def placed(c, t, route, marks):
     return False
 
 
+def _arrived(c, t, name, origin):
+    """Remember where the ticket was before the factory first moved it."""
+    row = c.get(KIND, t["id"], {})
+    own = row.get("status") and origin and row["status"].casefold() == origin.casefold()
+    _save(c, t, status=name, before=row.get("before") if own else origin, moving=None)
+
+
 def _questions(c, t):
-    return sorted((q for q in c.all("question") if q["state"] == "pending" and t["id"] in q["tickets"]), key=lambda q: q["id"])
+    """Every open question of this ticket, and those that may stand on it: what the agent asked that fills it in."""
+    import ticket_prepare
+
+    found = sorted((q for q in c.all("question") if q["state"] == "pending" and t["id"] in q["tickets"]), key=lambda q: q["id"])
+    mine = c.get(ticket_prepare.KIND, t["id"], {}).get("asked", [])
+    return found, [q for q in found if q["id"] in mine]
 
 
 def _given_up(c, t):
@@ -69,88 +92,114 @@ def _given_up(c, t):
     return row["why"] if final and row["text"] == ticket_start.text(t) and not t.get("attempt") else None
 
 
-def _wanted(c, t, open_questions):
+def _stopped(c, t):
+    """Work that ended without a result, and nothing took it up again."""
+    last = c.get("attempt", t.get("last_attempt") or "", {})
+    return t["state"] == "suspended" and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now()
+
+
+def _wanted(c, t, rule, row, open_questions):
     if t["state"] == "completed":
-        return "done"
-    if open_questions or _given_up(c, t):
+        # What was finished before the owner turned this on is no news.
+        ended = c.get("attempt", t.get("last_attempt") or "", {}).get("ended", 0)
+        return "done" if row.get("wanted") or ended >= rule["tell_since"] else None
+    if open_questions or _given_up(c, t) or _stopped(c, t):
         return "person"
     return "working" if t.get("attempt") or t["state"] in WORKING else None
 
 
 def schedule(c):
-    """A few steps for each pass. One ticket that fails never holds up another."""
+    """A few steps for each pass, for those first that waited longest. One ticket that fails never holds up another."""
     system = c.need("system", "instance")
     if not system["autonomous"] or system["paused"]:
         return
-    left = EACH
-    for rule in c.all(ticket_start.KIND):
-        tell = rule.get("tell")
-        if not tell or rule["tickets"] == "ask":
+    left, due = EACH, []
+    rules = {r["project"]: r for r in c.all(ticket_start.KIND) if r.get("tell") and r["tickets"] != "ask"}
+    for t in c.all("ticket") if rules else ():
+        if t["project"] in rules and t.get("external"):
+            at = c.get(KIND, t["id"], {}).get("next", t["created"])
+            if at <= now():
+                due.append((at, t["id"]))
+    for _, key in sorted(due):
+        if left <= 0:
+            return
+        t = c.need("ticket", key)
+        route = c.get("route", ticket_start.link(c, t).get("route") or "", {})
+        if (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
+                or t.get("external_closed") and route["provider"] != "github"):
             continue
-        for t in c.all("ticket"):
-            if t["project"] != rule["project"] or not t.get("external") or left <= 0:
-                continue
-            row = c.get(KIND, t["id"], {})
-            if row.get("next", 0) > now():
-                continue
-            route = c.get("route", ticket_start.link(c, t).get("route") or "", {})
-            if not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ())):
-                continue
-            try:
-                left -= _one(c, t, tell, route, row)
-            except (Error, KeyError, TypeError, ValueError) as e:
-                left -= 1
-                row = c.get(KIND, t["id"], {})
-                tries = row.get("tries", 0) + 1
-                c.put(KIND, t["id"], dict(row, project=t["project"], problem=getattr(e, "code", "invalid_response"),
-                                          tries=tries, next=now() + min(3600, WAIT * 2 ** min(tries, 5))))
+        try:
+            left -= _one(c, t, rules[t["project"]], route)
+        except (Error, KeyError, TypeError, ValueError) as e:
+            left -= 1
+            row = c.get(KIND, key, {})
+            tries = row.get("tries", 0) + 1
+            c.put(KIND, key, dict(row, project=t["project"], problem=getattr(e, "code", "invalid_response"),
+                                  tries=tries, next=now() + min(3600, WAIT * 2 ** min(tries, 5))))
 
 
-def _one(c, t, tell, route, row):
+def _save(c, t, **fields):
+    return c.put(KIND, t["id"], {**c.get(KIND, t["id"], {}), "project": t["project"], **fields})
+
+
+def _one(c, t, rule, route):
     """Listen first, then speak, then move. Returns how many steps used the network."""
-    used, key = 0, t["external"].split("/", 1)[1]
-    asked = _questions(c, t)
-    if tell.get("ask") and row.get("asked") and {q["id"] for q in asked} & set(row["asked"]["questions"]):
+    used, key, tell, row = 0, t["external"].split("/", 1)[1], rule["tell"], c.get(KIND, t["id"], {})
+    pending, mine = _questions(c, t)
+    if tell.get("ask") and (heard := [q for q in mine if row.get("asked", {}).get("questions", {}).get(q["id"]) == digest(q["question"])]):
         used += 1
-        if _listen(c, t, route, key, row, asked):
-            asked = _questions(c, t)
-        row = c.put(KIND, t["id"], dict(c.need(KIND, t["id"]), next=now() + LISTEN))
-    wanted = _wanted(c, t, asked)
-    if tell.get("ask") and (body := _text(c, t, asked)):
-        name = digest([t["id"], [q["id"] for q in asked], ticket_start.text(t)])
-        if row.get("asked", {}).get("name") != name:
+        if _listen(c, t, route, key, row, heard):
+            pending, mine = _questions(c, t)
+        row = _save(c, t, next=now() + LISTEN)
+    wanted = _wanted(c, t, rule, row, pending)
+    if tell.get("ask") and wanted == "person" and (said := _text(c, t, pending, mine)):
+        body, questions = said
+        new = {k: v for k, v in questions.items() if row.get("asked", {}).get("questions", {}).get(k) != v}
+        name = digest([t["id"], questions or [body, ticket_start.text(t), t.get("last_attempt")]])
+        if new or not questions and row.get("note") != name:
             used += 1
-            state, mark = _comment(c, route, key, name, body)
-            row = c.put(KIND, t["id"], dict(row, project=t["project"], tries=0, problem=None,
-                                            asked=dict(name=name, questions=[q["id"] for q in asked], state=state, mark=mark, at=now())))
+            sent = _comment(c, route, key, name, body)
+            row = _save(c, t, tries=0, problem=None, **({"asked": dict(sent, name=name, questions=questions, at=now())} if questions
+                                                        else {"note": name}))
     # Without a wish of its own the factory only takes back "needs a person". It does not argue with somebody who
     # moved the ticket: it speaks up again when something new happened.
-    said = row.get("status")
-    if wanted == row.get("wanted") and not said:
-        return used
-    if wanted != row.get("wanted"):
-        row = c.put(KIND, t["id"], dict(row, project=t["project"], wanted=wanted))
-    name = tell.get(wanted) if wanted else row.get("before") if said and said == tell.get("person") else None
-    if route["provider"] == "github" and not wanted:
+    status = row.get("status")
+    if row.get("moving") and not wanted and not status:
+        if route["provider"] != "github":
+            return used  # The next read of the tracker shows whether the ticket was moved.
+        status = row["moving"]
+    name = tell.get(wanted) if wanted else row.get("before") if status and status == tell.get("person") else None
+    if route["provider"] == "github" and not wanted and status == tell.get("person"):
         name = ""
-        if said != tell.get("person"):
-            return used
-    if name is not None and name != said and (name or said):
+    news = wanted != row.get("wanted") or row.get("moving") or status and name and name != status
+    if not news or row.get("move_after", 0) > now():
+        return used
+    if name is not None and name != status and (name or status):
         used += 1
-        before = _move(c, route, key, name, said)
-        row = c.put(KIND, t["id"], dict(row, project=t["project"], status=name, tries=0, problem=None,
-                                        before=row.get("before") if said else before))
+        try:
+            _move(c, t, route, key, name)
+        except (Error, KeyError, TypeError) as e:
+            # A status that does not work must not delay an answer.
+            tries = row.get("tries", 0) + 1
+            _save(c, t, problem=getattr(e, "code", "invalid_response"), tries=tries, move_after=now() + min(3600, WAIT * 2 ** min(tries, 5)))
+            return used
+    if row or wanted:
+        _save(c, t, wanted=wanted, tries=0, problem=None, move_after=0)
     return used
 
 
-def _text(c, t, asked):
-    if asked:
-        rows = [q["question"].removeprefix(t["title"][:80] + ": ") for q in asked]
+def _text(c, t, pending, mine):
+    """What a person has to know, and which questions it holds."""
+    if mine:
+        rows = [q["question"].removeprefix(t["title"][:80] + ": ") for q in mine]
         lead = "Before work can start, one decision is needed:" if len(rows) == 1 else f"Before work can start, {len(rows)} decisions are needed:"
         return "\n".join([lead, "", *(f"{n}. {row}" for n, row in enumerate(rows, 1)), "",
-                          "Please answer in a comment here. \"As recommended\" is enough."])
-    why = _given_up(c, t)
-    return why and (SECRET if "credential" in why else STUCK)
+                          "Please answer in a comment here. \"As recommended\" is enough."]), {q["id"]: digest(q["question"]) for q in mine}
+    if pending:
+        return ELSEWHERE, {}
+    if why := _given_up(c, t):
+        return SECRET if "credential" in why else STUCK, {}
+    return STOPPED.format(t["cause"]), {}
 
 
 def _comment(c, route, key, name, body):
@@ -159,9 +208,11 @@ def _comment(c, route, key, name, body):
         done = c.call("github.comment", args)
         if done.get("state") != "confirmed":
             done = c.call("github.comment", dict(args, approve=done.get("plan_sha256") or done["approval"]))
-        return done["state"], "mw-comment-" + done["id"]
+        return dict(state=done["state"], mark="mw-comment-" + done["id"])
     sent = signals.send(c, route, "comment", name, dict(ticket=key, text=body))
-    return sent["state"], "mw-" + sent["id"]
+    # The tracker refused it and nothing was written. It goes out again later.
+    require(sent["state"] != "retry", sent.get("reason") or "comment_not_sent")
+    return dict(state=sent["state"], mark="mw-" + sent["id"])
 
 
 def _listen(c, t, route, key, row, asked):
@@ -176,16 +227,34 @@ def _listen(c, t, route, key, row, asked):
     require(place is not None, "question_not_on_ticket")
     question = {line.strip() for line in comments[place]["text"].splitlines()}
     said = [(note["by"], words) for note in comments[place + 1:]
-            if not note["outside"] and (words := _own_words(note["text"], question))]
-    if not said:
+            if not note["outside"] and not _factorys(note["text"], row["asked"]["mark"])
+            and (words := _own_words(note["text"], question))]
+    kept = [(who, words) for who, words in said if _fit(words)]
+    if not kept:
+        if said and row.get("refused") != row["asked"]["name"]:
+            _comment(c, route, key, digest([row["asked"]["name"], "refused"]), REFUSED)
+            _save(c, t, refused=row["asked"]["name"])
         return False
-    answer = signals.clean("\n".join(words for _, words in said), limit=2000)
-    c.put(KIND, t["id"], dict(row, answered=dict(name=row["asked"]["name"], by=sorted({who for who, _ in said if who}), at=now())))
+    answer = signals.clean("\n".join(words for _, words in kept)[:4000], limit=2000)
+    people = sorted({who for who, _ in kept if who})
+    _save(c, t, answered=dict(name=row["asked"]["name"], by=people, at=now()))
     for q in asked:
-        if q["id"] in row["asked"]["questions"]:
-            c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict.fromkeys(q["fields"], answer),
-                                           respondent_kind="human"))
+        c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict.fromkeys(q["fields"], answer),
+                                       respondent_kind="human", rationale="Comment on " + t["external"] + " by " + ", ".join(people)))
     return True
+
+
+def _fit(words):
+    try:
+        signals.clean(words[:4000])
+        return not delivery_checks.SECRET.search(words.encode(errors="replace"))
+    except Error:
+        return False
+
+
+def _factorys(text, mark):
+    """Another comment of the factory. With a person's token it seems to be from that person."""
+    return any(m != mark for line in text.splitlines() if not line.lstrip().startswith(">") for m in MARK.findall(line))
 
 
 def _own_words(text, question):
@@ -194,36 +263,58 @@ def _own_words(text, question):
                      and line.strip() not in question and not MARK.search(line)).strip()
 
 
-def _move(c, r, key, name, said):
-    """Give the ticket a status by its name. Returns the one it had. Doing it twice changes nothing."""
+def _move(c, t, r, key, name):
+    """Give the ticket a status by its name. The wish is saved first: when the answer is lost, the move is still ours."""
+    row = c.get(KIND, t["id"], {})
+    said, again = row.get("status") or row.get("moving"), row.get("moving") == name
     if r["provider"] == "github":
+        _save(c, t, moving=name)
+        c.commit()
         base = f"/repos/{r['target']}/issues/{int(key)}/labels"
         if name:
             signals.http(c, r, base, dict(labels=[name]))
-        if said:
+        if said and said != name:
             try:
                 signals.http(c, r, base + "/" + signals.quote(said), method="DELETE")
             except Error as e:
                 require(e.code == "http_404", e.code)  # Somebody took it off already.
-        return None
+        _save(c, t, status=name, moving=None)
+        return
+    current, go = _ways(c, r, key, name)
+    there = current.casefold() == name.casefold()
+    if again and not there and current != row["origin"]:
+        _save(c, t, status=None, before=None, moving=None)  # Somebody else moved it in the meantime.
+        return
+    origin = row["origin"] if again else current
+    if not there:
+        _save(c, t, moving=name, origin=origin)
+        c.commit()
+        go()
+    _arrived(c, t, name, None if there and not again else origin)
+
+
+def _ways(c, r, key, name):
+    """Where the ticket is, and how it gets to the other status."""
     if r["provider"] == "linear":
         found = signals.http(c, r, "/graphql", dict(
             query="query($id:String!){issue(id:$id){state{name} team{states(first:100){nodes{id name}}}}}",
             variables=dict(id=key)))["data"]["issue"]
         target = [s["id"] for s in found["team"]["states"]["nodes"] if s["name"].casefold() == name.casefold()]
         require(len(target) == 1, "unknown_status", name)
-        done = signals.http(c, r, "/graphql", dict(
-            query="mutation($id:String!,$state:String!){issueUpdate(id:$id,input:{stateId:$state}){success}}",
-            variables=dict(id=key, state=target[0])))
-        require(done["data"]["issueUpdate"]["success"] is True, "provider_error")
-        return found["state"]["name"]
-    before = signals.http(c, r, f"/rest/api/3/issue/{key}?fields=status")["fields"]["status"]["name"]
-    if before.casefold() != name.casefold():
+
+        def go():
+            done = signals.http(c, r, "/graphql", dict(
+                query="mutation($id:String!,$state:String!){issueUpdate(id:$id,input:{stateId:$state}){success}}",
+                variables=dict(id=key, state=target[0])))
+            require(done["data"]["issueUpdate"]["success"] is True, "provider_error")
+        return found["state"]["name"], go
+
+    def go():
         ways = signals.http(c, r, f"/rest/api/3/issue/{key}/transitions")["transitions"]
         target = [w["id"] for w in ways if w["to"]["name"].casefold() == name.casefold()]
         require(target, "unknown_status", name)
         signals.http(c, r, f"/rest/api/3/issue/{key}/transitions", dict(transition=dict(id=target[0])))
-    return before
+    return signals.http(c, r, f"/rest/api/3/issue/{key}?fields=status")["fields"]["status"]["name"], go
 
 
 def summary(c, project):
