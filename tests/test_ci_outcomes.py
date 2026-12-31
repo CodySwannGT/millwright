@@ -88,6 +88,40 @@ class Observations(unittest.TestCase):
             with self.assertRaisesRegex(ci.Invalid, "invalid_or_unexpected_run"):
                 ci.sample(args(), o, {}, pages)
 
+    def test_a_run_cancelled_before_any_job_counts_as_excluded(self):
+        # GitHub cancels a queued run when a newer push supersedes it, before any job exists.
+        o = dict(rev=1, standing=dict(seconds=604800), source=SOURCE)
+        pages = Pages()
+        pages.runs.insert(1, run(6, conclusion="cancelled"))
+        pages.jobs[6] = []
+        report = ci.sample(args(limit=3), o, {}, pages)[0]
+        self.assertEqual(report["excluded"]["cancelled_before_jobs"], 1)
+        self.assertEqual(report["jobs"], 5)
+        plain = ci.sample(args(), o, {}, Pages())[0]
+        self.assertNotIn("cancelled_before_jobs", plain["excluded"])
+        self.assertEqual(report["duration_seconds"], plain["duration_seconds"])
+        # A jobless attempt is never cached, so the next observation reads it again.
+        updated = ci.sample(args(limit=3), o, {}, pages)[2]
+        self.assertEqual(len(updated["attempts"]), 2)
+        pages = Pages()
+        pages.runs.insert(1, run(6, conclusion="cancelled"))
+        pages.jobs[6] = []
+        ci.sample(args(limit=3), o, updated, pages)
+        self.assertEqual(sum("/runs/6/" in path for path in pages.calls), 1)
+        # A sample with no timed job at all proves nothing.
+        pages = Pages()
+        pages.runs = [run(6, conclusion="cancelled")]
+        pages.jobs[6] = []
+        with self.assertRaisesRegex(ci.Invalid, "no_timed_jobs"):
+            ci.sample(args(limit=1), o, {}, pages)
+        # Every other conclusion still needs its jobs.
+        for conclusion in ("success", "failure", "timed_out", "skipped", "neutral"):
+            pages = Pages()
+            pages.runs.insert(1, run(6, conclusion=conclusion))
+            pages.jobs[6] = []
+            with self.subTest(conclusion=conclusion), self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
+                ci.sample(args(limit=3), o, {}, pages)
+
     def test_retry_ignores_prior_execution_with_new_job_id(self):
         pages = Pages()
         pages.runs = [run(5, run_attempt=2)]
