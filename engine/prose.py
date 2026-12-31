@@ -15,6 +15,27 @@ _TITLE = re.compile(r"(#{1,6}|={1,6})\s+(\S.*)")
 _FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
 
 
+# These stand in nearly every sentence, so a text that shares only them with a question says nothing about it.
+_FILLER = frozenset("""a about am an and any are as at be been being but by can could did do does each every for from had has have he her here him his
+how i if in into is it its may me might much many must my of off on or our out over shall she should so some such than that the their them then there these
+they this those to too up us was we were what when where which who whom whose why will with would you your
+aber als auf aus bei beim das dem den der des dich dir du ein eine einem einen einer eines er es f\u00fcr ich ihr im ist kann mein mit nach oder sich sie sind
+soll und uns unser vom von wann warum was wer wie wir wo zu zum zur
+au aux avec ce ces cette dans de des du elle est et il ils je la le les leur leurs nous o\u00f9 par pour quand que quel quelle qui sa ses sont sur un une vous
+al como cu\u00e1l cu\u00e1ndo d\u00f3nde el en es esta este hay las lo los nos para por qu\u00e9 qui\u00e9n se su sus un una y""".split())
+
+
+def telling(asked):
+    """The words of a question that say what it is about. All of them when it has no others."""
+    asked = set(asked)
+    return asked - _FILLER or asked
+
+
+def missing(asked, page):
+    """The telling words of a question that a page does not have, so that a reader sees how far the page answers it."""
+    return sorted(word for word in telling(asked) if not {word, word + "s", word.removesuffix("s"), word.removesuffix("es")} & set(page))
+
+
 class Piece(NamedTuple):
     line: int
     end: int
@@ -206,7 +227,7 @@ def rank(found, query, words, limit, also=()):
 
     `also` holds other names for what was asked. They count half, so the words somebody used come first.
     """
-    asked = set(words(query).split())
+    asked = telling(words(query).split())
     terms = asked | set(also)
     pages = [(row, Counter(words(" ".join((row["text"], row["path"], row.get("heading", "")))).split())) for row in found]
     if not pages or not terms:
@@ -220,5 +241,7 @@ def rank(found, query, words, limit, also=()):
         score = sum(w * page[term] * 2.2 / (page[term] + 1.2 * (.25 + .75 * page.total() / usual))
                     for term, w in weight.items() if term in page)
         if score:
-            scored.append((-(phrase in " " + words(row["text"]) + " "), -score, row["repo"], row["path"], row["line"], row["text"], row))
+            lacks = missing(asked, page)
+            scored.append((-(phrase in " " + words(row["text"]) + " "), -score, row["repo"], row["path"], row["line"], row["text"],
+                           dict(row, missing=lacks) if lacks else row))
     return [item[-1] for item in sorted(scored, key=lambda item: item[:-1])[:limit]]

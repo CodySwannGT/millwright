@@ -1,7 +1,8 @@
 """Keep credentials out of what the factory repeats, without guessing which sentence holds one.
 
-Near a word such as "password", only ordinary words are shown and those that the project also uses elsewhere. A real
-value is hardly ever one of them. A person still has to keep credentials out of what they write.
+Near a word such as "password", only ordinary words are shown, those that the project also uses elsewhere, and plain words
+in a place where a sentence names a thing and no value: "on paper", "in the drawer". A real value is hardly ever one of them.
+A person still has to keep credentials out of what they write.
 """
 
 import re
@@ -46,6 +47,18 @@ seconds times tokens tries users weeks years""".split())
 _DESCRIBE = frozenset("private public security server service system".split())
 # "Longest password: 128" is a rule and no password.
 _MEASURES = frozenset("budget cost length lifetime limit limits longest max maximum min minimum per price shortest size".split())
+# What follows these names a thing or a place: "never on paper". After "with" and "to" that is so in a ban: "never give it to visitors".
+_THING = frozenset("""a above across after against along an another any around at before behind below beside beyond by during each every for from in inside into its my near no of on onto
+other our outside over same that the their these this those through under without your""".split())
+_BANNED = frozenset("to with".split())
+_NOT = re.compile(r"never|not|nobody|neither|nor|cannot|without|no|\w+n['\u2019]t")
+# What follows is something that nobody may do: "never shout", "do not tape". After "not" alone it may be a value.
+_BAN = re.compile(r"(?:\S+ )?(?:never|cannot|\w+n['\u2019]t)|(?:do|does|must|should|may|can|will|shall|could|would) not")
+_PLAIN = re.compile(r"[a-z]{2,20}(?:-[a-z]{2,20})?[.,;!?)]*")
+# These say what the value is, whatever word stands before it: "it is called the swordfish", "use the swordfish as the password".
+_TELLS = re.compile(r"\b(?:called|named|spell(?:s|ed|t)|reads|equals?|means)\b|\bas\b.{0,60}?(?:" + _NAMES + ")")
+# "Never change it to swordfish" and "never log in with swordfish" are bans that still tell a value.
+_SETS = re.compile(r"\b(?:sets?|setting|chang\w+|resets?|log(?:ged)?|sign(?:ed)?|defaults?)\b")
 # The answer to such a question is the credential itself.
 _ASKED = re.compile(r"\b(?:what|which)\b[^.?!]{0,200}?(?:" + _NAMES + r"|\bpins?)\s*(?:\?|\b(?:is|are|do|does|did|should|will|can|must|for|on|in|at|to|of)\b)")
 
@@ -115,6 +128,25 @@ class Ordinary:
         found = [word for word in words(part) if len(word) >= short or not word.isalpha()]
         return any(weak and word in _WEAK or word not in USUAL and self.used[word] < 5 and not (word.isdecimal() and len(word) < 3) for word in found)
 
+    @staticmethod
+    def _things(parts):
+        """Where a sentence names a thing or a place in plain small letters, so that a rule about passwords keeps its meaning."""
+        found, start = set(), 0
+        for end in range(0, len(parts), 2):
+            if end + 2 < len(parts) and not parts[end].endswith((".", "!", "?")):
+                continue
+            sentence = _small("".join(parts[start:end + 1]))
+            banned, prior, before, sets = False, "", "", _SETS.search(sentence)
+            for at in range(start, end + 1 if not _TELLS.search(sentence) else start, 2):
+                names_it = (before in _THING or banned and before in _BANNED or before in ("and", "or", "nor") and at - 4 in found
+                            or (prior or at == start + 2) and bool(_BAN.fullmatch(f"{prior} {before}".strip())))
+                if names_it and parts[at - 1].isspace() and _PLAIN.fullmatch(parts[at]):
+                    found.add(at)
+                prior, before = before, _small(parts[at])
+                banned = banned or not sets and bool(_NOT.fullmatch(before))
+            start = end + 2
+        return found
+
     def hide(self, text, also=(), only_value=False):
         """The text without what may be a credential. Nothing when too much of it would be missing to understand it.
 
@@ -123,7 +155,7 @@ class Ordinary:
         parts = _PARTS.split(text)
         out, named, told, linked, before, shown, hidden = [], False, False, False, "", 0, 0
         measured = gauge = answer = gone = listed = False
-        said = ""
+        said, things, lost = "", self._things(parts), False
         for at, part in enumerate(parts):
             if at % 2:
                 told, listed = told or named and not part.isspace(), listed or gone and "," in part
@@ -148,11 +180,12 @@ class Ordinary:
             elif only_value:
                 keep = not (value or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
             else:
-                keep = counted or not (value or number) and self._plain(part, after, also)
+                keep = counted or not (value or number) and (self._plain(part, after, also) or at in things and not lost)
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)
             told = verb or slash or told and low in _STILL
             gone, listed = not keep, False
+            lost = (lost or gone) and not part.endswith((".", "!", "?"))  # After a value the rest of it may follow.
             said = f"{said} {_small(part)}"[-300:]
             if part.endswith("?"):
                 answer = bool(_ASKED.search(said))
