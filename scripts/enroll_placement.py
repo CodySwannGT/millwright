@@ -33,22 +33,28 @@ def count(n):
     return "1 person" if n == 1 else f"{n} people"
 
 
+def answer(project, here, suggestion, why, action):
+    return dict(suggestion=suggestion, question=f"May everyone who runs this factory see everything in {project}?",
+                why=why, already_here=sorted(here), next=action)
+
+
+def ask(project, here, why):
+    return answer(project, here, "ask", why, f"Ask the person responsible for {project}. "
+                                             "If the answer is no, set up a separate factory for it.")
+
+
 def advise(project, repos, others):
     """Compare a project with those already here: `others` maps each one to its GitHub sources, None for a local one."""
     mine = [s if "url" in s else None for s in repos.values()]
-
-    def answer(suggestion, why, action):
-        return dict(suggestion=suggestion, question=f"May everyone who runs this factory see everything in {project}?",
-                    why=why, already_here=sorted(others), next=action)
-
     if not others:
-        return answer("here", ["It is the first project in this factory."],
+        return answer(project, others, "here", ["It is the first project in this factory."],
                       "Approve if the answer is yes. Ask again before adding another project.")
     known = [s for s in mine if s]
     here = [s for rows in others.values() for s in rows if s]
     if known and here and not {o.lower() for o in owners(known)} & {o.lower() for o in owners(here)}:
-        return answer("own_factory", [f"{project} belongs to {', '.join(sorted(owners(known)))} on GitHub. "
-                                      f"The projects already here belong to {', '.join(sorted(owners(here)))}."],
+        return answer(project, others, "own_factory",
+                      [f"{project} belongs to {', '.join(sorted(owners(known)))} on GitHub. "
+                       f"The projects already here belong to {', '.join(sorted(owners(here)))}."],
                       "Set up a separate factory, unless the person responsible confirms that the answer is yes.")
     seen, unknown = {}, []
     team = viewers(mine, seen)
@@ -70,7 +76,6 @@ def advise(project, repos, others):
     if unknown:
         why.append(f"Could not compare who can open {project} with: {', '.join(unknown)}.")
     if why:
-        return answer("ask", why, f"Ask the person responsible for {project}. "
-                                  "If the answer is no, set up a separate factory for it.")
-    return answer("here", ["The same people can open this project and every project already here."],
+        return ask(project, others, why)
+    return answer(project, others, "here", ["The same people can open this project and every project already here."],
                   "Approve if the answer is yes.")
