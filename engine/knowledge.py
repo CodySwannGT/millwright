@@ -354,6 +354,7 @@ def words(value):
 
 
 def search(c, a, *, at=None):
+    import intake
     project = a["project"]
     idx = c.need("index", project)
     at = now() if at is None else at
@@ -365,12 +366,14 @@ def search(c, a, *, at=None):
     # Search evidence and domain language, excluding administrative keys and timestamps.
     fields = ("id", "meaning", "aliases", "links", "rule", "scope", "labels", "answer", "rationale",
               "value", "question", "fields", "options", "recommendation", "evidence", "problem", "success",
-              "requirements", "exclusions", "acceptance", "recovery", "source")
+              "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind in ("term", "decision", "claim", "question", "prd"):
+    for kind in ("term", "decision", "claim", "question", "prd", "intake_question"):
         for f in c.all(kind):
             if f.get("project") != project:
+                continue
+            if kind == "intake_question" and not intake.told(f):
                 continue
             if kind == "decision":
                 f = governing(c, f["id"], project, at)
@@ -472,6 +475,7 @@ def pins(c, t, at=None):
 def brief(c, t, role):
     import checkpoint_context
     import feedback
+    import intake_words
     import ticket_investigation
     import ticket_refinement
     at = now()
@@ -524,6 +528,7 @@ def brief(c, t, role):
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
+        **({"written_context": intake_words.WORKER} if c.get("intake", t["project"]) else {}),
     )
 
 
