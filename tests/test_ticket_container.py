@@ -13,7 +13,8 @@ assert data["role"] == "foreman" and list(pathlib.Path().iterdir()) == [here]
 given = json.loads((here / "ticket.json").read_text())
 assert "report.json" in (here / "README.md").read_text() and "Friday" in (here / "source/site/hours.html").read_text()
 assert "Saturday is missing" in given["text"], given
-(here / "report.json").write_text(json.dumps(dict(ticket=given["ticket"], fill=json.loads(sys.argv[1]))))
+fill = {k: v for k, v in json.loads(sys.argv[1]).items() if k in given["fill_in"]}
+(here / "report.json").write_text(json.dumps(dict(ticket=given["ticket"], fill=fill)))
 print(json.dumps(dict(outcome="edited", model="local", usage=dict(input=0, output=0))))"""
 
 # It does what its ticket says, and the first time it also notices something else.
