@@ -1,0 +1,2 @@
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}}

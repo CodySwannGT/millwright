@@ -1,4 +1,4 @@
-"""Waiting for `delivery_readiness` and `economy_learn` in Rust. Synthetic projects, signals and missions for engine-rs/shadow/readiness.
+"""Full readiness reports. Synthetic projects, signals and missions for engine-rs/shadow/readiness.
 
 Nothing here is a measured objective: `economy_learn` (every objective measurement) and
 `delivery_readiness` (every full readiness report) are not in Rust yet, so the requests in this
