@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import deque
 from contextlib import nullcontext
 from pathlib import Path
 
@@ -161,6 +162,21 @@ def source_kind(file):
         return "automation"
 
 
+def _beside(body):
+    """The lines of code or settings that name a credential, and those around it that may hold its value."""
+    named, near, start, block = deque(sorted(credential_text.places(body))), set(), 0, False
+    if named:
+        for number, line in enumerate(body.splitlines(keepends=True), 1):
+            start += len(line)
+            block = block or "-----BEGIN" in line
+            if block or named and named[0] < start:
+                near.update(range(number - 1, number + 6))
+            block = block and "-----END" not in line
+            while named and named[0] < start:
+                named.popleft()
+    return near
+
+
 def index(c, p):
     import quality_git
     import quality_inventory
@@ -169,7 +185,7 @@ def index(c, p):
 
     readiness = readiness_inventory.start(c.root)
     readiness["guardrails"] = {}
-    rows, gaps, clients, withheld = [], [], [], 0
+    rows, gaps, clients, withheld, ordinary = [], [], [], 0, credential_text.Ordinary()
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
         rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"],
@@ -218,24 +234,36 @@ def index(c, p):
                             )
                 except (SyntaxError, ValueError, RecursionError):
                     gaps.append(file)
-            closed = ()
             if written:
-                found, titles, closed, left_out = prose.rows(ref, body)
+                found, titles, near = prose.rows(ref, body)
                 rows.extend(found)
-                withheld += left_out
                 # Headings and committed lessons are also found line by line.
                 if not file.startswith("docs/millwright/"):
                     rows.extend(titles)
                     continue
-            for i, line in enumerate(body.splitlines(), 1):
-                if i in closed or re.search(r"(?i)(token|password|secret|credential|private.key)", line):
+            else:
+                near = _beside(body)
+            lines = body.splitlines()
+            if not written and not file.endswith((".json", ".yaml", ".yml", ".toml")):
+                # In code a value stands in quotes. The rest is what the project calls things.
+                ordinary.add(credential_text.QUOTED.sub(" ", "\n".join(line for i, line in enumerate(lines, 1) if i not in near)))
+            for i, line in enumerate(lines, 1):
+                if re.search(r"(?i)(token|password|secret|credential|private.key)", line):
                     continue
                 if (file.startswith("docs/millwright/") and file.endswith(".md") and line.strip()) or re.search(
                     r"(?i)\b(schema|import|table|route|require|assert|test|interface|enum|from|class|const|event|version)\b|[0-9]|^#",
                     line,
                 ):
-                    if not credential_text.shaped(line):
-                        rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed"))
+                    rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed", **(dict(near=True) if i in near else {})))
+    for row in rows:
+        if "near" not in row and (row["kind"] != "observed" or row["path"].lower().endswith(prose.FILES)):
+            ordinary.add(row["text"])
+    for row in rows:
+        if row.pop("near", False):
+            shown = {k: ordinary.hide(row[k]) for k in ("text", "heading") if k in row}
+            if any(row[k] != text for k, text in shown.items()):
+                row.update(shown, withheld=credential_text.NOTE)
+                withheld += 1
     import quality
 
     quality.ingest(c, p, sources, reports=reports)

@@ -8,7 +8,9 @@ A worker should see the applicable decision even if the search term never appear
 
 `documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. Blocks of commands are found too.
 
-Text that names a password, token or key is never stored. The same goes for what belongs to it, such as the table column or the list below. The result then holds only the name, for example `password`, with the file and line, and `withheld` says to read it there. In a longer paragraph only that sentence is left out and marked. The reply of `ontology index` counts these places as `withheld`. Lines that look like a key are left out everywhere. This catches common shapes. A password that nothing announces cannot be recognized, so passwords must stay out of the repository.
+The index keeps likely credentials out. Where a section of a document names a password, token or key, or a file of code or settings does within a few lines, only words are stored that the project also uses elsewhere. Every other word becomes `[…]`: "The password for the desk is […]". A rule such as "Never log a password" stays readable. `withheld` on the result says to read the rest in the file, and the reply of `ontology index` counts these places.
+
+This has limits. A value can get through when nothing near it names a credential, when it is a word that the project uses for something else, or when it also stands somewhere without such a name. Passwords do not belong in a repository.
 
 An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 

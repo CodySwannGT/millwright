@@ -1,7 +1,4 @@
-"""What a project's own documents say, in whole paragraphs with the headings above them.
-
-A piece that names a credential is never stored. The index only says where to read it.
-"""
+"""What a project's own documents say, in whole paragraphs with the headings above them."""
 
 import math
 import re
@@ -13,11 +10,8 @@ import credential_text
 FILES = (".md", ".mdx", ".rst", ".adoc")
 KIND = "prose"
 LONGEST, TITLE, TRAIL = 1000, 200, 300
-WITHHELD = "This part names a credential, so it is not repeated here. Read it in the file."
-PARTLY = "A sentence marked [\u2026] names a credential, so it is not repeated here. Read it in the file."
-_ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s")
+_ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s+")
 _TITLE = re.compile(r"(#{1,6}|={1,6})\s+(\S.*)")
-_SENTENCE = re.compile(r"(?<=\w{5}[.!?])\s+(?=[^a-z\s])")  # Not after "Dr." or "e.g.". In doubt it stays one sentence.
 _FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
 
 
@@ -44,7 +38,7 @@ class _Reader:
         self.held.append(text)
 
     def flush(self, end):
-        text = ("\n" if self.form == "code" else " ").join(self.held).rstrip()
+        text = "\n".join(self.held).rstrip()
         if text:
             self.found.append(Piece(self.start, end, tuple(name for _, name in self.titles), text, self.form, self.indent))
         self.held, self.form = [], "text"
@@ -108,7 +102,7 @@ class _Reader:
                     self.fence = None
                 elif text or self.held:
                     self.add(number, line.rstrip(), "code")
-            elif self.style != "rst" and (found := _FENCE.match(text)) and "`" not in found[2]:
+            elif self.style != "rst" and (found := _FENCE.match(_ITEM.sub("", text, 1))) and "`" not in found[2]:
                 self.flush(number - 1)
                 self.fence = found[1]
             elif not text:
@@ -117,6 +111,7 @@ class _Reader:
             elif not any(map(str.isalnum, text)):
                 self.rule(number, text)
             elif found := self.heading(line, text):
+                self.table = False
                 self.flush(number - 1)
                 self.title(*found, text, number, number)
             else:
@@ -125,7 +120,7 @@ class _Reader:
                     self.flush(number - 1)
                 self.add(number, text, form, len(line) - len(line.lstrip()))
                 low = text.lower()
-                self.table = "</table" not in low and (self.table or "<table" in low)
+                self.table = "</table" not in low and (self.table or low.startswith("<table"))
         self.flush(len(lines))
         return self.found
 
@@ -147,112 +142,52 @@ def read(body, path="page.md"):
     return _Reader(style).read(body)
 
 
-def _named(text):
-    return credential_text.names(text) or (["credential"] if credential_text.shaped(text) else [])
+def near(found):
+    """Yield each piece, and whether a credential is named anywhere in its section or in a heading above it.
 
-
-def _heads(above):
-    """The names that count for everything below these headings, and those that count only for a few lone words."""
-    strict, loose = [], []
-    for title in above:
-        (loose if credential_text.topic(title) else strict).extend(_named(title))
-    return strict, loose
-
-
-def judged(found):
-    """Yield each piece with the names of credentials in it, and with those that it belongs to.
-
-    A value often stands apart from its name: below a heading, in a table column, or after "The password:".
+    A value often stands apart from its name: in the next paragraph, in a table column, or below a heading.
     """
-    table = root = lead = last = seen = None
+    section = []
+
+    def told():
+        named = any(credential_text.near(text) for text in (*section[0].above, *(piece.text for piece in section)))
+        return [(piece, named) for piece in section]
+
     for piece in found:
-        few = len(piece.text.split()) < 6
-        if piece.above != seen:
-            seen, (strict, loose) = piece.above, _heads(piece.above)
-        own = [] if piece.form == "title" and credential_text.topic(piece.text) else _named(piece.text)
-        if piece.form == "title":
-            root = lead = None
-        if piece.form != "row":
-            table = None
-        elif not last or last.form != "row" or piece.line - last.end > 2:
-            table = own
-        if root and piece.indent <= root[1]:
-            root = None
-        listed = piece.form in ("item", "row")
-        yield piece, own, sorted({*strict, *(loose if few and piece.form != "title" else ()), *(table or ()), *(root[0] if root else ()),
-                                  *(lead[0] if lead and (lead[1] or listed) else ())})
-        if own and piece.form == "item" and not root:
-            root = own, piece.indent
-        last_sign = piece.text.rstrip("*_` ")[-1:]
-        if own and piece.form != "title" and (last_sign in (":", "\uff1a") or last_sign not in ".!?\u3002" and len(piece.text.split()) < 5):
-            lead = own, True
-        else:
-            lead = (lead[0], False) if lead and listed else None
-        last = piece
-
-
-def _trail(above):
-    """The headings as one line. From one like "Admin password" on, only the name of the credential is left."""
-    shown = []
-    for title in above:
-        if (named := _named(title)) and not credential_text.topic(title):
-            shown.append(" ".join(named))
-            break
-        shown.append(title)
-    return " > ".join(shown)[-TRAIL:]
-
-
-def _without(text):
-    """The text with a mark for each sentence that names a credential. Return nothing when no other sentence is left."""
-    out, hidden, left = [], False, False
-    for sentence in _SENTENCE.split(text):
-        named = _named(sentence)
-        if named or hidden and (len(sentence.split()) < 6 or before.endswith((":", "\uff1a"))):
-            if named or not out:
-                out.append("[" + " ".join([*named, "\u2026"]) + "]")
-            hidden = True
-        else:
-            out.append(sentence)
-            hidden, left = False, True
-        before = sentence
-    return " ".join(out) if left else None
+        if section and piece.form == "title":
+            yield from told()
+            section = []
+        section.append(piece)
+    if section:
+        yield from told()
 
 
 def _cut(text, code):
-    while len(text) > LONGEST:
+    """Yield the parts of a long text, each with the number of lines before it."""
+    flat, start = text if code else text.replace("\n", " "), 0
+    while len(flat) - start > LONGEST:
         marks = ("\n",) if code else (". ", " ")
-        cut = next((at + (mark == ". ") for mark in marks if (at := text.rfind(mark, 0, LONGEST)) > 0), LONGEST)
-        yield text[:cut].strip()
-        text = text[cut:].strip("\n") if code else text[cut:].strip()
-    if text:
-        yield text
+        cut = next((at + 1 for mark in marks if (at := flat.rfind(mark, start, start + LONGEST)) > start), start + LONGEST)
+        yield text.count("\n", 0, start), flat[start:cut].strip()
+        start = cut + (len(flat[cut:cut + 100]) - len(flat[cut:cut + 100].lstrip("\n" if code else None)))
+    if flat[start:].strip():
+        yield text.count("\n", 0, start), flat[start:].rstrip() if code else flat[start:].strip()
 
 
 def rows(ref, body):
-    """The searchable pieces, the headings, the lines nobody may show, and how many pieces were kept back."""
-    pieces, titles, closed, count, seen, heading, before = [], [], set(), 0, None, "", None
-    for piece, own, around in judged(read(body, ref["path"])):
-        if piece.above != seen:
-            seen, heading = piece.above, _trail(piece.above)
-        at = dict(**ref, line=piece.line, heading=heading, kind=KIND)
-        if named := sorted({*own, *around}):
-            closed.update(range(piece.line, piece.end + 1))
-            count += piece.form != "title"
-            if not around and piece.form in ("text", "item") and (text := _without(piece.text)):
-                before = None
-                pieces.extend(dict(at, text=part, withheld=PARTLY) for part in _cut(text, False))
-            elif before and before["heading"] == heading:  # One hint for each run of them.
-                before["text"] = " ".join(sorted({*before["text"].split(" "), *named}))
-            else:
-                before = dict(at, text=" ".join(named), withheld=WITHHELD)
-                pieces.append(before)
-            continue
-        before = None
+    """The searchable pieces, the headings, and the lines near a credential. Rows marked `near` still need `hide`."""
+    pieces, titles, lines = [], [], set()
+    for piece, named in near(read(body, ref["path"])):
+        mark = dict(near=True) if named else {}
+        if named:
+            lines.update(range(piece.line, piece.end + 1))
         if piece.form == "title":
-            titles.append(dict(**ref, line=piece.line, text=piece.text, kind="observed"))
-        else:
-            pieces.extend(dict(at, text=text) for text in _cut(piece.text, piece.form == "code"))
-    return pieces, titles, closed, count
+            titles.append(dict(**ref, line=piece.line, text=piece.text, kind="observed", **mark))
+            continue
+        heading = " > ".join(piece.above)[-TRAIL:]
+        pieces.extend(dict(**ref, line=piece.line + down, text=text, heading=heading, kind=KIND, **mark)
+                      for down, text in _cut(piece.text, piece.form == "code"))
+    return pieces, titles, lines
 
 
 def rank(found, query, words, limit, also=()):
