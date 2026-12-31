@@ -2,9 +2,9 @@
 //! signal disposition.
 //!
 //! Calls into code that is not in Rust yet are `pending`: `work.submit`'s own pending calls
-//! (`work::submit_ported`: a new incident ticket), `delivery.preflight` (inside
-//! `publication.check_pull_request`) and `delivery.guard` (pull requests through a GitHub App), and
-//! the GitHub App transport inside `github_app.api`. Operations reached through `c.call`
+//! (`work::submit_ported`: a new incident ticket), and `delivery.preflight` (inside
+//! `publication.check_pull_request`) and `delivery.guard` (pull requests through a GitHub App)
+//! where `publication` still has them. Operations reached through `c.call`
 //! (`ticket.submit`, `decision.answer`, `ontology.search`, `release.rollback`) run through
 //! `crate::call`, which hands the request to Python while their owners are not ported. Where such a
 //! call could follow a network request (`sync`, `relay`, `chat.receive`, `signals.accept`), the path
@@ -710,7 +710,7 @@ fn http_ready(r: &Value, path: &str) -> Result<(), Error> {
         return Ok(());
     }
     if py::truthy(get(r, "github_app")?) {
-        return Err(crate::pending("github_app.api HTTPS transport"));
+        return github_app::readable_target(path);
     }
     let url = format!("{}{}", py::str(at(r, "origin")?), path);
     match transport::prepare(&url) {

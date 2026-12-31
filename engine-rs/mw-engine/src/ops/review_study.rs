@@ -1,7 +1,5 @@
 //! Port of `engine/review_study.py`: compare independent reviews on the same frozen examples,
 //! outside live routing. Helper only: `scripts/reviewer.py` calls `historical` and `compare`.
-//!
-//! Not in Rust yet (`pending`): `delivery.git` (here and inside `code_review.material`).
 
 use super::review_protocol::{EFFORTS, packet, validate};
 use crate::py;
@@ -18,9 +16,15 @@ fn hash(v: &Value) -> Result<String, Error> {
     mw_core::digest(v).map_err(|_| Error::raised("ValueError"))
 }
 
-/// `delivery.git(repo, *args, binary=...)`: not in Rust yet.
-fn git(_repo: &Path, _args: &[&str]) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("delivery.git"))
+/// `delivery.git(repo, *args, binary=True)`.
+fn git(repo: &Path, args: &[&str]) -> Result<Vec<u8>, Error> {
+    let Some(repo) = repo.to_str() else {
+        return Err(mw_store::Error::new(
+            mw_store::FALLBACK,
+            "a repository path that is not UTF-8",
+        ));
+    };
+    super::delivery::git_bytes(repo, args, None)
 }
 
 /// `delivery.git(repo, *args)`: decoded and stripped.
@@ -278,8 +282,8 @@ pub fn compare(repo: &Path, study: &Value) -> Result<Value, Error> {
 mod tests {
     use super::*;
 
-    /// Outcomes of `review_study.compare` and `historical` from Python 3.14 for inputs that are
-    /// decided before any Git read (`python3 -I -B -c` with `engine/` on `sys.path`).
+    /// Outcomes of `review_study.compare` and `historical` from Python 3.14, including a failing
+    /// Git read of /nonexistent (`tests/vectors/review_study.py`).
     #[test]
     fn validation_matches_python() {
         let vectors = include_str!("../../tests/vectors/review_study.json");
