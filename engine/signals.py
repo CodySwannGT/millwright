@@ -322,13 +322,16 @@ def clean(text, *, limit=500):
     return " ".join(text.split())[:limit]
 
 
+LEFT_OUT = "[title left out, it seems to hold a credential "
+
+
 def heading(title):
     """The title of one ticket. One that seems to hold a credential is left out and stops no other ticket."""
     require(isinstance(title, str), "invalid_page")
     try:
         return clean(title)
     except Error:
-        return "[title left out, it seems to hold a credential " + digest(title)[:12] + "]"
+        return LEFT_OUT + digest(title)[:12] + "]"
 
 
 def github_links(c, route):
