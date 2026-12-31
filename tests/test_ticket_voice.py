@@ -620,6 +620,20 @@ class Voice(Case):
         self.speak(later=200)
         self.assertEqual([q["state"] for q in self.c.all("question")], ["answered"])
 
+    def test_answers_that_settle_nothing_end_with_a_word_on_the_ticket(self):
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill={}, ask=[dict(ASK, question=f"Which day, {n}?")]) for n in range(ticket_prepare.RUNS)]
+        self.new(self.KEY)
+        for _ in range(ticket_prepare.RUNS):
+            self.turn()
+            self.speak(later=200)
+            self.note(self.KEY, "I am not sure")
+            self.speak(later=200)
+        self.turn()
+        self.speak(later=200)
+        self.assertIn("could not work out what to change here", self.notes[self.KEY][-1]["text"])
+        self.assertEqual(len(self.notes[self.KEY]), 2 * ticket_prepare.RUNS + 1)
+
     def test_a_title_that_looks_like_a_key_says_what_to_do_about_it(self):
         self.turn_on(tell=TELL)
         self.new(self.KEY, title="Rotate " + "gh" + "p_" + "a1" * 18)
