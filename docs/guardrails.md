@@ -19,10 +19,10 @@ There are ten fixed areas: behavior, code, review, secrets, security, load, acce
 
 ```sh
 millwright guardrail.look '{"project":"portal","output":"/ABSOLUTE/NEW/FOLDER"}'
-millwright guardrail.record '{"project":"portal","look":"LOOK_ID","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
+millwright guardrail.record '{"project":"portal","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
 ```
 
-The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. `guardrail.look` returns the `look` ID.
+The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. The report names the look it belongs to. A report from an earlier look is refused, because its answers and line numbers are about older source.
 
 Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
 

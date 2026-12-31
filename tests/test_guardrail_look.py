@@ -4,13 +4,16 @@ from pathlib import Path
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+from test_control import repo
 import test_guardrail_answers as shared
 from test_guardrail_answers import ROOT, WORKFLOW, core
 
 sys.path.insert(0, str(ROOT / "engine"))
 try:
     import guardrail_look
+    import intake
 finally:
     sys.path.pop(0)
 
@@ -25,14 +28,14 @@ class Look(shared.Case):
         self.root = Path(folder.name).resolve()
 
     def look(self, name="look", **extra):
-        self.given = self.c.call("guardrail.look", dict(project="p", output=str(self.root / name), **extra))
+        self.given = self.c.call("guardrail.look", dict(dict(project="p", output=str(self.root / name)), **extra))
         self.folder = Path(self.given["output"])
         return json.loads((self.folder / "questions.json").read_text())
 
     def report(self, *rows, raw=None, look=None):
         path = self.folder / "report.json"
-        path.write_text(json.dumps(rows) if raw is None else raw)
-        return self.c.call("guardrail.record", dict(project="p", look=look or self.given["look"], report=str(path)))
+        path.write_text(json.dumps(dict(look=look or self.given["look"], answers=rows)) if raw is None else raw)
+        return self.c.call("guardrail.record", dict(project="p", report=str(path)))
 
     def row(self, question="security.attack", state="covered", **extra):
         evidence = [dict(kind="source", repo="src", path="scan.yml", line=2)] if state in ("covered", "partial") else []
@@ -44,6 +47,7 @@ class Look(shared.Case):
     def test_an_agent_gets_every_question_and_the_source_and_nothing_private(self):
         self.commit(**{".env": "MODE=test\n"})
         asked = self.look()
+        self.assertEqual(asked["look"], self.given["look"])
         self.assertEqual(len(asked["questions"]), sum(len(a["questions"]) for a in self.view()["areas"].values()))
         source = self.folder / "source" / "src"
         self.assertEqual((source / "scan.yml").read_text(), WORKFLOW)
@@ -112,6 +116,76 @@ class Look(shared.Case):
         self.assertEqual(self.question("security.attack")["evidence"][0]["line"], 3)
         self.assertEqual([(r["question"], r["code"]) for r in result["refused"]], [("security.code", "stale_source")])
 
+    def test_a_line_with_fewer_copies_left_has_to_be_read_again(self):
+        twice = "scan:\n  - run: scan_all\n  - run: other\n  - run: scan_all\n"
+        self.commit(**{"scan.yml": twice})
+        self.look()
+        self.commit(**{"scan.yml": "scan:\n  - run: other\n  - run: scan_all\n"})
+        self.assertEqual(self.refused(self.row()), {"security.attack": "stale_source"})
+
+    def test_a_replacement_cannot_hide_an_answer_given_during_the_look(self):
+        self.look()
+        self.answer("security.attack", "missing")
+        new = self.row("security.pentest", ask="Did a firm try to get in?", replaces="security.attack")
+        self.assertEqual(self.refused(new), {"security.pentest": "stale_revision"})
+        self.assertEqual(self.question("security.attack")["state"], "missing")
+        # An answer from this same report is no surprise to its author.
+        self.look("second", all=True)
+        result = self.report(self.row(state="missing"), new)
+        self.assertEqual([r["question"] for r in result["recorded"]], ["security.attack", "security.pentest"])
+
+    def test_the_reply_can_be_read_whatever_the_report_held(self):
+        self.look()
+        odd = "\ud800"
+        result = self.report(self.row(), self.row(odd), self.row("load.speed", why=odd, evidence=[]))
+        json.dumps(result, ensure_ascii=False).encode()
+        self.assertEqual(([r["question"] for r in result["recorded"]], [r["question"] for r in result["refused"]]),
+                         (["security.attack"], ["?", "load.speed"]))
+
+    def test_a_repository_that_cannot_be_read_to_the_end_is_left_out_whole(self):
+        def fail(p, repo, revision, folder):
+            (folder / "first.txt").write_text("only half")
+            raise core.Error("source_unavailable")
+
+        web = self.root / "web"
+        repo(web, {"readme.txt": "Hello\n"})
+        self.c.call("project.adopt", dict(id="m", repos={"src": str(self.src), "web": str(web)}, policy={}))
+        real = intake._export
+
+        def export(p, name, *rest):
+            return (fail if name == "web" else real)(p, name, *rest)
+
+        with patch.object(intake, "_export", export):
+            asked = self.look(project="m")
+        self.assertEqual(asked["unread_repositories"], dict(web="source_unavailable"))
+        self.assertEqual(sorted(x.name for x in (self.folder / "source").iterdir()), ["src"])
+        guide = (self.folder / "README.md").read_text()
+        self.assertTrue("`unread_repositories`" in guide and "`left_out`" in guide)
+
+    def test_places_that_can_never_be_evidence_are_not_read(self):
+        self.look()
+        self.commit(**{"notes.md": "Moved on.\n"})
+        wrong = "..", ".git/config", ".env", "/etc/hosts"
+        bad = [dict(kind="source", repo="src", path=path, line=1) for path in wrong]
+        many = [dict(kind="source", repo="src", path=f"f{n}.txt", line=1) for n in range(9)]
+        with patch.object(shared.answers, "_lines", wraps=shared.answers._lines) as read:
+            result = self.report(self.row("load.speed", evidence=bad), self.row("load.capacity", evidence=many),
+                                 self.row())
+        self.assertEqual([r["question"] for r in result["recorded"]], ["security.attack"])
+        self.assertEqual({path for call in read.call_args_list for _, path in call.args[2]}, {"scan.yml"})
+
+    def test_a_refusal_says_what_to_change(self):
+        self.look()
+        now = core.now()
+        run = dict(kind="run", ref="https://ci.example.com/runs/7", at=now - 60, until=now + 60, caught="nothing")
+        result = self.report(
+            self.row("load.speed", evidence=[dict(run, ref=run["ref"] + "?tab=1")]),
+            self.row("load.capacity", evidence=[dict(run, at=now - 401 * shared.DAY)]),
+            self.row("security.staff", ask="Can they still get in?", replaces="load.speed"))
+        self.assertEqual([r["code"] for r in result["refused"]],
+                         ["invalid_evidence", "invalid_evidence_dates", "invalid_replacement"])
+        self.assertTrue(all(r["detail"] for r in result["refused"]))
+
     def test_a_second_look_asks_only_what_needs_another_look(self):
         self.look()
         self.report(self.row(), self.row("running.alarms", "missing"))
@@ -136,6 +210,7 @@ class Look(shared.Case):
         for code, call in (("look_replaced", lambda: self.report(self.row(), look=old)),
                            ("invalid_report", lambda: self.report(raw="{not json")),
                            ("invalid_report", lambda: self.report(raw="{}")),
+                           ("invalid_report", lambda: self.report(raw=json.dumps([self.row()]))),
                            ("invalid_report", lambda: self.report())):
             with self.assertRaises(core.Error) as caught:
                 call()
