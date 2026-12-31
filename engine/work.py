@@ -257,7 +257,7 @@ def tracker_ready(c, p, t, *, internal=False):
             and link.get("revision") == t.get("tracker_revision"))
 
 
-def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
+def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
     reasons = []
     reads = reads or _QueueReads(c)
     p = c.need("project", t["project"])
@@ -379,8 +379,9 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    # A finished draft may go on, because that starts no session. If it needs one after all, `run` looks again.
-    if counted(t) >= t.get("max_attempts", 4) and not drafted(t):
+    # Only `run` on this machine can move a finished draft without a session, so only that goes past the limit. If a
+    # session is needed after all, `run` looks again.
+    if counted(t) >= t.get("max_attempts", 4) and not (drafted(t) and (worker == "local" if moves is None else moves)):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -551,18 +552,19 @@ def explain(c, t, preview=False, *, reads=None):
     )
 
 
-def claim(c, a, *, comparison=False):
+def claim(c, a, *, comparison=False, moves=False):
+    """Reserve a ticket for one attempt. `moves` is for a caller that moves a finished draft instead of a session."""
     worker = a.get("worker", "local")
     w = c.need("worker", worker)
     if a.get("ticket"):
         t = c.need("ticket", a["ticket"])
     else:
         reads = _QueueReads(c)
-        t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads)), None)
+        t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads, moves=moves)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
     require(worker == "local" or ticket_start.portable(c, c.need("project", t["project"]), t), "denied")
-    reasons = blockers(c, t, worker=worker, comparison=comparison)
+    reasons = blockers(c, t, worker=worker, comparison=comparison, moves=moves)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
     # The route of a worker on another machine is the offline one: it was checked above.
@@ -612,6 +614,7 @@ def claim(c, a, *, comparison=False):
         tries=t["tries"] + 1,
         route=route,
         frozen=t.get("frozen", route["forecast"]),
+        **({} if moves else {"drafted": None}),  # A session starts from the draft, so it is no longer finished work.
         **standing_yes,
     )
     return slot
@@ -744,7 +747,7 @@ def run(c, a):
         require(slot["fence"] == a["continue"], "stale_attempt")
         slot = waited(c, slot["id"])
     else:
-        slot = claim(c, a)
+        slot = claim(c, a, moves=True)
     tid = slot["ticket"]
     t = c.need("ticket", tid)
     require(t["role"] != "evaluation", "protected_evaluation")

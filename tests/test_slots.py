@@ -166,6 +166,63 @@ class Slots(unittest.TestCase):
             self.c.call("run", dict(ticket="T1"))
         self.assertTrue(session.called)
 
+    def moved(self, **extra):
+        """A finished draft of T1 that only has to move to a new base."""
+        self.ticket(1, **extra)
+        self.c.call("run", dict(ticket="T1", until="commit"))
+        self.ticket(2)
+        self.c.call("run", dict(ticket="T2"))
+        with self.assertRaises(Error) as raised:
+            self.go_on(self.c.need("attempt", self.at(1)["attempt"]))
+        self.assertEqual((raised.exception.code, work.drafted(self.at(1))), ("stale_base", True))
+
+    def takers(self):
+        """Every way to take a ticket that leads to a session, by name."""
+        p = self.c.need("project", "docs")
+        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(
+            p["policy"], workers=["far"], worker_transfer_mib=16)))
+        self.c.put("worker", "far", dict(self.c.need("worker", "local"), id="far", roles=["implementation"], qualified=True))
+        self.c.commit()
+        key = lambda: dict(ticket="T1", expected=self.at(1)["rev"])
+
+        def far(op, **more):
+            with mock.multiple(self.c, role="worker", actor="far"):
+                return self.c.call(op, dict(key(), **more))
+        return {
+            "claim": lambda: self.c.call("claim", key()),
+            "claim for another machine": lambda: work.claim(self.c, dict(key(), worker="far")),
+            "assignment": lambda: self.c.call("foreman", dict(assign="T1", expected=self.at(1)["rev"])),
+            "worker.pull": lambda: far("worker.pull"),
+            "worker.checkout": lambda: far("worker.checkout", mib=16),
+        }
+
+    def test_only_the_run_that_moves_a_draft_goes_past_the_limit(self):
+        self.moved(max_attempts=1)
+        before = self.at(1), self.c.all("attempt"), self.c.all("reservation")
+        for name, take in self.takers().items():
+            with self.subTest(name):
+                with self.assertRaises(Error) as raised:
+                    take()
+                self.assertEqual((raised.exception.code, str(raised.exception)), ("ineligible", '["attempt_limit"]'))
+                self.assertEqual((self.at(1), self.c.all("attempt"), self.c.all("reservation")), before)
+        self.assertEqual(work.blockers(self.c, self.at(1), worker="far"), ["attempt_limit"])
+        self.assertEqual(work.blockers(self.c, self.at(1)), [])
+        with mock("agents.launch", side_effect=AssertionError("paid for a session beyond the limit")):
+            self.assertEqual(self.c.call("run", dict(ticket="T1"))["state"], "completed")
+
+    def test_a_claim_without_a_ticket_passes_over_a_draft_at_its_limit(self):
+        self.moved(max_attempts=1)
+        self.ticket(3)
+        self.assertEqual(self.c.call("claim", {})["ticket"], "T3")
+
+    def test_a_draft_that_somebody_takes_for_a_session_counts_from_then_on(self):
+        self.moved(max_attempts=2)
+        slot = self.c.call("claim", dict(ticket="T1"))
+        self.assertEqual((work.drafted(self.at(1)), work.counted(self.at(1))), (False, 2))
+        self.assertTrue(self.at(1)["checkpoint"])  # The session starts from it.
+        work.finish(self.c, slot, "repair", "checks_failed")
+        self.assertEqual(work.blockers(self.c, self.at(1)), ["attempt_limit"])
+
     def test_a_ticket_that_changed_since_its_draft_needs_an_ordinary_attempt(self):
         for limit, state in ((1, "suspended"), (2, None)):
             with self.subTest(limit):

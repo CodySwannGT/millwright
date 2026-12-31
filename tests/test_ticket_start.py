@@ -255,7 +255,7 @@ class Running(Start):
         # Its own failures still count.
         for _ in range(3):
             slot = self.c.call("claim", dict(ticket=t["id"]))
-            work.finish(self.c, slot, "repair", "checks_failed", drafted=None)  # `run` clears it before it goes on.
+            work.finish(self.c, slot, "repair", "checks_failed")
         self.assertEqual(work.blockers(self.c, self.c.need("ticket", t["id"])), ["attempt_limit"])
 
     def test_finished_work_that_the_owner_stopped_is_not_paid_for_twice(self):
