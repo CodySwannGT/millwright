@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 try:
     import agents
     import guardrail_look
+    import guardrails
     import intake
     import standing
     import work
@@ -225,6 +226,48 @@ class Watch(shared.Case):
                 (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[self.row("load.speed")])))
                 self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
         self.assertEqual(self.view()["examination"]["due"], len(shared.QUESTIONS) - 1)
+
+    def test_sending_a_report_again_says_nothing_about_what_changed_since(self):
+        """Nobody was shown the change, so it still needs a look."""
+        def person():
+            self.c.call("guardrail.correct", dict(
+                project="p", question="load.speed", state="missing", said="That run was for another site",
+                expected=self.question("load.speed")["revision"]))
+
+        def proof_ran_out():
+            self.clock[0] += 40 * DAY
+
+        for change in (person, proof_ran_out):
+            for again in ("load.speed", "running.alarms"):
+                with self.subTest(change.__name__, again=again), tempfile.TemporaryDirectory() as folder:
+                    for kind in ("guardrail_answer", "guardrail_look"):
+                        self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                    proof = self.ran(until=self.clock[0] + 30 * DAY)
+                    rows = {"load.speed": self.row("load.speed", "covered", evidence=[proof]),
+                            "running.alarms": self.row("running.alarms")}
+                    hand = Path(folder).resolve() / "look"
+                    look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+
+                    def send(question):
+                        (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[rows[question]])))
+                        return self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
+
+                    send("load.speed")
+                    before = self.view()["examination"]["due"]
+                    change()
+                    self.assertEqual(self.question("load.speed")["next"], "look" if change is person else "recheck")
+                    self.assertEqual(self.view()["examination"]["due"], before + 1)
+                    self.assertEqual(send(again)["already"], ["load.speed"] if again == "load.speed" else [])
+                    self.assertEqual(self.view()["examination"]["due"], before + (again == "load.speed"))
+                    self.assertIn("load.speed", self.due())
+
+    def due(self):
+        project = self.c.need("project", "p")
+        view = guardrails.coverage(self.c, project)
+        seen = guardrail_look._seen(self.c.need("guardrail_look", "p"), shared.answers._pins(project))
+        marks = {k: guardrail_look._mark(q) for k, q in guardrail_look._questions(view).items()}
+        return {q for row in view[1] if row["do"] in guardrail_look.DUE for q in row["questions"]
+                if seen.get(q) != marks[q]}
 
     def test_a_look_begun_before_the_update_can_still_be_handed_in(self):
         with tempfile.TemporaryDirectory() as folder:

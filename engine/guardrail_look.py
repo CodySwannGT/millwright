@@ -188,6 +188,7 @@ def look(c, p, a, state, view, alone=False):
                                          last=before.get("last"), seen=_seen(before, pins),
                                          tried=tried,
                                          asked=[q["id"] for q in asked],
+                                         shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
                 unread_repositories=unread)
@@ -315,13 +316,18 @@ def record(c, p, a, context, alone=False):
             refused.append(dict(question=name and _plain(name, 80), code=e.code,
                                 **({"detail": _plain(e.message, 300)} if e.message != e.code else {})))
     # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
-    # report would end every look, or a question nobody can answer would use them all up.
+    # report would end every look, or a question nobody can answer would use them all up. An agent has had its say
+    # only about what it was shown: sending a report again says nothing about what changed since.
     rows, looked, still_open = _questions(guardrails.coverage(c, p)), {}, {}
-    seen, tried = held.get("seen", {}), held.get("tried", {})
+    seen, tried, shown = held.get("seen", {}), held.get("tried", {}), held.get("shown", {})
     for q in {*held["asked"], *done} & set(rows):
         revision = rows[q]["revision"]
-        if q in done or tried.get(q) == revision:
-            looked[q] = _mark(rows[q])
+        if q in done:
+            # A row recorded by a version that kept no marks gets one now, if nobody has touched it since.
+            if q not in held["done"] or q not in seen and revision == done[q]:
+                looked[q] = _mark(rows[q])
+        elif tried.get(q) == revision:
+            looked[q] = shown.get(q) or _mark(rows[q])
         elif revision == held["expected"].get(q, 0):
             still_open[q] = revision
     c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},
