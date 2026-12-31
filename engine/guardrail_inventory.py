@@ -24,7 +24,8 @@ TOOLS = {
     "types": "tsc tsconfig typecheck type-check mypy pyright phpstan psalm sorbet",
     "build": "build compile",
     "structure": "architecture dependency-cruiser madge complexity max-depth max-lines max-params boundaries",
-    "unused": "knip depcheck no-unused-vars unused-imports no-unused-modules",
+    "unused": "knip depcheck no-unused-vars unused-imports no-unused-modules vulture deadcode periphery "
+              "machete cargo-machete udeps cargo-udeps dead_code unused",
     "tests": "test pytest unittest rspec jest vitest",
     "effectiveness": "mutant stryker mutation mutmut",
     "coverage": "codecov nycrc c8rc coveragerc simplecov coverage vitest-coverage",
@@ -44,7 +45,8 @@ TOOLS = {
     "custom": "",
 }
 _BY_NAME = {name: prop for prop, names in TOOLS.items() for name in names.split()}
-_EXEC = re.compile(r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo|bundle exec|"
+_EXEC = re.compile(r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|"
+                   r"(?:uv|poetry|pipx|swift|mint|go) run|uvx|go tool|"
                    r"python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+)?(?:[.\w/-]+/)?([a-z0-9][\w.-]*)"
                    r"(?![\w.-]|\s+(?:install|init|--version)\b)", re.I)
 _FLOOR = re.compile(r"(?<![\w-])--cov-fail-under(?:=|\s+)(\d{1,6}(?:\.\d{1,6})?)(?=\s|$|['\"])")
@@ -78,6 +80,8 @@ def _properties(row):
     key = row["id"].lower()
     if row["kind"] == "threshold" and _THRESHOLD.search(key):
         return {"coverage"}
+    if row.get("value") == "allow":
+        return set()
     ids = [key, key.rsplit("/", 1)[-1], key.partition("/")[0]]
     if row["kind"] in ("rule", "threshold", "policy"):
         ids.append(row["tool"].lower())

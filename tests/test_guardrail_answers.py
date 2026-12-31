@@ -19,6 +19,7 @@ try:
     import guardrail_answers as answers
     import guardrail_corrections as corrections
     import guardrail_inventory
+    import quality_inventory
     from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
 finally:
     sys.path.pop(0)
@@ -98,11 +99,52 @@ class Vocabulary(unittest.TestCase):
             self.assertTrue(item["ask"].endswith("?"), name)
             self.assertTrue(item["examples"], name)
 
+    def test_unused_code_tools_are_noticed_in_every_language(self):
+        def noticed(path, text):
+            files = {path: text.encode()}
+            found = dict(quality_inventory.inventory(files), revision="x", skipped=[])
+            return bool(guardrail_inventory.capture(files, found)["counts"].get("unused"))
+
+        workflow = "jobs:\n  a:\n    steps:\n      - run: {}\n"
+        for command in ("npx knip", "vulture src", "uv run vulture src", "python -m vulture src", "periphery scan",
+                        "mint run periphery scan", "cargo machete", "cargo +nightly udeps", "deadcode ./...",
+                        "go run golang.org/x/tools/cmd/deadcode@latest ./..."):
+            self.assertTrue(noticed(".github/workflows/ci.yml", workflow.format(command)), command)
+        for command in ("pip install vulture", "cargo install cargo-machete", "echo unused", "go run ./cmd/server"):
+            self.assertFalse(noticed(".github/workflows/ci.yml", workflow.format(command)), command)
+        self.assertTrue(noticed("Cargo.toml", '[lints.rust]\ndead_code = "deny"\n'))
+        self.assertFalse(noticed("Cargo.toml", '[lints.rust]\ndead_code = "allow"\n'))
+
     def test_risk_hints_match_the_scanner(self):
         self.assertEqual(set(RISKS), set(guardrail_inventory._HINTS))
 
 
 class Answers(Case):
+    def test_finding_out_why_and_who_can_get_in_take_any_answer_and_no_tool_passes(self):
+        self.start()
+        self.commit(**{"ci.yml": WORKFLOW, "Makefile": "watch:\n\tprometheus --config x\ndead:\n\tvulture src\n"})
+        self.c.call("ontology.index", dict(project="p"))
+        for name in ("running.cause", "security.entry", "code.unused"):
+            self.assertEqual((self.question(name)["state"], self.question(name)["next"]), ("unknown", "look"))
+        self.assertEqual(self.question("running.cause")["leads"], [dict(property="monitoring", tools=["prometheus"])])
+        self.assertEqual(self.question("code.unused")["leads"], [dict(property="unused", tools=["vulture"])])
+        self.assertEqual(self.question("security.entry")["leads"], [])
+        for name in ("running.cause", "security.entry"):
+            self.answer(name, "covered", evidence=[self.ran()])
+            self.assertEqual(self.question(name)["state"], "covered")
+
+    def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
+        self.start()
+        with patch.dict(QUESTIONS):
+            del QUESTIONS["running.cause"]
+            self.answer("running.cause", "covered", ask="Can we tell what went wrong?", evidence=[self.ran()])
+        # Nobody has answered the built-in question yet, so the report shows the one they did answer.
+        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
+                         ("covered", "Can we tell what went wrong?"))
+        self.answer("running.cause", "missing", expected=1)
+        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
+                         ("missing", QUESTIONS["running.cause"]["ask"]))
+
     def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
         self.start()
         view = self.view()
