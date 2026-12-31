@@ -2477,6 +2477,39 @@ fn export(
     Ok((receipt, exported))
 }
 
+/// `ops.elsewhere(reply)`: a restore reply that belongs to another writer keeps what it produced,
+/// never as a success.
+fn elsewhere(mut reply: Value) -> Value {
+    reply["ok"] = json!(false);
+    reply["reason"] = json!("RESTORED_ELSEWHERE");
+    reply["next"] = json!("Inspect this home's restore records.");
+    reply["message"] =
+        json!("This request restored an earlier writer. Its result names that archive and fence.");
+    reply
+}
+
+/// `ops.readback(c, reply)`: a stored restore success counts only while this home holds the writer
+/// fence it produced. Readers up to 1.40.48 copy an archived success verbatim, so the live writer
+/// decides at replay. The reply never covers a retirement custody receipt.
+pub fn readback(c: &Store, reply: Value) -> Result<Value, Error> {
+    if reply.get("ok") != Some(&Value::Bool(true)) {
+        return Ok(reply);
+    }
+    let writer = match py::json::loads_str(&private(&c.home.join("writer.json"))?) {
+        Ok(v) => v,
+        Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
+        Err(py::json::Loads::Unrepresentable) => return Err(Error::raised("ValueError")),
+    };
+    let live = hash(py::item(&writer, "token")?)?;
+    let result = reply.get("result");
+    if result.is_some_and(Value::is_object)
+        && result.and_then(|r| r.get("fence")) == Some(&json!(live))
+    {
+        return Ok(reply);
+    }
+    Ok(elsewhere(reply))
+}
+
 /// `restore(c, a, checked)`: fresh host only.
 fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
     let expected = py::get(a, "snapshot_audit", &Value::Null)?.clone();
@@ -2915,14 +2948,7 @@ fn import_database(c: &mut Store, p: &Path, meta: &Value, ledger: &str) -> Resul
             Some("restore" | "restore.checked")
         ) && reply.get("ok") == Some(&Value::Bool(true));
         if reply.is_object() && restored {
-            let mut reply = reply;
-            reply["ok"] = json!(false);
-            reply["reason"] = json!("RESTORED_ELSEWHERE");
-            reply["next"] = json!("Inspect this home's restore records.");
-            reply["message"] = json!(
-                "This request restored an earlier writer. Its result names that archive and fence."
-            );
-            let text = canonical(&reply).map_err(|_| Error::raised("ValueError"))?;
+            let text = canonical(&elsewhere(reply)).map_err(|_| Error::raised("ValueError"))?;
             c.db()
                 .execute(
                     "update requests set response=? where id=?",

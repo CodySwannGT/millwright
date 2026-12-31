@@ -20,7 +20,8 @@
 //!   just past the transfer both read the reply back. A request first sent with an explicit target
 //!   is refused under that stale target and reads back under the restored instance. A later
 //!   archive of the replacement, restored into a second home, refuses the earlier request ID and
-//!   answers that request with what it actually produced, never as a success of the new writer.
+//!   answers that request with what it actually produced, never as a success of the new writer,
+//!   also when its success was copied verbatim as readers up to 1.40.48 do.
 //! - Refusals: wrong identity, tampered archive, wrong checksum, crafted manifests, writer authority
 //!   held by another process, fenced or offline authority, a home that is not fresh, a request ID
 //!   the archive already holds, a checked restore with the wrong audit boundary: the same reply and
@@ -1169,7 +1170,7 @@ fn backup_and_restore_match_python() {
     assert_eq!(r["ok"], json!(true), "{r}");
     let second_saved = scratch.join("second.saved");
     copy(&second_live, &second_saved);
-    let chain = |label: &str, first: Option<&Value>, q: &Value| {
+    let chain = |label: &str, first: Option<&Value>, edit: &dyn Fn(), q: &Value| {
         let state =
             || json!({"target": tree(&second_live), "fences": tree(&live.join(".mw-fences"))});
         copy(&second_saved, &second_live);
@@ -1178,6 +1179,7 @@ fn backup_and_restore_match_python() {
             let r = python(&second_live.join("home"), first, label);
             assert_eq!(r["ok"], json!(true), "{label}: {r}");
         }
+        edit();
         let before = state();
         let (held_target, held_fences) = (
             scratch.join("held.saved"),
@@ -1201,16 +1203,17 @@ fn backup_and_restore_match_python() {
         q["request"] = json!(request);
         q
     };
-    let (r, unchanged) = chain("chain-collision", None, &later_restore("restore-1"));
+    let (r, unchanged) = chain("chain-collision", None, &|| {}, &later_restore("restore-1"));
     assert_eq!(r["reason"], json!("REQUEST_ID_IN_ARCHIVE"));
     assert!(unchanged);
-    let (current, _) = chain("chain-restore", None, &later_restore("restore-3"));
+    let (current, _) = chain("chain-restore", None, &|| {}, &later_restore("restore-3"));
     assert_eq!(current["ok"], json!(true), "{current}");
     assert_eq!(current["result"]["source"], json!(later_sha));
     assert_ne!(current["result"]["fence"], earlier["result"]["fence"]);
     let (old, unchanged) = chain(
         "chain-earlier",
         Some(&later_restore("restore-3")),
+        &|| {},
         &restore(&out.join("py.age"), &py_sha),
     );
     assert_eq!(old["ok"], json!(false), "{old}");
@@ -1220,10 +1223,41 @@ fn backup_and_restore_match_python() {
     let (r, unchanged) = chain(
         "chain-conflict",
         Some(&later_restore("restore-3")),
+        &|| {},
         &later_restore("restore-1"),
     );
     assert_eq!(r["reason"], json!("request_conflict"));
     assert!(unchanged);
+    // Readers up to 1.40.48 copy the archived success verbatim: both engines check the stored
+    // fence against the live writer at replay and never answer it as a success.
+    let mut unfenced = earlier.clone();
+    unfenced["result"].as_object_mut().unwrap().remove("fence");
+    for (label, copied) in [
+        ("chain-verbatim", &earlier),
+        ("chain-verbatim-unfenced", &unfenced),
+    ] {
+        let write = || {
+            let db = rusqlite::Connection::open(second_live.join("home/state.db")).unwrap();
+            let text = mw_core::canonical(copied).unwrap();
+            let n = db
+                .execute(
+                    "update requests set response=? where id='owner/owner/restore-1'",
+                    [text],
+                )
+                .unwrap();
+            assert_eq!(n, 1);
+        };
+        let (old, unchanged) = chain(
+            label,
+            Some(&later_restore("restore-3")),
+            &write,
+            &restore(&out.join("py.age"), &py_sha),
+        );
+        assert_eq!(old["ok"], json!(false), "{label}: {old}");
+        assert_eq!(old["reason"], json!("RESTORED_ELSEWHERE"));
+        assert_eq!(old["result"], copied["result"]);
+        assert!(unchanged);
+    }
 
     // Python stops between the database commit and the writer transfer, or just after
     // publishing it; then each side answers the same request from that state.
