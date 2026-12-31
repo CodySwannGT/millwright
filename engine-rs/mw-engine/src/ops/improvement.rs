@@ -271,11 +271,30 @@ fn sql_value(v: rusqlite::types::ValueRef) -> Result<Value, Error> {
     })
 }
 
-// ---- Calls into modules that are not in Rust yet.
-
-/// `work.CLAIMABLE`, `work.blockers`: `ready_work()` in `_slice`.
-fn ready_work(_c: &Store) -> Result<bool, Error> {
-    Err(crate::pending("work.blockers"))
+/// `ready_work()` in `_slice`: whether any authorized, claimable ticket has no blocker.
+fn ready_work(c: &mut Store) -> Result<bool, Error> {
+    let claimable = canon(&json!(super::work::CLAIMABLE))?;
+    let rows: Vec<String> = {
+        let mut stmt = c
+            .db()
+            .prepare(
+                "SELECT data FROM records WHERE kind='ticket' AND
+             json_extract(data,'$.state') IN (SELECT value FROM json_each(?))
+             AND json_extract(data,'$.authorized')=1",
+            )
+            .map_err(py::sql_error)?;
+        let found = stmt
+            .query_map([&claimable], |r| r.get::<_, String>(0))
+            .map_err(py::sql_error)?;
+        found.collect::<Result<_, _>>().map_err(py::sql_error)?
+    };
+    for row in rows {
+        let t = mw_store::stored(&row)?;
+        if super::work::blockers(c, &t, true, &json!("local"), false, None)?.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 // ---- The module.

@@ -322,13 +322,21 @@ fn needs(ops: &[&str]) -> Result<(), Error> {
 // ---- Calls into modules that are not in Rust yet.
 
 /// `work.submit(c, args, instrument=...)`.
-fn work_submit(_c: &mut Store, _args: Value, _instrument: &str) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+fn work_submit(c: &mut Store, args: Value, instrument: &str) -> Result<Value, Error> {
+    super::work::submit(
+        c,
+        &args,
+        &super::work::Submit {
+            instrument: json!(instrument),
+            ..Default::default()
+        },
+    )
 }
 
-/// `work.blockers(c, t, ...)`.
-fn work_blockers(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.blockers"))
+/// `work.blockers(c, t, admit)`: the reasons `t` cannot be claimed now.
+fn work_blockers(c: &mut Store, t: &Value, admit: bool) -> Result<Value, Error> {
+    let reasons = super::work::blockers(c, t, admit, &json!("local"), false, None)?;
+    Ok(json!(reasons))
 }
 
 fn delivery_rollback(_c: &mut Store, _r: &Value, _reason: &Value) -> Result<Value, Error> {
@@ -1689,7 +1697,7 @@ pub fn experiment(c: &mut Store, op: &str, a: &Value, evaluation: &Value) -> Res
                 &get_or(&g, "minimum", json!(0.05))?,
             )?;
         require(adopt, "adoption_denied", "")?;
-        let fresh = !py::truthy(&work_blockers(c, &t)?)
+        let fresh = !py::truthy(&work_blockers(c, &t, false)?)
             && py::eq(
                 &super::knowledge::pins(c, &t, None)?,
                 at(at(&r, "manifest")?, "intent")?,
@@ -1775,7 +1783,7 @@ pub fn review_guidance(c: &mut Store) -> Result<(), Error> {
         return Ok(());
     }
     for t in c.all("ticket")? {
-        if is(get(&t, "kind")?, "incident") && !py::truthy(&work_blockers(c, &t)?) {
+        if is(get(&t, "kind")?, "incident") && !py::truthy(&work_blockers(c, &t, true)?) {
             return Ok(());
         }
     }
