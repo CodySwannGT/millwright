@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.55", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-288", "title": "Tickets start within limits the owner sets once", "body": "Off until the owner turns it on. start.set previews and sets who may start (everything, chosen or ask) with per-ticket and 24-hour limits on number, time, money and chained tickets; start.show says what waits and why. Old tickets, strangers' tickets, tickets in a hold status and tickets from an unreadable tracker do not start. It replaces only the approval: details, checks, budgets, paths, credentials and production rules stay. Projects with delivery lanes are refused. After going back, every ticket needs its own approval again."},
+        {"id": "pr-316", "title": "A ticket that starts by itself goes to an agent that may do it", "body": "A ticket started by the project's setting that names no agent goes to an enrolled, authorized agent allowed on the project (a paid one only when the ticket's budget covers it), or waits with no_agent and uses up no try. A worker on another machine no longer gets a ticket whose profiles name an agent while its profile is still the default."},
+        {"id": "pr-311", "title": "Several tickets at once, up to the slots", "body": "The service starts each ticket in its own process up to the factory's slots while the machine has room (machine_busy otherwise); finished work waits for its turn instead of being suspended, and a finished draft moves to a new base without a new session when that is certain. Only the factory's own run may go past the attempt limit; explain, status and a refused claim name run as the next step. day_seconds counts work, not waiting. A factory set up with more than one slot starts to use them."},
+        {"id": "pr-319", "title": "CI reads survive runs cancelled before any job", "body": "ci observe counts a completed run that GitHub cancelled before creating any job under excluded.cancelled_before_jobs instead of stopping with run_without_jobs; it adds no time and is never cached. Any other conclusion without jobs is still refused, and only a native array page is read as rows."}
+      ]
+    },
+    {
       "version":"1.40.54", "date":"2026-12-31",
       "audience":"operators",
       "changes":[
