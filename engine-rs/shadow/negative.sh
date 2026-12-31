@@ -7,7 +7,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 root=$(cd "$here/../.." && pwd)
 cd "$here/.."
 cargo build -q -p mw-shadow
-bin="$here/../target/debug/mw-shadow"
+bin="$root/target/debug/mw-shadow"
 work=$(mktemp -d "${TMPDIR:-/tmp}/mw-shadow-neg.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 home="$work/h/home"; mkdir -p "$home"; chmod 700 "$home" "$work/h"

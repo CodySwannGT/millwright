@@ -54,8 +54,10 @@ const FORGET: &[&str] = &[
 /// Allowed only while porting: the binary dispatches to Rust in production only when no
 /// `pending(...)` call remains (`grep -rn 'pending(' mw-engine/src` finds none).
 pub fn pending(what: &str) -> Error {
-    Error::new(FALLBACK, format!("not ported yet: {what}"))
+    Error::new(FALLBACK, format!("{PENDING}{what}"))
 }
+
+const PENDING: &str = "not ported yet: ";
 
 /// `Context.call`: run an operation inside the current request. An operation without a Rust
 /// handler cannot run here; `ops::served` keeps such requests with Python from the start.
@@ -66,13 +68,69 @@ pub fn call(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
 }
 
+/// Why Rust handed a request to Python, before any effect. Codes name a cause, never a value from
+/// the request or the home, so the binary can count fallbacks without recording user data.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decline {
+    /// The request has no string `op`: Python's `q["op"]` decides how that fails.
+    Malformed,
+    /// The service poll (`--service-poll`), still Python's.
+    Timer,
+    /// The operation, or one it calls, has no Rust handler.
+    Unported,
+    /// A restricted worker or enrollment token other than an inspection token.
+    Restricted,
+    /// Operations kept with Python on purpose (health, tick, setup, worker slots).
+    PythonOnly,
+    /// The store cannot be opened by Rust yet (the static cause from `mw_store::Open::Python`).
+    Store(&'static str),
+    /// A `pending(...)` call: Python code not ported yet.
+    Pending,
+    /// Input or stored state Rust cannot represent exactly (a `FALLBACK` error).
+    Inexact,
+}
+
+impl Decline {
+    /// A short stable code for counting: lowercase words joined by `_`.
+    pub fn code(&self) -> String {
+        match self {
+            Decline::Malformed => "malformed".into(),
+            Decline::Timer => "timer".into(),
+            Decline::Unported => "unported".into(),
+            Decline::Restricted => "restricted".into(),
+            Decline::PythonOnly => "python_only".into(),
+            Decline::Store(why) => {
+                let words: Vec<String> = why
+                    .split(|c: char| !c.is_ascii_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                    .map(str::to_ascii_lowercase)
+                    .collect();
+                format!("store_{}", words.join("_"))
+            }
+            Decline::Pending => "pending".into(),
+            Decline::Inexact => "inexact".into(),
+        }
+    }
+}
+
 /// Serve one controller request in Rust, or return `None` to hand it to Python before any effect.
 /// `root` is the installed package, `home` the private MW_HOME, `timer` the service poll.
 pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value> {
+    dispatch(q, root, home, timer).ok()
+}
+
+/// `invoke`, saying why when Rust declines. `Err` always comes before any effect.
+pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Value, Decline> {
     mw_store::reset_test_ids();
-    let op = q.get("op")?.as_str()?;
-    if !ops::served(op) || timer {
-        return None;
+    let op = q
+        .get("op")
+        .and_then(Value::as_str)
+        .ok_or(Decline::Malformed)?;
+    if timer {
+        return Err(Decline::Timer);
+    }
+    if !ops::served(op) {
+        return Err(Decline::Unported);
     }
     // Restricted workers and enrollment tokens are still Python's; inspection tokens
     // (`access.authorize`) are served here. `help` is answered before any of that, for every caller.
@@ -83,30 +141,31 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
         .get("token")
         .and_then(Value::as_str)
         .filter(|t| restricted && t.starts_with("inspect:"));
-    if (restricted && op != "help" && inspector.is_none())
-        || matches!(
-            op,
-            "health" | "tick" | "worker.capacity" | "worker.chunk" | "setup"
-        )
-    {
-        return None;
+    if restricted && op != "help" && inspector.is_none() {
+        return Err(Decline::Restricted);
+    }
+    if matches!(
+        op,
+        "health" | "tick" | "worker.capacity" | "worker.chunk" | "setup"
+    ) {
+        return Err(Decline::PythonOnly);
     }
     let a = match q.get("args") {
         None => json!({}),
         Some(a) => a.clone(),
     };
     if !(a.is_object() && q.get("schema").is_some_and(|s| py::eq(s, &json!(1)))) {
-        return Some(outer(q, &Error::new("schema", "")));
+        return Ok(outer(q, &Error::new("schema", "")));
     }
     let req = match q.get("request") {
         Some(v) if py::truthy(v) => match v.as_str() {
             Some(s) => s.to_string(),
-            None => return Some(outer(q, &Error::new("invalid_id", ""))),
+            None => return Ok(outer(q, &Error::new("invalid_id", ""))),
         },
         _ => uid(),
     };
     if let Err(e) = safe(&req) {
-        return Some(outer(q, &e));
+        return Ok(outer(q, &e));
     }
     let base = json!({
         "schema": 1, "request": req, "target": op, "ok": true, "reason": "ok", "next": null,
@@ -115,7 +174,7 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
     if op == "help" {
         let mut r = base;
         r["result"] = ops::operations::help(root);
-        return Some(r);
+        return Ok(r);
     }
     let has_request = q.get("request").is_some();
     let storage_preview = op == "workspace.storage" && a.get("approve").is_none();
@@ -124,25 +183,29 @@ pub fn invoke(q: &Value, root: &Path, home: &Path, timer: bool) -> Option<Value>
         && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview);
     let mut store = match Store::open(home, root, &req, snapshot) {
         Open::Ready(s) => s,
-        Open::Python(_) => return None,
+        Open::Python(why) => return Err(Decline::Store(why)),
         // Python opens the Context outside its handled block: these reach the outer handler.
-        Open::Failed(e) => return Some(outer(q, &e)),
+        Open::Failed(e) => return Ok(outer(q, &e)),
     };
     let mut r = base;
     r["instance"] = json!(store.instance);
     let outcome = serve(&mut store, q, op, &a, &req, has_request, inspector, &mut r);
     match outcome {
-        Ok(v) => Some(v),
+        Ok(v) => Ok(v),
         Err(e) if e.code == FALLBACK => {
             store.rollback();
-            None
+            Err(if e.message.starts_with(PENDING) {
+                Decline::Pending
+            } else {
+                Decline::Inexact
+            })
         }
         Err(e) => {
             store.rollback();
             if e.exception.is_some() {
-                Some(outer(q, &e))
+                Ok(outer(q, &e))
             } else {
-                Some(failure(r, &e))
+                Ok(failure(r, &e))
             }
         }
     }

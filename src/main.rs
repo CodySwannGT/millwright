@@ -16,6 +16,7 @@ use std::{
     thread,
     time::Duration,
 };
+mod engine;
 mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: u64 = 16 << 20;
@@ -58,15 +59,10 @@ fn command(mut cmd: Command, v: &Value) -> Result<Value> {
     }
     Ok(serde_json::from_slice(&result.stdout)?)
 }
+/// Serve one request in this process: the Rust engine, or the Python controller when Rust declines
+/// or `MW_ENGINE=python` (src/engine.rs).
 fn local(v: &Value, timer: bool) -> Result<Value> {
-    let mut cmd = Command::new("python3");
-    cmd.args(["-I", "-B"])
-        .arg(root()?.join("engine/controller.py"))
-        .env("MW_HOME", home());
-    if timer {
-        cmd.arg("--service-poll");
-    }
-    command(cmd, v)
+    engine::serve(v, &root()?, &home(), timer, &mut engine::record)
 }
 fn socket() -> PathBuf {
     home().join("mw.sock")
@@ -74,7 +70,7 @@ fn socket() -> PathBuf {
 fn send(v: &Value) -> Result<Value> {
     match UnixStream::connect(socket()) {
         Ok(mut s) => {
-            s.write_all(&serde_json::to_vec(v)?)?;
+            s.write_all(&serde_json::to_vec(&engine::sorted(v))?)?;
             s.shutdown(std::net::Shutdown::Write)?;
             let mut out = Vec::new();
             s.read_to_end(&mut out)?;
@@ -133,19 +129,36 @@ fn serve() -> Result<()> {
             .parent()
             .is_some_and(|x| x.file_name().is_some_and(|x| x == "versions"))
     {
+        // Started before `engine::prepare`, with this process's own umask and environment.
+        let update = Command::new("python3")
+            .arg("-IB")
+            .arg(base.join("scripts/update_host.py"))
+            .stdout(Stdio::null())
+            .spawn();
         thread::spawn(move || {
-            let _ = Command::new("python3")
-                .arg("-IB")
-                .arg(base.join("scripts/update_host.py"))
-                .stdout(Stdio::null())
-                .status();
+            if let Ok(mut child) = update {
+                let _ = child.wait();
+            }
         });
+    }
+    // The in-process engine needs the controller's process settings before any request thread.
+    if engine::rust_enabled() {
+        engine::prepare(&home());
     }
     // Autonomous polling is explicitly enabled by commission and local policy.
     thread::spawn(|| {
         let mut poll = Value::Null;
+        // The poll runs every 5 seconds: record its fallback when the reason changes, not each time.
+        let mut last = String::new();
+        let mut once = |home: &std::path::Path, op: &str, why: &str| {
+            if last != why {
+                last = why.to_string();
+                engine::record(home, op, why);
+            }
+        };
         loop {
-            let reply = local(&json!({"schema":1,"op":"tick","args":{},"poll":poll}), true);
+            let q = json!({"schema":1,"op":"tick","args":{},"poll":poll});
+            let reply = root().and_then(|r| engine::serve(&q, &r, &home(), true, &mut once));
             poll = Value::Null;
             match reply {
                 Ok(r) if r["ok"] == true => poll = r["result"]["poll"].clone(),
@@ -170,7 +183,7 @@ fn serve() -> Result<()> {
                 let r = local(&q, false).unwrap_or_else(
                     |e| json!({"ok":false,"reason":"interrupted","message":e.to_string()}),
                 );
-                let _ = s.write_all(r.to_string().as_bytes());
+                let _ = s.write_all(engine::sorted(&r).to_string().as_bytes());
             }
             n.fetch_sub(1, Ordering::SeqCst);
         });
@@ -368,11 +381,11 @@ fn run() -> Result<bool> {
                 if !answer.ends_with('\n') {
                     println!(
                         "{}",
-                        json!({
+                        engine::sorted(&json!({
                             "schema": 1, "ok": false, "reason": "incomplete_setup",
                             "message": "Input ended before setup was submitted.",
                             "next": "Retry setup --guided or supply a JSON file with --config."
-                        })
+                        }))
                     );
                     return Ok(false);
                 }
@@ -390,11 +403,7 @@ fn run() -> Result<bool> {
         if host.is_some() {
             return Err("embedded mode requires a local checkout".into());
         }
-        let mut cmd = Command::new("python3");
-        cmd.args(["-I", "-B"])
-            .arg(root()?.join("engine/embedded.py"))
-            .env_remove("MW_HOME");
-        command(cmd, &q)?
+        engine::embedded(&q, &root()?, &home())?
     } else if let Some(h) = host {
         if h.starts_with('-')
             || !h
@@ -413,7 +422,7 @@ fn run() -> Result<bool> {
             "millwright",
             "rpc",
         ]);
-        let mut response = command(cmd, &q)?;
+        let mut response = command(cmd, &engine::sorted(&q))?;
         if q["op"] == "preview" && response["ok"] == true {
             response["result"] = tunnel::start(&h, &response["result"])?;
         }
@@ -427,6 +436,8 @@ fn run() -> Result<bool> {
         }
         send(&q)?
     };
+    // Keys print sorted, as they did before the binary linked the engine's ordered maps.
+    let result = engine::sorted(&result);
     if pretty {
         println!("{}", serde_json::to_string_pretty(&result)?)
     } else {
@@ -453,7 +464,9 @@ fn main() -> ExitCode {
         Err(e) => {
             println!(
                 "{}",
-                json!({"ok":false,"schema":1,"reason":"transport","message":e.to_string(),"next":"inspect status and reconcile"})
+                engine::sorted(
+                    &json!({"ok":false,"schema":1,"reason":"transport","message":e.to_string(),"next":"inspect status and reconcile"})
+                )
             );
             ExitCode::from(2)
         }

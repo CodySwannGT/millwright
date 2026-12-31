@@ -1,5 +1,0 @@
-# The Rust engine, migrated from engine/*.py one operation at a time (issue #234).
-# A separate workspace until the release build vendors SQLite: the shipped binary does not use it yet.
-[workspace]
-resolver = "3"
-members = ["mw-store", "mw-engine", "mw-shadow"]

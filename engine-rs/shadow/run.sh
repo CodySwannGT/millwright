@@ -28,7 +28,7 @@ for fixture in "$here/$module"/*.jsonl; do
     MW_HOME="$home" MW_SHADOW_CLOCK=1767000000 MW_SHADOW_SEED=seed python3 -I -B "$here/python_entry.py" "$root/engine" --script "$seed" "$root" >/dev/null
   fi
   printf '%s ' "$(basename "$fixture")"
-  if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
+  if ! "$root/target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
     status=1
   fi
 done

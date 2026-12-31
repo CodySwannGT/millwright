@@ -1,0 +1,704 @@
+//! The binary serves engine requests in-process with Rust, falling back to Python (src/engine.rs).
+//! These tests drive the built `millwright` on twin homes, one with `MW_ENGINE=python` and one
+//! with the default, and compare what callers see: stdout, and every stored row.
+//!
+//! The requests come from the shadow fixtures (engine-rs/shadow), which prove the engine itself
+//! byte for byte under a fixed clock. Here the clock is real, so a write may stamp a different
+//! second or random ID on each twin: a pair that differs only there is counted separately, and the
+//! test requires most pairs to be byte-identical. Needs `python3`, as the binary's fallback does.
+use serde_json::{Value, json};
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+const BIN: &str = env!("CARGO_BIN_EXE_millwright");
+const FALLBACKS: &str = "engine-fallbacks.jsonl";
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+}
+
+/// A private scratch folder, removed afterwards.
+struct Scratch(PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mw-switch-{name}-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        fs::set_permissions(&dir, fs::Permissions::from_mode(0o700)).unwrap();
+        Scratch(dir)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// `millwright rpc` with one request on stdin; stdout as the caller reads it.
+fn rpc(home: &Path, q: &Value, python: bool) -> Vec<u8> {
+    let mut cmd = Command::new(BIN);
+    cmd.arg("rpc")
+        .env("MW_HOME", home)
+        .env_remove("MW_ENGINE")
+        .current_dir(home.parent().unwrap())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if python {
+        cmd.env("MW_ENGINE", "python");
+    }
+    let mut child = cmd.spawn().expect("millwright");
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(q.to_string().as_bytes())
+        .unwrap();
+    child.wait_with_output().unwrap().stdout
+}
+
+/// Python run with the shadow tools' fixed clock and IDs, to seed state no request can create.
+fn seed_python(home: &Path, args: &[&str]) {
+    let status = Command::new("python3")
+        .args(["-I", "-B"])
+        .arg(root().join("engine-rs/shadow/python_entry.py"))
+        .arg(root().join("engine"))
+        .args(args)
+        .env("MW_HOME", home)
+        .env("MW_SHADOW_CLOCK", "1767000000")
+        .env("MW_SHADOW_SEED", "seed")
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "seed {args:?}");
+}
+
+/// A fresh factory: setup, one write for the writer fence, then the fixture's seed if any.
+fn base(dir: &Path, seed: Option<&Path>) -> PathBuf {
+    let home = dir.join("base");
+    fs::create_dir(&home).unwrap();
+    fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+    for q in [
+        json!({"op": "setup", "schema": 1, "args": {}}),
+        json!({"op": "health", "schema": 1, "args": {}, "request": "fresh-home"}),
+    ] {
+        let out: Value = serde_json::from_slice(&rpc(&home, &q, true)).unwrap();
+        assert_eq!(out["ok"], true, "{out}");
+    }
+    if let Some(seed) = seed {
+        let r = root();
+        seed_python(
+            &home,
+            &["--script", seed.to_str().unwrap(), r.to_str().unwrap()],
+        );
+    }
+    home
+}
+
+fn twin(base: &Path, name: &str) -> PathBuf {
+    let to = base.parent().unwrap().join(name);
+    let ok = Command::new("cp")
+        .arg("-Rp")
+        .arg(base)
+        .arg(&to)
+        .status()
+        .unwrap()
+        .success();
+    assert!(ok);
+    to
+}
+
+/// Every stored row, in a stable order, as text.
+fn state(home: &Path) -> String {
+    let db = rusqlite::Connection::open_with_flags(
+        home.join("state.db"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+    )
+    .unwrap();
+    let mut out = String::new();
+    for query in [
+        "select kind, id, data from records order by kind, id",
+        "select seq, kind, id, actor, at, data, prev, hash from events order by seq",
+        "select id, fingerprint, response from requests order by id",
+    ] {
+        let mut stmt = db.prepare(query).unwrap();
+        let n = stmt.column_count();
+        let mut rows = stmt.query([]).unwrap();
+        while let Some(row) = rows.next().unwrap() {
+            for i in 0..n {
+                let v: rusqlite::types::Value = row.get(i).unwrap();
+                out.push_str(&format!("{v:?}\t"));
+            }
+            out.push('\n');
+        }
+    }
+    out
+}
+
+/// Text with what a real clock and random IDs change masked: 32-hex IDs, 64-hex digests
+/// (event hashes chain over timestamps), epoch seconds of this era and CPU seconds measured.
+fn masked(text: &str) -> String {
+    clock_masked(&cpu_masked(text))
+}
+
+/// `"cpu_seconds":N` masked: process CPU time is measured, never reproducible.
+fn cpu_masked(text: &str) -> String {
+    let mut text = text.to_string();
+    // `"cpu_seconds":N`, also inside stored JSON text where the quotes are escaped.
+    let key = "cpu_seconds";
+    let mut from = 0;
+    while let Some(at) = text[from..].find(key) {
+        let mut start = from + at + key.len();
+        start += text[start..]
+            .find(|c: char| !matches!(c, '\\' | '"' | ':'))
+            .unwrap_or(0);
+        let end = start
+            + text[start..]
+                .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == 'e' || c == '-'))
+                .unwrap_or(text.len() - start);
+        text.replace_range(start..end, "<cpu>");
+        from = start;
+    }
+    text
+}
+
+fn clock_masked(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i < b.len() {
+        let run = b[i..].iter().take_while(|c| c.is_ascii_hexdigit()).count();
+        let bounded = i == 0 || !b[i - 1].is_ascii_alphanumeric();
+        let ends = b.get(i + run).is_none_or(|c| !c.is_ascii_alphanumeric());
+        if bounded && ends && (run == 32 || run == 64) {
+            out.push_str("<id>");
+            i += run;
+            continue;
+        }
+        let digits = b[i..].iter().take_while(|c| c.is_ascii_digit()).count();
+        if bounded && digits == 10 && (b[i] == b'1' || b[i] == b'2') {
+            out.push_str("<time>");
+            i += digits;
+            // A fraction of the same timestamp.
+            if b.get(i) == Some(&b'.') {
+                i += 1 + b[i + 1..].iter().take_while(|c| c.is_ascii_digit()).count();
+            }
+            continue;
+        }
+        let step = text[i..].chars().next().unwrap().len_utf8();
+        out.push_str(&text[i..i + step]);
+        i += step;
+    }
+    out
+}
+
+/// Every path under `home` with its permission bits, except the fallback record. Python's
+/// controller runs under umask 077; the binary must give in-process requests the same.
+fn modes(home: &Path) -> Vec<(String, u32)> {
+    fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u32)>) {
+        for entry in fs::read_dir(dir).unwrap() {
+            let path = entry.unwrap().path();
+            let meta = fs::symlink_metadata(&path).unwrap();
+            let rel = path
+                .strip_prefix(base)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            if rel == FALLBACKS || rel == "mw.sock" || rel == "controller.lock" {
+                continue;
+            }
+            out.push((rel, meta.permissions().mode() & 0o7777));
+            if meta.is_dir() {
+                walk(base, &path, out);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(home, home, &mut out);
+    out.sort();
+    out
+}
+
+/// Same paths and permission bits on both twins, and whatever the requests created (absent from
+/// `base`) readable by the owner only. Git object names (which hash commit times) are masked.
+fn same_modes(base: &Path, python: &Path, rust: &Path) -> usize {
+    let object = |c: &str| matches!(c.len(), 2 | 38) && c.bytes().all(|b| b.is_ascii_hexdigit());
+    let shape = |v: Vec<(String, u32)>| -> Vec<(String, u32)> {
+        let mut v: Vec<(String, u32)> = v
+            .into_iter()
+            .map(|(n, m)| {
+                let parts: Vec<&str> = n
+                    .split('/')
+                    .map(|c| if object(c) { "<obj>" } else { c })
+                    .collect();
+                (masked(&parts.join("/")), m)
+            })
+            .collect();
+        // As a set: two objects may or may not share a fan-out folder.
+        v.sort();
+        v.dedup();
+        v
+    };
+    let before = modes(base);
+    let (p, r) = (shape(modes(python)), shape(modes(rust)));
+    assert_eq!(p, r, "same files and modes");
+    let mut created = 0;
+    for (name, mode) in modes(rust) {
+        if !before.iter().any(|(n, _)| *n == name) {
+            assert_eq!(mode & 0o077, 0, "{name}: private");
+            created += 1;
+        }
+    }
+    created
+}
+
+fn fallbacks(home: &Path) -> Vec<Value> {
+    fs::read_to_string(home.join(FALLBACKS))
+        .unwrap_or_default()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect()
+}
+
+#[derive(Default, Debug)]
+struct Tally {
+    /// Byte-identical stdout.
+    exact: usize,
+    /// Identical but for the CPU seconds a metrics scan measured.
+    cpu: usize,
+    /// Identical once clock readings and random IDs are masked.
+    masked: usize,
+    /// Files and folders the requests created in the home, with the same private modes.
+    created: usize,
+    fell_back: usize,
+}
+
+/// Run one fixture's requests on twin homes and compare stdout after each, and the stored rows at
+/// the end. Requests that quote earlier responses or scratch paths (`<<...>>`) are left out.
+fn compare(fixture: &str, seed: Option<&str>) -> Tally {
+    let dir = Scratch::new("cmp");
+    let base = base(&dir.0, seed.map(|s| root().join(s)).as_deref());
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    let text = fs::read_to_string(root().join(fixture)).unwrap();
+    let mut tally = Tally::default();
+    for (n, line) in text.lines().enumerate() {
+        if line.trim().is_empty() || line.contains("<<") {
+            continue;
+        }
+        // Without a request ID each side draws a random one: the comparison masks it.
+        let q: Value = serde_json::from_str(line).unwrap();
+        let before = fallbacks(&rust).len();
+        let p = rpc(&python, &q, true);
+        let r = rpc(&rust, &q, false);
+        if fallbacks(&rust).len() > before {
+            tally.fell_back += 1;
+        }
+        let (p, mut r) = (String::from_utf8(p).unwrap(), String::from_utf8(r).unwrap());
+        assert!(!p.is_empty(), "{fixture}:{n}: Python printed nothing");
+        if q.get("request").is_none() {
+            // Each side drew its own request ID: give Rust's answer Python's before comparing.
+            let id = |t: &str| {
+                serde_json::from_str::<Value>(t).ok()?["request"]
+                    .as_str()
+                    .map(String::from)
+            };
+            if let (Some(pid), Some(rid)) = (id(&p), id(&r)) {
+                r = r.replace(&rid, &pid);
+            }
+        }
+        if p == r {
+            tally.exact += 1;
+        } else if cpu_masked(&p) == cpu_masked(&r) {
+            tally.cpu += 1;
+        } else {
+            assert_eq!(masked(&p), masked(&r), "{fixture}:{n}: responses differ");
+            if std::env::var_os("MW_SWITCH_VERBOSE").is_some() || tally.masked == 0 {
+                // Show where the first clock-only difference is, for the log.
+                let at = p.bytes().zip(r.bytes()).take_while(|(a, b)| a == b).count();
+                let from = p.floor_char_boundary(at.saturating_sub(40));
+                let to = p.ceil_char_boundary((at + 20).min(p.len()));
+                eprintln!(
+                    "{fixture}:{n}: first masked difference near {:?}",
+                    &p[from..to]
+                );
+            }
+            tally.masked += 1;
+        }
+    }
+    // Receipts keyed by random request IDs sort differently once masked: compare as sets of rows.
+    let rows = |home: &Path| {
+        let mut v: Vec<String> = masked(&state(home)).lines().map(String::from).collect();
+        v.sort();
+        v
+    };
+    let (ps, rs) = (rows(&python), rows(&rust));
+    for (row, (a, b)) in ps.iter().zip(&rs).enumerate() {
+        assert_eq!(a, b, "{fixture}: stored row {row} differs");
+    }
+    assert_eq!(ps.len(), rs.len(), "{fixture}: row counts");
+    tally.created = same_modes(&base, &python, &rust);
+    assert!(
+        fallbacks(&python).is_empty(),
+        "MW_ENGINE=python records nothing"
+    );
+    eprintln!("{fixture}: {tally:?}");
+    tally
+}
+
+#[test]
+fn served_in_process_like_python() {
+    let mut total = Tally::default();
+    for (fixture, seed) in [
+        ("engine-rs/shadow/core/basics.jsonl", None),
+        (
+            "engine-rs/shadow/capabilities/inventory.jsonl",
+            Some("engine-rs/shadow/capabilities/seed.py"),
+        ),
+        (
+            "engine-rs/shadow/guardrails/report.jsonl",
+            Some("engine-rs/shadow/guardrails/seed.py"),
+        ),
+        (
+            "engine-rs/shadow/metrics/queries.jsonl",
+            Some("engine-rs/shadow/metrics/seed.py"),
+        ),
+        (
+            "engine-rs/shadow/access/grants.jsonl",
+            Some("engine-rs/shadow/access/seed.py"),
+        ),
+    ] {
+        let t = compare(fixture, seed);
+        total.exact += t.exact;
+        total.cpu += t.cpu;
+        total.masked += t.masked;
+        total.created += t.created;
+        total.fell_back += t.fell_back;
+    }
+    eprintln!("total: {total:?}");
+    let compared = total.exact + total.cpu + total.masked;
+    assert!(compared >= 150, "{total:?}");
+    // Almost every response carries no clock reading or new ID and must match byte for byte.
+    assert!(total.masked * 20 <= compared, "{total:?}");
+    // Rust served the bulk; the fixtures' ops are all ported.
+    assert!(total.fell_back * 10 <= compared, "{total:?}");
+}
+
+#[test]
+fn core_requests_never_fall_back() {
+    let t = compare("engine-rs/shadow/core/basics.jsonl", None);
+    assert_eq!(t.fell_back, 0, "{t:?}");
+    assert_eq!(t.exact, 15, "reads match byte for byte: {t:?}");
+}
+
+/// A stored integer beyond 64 bits: Rust cannot hold it exactly, declines before any effect, and
+/// Python answers. The binary records the fallback (operation and reason only).
+#[test]
+fn inexact_state_falls_back_to_python_and_is_recorded() {
+    let dir = Scratch::new("inexact");
+    let base = base(&dir.0, None);
+    let r = root();
+    seed_python(
+        &base,
+        &[
+            "-c",
+            "import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); \
+             from core import Context; \
+             c = Context(Path(os.environ['MW_HOME']).resolve(), 'seed'); \
+             c.put('ticket', 'big', dict(title='secret-title', size=2**70)); c.unlock(); c.close()",
+            r.join("engine").to_str().unwrap(),
+        ],
+    );
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    let q = json!({"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "big"}, "request": "big-1"});
+    let p = rpc(&python, &q, true);
+    let out = rpc(&rust, &q, false);
+    assert_eq!(p, out, "Python served the fallback");
+    let v: Value = serde_json::from_slice(&out).unwrap();
+    assert_eq!(v["ok"], true, "{v}");
+    let lines = fallbacks(&rust);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| (l["op"].clone(), l["reason"].clone()))
+            .collect::<Vec<_>>(),
+        [(json!("record"), json!("inexact"))]
+    );
+    let text = fs::read_to_string(rust.join(FALLBACKS)).unwrap();
+    assert!(
+        !text.contains("secret-title") && !text.contains("big"),
+        "{text}"
+    );
+    let mode = fs::metadata(rust.join(FALLBACKS))
+        .unwrap()
+        .permissions()
+        .mode()
+        & 0o777;
+    assert_eq!(mode, 0o600);
+    assert_eq!(state(&python), state(&rust));
+    same_modes(&base, &python, &rust);
+}
+
+/// What a Rust-served request creates gets Python's modes: the controller's umask 077 applies
+/// in-process too, also to the Git commands it runs, when the operator's shell has umask 022.
+/// `project.adopt` makes Git mirrors and the intelligence repository in the home.
+#[test]
+fn created_files_follow_the_controller_umask() {
+    let dir = Scratch::new("umask");
+    let base = base(&dir.0, None);
+    let src = dir.0.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.txt"), "hi\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=n",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    ] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(&src)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    for (home, py) in [(&python, true), (&rust, false)] {
+        let q = json!({"op": "project.adopt", "schema": 1, "request": "u-1",
+                       "args": {"id": "demo", "repos": {"app": src.to_str().unwrap()},
+                                "issue_ownership": "factory"}});
+        let mut cmd = Command::new("/bin/sh");
+        cmd.arg("-c")
+            .arg("umask 022; exec \"$0\" rpc")
+            .arg(BIN)
+            .env("MW_HOME", home)
+            .env_remove("MW_ENGINE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped());
+        if py {
+            cmd.env("MW_ENGINE", "python");
+        }
+        let mut child = cmd.spawn().unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(q.to_string().as_bytes())
+            .unwrap();
+        let reply: Value =
+            serde_json::from_slice(&child.wait_with_output().unwrap().stdout).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+    }
+    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    assert!(
+        same_modes(&base, &python, &rust) > 10,
+        "the mirror and repository were created"
+    );
+}
+
+/// A restricted worker request is Python's: served there with the same answer, and not recorded,
+/// because a caller other than the owner must not change the home.
+#[test]
+fn worker_requests_fall_back_unrecorded() {
+    let dir = Scratch::new("worker");
+    let base = base(&dir.0, None);
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    for q in [
+        json!({"op": "status", "schema": 1, "args": {}, "request": "w-1", "restricted": true}),
+        json!({"op": "list", "schema": 1, "args": {"kind": "project"}, "token": "not-a-worker"}),
+    ] {
+        let (p, r) = (rpc(&python, &q, true), rpc(&rust, &q, false));
+        let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
+        assert_eq!(mask(&p), mask(&r), "{q}");
+    }
+    assert!(!rust.join(FALLBACKS).exists());
+    assert_eq!(state(&python), state(&rust));
+}
+
+/// `project.migrate` can reach an unported HTTPS call after touching the checkout, so the binary
+/// sends it to Python from the start and records that.
+#[test]
+fn migrate_goes_to_python_first() {
+    let dir = Scratch::new("migrate");
+    let home = base(&dir.0, None);
+    let q = json!({"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "paths": []}, "request": "m-1"});
+    let out: Value = serde_json::from_slice(&rpc(&home, &q, false)).unwrap();
+    assert_eq!(out["target"], "project.migrate");
+    let lines = fallbacks(&home);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0]["op"], "project.migrate");
+    assert_eq!(lines[0]["reason"], "pending");
+}
+
+/// One checkout file's bytes and permission bits, if it exists.
+type Checkout = Option<(Vec<u8>, u32)>;
+
+/// The checkout command: Rust's `embedded` module, and `engine/embedded.py` with
+/// `MW_ENGINE=python`, give the same answer and leave the same files. Both run on the same path
+/// (the plan's token digests it), each on a fresh copy of the checkout.
+#[test]
+fn embedded_checkout_matches_python() {
+    let dir = Scratch::new("embed");
+    let repo = dir.0.join("repo");
+    let fresh = || {
+        let _ = fs::remove_dir_all(&repo);
+        fs::create_dir_all(&repo).unwrap();
+        let ok = Command::new("git")
+            .args(["init", "-q"])
+            .current_dir(&repo)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+        fs::write(repo.join("AGENTS.md"), "# Local\n\nOwn words.\n").unwrap();
+    };
+    let run = |python: bool, args: &[&str]| -> Vec<u8> {
+        let mut cmd = Command::new(BIN);
+        cmd.args(args)
+            .current_dir(&repo)
+            .env("MW_HOME", dir.0.join("home"))
+            .env_remove("MW_ENGINE");
+        if python {
+            cmd.env("MW_ENGINE", "python");
+        }
+        cmd.output().unwrap().stdout
+    };
+    // Contents and modes: checkout writes follow the operator's umask, as embedded.py's do.
+    let files = || -> Vec<Checkout> {
+        [
+            "AGENTS.md",
+            "CLAUDE.md",
+            ".agents/millwright.json",
+            ".claude/skills/millwright/SKILL.md",
+        ]
+        .iter()
+        .map(|f| {
+            let path = repo.join(f);
+            let mode = fs::metadata(&path).ok()?.permissions().mode() & 0o7777;
+            Some((fs::read(&path).ok()?, mode))
+        })
+        .collect()
+    };
+    let session = |python: bool| -> (Vec<Vec<u8>>, Vec<Checkout>) {
+        fresh();
+        let mut out = Vec::new();
+        for args in [
+            &["embed", "status"][..],
+            &["embed", "plan"],
+            &["embed", "plan", "--remove"],
+            &["embed", "status", "{\"root\": \"missing\"}"],
+            &["embed", "context", "--query", "x"],
+            &["embed", "nothing"],
+            &["embed", "apply", "--expected", "stale"],
+        ] {
+            out.push(run(python, args));
+        }
+        let plan: Value = serde_json::from_slice(&run(python, &["embed", "plan"])).unwrap();
+        let token = plan["result"]["expected"].as_str().unwrap().to_string();
+        out.push(run(python, &["embed", "apply", "--expected", &token]));
+        out.push(run(python, &["embed", "status"]));
+        (out, files())
+    };
+    let (p_out, p_files) = session(true);
+    let (r_out, r_files) = session(false);
+    for (n, (p, r)) in p_out.iter().zip(&r_out).enumerate() {
+        assert!(!p.is_empty(), "step {n}");
+        assert_eq!(
+            String::from_utf8_lossy(p),
+            String::from_utf8_lossy(r),
+            "step {n}"
+        );
+    }
+    assert!(p_files[2].is_some(), "applied");
+    assert_eq!(p_files, r_files);
+    assert!(!dir.0.join("home").exists(), "checkout mode leaves no home");
+}
+
+/// `millwright serve`: requests through the socket are served in the controller process, and the
+/// 5-second service poll (still Python's) is recorded once, not on every tick.
+#[test]
+fn socket_controller_serves_in_process() {
+    let dir = Scratch::new("serve");
+    let base = base(&dir.0, None);
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    let start = |home: &Path, python: bool| {
+        let mut cmd = Command::new(BIN);
+        cmd.arg("serve")
+            .env("MW_HOME", home)
+            .env_remove("MW_ENGINE")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null());
+        if python {
+            cmd.env("MW_ENGINE", "python");
+        }
+        let child = cmd.spawn().unwrap();
+        for _ in 0..200 {
+            if home.join("mw.sock").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert!(home.join("mw.sock").exists());
+        child
+    };
+    let mut servers = [start(&python, true), start(&rust, false)];
+    let text = fs::read_to_string(root().join("engine-rs/shadow/core/basics.jsonl")).unwrap();
+    let mut exact = 0;
+    for line in text.lines().filter(|l| l.contains("\"request\"")) {
+        let q: Value = serde_json::from_str(line).unwrap();
+        // The client's own MW_ENGINE does not matter: the controller serves.
+        let p = rpc(&python, &q, false);
+        let r = rpc(&rust, &q, true);
+        assert!(!p.is_empty());
+        // Each controller's poll writes events at its own moments: the chain head may differ.
+        let (p, r) = (String::from_utf8_lossy(&p), String::from_utf8_lossy(&r));
+        assert_eq!(masked(&p), masked(&r), "{line}");
+        exact += 1;
+    }
+    assert!(exact >= 5);
+    // At least two polls.
+    std::thread::sleep(std::time::Duration::from_secs(7));
+    for s in &mut servers {
+        terminate(s);
+    }
+    let lines = fallbacks(&rust);
+    assert_eq!(
+        lines
+            .iter()
+            .map(|l| (l["op"].clone(), l["reason"].clone()))
+            .collect::<Vec<_>>(),
+        [(json!("tick"), json!("timer"))],
+        "requests served in Rust, one record for the poll"
+    );
+    assert!(fallbacks(&python).is_empty());
+}
+
+/// Stop a controller with SIGTERM, as an operator's service manager does.
+fn terminate(child: &mut std::process::Child) {
+    let _ = Command::new("kill").arg(child.id().to_string()).status();
+    let _ = child.wait();
+}

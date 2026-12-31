@@ -898,11 +898,31 @@ pub fn checkout(op: &Value, args: &Value, package: &Path) -> Result<Value, Error
     }))
 }
 
+/// The `millwright embed ...` command in the binary: `main`'s line when Rust's answer is exactly
+/// Python's, else `Err(code)` before any effect so the caller runs `engine/embedded.py` instead.
+/// Rust declines when the request would end in a Python exception other than `OSError` (an
+/// uncaught one, or a caught `ValueError`/`RecursionError` whose message Rust does not reproduce),
+/// and on any `FALLBACK`. Every such exception is raised before `apply` writes; `apply` itself
+/// only fails with `Error` or `OSError`, whose responses are exact.
+pub fn serve(input: &[u8], package: &Path) -> Result<String, &'static str> {
+    let q: Value = serde_json::from_slice(input).map_err(|_| "malformed")?;
+    match outcome(&q, package) {
+        Err(e) if e.code == mw_store::FALLBACK => Err("inexact"),
+        Err(e) if !py::is_error(&e) && !py::raised(&e, "OSError") => Err("exception"),
+        outcome => line(outcome).map_err(|_| "exception"),
+    }
+}
+
 /// The module's `__main__`: one JSON request on stdin, one canonical JSON line out.
 pub fn main(input: &[u8], package: &Path) -> Result<String, Error> {
     // `json.load(sys.stdin)` sits outside the handled `try`.
     let q: Value = serde_json::from_slice(input).map_err(|_| Error::raised("JSONDecodeError"))?;
-    let outcome = (|| -> Result<Value, Error> {
+    line(outcome(&q, package))
+}
+
+/// `checkout(q["op"], q["args"])` after `__main__`'s key check.
+fn outcome(q: &Value, package: &Path) -> Result<Value, Error> {
+    (|| -> Result<Value, Error> {
         let keys_ok = match &q {
             Value::Object(m) => {
                 m.len() == 3 && ["schema", "op", "args"].iter().all(|k| m.contains_key(*k))
@@ -923,7 +943,11 @@ pub fn main(input: &[u8], package: &Path) -> Result<String, Error> {
         require(keys_ok, "invalid_arguments", "")?;
         let q = q.as_object().ok_or_else(|| Error::raised("TypeError"))?;
         checkout(&q["op"], &q["args"], package)
-    })();
+    })()
+}
+
+/// `__main__`'s printed line for an outcome; `Err` for an exception it does not catch.
+fn line(outcome: Result<Value, Error>) -> Result<String, Error> {
     let line = match outcome {
         Ok(result) => json!({"schema": 1, "ok": true, "reason": "ok", "result": result}),
         Err(exc) => {
