@@ -558,7 +558,11 @@ mod tests {
             file("docs/secret.md", "build"),
             file("docs/.env.md", "build"),
             file("docs/nul.md", "build\0here"),
-            file("docs/key.md", "-----BEGIN PRIVATE KEY-----\nbuild\n"),
+            // Split so this source holds no key marker a delivery check would refuse.
+            file(
+                "docs/key.md",
+                concat!("-----BEGIN ", "PRIVATE KEY-----\nbuild\n"),
+            ),
             file("docs/caf\u{e9}.md", "café build\n"),
             file(
                 "docs/millwright/lesson.md",

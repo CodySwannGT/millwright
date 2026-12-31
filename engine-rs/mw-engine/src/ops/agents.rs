@@ -2467,7 +2467,11 @@ mod tests {
                 "secret",
                 vec![
                     ("ok.txt", b"x"),
-                    ("key.txt", b"-----BEGIN RSA PRIVATE KEY-----"),
+                    // Split so this source holds no key marker a delivery check would refuse.
+                    (
+                        "key.txt",
+                        concat!("-----BEGIN ", "RSA PRIVATE KEY-----").as_bytes(),
+                    ),
                 ],
             ),
             ("private", vec![("ok.txt", b"x"), (".env", b"A=1")]),

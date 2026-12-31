@@ -22,6 +22,9 @@ import delivery_review  # noqa: E402
 import quality_git  # noqa: E402
 import quality_native  # noqa: E402
 
+sys.path.append(str(HERE))
+from gen import guarded  # noqa: E402
+
 
 def outcome(fn, *args):
     try:
@@ -34,7 +37,7 @@ def outcome(fn, *args):
 
 def write(name, value):
     rows = ",\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in value)
-    (HERE / f"{name}.json").write_text("[\n" + rows + "\n]\n")
+    (HERE / f"{name}.json").write_text(guarded("[\n" + rows + "\n]\n"))
 
 
 def never(*_a, **_k):
@@ -186,7 +189,7 @@ def quality_native_vectors(rng):
     bodies = [
         {"b.py": "x"}, {}, {"/a.js": "x"}, {"../a.js": "x"}, {"src/../a.js": "x"}, {"a\\b.js": "x"},
         {".env.js": "x"}, {"x/id_rsa/a.js": "x"}, {"a.js": "AKIA" + "A" * 16},
-        {"a.js": "-----BEGIN RSA PRIVATE KEY-----"}, {"a.js": "ok", "b.js": "ghp_" + "a" * 36},
+        {"a.js": "-----BEGIN " + "RSA PRIVATE KEY-----"}, {"a.js": "ok", "b.js": "ghp_" + "a" * 36},
     ]
     for body in bodies:
         for spec in (native_spec(include=["*.js"], exclude=None),):

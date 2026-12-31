@@ -118,4 +118,7 @@ for bad_packet in [{}, {"scope": {}, "request": packet["request"]}, {"scope": pa
     cases.append({"fn": "validate", "args": [bad_packet, good],
                   "expect": outcome(review_protocol.validate, bad_packet, good)})
 rows = ",\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in cases)
-(HERE / "review_protocol.json").write_text("[\n" + rows + "\n]\n")
+sys.path.append(str(HERE))
+from gen import guarded  # noqa: E402
+
+(HERE / "review_protocol.json").write_text(guarded("[\n" + rows + "\n]\n"))

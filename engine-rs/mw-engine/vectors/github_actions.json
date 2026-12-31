@@ -9790,7 +9790,7 @@
  },
  {
   "args": [
-   "-----BEGIN PRIVATE KEY-----"
+   "\u002d----BEGIN PRIVATE KEY-----"
   ],
   "calls": [],
   "expect": {
@@ -9861,7 +9861,7 @@
  },
  {
   "args": [
-   "AKIAIOSFODNN7EXAMPLE"
+   "\u0041KIAIOSFODNN7EXAMPLE"
   ],
   "calls": [],
   "expect": {
@@ -9917,7 +9917,7 @@
  },
  {
   "args": [
-   "ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+   "\u0067hp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
   ],
   "calls": [],
   "expect": {

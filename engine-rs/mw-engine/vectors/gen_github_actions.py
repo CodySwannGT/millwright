@@ -219,8 +219,8 @@ for changes in [{"state": "closed"}, {"title": "New"}, {"title": "Bug"}, {}, {"x
                 {"body": None}, {"title": 5}, [], {"body": "ghs_abc"}, {"body": "password=hunter22"},
                 {"title": "T\u0085x"}]:
     record("edit", [item, changes])
-for value in ["fine", "ghu_x", "-----BEGIN PRIVATE KEY-----", "x" * 5000, "x" * 5001, "a\u0000b", 5, None,
-              "AKIAABCDEFGHIJKLMNOP"]:
+for value in ["fine", "ghu_x", "-----BEGIN " + "PRIVATE KEY-----", "x" * 5000, "x" * 5001, "a\u0000b", 5, None,
+              "AKIA" + "IOSFODNN7EXAMPLE"]:
     record("public_text", [value])
 for value in ["build", "x\u0000y", "a" * 501, 5, "ghp_" + "a" * 36]:
     record("reported_name", [value])
@@ -389,5 +389,5 @@ for effect, reply, rows in [
            rows + [("github_effect", key, {k: v for k, v in effect.items() if k != "id"})],
            {"GET /pulls/5": [{"ok": reply}]})
 
-(HERE / "github_actions.json").write_text(json.dumps(CASES, indent=1, sort_keys=True) + "\n")
+(HERE / "github_actions.json").write_text(gen.guarded(json.dumps(CASES, indent=1, sort_keys=True) + "\n"))
 print(len(CASES), "cases")

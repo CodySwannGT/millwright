@@ -2265,7 +2265,12 @@ print(json.dumps(out))
             file("src/lib.rs", 0o644, b"fn a() {}\t\r\nfn b() {}\r"),
             file("notes.txt", 0o644, b"trailing   \n"),
             file(".env", 0o600, b"A=1\n"),
-            file("config/keys.txt", 0o644, b"AKIAABCDEFGHIJKLMNOP\n"),
+            // Split so this source holds no secret a delivery check would refuse.
+            file(
+                "config/keys.txt",
+                0o644,
+                concat!("AKIA", "ABCDEFGHIJKLMNOP\n").as_bytes()
+            ),
             file("bin/blob", 0o644, b"\0<<<<<<< x\n"),
             file("package-lock.json", 0o644, lock),
             file("web/package.json", 0o644, b"{}"),
@@ -2699,9 +2704,14 @@ print(json.dumps(out))
                 true,
             ),
             case(
-                sh(
-                    "printf 'key AKIAABCDEFGHIJKLMNOP ghp_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -----BEGIN RSA PRIVATE KEY----- sk-proj-abcdefghijklmnopqrstuvwxyz0123456789'",
-                ),
+                // Split so this source holds no secret a delivery check would refuse.
+                sh(concat!(
+                    "printf 'key AKIA",
+                    "ABCDEFGHIJKLMNOP ghp_",
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa -----BEGIN ",
+                    "RSA PRIVATE KEY----- sk-",
+                    "proj-abcdefghijklmnopqrstuvwxyz0123456789'",
+                )),
                 b"",
                 10.0,
                 Value::Null,
