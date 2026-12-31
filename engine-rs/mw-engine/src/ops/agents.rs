@@ -1295,35 +1295,35 @@ fn guidance_confirm(
 }
 
 /// `work.current(c, ticket)`.
-pub fn work_current(_c: &mut Store, _ticket: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.current"))
+pub fn work_current(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
+    super::work::current(c, ticket)
 }
 
 /// `work.claim(c, a)`.
-fn work_claim(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.claim"))
+fn work_claim(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::work::claim(c, a, false)
 }
 
 /// `work.transition(c, t, state, why, **fields)`.
 fn work_transition(
-    _c: &mut Store,
-    _t: &Value,
-    _state: &str,
-    _why: &str,
-    _fields: Value,
+    c: &mut Store,
+    t: &Value,
+    state: &str,
+    why: &str,
+    fields: Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(c, t, state, &Value::from(why), fields)
 }
 
 /// `work.finish(c, slot, state, why, **fields)`.
 fn work_finish(
-    _c: &mut Store,
-    _slot: &Value,
-    _state: &str,
-    _why: &str,
-    _fields: Value,
+    c: &mut Store,
+    slot: &Value,
+    state: &str,
+    why: &str,
+    fields: Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.finish"))
+    super::work::finish(c, slot, state, &Value::from(why), fields)
 }
 
 /// `{name: str(Path(tmp) / name) for name in w["paths"]}`.
@@ -2237,13 +2237,13 @@ fn profile_put(c: &mut Store, a: &Value) -> Result<Value, Error> {
 }
 
 /// `workspace_storage.change(c, a)`.
-fn workspace_storage_change(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("workspace_storage.change"))
+fn workspace_storage_change(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::workspace_storage::change(c, a)
 }
 
 /// `workspace_recovery.rebuild(c, a)`.
-fn workspace_recovery_rebuild(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("workspace_recovery.rebuild"))
+fn workspace_recovery_rebuild(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::workspace_recovery::rebuild(c, a)
 }
 
 /// `setsid()` in the child, as `start_new_session=True`.

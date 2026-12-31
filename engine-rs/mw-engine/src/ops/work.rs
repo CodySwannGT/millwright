@@ -315,24 +315,24 @@ fn economy_learn_review_guidance(_c: &mut Store) -> Result<Value, Error> {
     Err(crate::pending("economy_learn.review_guidance"))
 }
 
-fn agents_launch(_c: &mut Store, _t: &Value, _w: &Value, _slot: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.launch"))
+fn agents_launch(c: &mut Store, t: &Value, w: &Value, slot: &Value) -> Result<Value, Error> {
+    super::agents::launch(c, t, w, slot, None, None).map(|()| Value::Null)
 }
 
-fn agents_restore(_c: &mut Store, _t: &Value, _w: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.restore"))
+fn agents_restore(c: &mut Store, t: &Value, w: &Value) -> Result<Value, Error> {
+    super::agents::restore(c, t, w).map(|()| Value::Null)
 }
 
-fn agents_snapshot(_c: &mut Store, _t: &Value, _slot: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.snapshot"))
+fn agents_snapshot(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
+    super::agents::snapshot(c, t, slot).map(Value::String)
 }
 
-pub fn agents_qualified(_c: &mut Store, _worker: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.qualified"))
+pub fn agents_qualified(c: &mut Store, worker: &Value) -> Result<Value, Error> {
+    super::agents::qualified(c, worker).map(|()| Value::Null)
 }
 
-fn agents_commission(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.commission"))
+fn agents_commission(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::agents::commission(c, a)
 }
 
 fn delivery_pin_current(_c: &mut Store, _t: &Value, _slot: &Value) -> Result<Value, Error> {
@@ -368,9 +368,8 @@ fn improvement_due(_c: &mut Store) -> Result<bool, Error> {
 }
 
 /// `run` commits before it reaches these. Until every one is in Rust the whole request stays with
-/// Python, before any effect: `agents.launch`, `agents.restore`, `agents.snapshot`,
-/// `delivery.pin_current`, `code_review.status`, and the operations `git.prepare`, `git.commit`,
-/// `check.run`, `git.land` and `release.run`.
+/// Python, before any effect: `delivery.pin_current` and the operations `git.prepare`,
+/// `git.commit`, `check.run`, `git.land` and `release.run`.
 fn run_ported() -> Result<(), Error> {
     for op in [
         "git.prepare",
@@ -383,7 +382,7 @@ fn run_ported() -> Result<(), Error> {
             return Err(crate::pending(op));
         }
     }
-    Err(crate::pending("agents.launch"))
+    Err(crate::pending("delivery.pin_current"))
 }
 
 /// Whether `submit` runs entirely in Rust. Callers that would reach it after an effect outside the
