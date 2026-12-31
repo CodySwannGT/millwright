@@ -62,7 +62,7 @@ Their answer counts at once and `next` asks an agent to look for proof. `said` h
 | `disagreement` | New evidence says otherwise. The state is `unknown` until the person says which is right. |
 | `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. Nobody is asked while the evidence agrees with it. |
 
-A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. A question that takes the place of another keeps what the person said about it. When both had an answer, the newer one counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
+A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
 
 `limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
 

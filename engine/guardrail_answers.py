@@ -5,6 +5,7 @@ cited evidence again on every read and adds what it enforces itself. It never
 infers an answer from a tool name, and no answer changes policy or readiness.
 """
 from collections import Counter, defaultdict
+import json
 import re
 import subprocess
 
@@ -130,50 +131,57 @@ def _registered(p):
             | quality._owners(policy.get("quality", {})).keys())
 
 
-def _survivors(c, p, dropped=()):
-    """Checks with a planted fault that no later measurement has caught, on any revision.
+def _survivors(c, p, names):
+    """Which of these checks missed a planted fault that no later measurement has caught, on any revision.
 
     A later commit ends the credit for a pass. It does not repair a check that missed.
-    Each case answers for itself, so one case passing cannot excuse another. Dropped checks have left the
-    policy. Renaming or removing one does not repair what it missed.
+    Each case answers for itself, so one case passing cannot excuse another. Renaming a check or
+    taking it out of the policy does not repair it either.
     """
     import assurance
+
+    specs = assurance.local_checks(p["policy"])
+    query = """SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
+               AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%') AND instr(data, ?)
+               ORDER BY rowid DESC LIMIT 24"""
+    recent = [row[0] for row in c.db.execute(query, (p["id"], "{"))] if names else []
+    loaded, missed = {}, set()
+    for name in sorted(names):
+        required, known = set(specs.get(name, {}).get("cases", [])), {}
+        if not _measured(c, recent, name, required, known, loaded):
+            # Recent runs may not have included it, so its last results can be further back.
+            older = [row[0] for row in c.db.execute(query, (p["id"], json.dumps(name)))]
+            _measured(c, [i for i in older if i not in recent], name, required, known, loaded)
+        # A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
+        if "survived" in ([known.get(case) for case in required] if required and required <= known.keys()
+                          else known.values()):
+            missed.add(name)
+    return missed
+
+
+def _measured(c, baselines, name, required, known, loaded):
+    """Collect each case's latest result, newest first. Say when nothing older could still matter."""
     import delivery_cases
 
-    required = {name: set() for name in dropped} | {
-        name: set(spec.get("cases", [])) for name, spec in assurance.local_checks(p["policy"]).items()}
-    pending, outcomes, missed = set(required), defaultdict(dict), set()
-    for row in c.db.execute("""SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
-                               AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%')
-                               ORDER BY rowid DESC LIMIT 24""", (p["id"],)).fetchall():
-        if not pending:
-            break
-        baseline = c.need("check_baseline", row[0])
-        for name in sorted(pending):
-            test = delivery_cases.single(baseline, name)
-            if not test or test.get("cached"):
-                continue
-            try:
-                measured = set(test.get("expected", []))
-                cases = sorted(required[name] | measured)
-                seen = delivery_cases.observe(baseline, dict(check=name, cases=cases))
-            except (Error, KeyError, TypeError, ValueError):
-                continue
-            for item in seen:
-                if item["mutation"] in ("survived", "detected"):
-                    outcomes[name].setdefault(item["case"], item["mutation"])
-            known = outcomes[name]
-            if required[name] and required[name] <= known.keys():
-                pending.discard(name)
-                if "survived" in map(known.get, required[name]):
-                    missed.add(name)
-            elif measured and all(i["mutation"] == "detected" for i in seen if i["case"] in measured):
-                # Every case caught its fault here, so nothing older is still owed.
-                pending.discard(name)
-                if "survived" in known.values():
-                    missed.add(name)
-    # A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
-    return missed | {name for name in pending if "survived" in outcomes[name].values()}
+    for key_ in baselines:
+        baseline = loaded.get(key_) or loaded.setdefault(key_, c.need("check_baseline", key_))
+        test = delivery_cases.single(baseline, name)
+        if not test or test.get("cached"):
+            continue
+        try:
+            measured = set(test.get("expected", []))
+            seen = delivery_cases.observe(baseline, dict(check=name, cases=sorted(required | measured)))
+        except (Error, KeyError, TypeError, ValueError):
+            continue
+        for item in seen:
+            if item["mutation"] in ("survived", "detected"):
+                known.setdefault(item["case"], item["mutation"])
+        if required and required <= known.keys():
+            return True
+        if measured and all(i["mutation"] == "detected" for i in seen if i["case"] in measured):
+            # Every case caught its fault here, so nothing older is still owed.
+            return True
+    return False
 
 
 def _private(path):
@@ -213,7 +221,7 @@ def _evidence(c, p, pins, items):
                 require(item["from"] in ("client", "vendor"), "invalid_evidence")
     require(len(set(map(canonical, items))) == len(items), "duplicate_evidence")
     lines, _ = _lines(p, pins, {(i["repo"], i["path"]) for i in items if i["kind"] == "source"})
-    missed = _survivors(c, p) if any(i["kind"] == "check" for i in items) else ()
+    missed = _survivors(c, p, {i["id"] for i in items if i["kind"] == "check"})
     result = []
     for item in items:
         if item["kind"] == "source":
@@ -399,7 +407,7 @@ def view(c, p, index, records, verified, risks):
     found, unreadable = _lines(p, pins, cited)
     lines = {name: _places(rows) for name, rows in found.items()}, unreadable
     checks, registered = corrections.cited(*rows.values()), _registered(p)
-    missed = _survivors(c, p, checks - registered) if checks else ()
+    missed = _survivors(c, p, checks)
     controls = defaultdict(list)
     for _, row in verified:
         controls[row["rule"]].append(row)
@@ -417,10 +425,11 @@ def view(c, p, index, records, verified, risks):
             own = factory.get(source, [])
             leads = _leads(source, tools)
             state, reason, recheck = _settle(record, items, own, leads, risks, current)
-            found_, standing, said = state, None, None
+            found_, standing, said, checked = state, None, None, True
             if record:
-                state, standing, said = corrections.weigh(
-                    record, items, state, own, missed, lambda since: current and _exposed(area, risks, since))
+                state, standing, said, checked = corrections.weigh(
+                    record, rows.get(record.get("replaces")), items, state, own, missed,
+                    lambda since: current and _exposed(area, risks, since))
             choice = (record or {}).get("choice")
             ticket = c.get("ticket", choice["ticket"]) if choice and choice.get("ticket") else None
             step = _step(record, state, recheck, ticket)
@@ -432,7 +441,7 @@ def view(c, p, index, records, verified, risks):
                 todo.append("approve")
             if standing not in (None, "agrees", "limited", "unsupported"):
                 reason = "person_" + (standing if standing in corrections.ASK else "said")
-            todo = corrections.steps(corrections.word(record), standing, todo)
+            todo = corrections.steps(standing, checked, todo)
             evidence = [*items, *own]
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
@@ -592,10 +601,11 @@ def assess(c, p, a, context):
     if choice:
         data["choice"] = choice
     # What a person said about a starting question also speaks to the one that takes its place.
-    data = corrections.carry(prior, data, c.get(KIND, key(p["id"], starter)) if starter and starter != before else None)
+    replaced = c.get(KIND, key(p["id"], starter)) if starter else None
+    data, spoken = corrections.carry(prior, data, replaced)
     saved = c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
-    if before and before != starter:
-        corrections.give_back(c, p, before, saved)
+    if spoken:
+        corrections.pass_on(c, replaced, lambda record: dict(record, said=corrections._kept(record, spoken)))
     return saved
 
 

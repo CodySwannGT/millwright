@@ -11,6 +11,7 @@ from guardrail_questions import QUESTIONS
 
 DAYS = 180 * 86400
 TERMS = 10
+HEARD = 60
 _IDENTITY = ("kind", "repo", "path", "mark", "id", "ref", "caught", "from", "note")
 _WORDS = ("state", "note", "at")
 # Only the person can say which is right, or whether what they said still holds.
@@ -22,138 +23,155 @@ def identity(item):
     return digest([item.get(k) for k in _IDENTITY])
 
 
-def _known(record):
-    return sorted(map(identity, record["evidence"]))
+def _statements(record):
+    return [i for i in record["evidence"] if i["kind"] == "statement" and i["from"] == "client"]
 
 
-def cited(*records):
-    """Every check ever cited for this need. Leaving one out of a later answer does not excuse what it missed."""
-    return {i for r in records if r for i in r.get("checks", ())} | {
-        i["id"] for r in records if r for i in r["evidence"] if i["kind"] == "check"}
+def _which(said):
+    """Tell one answer from another. Every new answer has other words, another state or another time."""
+    return said and digest([said[k] for k in _WORDS])
 
 
-def _spoken(record):
+def _spoken(record, heard=(), last=None):
     """What a person says in this answer: their own words when they answer directly, or else the latest statement."""
     if record["state"] == "unknown":
         return None
     if record["respondent_kind"] == "human":
         at = record.get("updated", now())
         return dict(state=record["state"], note=record["why"], at=at, until=at + DAYS)
-    found = [i for i in record["evidence"] if i["kind"] == "statement" and i["from"] == "client"]
-    last = max(found, key=lambda i: i["at"], default=None)
-    return last and dict({k: last[k] for k in ("note", "at", "until")}, state=record["state"])
+    # The same words under another date are not another answer, unless they still say the same thing.
+    found = [i for i in _statements(record) if identity(i) not in heard
+             or last and (last["state"], last.get("note")) == (record["state"], i["note"])]
+    said = max(found, key=lambda i: i["at"], default=None)
+    return said and dict({k: said[k] for k in ("note", "at", "until")}, state=record["state"])
 
 
 def _held(record):
-    """The person's last word on record, including that they took it back."""
+    """The person's last word on this question, including that they took it back."""
     if not record or "said" in record:
         return (record or {}).get("said")
     # Recorded by a version that kept no separate answer.
     said = _spoken(record)
-    return said and dict(said, checked=True, own=True, risks=record["risks"], known=_known(record))
+    return said and dict(said, risks=record["risks"], known=sorted(map(identity, record["evidence"])))
+
+
+def _own(record):
+    """Which answer this whole record is, when a person gave it rather than an agent."""
+    return _which(_held(record)) if record and "said" not in record else (record or {}).get("own")
 
 
 def word(record):
-    """The answer a person gave and has not taken back."""
+    """The answer a person gave to this question and has not taken back."""
     said = _held(record)
     return said if said and said["state"] != "unknown" else None
 
 
-def _newest(*answers):
-    """One need has one answer: the latest. When two questions become one, show the other beside it."""
-    found = sorted(filter(None, answers), key=lambda a: (a["state"] != "unknown", a["at"]))
-    if len(found) < 2:
-        return found[0] if found else None
-    old, new = found[-2:]
-    lists = {mine: sorted({*new.get(mine, ()), *(set(old.get(mine, ())) - set(new.get(other, ())))})[:TERMS]
-             for mine, other in (("private", "shared"), ("shared", "private"))}
-    beside = {k: old[k] for k in _WORDS} if old["state"] != "unknown" else new.get("before")
-    if beside and [beside[k] for k in _WORDS] == [new.get(k) for k in _WORDS]:
-        beside = new.get("before")
-    return dict(new, **lists, known=sorted({*new.get("known", ()), *old.get("known", ())}),
-                unrelated=sorted({*new.get("unrelated", ()), *old.get("unrelated", ())}),
-                **({"before": beside} if beside else {}))
+def latest(record, replaced=None):
+    """What a person last said about a need, and the other answer when they answered both questions.
+
+    Each question keeps only what was said about it. Nothing is copied when one takes another's place, so
+    nothing has to be put back when that ends.
+    """
+    found = sorted(filter(None, (word(replaced), word(record))), key=lambda said: said["at"])
+    other = found[0] if len(found) == 2 and _which(found[0]) != _which(found[1]) else None
+    return (found[-1] if found else None), other
+
+
+def cited(*records):
+    """Every check ever cited for a question. Leaving one out of a later answer does not excuse what it missed."""
+    return {i for r in records if r for i in r.get("checks", ())} | {
+        i["id"] for r in records if r for i in r["evidence"] if i["kind"] == "check"}
 
 
 def carry(prior, data, replaced=None):
-    """Keep a person's answer when somebody looks again. Only a newer answer from a person takes its place."""
-    said, spoken = _newest(_held(prior), _held(replaced)), _spoken(data)
-    data = dict(data, checks=sorted(cited(prior, replaced, data)))
-    live = said and said["state"] != "unknown"
+    """Keep a person's answer when somebody looks again. Only a newer answer from a person takes its place.
+
+    Return the record, and the new answer if a person gave one.
+    """
+    last = max(filter(None, (_held(replaced), _held(prior))), key=lambda said: said["at"], default=None)
+    heard = {i for r in (prior, replaced) if r for i in (*r.get("heard", ()), *map(identity, _statements(r)))}
+    spoken, before = _spoken(data, heard, last), latest(prior, replaced)[0]
     # Citing something the client said before their last answer does not make it their latest.
-    if spoken and (data["respondent_kind"] == "human" or not said or spoken["at"] > said["at"]):
-        kept = {k: said[k] for k in ("was", "private", "shared", "unrelated") if live and k in said}
-        if not live and prior and prior["state"] != "unknown":
-            kept["was"] = prior["state"]  # Shows how often people had to step in.
-        said = dict(kept, **spoken, checked=True, own=True, risks=data["risks"], known=_known(data))
-    elif live:
-        said = dict(said, checked=True, own=False, risks=data["risks"] if said["risks"] is None else said["risks"])
-    return dict(data, said=said) if said else data
+    if spoken and data["respondent_kind"] != "human" and last and spoken["at"] <= last["at"]:
+        spoken = None
+    data = dict(data, checks=sorted(cited(prior, data)),
+                heard=sorted({*(prior or {}).get("heard", ()), *map(identity, _statements(data))})[-HEARD:])
+    if spoken:
+        was = before.get("was") if before else (prior or {}).get("state")
+        spoken.update(risks=data["risks"], known=sorted(map(identity, data["evidence"])),
+                      **({"was": was} if was not in (None, "unknown") else {}))
+        data.update(said=_kept(prior, spoken), own=_which(spoken))
+    else:
+        data.update(said=_held(prior))
+    return dict(data, seen=_which(latest(data, replaced)[0])), spoken
 
 
-def give_back(c, p, name, saved):
-    """A question that comes back must not repeat an answer the person has since changed on its replacement."""
+def _kept(record, said):
+    """Names and exclusions outlive the answer they came with."""
+    return dict({k: v for k, v in (word(record) or {}).items() if k in ("private", "shared", "unrelated")}, **said)
+
+
+def pass_on(c, record, change):
+    """A question standing in for another speaks for both, so an answer already given to the other must not go stale."""
     import guardrail_answers as answers
 
-    prior = c.get(answers.KIND, answers.key(p["id"], name))
-    if prior:
-        said = _newest(_held(prior), word(saved)) if word(prior) else _held(prior)
-        c.put(answers.KIND, prior["id"], dict(prior, checks=sorted(cited(prior, saved)),
-                                              **({"said": dict(said, own=False)} if said else {})))
+    if word(record):
+        c.put(answers.KIND, record["id"], change(record))
 
 
-def _blank(p, name, risks):
-    import guardrail_answers as answers
+def weigh(record, replaced, items, state, factory, missed, exposed):
+    """Set the person's answer against what the evidence supports now.
 
-    return dict(project=p["id"], area=name.partition(".")[0], question=name, state="unknown",
-                why="No agent has looked yet", importance="medium", evidence=[], pins=answers._pins(p),
-                respondent_kind="unknown", risks=sorted(risks or ()), signals=[])
-
-
-def weigh(record, items, state, factory, missed, exposed):
-    """Set the person's answer against what the evidence supports now. Return the state, a status and the answer."""
-    said = word(record)
+    Return the state, a status, the answer and whether an agent has looked since.
+    """
+    said, before = latest(record, replaced)
     if not said:
-        return state, None, None
-    public, told = {k: said[k] for k in (*_WORDS, "until", "was", "before") if k in said}, said["state"]
+        return state, None, None, True
+    own, told = _which(said) == _own(record), said["state"]
+    checked = own or _which(said) == record.get("seen")
+    public = {k: said[k] for k in (*_WORDS, "until", "was") if k in said}
+    if before:
+        public["before"] = {k: before[k] for k in _WORDS}
     # A person can overrule what an agent concluded, never what the factory does or has seen fail.
-    failed = sorted((cited(record) - set(said.get("unrelated", ()))) & set(missed)) if told == "covered" else []
-    if failed or told == "missing" and factory:
+    mine, others = (set((word(r) or {}).get("unrelated", ())) for r in (record, replaced))
+    failed = sorted(((cited(record) - mine) | (cited(replaced) - mine - others)) & set(missed))
+    if told == "covered" and failed:
+        told, public["limited_by"] = "partial", failed
+    elif told == "missing" and factory:
         told = "partial"
-    limited = dict(limited_by=failed) if failed else {}
-    if told == state:
-        return state, "limited" if told != said["state"] else "agrees", dict(public, **limited)
-    if said.get("own"):
+    limited = told != said["state"]
+    if told == state or own and limited and state == said["state"]:
+        return told, "limited" if limited else "agrees", public, checked
+    if own:
         # They answered from this evidence themselves. When it is gone, somebody has to look again.
-        return (told, "limited", dict(public, **limited)) if state == said["state"] else (state, "unsupported", public)
+        return state, "unsupported", public, checked
     if now() >= said["until"]:
-        return state, "expired", public
-    if told == "not_needed" and said["risks"] is not None and exposed(said["risks"]):
-        return state, "new_risk", public
+        return state, "expired", public, checked
+    # Without a scan at the time, the risks are the ones the next look found.
+    risks = record["risks"] if said["risks"] is None and checked else said["risks"]
+    if told == "not_needed" and risks is not None and exposed(risks):
+        return state, "new_risk", public, checked
     fresh = any(row["status"] == "holds" and identity(raw) not in said["known"]
                 and not (raw["kind"] == "statement" and raw["at"] <= said["at"])
                 for row, raw in zip(items, record["evidence"]))
-    if said["checked"] and fresh and record["state"] not in ("unknown", said["state"]):
-        return "unknown", "disagreement", public
-    if told != said["state"]:
-        return told, "limited", dict(public, **limited)
-    return told, "unconfirmed" if said["checked"] else "unchecked", public
+    if checked and fresh and record["state"] not in ("unknown", said["state"]):
+        return "unknown", "disagreement", public, checked
+    return told, "limited" if limited else "unconfirmed" if checked else "unchecked", public, checked
 
 
-def steps(said, standing, todo):
+def steps(standing, checked, todo):
     """Add what a person's answer calls for, without hiding work that is already waiting on somebody."""
     waiting = [step for step in todo if step in ("approve", "wait")]
     if standing in ASK:
         return ["ask", *(step for step in todo if step == "recheck"), *waiting]
-    return ["look", *waiting] if said and not said["checked"] else todo
+    return todo if checked else ["look", *waiting]
 
 
 def terms(rows, project):
     """Names to look for, by question. Another project's names appear only when marked as fit to share."""
-    found, replaced = {}, {(row["project"], row["replaces"]) for row in rows if row.get("replaces")}
+    found = {}
     for row in rows:
-        # A replaced question handed its names on, so they are taken back in one place.
-        said = (row["project"], row["question"]) not in replaced and word(row) or {}
+        said = word(row) or {}
         names = {*said.get("shared", ()), *(said.get("private", ()) if row["project"] == project else ())}
         if names:
             found.setdefault(row.get("replaces") or row["question"], set()).update(names)
@@ -189,33 +207,47 @@ def correct(c, p, a, risks):
     prior = c.get(answers.KIND, answers.key(p["id"], name))
     require(prior or name in QUESTIONS, "invalid_question")
     require(not answers._replacing(c, p, name), "question_replaced")
+    replaced = c.get(answers.KIND, answers.key(p["id"], prior["replaces"])) if prior and prior.get("replaces") else None
     names, until, unrelated = a.get("look_for", []), a.get("until", now() + DAYS), a.get("unrelated", [])
     require(isinstance(names, list) and len(names) <= 5
             and all(isinstance(n, str) and re.fullmatch(r"[a-z0-9][a-z0-9 .+-]{1,39}", n) for n in names),
             "invalid_correction", "look_for takes up to five short lower-case names.")
-    require(isinstance(unrelated, list) and all(isinstance(i, str) and i in cited(prior) for i in unrelated),
+    require(isinstance(unrelated, list) and all(isinstance(i, str) and i in cited(prior, replaced) for i in unrelated),
             "invalid_correction", "unrelated names checks that were cited for this question.")
     require(type(until) is int and now() < until <= now() + answers.YEAR, "invalid_evidence_dates")
     note = answers._text(a["said"], 600, "invalid_correction")
-    before = word(prior)
+    before = latest(prior, replaced)[0]
     if a["state"] == "unknown":
         require(before, "nothing_to_withdraw")
-        left = dict(prior, said=dict(state="unknown", at=now()), checks=sorted(cited(prior)))
-        if before.get("own"):
-            # The whole record was their answer. Nothing else stands behind it.
-            left.update(state="unknown", why="A person took this answer back", evidence=[], respondent_kind="unknown")
-            left.pop("options", None)
-        return c.put(answers.KIND, prior["id"], left, expected)
-    record = prior or _blank(p, name, risks)
-    was = before.get("was") if before else record["state"]
-    before = before or {}
-    # Each call says whether its own names may be shared. Nothing private becomes shared by being listed earlier.
-    lists = {k: [n for n in before.get(k, []) if n not in names] for k in ("private", "shared")}
-    chosen = "shared" if a.get("shared") else "private"
-    lists[chosen] = [*names, *lists[chosen]][:TERMS]
-    said = dict(lists, state=a["state"], note=note, at=now(), until=until, checked=False, own=False,
-                risks=None if risks is None else sorted(risks), known=_known(record),
-                unrelated=sorted({*before.get("unrelated", ()), *unrelated}),
-                **({"was": was} if was not in (None, "unknown") else {}))
-    return c.put(answers.KIND, answers.key(p["id"], name),
-                 dict(record, said=said, checks=sorted(cited(record))), expected)
+        change = _withdrawn
+        record = prior
+    else:
+        record = prior or dict(
+            project=p["id"], area=name.partition(".")[0], question=name, state="unknown", why="No agent has looked yet",
+            importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown",
+            risks=sorted(risks or ()), signals=[])
+        was = before.get("was") if before else record["state"]
+        said = dict(state=a["state"], note=note, at=now(), until=until, risks=None if risks is None else sorted(risks),
+                    known=sorted(map(identity, [*record["evidence"], *(replaced or record)["evidence"]])),
+                    **({"was": was} if was not in (None, "unknown") else {}))
+        chosen = "shared" if a.get("shared") else "private"
+
+        def change(record):
+            old = word(record) or {}
+            # Each call says whether its own names may be shared. Listing a private name earlier never shares it.
+            lists = {k: [n for n in old.get(k, []) if n not in names] for k in ("private", "shared")}
+            lists[chosen] = [*names, *lists[chosen]][:TERMS]
+            return dict(record, own=_own(record), checks=sorted(cited(record)), said=dict(
+                said, **lists, unrelated=sorted({*old.get("unrelated", ()), *unrelated})))
+    saved = c.put(answers.KIND, answers.key(p["id"], name), change(record), expected)
+    pass_on(c, replaced, change)
+    return saved
+
+
+def _withdrawn(record):
+    """Take an answer back. What a person answered directly has nothing else behind it."""
+    left = dict(record, said=dict(state="unknown", at=now()), checks=sorted(cited(record)))
+    if _own(record):
+        left.update(state="unknown", why="A person took this answer back", evidence=[], respondent_kind="unknown")
+        left.pop("options", None)
+    return dict(left, own=None)
