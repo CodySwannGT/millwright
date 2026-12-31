@@ -121,6 +121,28 @@ class Adoption(unittest.TestCase):
         self.f("project.refresh", project=p["id"], expected=after["rev"])
         self.assertEqual(self.view()["changes"], report["changes"])
 
+    def test_priority_uses_mission_without_requiring_a_stack(self):
+        self.adopt({"main.zig": "pub fn main() void {}\n"})
+        def record(question, **extra):
+            self.f("guardrail.assess", project="garden", question=question, state="missing",
+                   why="Nothing on this project answers it", **extra)
+        def gaps(report):
+            return [q for row in report["next"] if row["do"] == "offer" for q in row["questions"]]
+        record("access.accessible")
+        record("running.recovery")
+        first = self.view()
+        self.assertEqual({p["state"] for p in first["properties"].values()} & {"present", "weak"}, set())
+        self.assertEqual(gaps(first), ["access.accessible", "running.recovery"])
+        self.f("mission.set", project="garden", id="checkout", title="Collect payments reliably",
+               needs=[dict(kind="delivery")])
+        after = self.view()
+        self.assertIn("money", after["risks"])
+        self.assertEqual(gaps(after), ["running.recovery", "access.accessible"])
+        self.assertEqual(first["properties"], after["properties"])
+        # The mission breaks ties. It does not overrule what somebody marked as more important.
+        record("access.accessible", importance="high", expected=1)
+        self.assertEqual(gaps(self.view()), ["access.accessible", "running.recovery"])
+
     def test_an_unrecognized_stack_is_a_question_and_the_mission_orders_the_first_look(self):
         self.adopt({"main.py": "pass\n"})
         first = self.view()

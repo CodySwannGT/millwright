@@ -218,6 +218,44 @@ for x, y in [(7, 2), (-7, 2), (7, -2), (0, 5), (5, 0), (7.5, 2), (-7.5, 2), (7, 
              (-1, 0.1), (3, -0.7), (604799, 604800), (-1, 604800)]:
     record("floordiv", [x, y], lambda x=x, y=y: x // y)
 
+# launch_timeout: execute()'s deadline and share (#231), read from the timeout execute passes to
+# checks.cmd. The command is never run: the stub raises before any process starts.
+class Launched(Exception):
+    pass
+
+
+def captured(deadline, metric, share):
+    seen = {}
+
+    def stub(*args, **kw):
+        seen["timeout"] = kw["timeout"]
+        raise Launched()
+
+    saved = t.now, t.uid, t.checks.cmd, t.checks.image, t.checks.RUNTIME
+    t.now, t.uid, t.checks.cmd = (lambda: NOW), (lambda: "0" * 32), stub
+    t.checks.image, t.checks.RUNTIME = (lambda p: "x@sha256:" + "a" * 64), []
+    try:
+        t.execute({"argv": []}, {"input": 1}, metric, [], {}, deadline=deadline, share=share)
+    except Launched:
+        return seen["timeout"]
+    finally:
+        t.now, t.uid, t.checks.cmd, t.checks.image, t.checks.RUNTIME = saved
+
+
+NOW = 1767000000
+for deadline, metric, share in [
+    (None, "distance", 9), (NOW + 6, "distance", 1), (NOW + 5, "distance", 1), (NOW + 5.9, "distance", 1),
+    (NOW + 100, "elapsed", 1), (NOW + 6.5, "elapsed", 4), (NOW + 4, "elapsed", 1), (NOW + 100, "distance", 1),
+    (NOW + 100, "distance", 3), (NOW + 100, "distance", 20), (NOW + 100, "distance", 0),
+    (NOW + 100, "distance", -4), (NOW + 100.5, "context", 2), (NOW + 16, "discovery", 3),
+    (NOW + 17, "discovery", 3), (NOW + 10**7, "distance", 12), (NOW - 50, "distance", 1),
+    (NOW + 40, "tokens", 2), (NOW + 1.0e9, "distance", 7),
+]:
+    if metric == "tokens" and metric not in t.DIAGNOSTICS:
+        metric = next(iter(t.DIAGNOSTICS))
+    record("launch_timeout", [deadline, NOW, metric, share],
+           lambda d=deadline, m=metric, n=share: captured(d, m, n))
+
 out = {"fingerprint": t.fingerprint(), "cases": cases}
 path = Path(__file__).with_name("economy_trials.json")
 path.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n")

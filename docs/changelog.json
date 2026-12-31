@@ -2,6 +2,24 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.46", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-231", "title": "Let a slow trial container start use the reserved time", "body": "Outside the elapsed metric, a trial's docker run (start and execution) may use its share of the spare time before the lease, the suite's until or a profile expires, and can still time out. A launch needs 5 usable seconds after a one-second guard or is refused with trial_budget; elapsed keeps its 5-second race. The evaluator fingerprint changes: a direct suite run returns evaluator_changed, stale guidance registrations lose coverage and are skipped by the scheduler, and a prepared improvement closes as unavailable with environment_changed. Register and evaluate them again."},
+        {"id": "test-improvement-diagnostic", "title": "Report why an improvement trial was unavailable", "body": "For executor_unavailable in manual improvement.run steps, test_improvement reports the matching saved interruption (cause, arm, attempts) when it can be confirmed. Tests only."},
+        {"id": "release-1.40.45", "title": "1.40.45 failed public verification", "body": "1.40.45 was published, but its public readback on the downloaded Mac package failed test_improvement.Improvement.test_forecast with an unavailable trial, so it never became the default; automatic latest selection stayed on 1.40.42. This release replaces it and carries its changes."}
+      ]
+    },
+    {
+      "version":"1.40.45", "date":"2026-12-30",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-243", "title": "See which needs a project has covered and offer options for the gaps", "body": "millwright quality guardrails --project NAME now answers plain questions in nine areas, such as testing, review, leaked credentials, security, load and recovery, whatever tool, vendor, person or agent covers them. An agent records answers with evidence using guardrail.assess, and guardrail.choose records the client's pick as one unapproved ticket. Nothing is installed, enforced or paid for. Readiness changes only for a mission that asks for an area. The report no longer proposes work just because it did not recognize a tool. Run millwright ontology.index '{\"project\":\"NAME\"}' once per existing project before recording answers."},
+        {"id": "pr-245", "title": "Keep the earlier mission-priority test and correct the guardrails guide", "body": "Restores the earlier mission-priority test under its original name, with a check that a mission moves the riskier gap to the front of next while high importance still wins, and corrects the guardrails guide: mission signals order next, not proposals. Tests and documentation only."},
+        {"id": "release-1.40.43-44", "title": "1.40.43 and 1.40.44 were not released", "body": "1.40.43 removed an installed test that 1.40.42 ran and was refused at registration. 1.40.44 was retired before merge to correct a sentence in its notes about worker qualification. Neither produced a release package or reached users. This release carries their changes."}
+      ]
+    },
+    {
       "version":"1.40.42", "date":"2026-12-30",
       "audience":"operators",
       "changes":[

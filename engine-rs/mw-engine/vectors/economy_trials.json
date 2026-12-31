@@ -1,5 +1,5 @@
 {
- "fingerprint": "aaaa8b0f5bd6f326139cd448d4b4d042f43c786b69b4762094a01b492c979d09",
+ "fingerprint": "c010bbb4ad1f2f379c6aaa4344c21f25115237f067052232c28938b12aed7959",
  "cases": [
   {
    "fn": "validate_discovery",
@@ -11752,6 +11752,234 @@
    ],
    "expect": {
     "ok": -1
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    null,
+    1767000000,
+    "distance",
+    9
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000006,
+    1767000000,
+    "distance",
+    1
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000005,
+    1767000000,
+    "distance",
+    1
+   ],
+   "expect": {
+    "error": "trial_budget"
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000005.9,
+    1767000000,
+    "distance",
+    1
+   ],
+   "expect": {
+    "error": "trial_budget"
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "elapsed",
+    1
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000006.5,
+    1767000000,
+    "elapsed",
+    4
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000004,
+    1767000000,
+    "elapsed",
+    1
+   ],
+   "expect": {
+    "error": "trial_budget"
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "distance",
+    1
+   ],
+   "expect": {
+    "ok": 99
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "distance",
+    3
+   ],
+   "expect": {
+    "ok": 89
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "distance",
+    20
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "distance",
+    0
+   ],
+   "expect": {
+    "ok": 99
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100,
+    1767000000,
+    "distance",
+    -4
+   ],
+   "expect": {
+    "ok": 99
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000100.5,
+    1767000000,
+    "context",
+    2
+   ],
+   "expect": {
+    "ok": 94.5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000016,
+    1767000000,
+    "discovery",
+    3
+   ],
+   "expect": {
+    "ok": 5
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000017,
+    1767000000,
+    "discovery",
+    3
+   ],
+   "expect": {
+    "ok": 6
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1777000000,
+    1767000000,
+    "distance",
+    12
+   ],
+   "expect": {
+    "ok": 9999944
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1766999950,
+    1767000000,
+    "distance",
+    1
+   ],
+   "expect": {
+    "error": "trial_budget"
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    1767000040,
+    1767000000,
+    "selection",
+    2
+   ],
+   "expect": {
+    "ok": 34
+   }
+  },
+  {
+   "fn": "launch_timeout",
+   "args": [
+    2767000000.0,
+    1767000000,
+    "distance",
+    7
+   ],
+   "expect": {
+    "ok": 999999969.0
    }
   }
  ]
