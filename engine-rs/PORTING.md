@@ -7,12 +7,16 @@ redesign while porting; improvements come after the switch, as ordinary reviewed
 
 ## Layout
 
-- `crates/mw-core` (root workspace): pure canonical JSON, SHA-256, Python float repr, chain checks.
+All crates are members of the root workspace and share its one `Cargo.lock`; the shipped binary
+links `mw-engine`, and `cargo test -p mw-engine` resolves the same versions the release builds.
+
+- `crates/mw-core`: pure canonical JSON, SHA-256, Python float repr, chain checks.
 - `engine-rs/mw-store`: `Store`, the port of `core.Context`: `get`, `need`, `all`, `put`, `delete`,
   `event`, `blob`, `read_artifact`, `lock`, `unlock`, `checkpoint` (Python's `c.commit()`),
   `wake_by`, `db()` for direct SQL, `home`, `root`, `instance`, `actor`, `role`, `request`,
   `snapshot`, `poll`, `recheck`, `observe_storage`. Also `now`, `uid`, `safe`, `require`, `Error`.
-- `engine-rs/mw-engine`: `invoke` (the port of `controller.invoke`), `call` (the port of
+- `engine-rs/mw-engine`: `invoke` (the port of `controller.invoke`; `dispatch` is the same and says
+  why Rust declined), `call` (the port of
   `Context.call`), `py` (Python semantics), `ops/` (one file per Python module).
 - `engine-rs/mw-shadow`: runs a request file against twin copies of a home, Python on one and Rust
   on the other, and compares every response and every stored row.
@@ -51,16 +55,35 @@ redesign while porting; improvements come after the switch, as ordinary reviewed
 8. **No new dependencies** without a note in the module header saying why. Prefer the standard
    library. `regex` is acceptable for Python `re` with the same patterns (check anchors: Python
    `re.match` anchors at the start only, `re.fullmatch` at both ends).
-9. **Lints.** `cargo fmt`, `cargo clippy --all-targets -- -D warnings` and `cargo test` must pass in
-   `engine-rs/`.
+9. **Lints.** `cargo fmt --all`, `cargo clippy -p mw-store -p mw-engine -p mw-shadow --all-targets
+   -- -D warnings` and `cargo test -p mw-store -p mw-engine -p mw-shadow` must pass.
 
 ## Calls into modules that are not ported yet
 
 Python modules import each other inside functions, so a module often calls code that is not in
 Rust yet. Call `crate::pending("module.function")` there (it returns an error that sends the whole
-request to Python) and keep porting. Replace each `pending` when its module lands. The binary
-dispatches to Rust in production only when no `pending(` remains anywhere; until then Rust runs
-only in comparisons.
+request to Python) and keep porting. Replace each `pending` when its module lands. A `pending`
+must be reached before any effect outside the database; where it cannot be (an operation that
+touches files or runs Git first), add the operation to `PENDING_ROUTES` in `src/engine.rs` so the
+binary sends it to Python from the start, and remove it when the call is ported.
+
+## How the binary serves requests
+
+`millwright` (src/engine.rs) calls `mw_engine::dispatch` in its own process for every controller
+request: per-request CLI calls, the `serve` socket controller and its 5-second poll. When Rust
+declines, the unchanged `engine/controller.py` serves the request. `millwright embed ...` calls
+`ops::embedded::serve` and falls back to `engine/embedded.py` the same way.
+
+- `MW_ENGINE=python` sends everything to Python, as before the switch.
+- Before the first in-process request the binary sets what `controller.py` sets: umask 077 (Git and
+  other children inherit it), `MW_HOME` in the environment and standard input at end of file.
+- Each fallback of an owner request appends `{"at", "op", "reason", "release"}` to
+  `MW_HOME/engine-fallbacks.jsonl` (0600). Reasons are `Decline::code()`: `unported`, `timer`,
+  `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, and `panic` for an
+  engine panic (reported to the caller as an interrupted operation). Worker and token requests are
+  not recorded. Count them with
+  `jq -r '"\(.op) \(.reason)"' engine-fallbacks.jsonl | sort | uniq -c`.
+- `tests/engine_switch.rs` compares the built binary with `MW_ENGINE=python` on twin homes.
 
 ## What stays Python
 
