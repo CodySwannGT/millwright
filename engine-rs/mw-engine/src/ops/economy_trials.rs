@@ -206,9 +206,10 @@ fn runtime() -> Result<Vec<String>, Error> {
 fn cmd(
     args: &[String],
     stdin: &[u8],
+    timeout: f64,
     diagnostics: &mut Map<String, Value>,
 ) -> Result<(i64, String), Error> {
-    super::delivery_checks::cmd(args, stdin, 5.0, None, false, Some(diagnostics))
+    super::delivery_checks::cmd(args, stdin, timeout, None, false, Some(diagnostics))
 }
 
 fn remove(name: &str) -> Result<(), Error> {
@@ -889,12 +890,42 @@ fn scoring_failure(e: &Error) -> bool {
     }
 }
 
+/// The launch timeout in `execute(..., deadline, share)`: 5 seconds, or more of the time left
+/// before `deadline` for metrics other than elapsed, keeping 5 seconds for each of the `share - 1`
+/// later calls. `trial_budget` when fewer than 5 seconds are left. `at` is `now()`.
+pub fn launch_timeout(
+    deadline: Option<&Value>,
+    at: i64,
+    metric: &Value,
+    share: i64,
+) -> Result<Value, Error> {
+    let mut wall = json!(5);
+    if let Some(deadline) = deadline {
+        // Recheck at launch: scheduling may have used time since the caller's check.
+        let left = py::sub(&py::sub(deadline, &json!(at))?, &json!(1))?;
+        require(!order(&left, &wall)?.is_lt(), "trial_budget", "")?;
+        if !py::eq(metric, &json!("elapsed")) {
+            // Only the elapsed metric races the clock. Elsewhere a stalled container start on a
+            // busy host may use the spare time, but every later call keeps the 5 seconds it had
+            // before, and no call runs past the deadline.
+            let reserved = py::mul(&wall, &json!(share.max(1) - 1))?;
+            let spare = py::sub(&left, &reserved)?;
+            if order(&spare, &wall)?.is_gt() {
+                wall = spare;
+            }
+        }
+    }
+    Ok(wall)
+}
+
 pub fn execute(
     profile: &Value,
     case: &Value,
     metric: &Value,
     guidance: &[Value],
     parameter: &Value,
+    deadline: Option<&Value>,
+    share: i64,
 ) -> Result<Value, Error> {
     // Do not mount host folders. No sibling cases, targets, verdicts or costs are sent.
     let prompt = canon(&json!({
@@ -903,6 +934,9 @@ pub fn execute(
     let name = format!("mw-{}", uid());
     let budget = budget_of(metric)?;
     let mut diagnostics = Map::new();
+    let wall = launch_timeout(deadline, now(), metric, share)?
+        .as_f64()
+        .ok_or_else(|| Error::raised("TypeError"))?;
     let started = Instant::now();
     let launched = (|| {
         let mut args: Vec<String> = ["docker", "run", "--rm", "-i", "--name", &name]
@@ -924,7 +958,7 @@ pub fn execute(
                     .to_string(),
             );
         }
-        cmd(&args, prompt.as_bytes(), &mut diagnostics)
+        cmd(&args, prompt.as_bytes(), wall, &mut diagnostics)
     })();
     let (rc, out) = match launched {
         Ok(r) => r,
@@ -1223,12 +1257,18 @@ pub fn run(
                     }
                     c.unlock()?;
                     attempted += 1;
+                    let mut deadline = smallest(item(&lease, "expires")?.clone(), until.clone())?;
+                    for p in &profiles {
+                        deadline = smallest(deadline, item(p, "expires")?.clone())?;
+                    }
                     let observed = execute(
                         &profiles[i],
                         case,
                         &metric,
                         if i == 0 { &optional } else { &[] },
                         if i == 1 { &parameter } else { &empty },
+                        Some(&deadline),
+                        calls - attempted + 1,
                     );
                     let relock = c.lock();
                     let obs = match observed {
@@ -1663,6 +1703,12 @@ mod tests {
                     a[4].as_f64().unwrap(),
                 )),
                 "floordiv" => outcome(floordiv(&a[0], &a[1])),
+                "launch_timeout" => outcome(launch_timeout(
+                    Some(&a[0]).filter(|d| !d.is_null()),
+                    a[1].as_i64().unwrap(),
+                    &a[2],
+                    a[3].as_i64().unwrap(),
+                )),
                 other => panic!("{other}"),
             };
             assert_eq!(

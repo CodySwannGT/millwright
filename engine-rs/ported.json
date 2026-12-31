@@ -29,7 +29,7 @@
  "engine/economy_replay.py": "7d4e16ad8529daa30d20ba1c2ef17ba04544a00c17684edf41a12b0d3253054b",
  "engine/economy_report.py": "8fa62452804e03e1b0cfa85b0228959f8b95628adbf552160a62d20dc70b4a0b",
  "engine/economy_routes.py": "e73f7263abdcc71d13bc3b93854f8550d1c93b6793cdeba27fb1bbfce4f4ce09",
- "engine/economy_trials.py": "a8fdea606901cb4a9b9d16c4a0ebddf6c7b28878f4fbf206ce690559247656a7",
+ "engine/economy_trials.py": "ca3d38ae49754a2f74d3cb1f43b940216805dee64579bdbae02331c3cc148dd6",
  "engine/embedded.py": "3aa34d2144371255a53866d5a2c0d4cc42c746dde0483ef38a8faa8902dc1f61",
  "engine/embedded_context.py": "26cc15b9b9244d3bc54a1fbbf370f651169f6e6ec4ba6051d1a1ecc8dc9ce7ce",
  "engine/enroll_inventory.py": "97bb9b80d7afd6844387c7490394c6b4190c0b43222f7760348be18b72d61acf",
