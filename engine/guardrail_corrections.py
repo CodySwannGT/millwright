@@ -111,8 +111,8 @@ def carry(prior, data, replaced=None):
         data.update(said=_held(prior))
     seen = _which(latest(data, replaced)[0])
     # Without a scan at the time, an answer covers the risks the first look after it found, not later ones.
-    same = prior and seen and prior.get("seen") == seen and "seen_risks" in prior
-    return dict(data, seen=seen, seen_risks=prior["seen_risks"] if same else data["risks"]), spoken
+    same = next((r for r in (prior, replaced) if r and seen and r.get("seen") == seen and "seen_risks" in r), None)
+    return dict(data, seen=seen, seen_risks=same["seen_risks"] if same else data["risks"]), spoken
 
 
 def _kept(record, said):

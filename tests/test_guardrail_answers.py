@@ -991,8 +991,11 @@ class Corrections(Case):
         # Another look is not an answer from the person.
         self.answer("behavior.proof", "missing")
         self.assertEqual(self.shown("behavior.proof")[1:3], ("person_new_risk", "ask"))
-        self.correct("not_needed", "behavior.proof")
-        self.assertEqual(self.shown("behavior.proof")[0], "not_needed")
+        # Neither is asking about the same need in other words.
+        self.answer("behavior.ledger", "missing", ask="Do totals always balance?", replaces="behavior.proof")
+        self.assertEqual(self.shown("behavior.ledger")[1:3], ("person_new_risk", "ask"))
+        self.correct("not_needed", "behavior.ledger")
+        self.assertEqual(self.shown("behavior.ledger")[0], "not_needed")
 
     def test_old_words_with_a_new_date_are_not_a_new_answer(self):
         self.answer(evidence=[self.said(at=core.now() - 90 * DAY)])
