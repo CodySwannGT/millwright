@@ -190,6 +190,9 @@ def _start(c, p, rule):
             continue
         same = row.get("text") == ticket_start.text(t)
         if same and (row["runs"] >= RUNS or row.get("after", 0) > now()):
+            if row["runs"] >= RUNS and row["state"] != "failed":
+                # The last answer did not settle it either. Without this, nobody would hear of it.
+                c.put(KIND, t["id"], dict(row, state="failed", why="tries_used_up"))
             continue
         c.consultation = dict(agent, prepares=t["id"], at=t["rev"], key=key)
         try:
