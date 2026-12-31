@@ -4,6 +4,7 @@ An agent examines the project. A person only corrects it: "we use something else
 A later look that finds nothing is not evidence against them, so it never replaces what they said. New
 evidence that disagrees is shown beside it, and the person decides.
 """
+import json
 import re
 
 from core import digest, now, require
@@ -36,7 +37,7 @@ def _heard(record):
 
 def _which(said):
     """Tell one answer from another. Every new answer has other words, another state or another time."""
-    return said and digest([said[k] for k in _WORDS])
+    return said and digest([said.get(k) for k in _WORDS])
 
 
 def _spoken(record, heard=(), last=None):
@@ -100,7 +101,7 @@ def carry(prior, data, replaced=None):
     # Citing something the client said before their last answer does not make it their latest.
     if spoken and data["respondent_kind"] != "human" and last and spoken["at"] <= last["at"]:
         spoken = None
-    data = dict(data, checks=sorted(cited(prior, data)),
+    data = dict(data, recalled=True, checks=sorted(cited(prior, data)),
                 heard=sorted(_heard(prior) | _heard(data))[-HEARD:])
     if spoken:
         was = before.get("was") if before else (prior or {}).get("state")
@@ -115,9 +116,77 @@ def carry(prior, data, replaced=None):
     return dict(data, seen=seen, seen_risks=same["seen_risks"] if same else data["risks"]), spoken
 
 
+def recall(c, record):
+    """Put back what a person said when a version that does not look in the history has written over it.
+
+    1.40.46 and older leave out what they do not know, and 1.40.48 takes such an answer to mean that nobody spoke.
+    Neither writes `recalled`, so any answer without it is held against its history once, in the order it was
+    written. What a person said directly counts from then on, also when they took an answer back. A statement that
+    an agent cites counts only when it is newer than that.
+    """
+    if not record or record.get("recalled"):
+        return record
+    import guardrail_answers as answers
+
+    # A damaged event is for the audit to report. It must not take every project's report down.
+    history = ("with history as (select seq, case when json_valid(data) then json_extract(data, '$.body') end as body "
+               "from events where kind='guardrail_answer' and id=? and seq>?) ")
+    start = c.db.execute(history + "select max(seq) from history where json_extract(body, '$.deleted')",
+                         (record["id"], 0)).fetchone()[0] or 0
+    # Everything up to the last answer that was held against its history is in that answer already.
+    first = c.db.execute(
+        history + "select coalesce(max(case when json_extract(body, '$.recalled') then seq end), min(seq)) "
+        "from history where json_extract(body, '$.recalled') or json_extract(body, '$.said.at') is not null",
+        (record["id"], start)).fetchone()[0]
+    held = before = None
+    others = {}
+    for row in c.db.execute(history + "select body from history where body is not null order by seq",
+                            (record["id"], first - 1)).fetchall() if first else ():
+        later = json.loads(row["body"])
+        name = later.get("replaces")
+        if name not in others:
+            others[name] = answers.stored(c, dict(id=record["project"]), name) if name else None
+        said = _held(others[name])
+        # What was said about the other question after this answer had no part in it.
+        replaced = others[name] if said and said["at"] <= later["updated"] else None
+        held, before = _taken_in(held, before, later, replaced) if held else later, later
+    if held and before["rev"] != record["rev"]:
+        held = _taken_in(held, before, record, None)  # The event of the current answer is the damaged one.
+    return dict(held or record, recalled=True)
+
+
+def _taken_in(held, before, later, replaced):
+    """Add the next answer in the history to what is known so far. `before` is the one written just before it."""
+    said, last = later.get("said"), _held(held)
+    quoted = {(i["note"], i["at"]) for i in (*_statements(before), *_statements(later))}
+    told = said and _which(said) != _which(before.get("said")) and (said.get("note"), said["at"]) not in quoted
+    # A word recorded at its own time was said then, whatever the clock showed before.
+    told = told and (not last or said["at"] >= min(last["at"], later["updated"] - 1))
+    # Its author either knew the person's last word or wrote down a new one.
+    if told or said and _which(said) == _which(last):
+        return dict(later, said=_kept(held, said), checks=sorted(cited(held, later)),
+                    heard=sorted(_heard(held) | _heard(later))[-HEARD:])
+    if said and replaced and _which(said) == _which(_held(replaced)):
+        replaced = None  # The other question has these words from this answer. They are not older than themselves.
+    taken = carry(held, later, replaced)[0]
+    if later["state"] in ("covered", "partial"):
+        return taken
+    # Nobody told this author what the person said. Finding nothing is no look at the correction.
+    return {k: v for k, v in taken.items() if k not in ("seen", "seen_risks")} | {
+        k: held[k] for k in ("seen", "seen_risks") if k in held}
+
+
 def _kept(record, said):
-    """Names and exclusions outlive the answer they came with."""
-    return dict({k: v for k, v in (word(record) or {}).items() if k in ("private", "shared", "unrelated")}, **said)
+    """Names and exclusions outlive the answer they came with, until it is taken back.
+
+    Each call says whether its own names may be shared. Listing a private name earlier never shares it.
+    """
+    if said["state"] == "unknown":
+        return said
+    old, given = word(record) or {}, {n for k in ("private", "shared") for n in said.get(k, ())}
+    lists = {k: [*said.get(k, ()), *(n for n in old.get(k, ()) if n not in given)][:TERMS]
+             for k in ("private", "shared")}
+    return dict(said, **lists, unrelated=sorted({*old.get("unrelated", ()), *said.get("unrelated", ())}))
 
 
 def pass_on(c, record, change):
@@ -214,10 +283,10 @@ def correct(c, p, a, risks):
     name, expected = a["question"], a.get("expected", 0)
     require(isinstance(name, str) and type(expected) is int and a["state"] in answers.STATES
             and type(a.get("shared", False)) is bool, "invalid_correction")
-    prior = c.get(answers.KIND, answers.key(p["id"], name))
+    prior = answers.stored(c, p, name)
     require(prior or name in QUESTIONS, "invalid_question")
     require(not answers._replacing(c, p, name), "question_replaced")
-    replaced = c.get(answers.KIND, answers.key(p["id"], prior["replaces"])) if prior and prior.get("replaces") else None
+    replaced = answers.stored(c, p, prior["replaces"]) if prior and prior.get("replaces") else None
     names, until, unrelated = a.get("look_for", []), a.get("until", now() + DAYS), a.get("unrelated", [])
     require(isinstance(names, list) and len(names) <= 5
             and all(isinstance(n, str) and re.fullmatch(r"[a-z0-9][a-z0-9 .+-]{1,39}", n) for n in names),
@@ -234,7 +303,7 @@ def correct(c, p, a, risks):
     else:
         record = prior or dict(
             project=p["id"], area=name.partition(".")[0], question=name, state="unknown", why="No agent has looked yet",
-            importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown",
+            importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown", recalled=True,
             risks=sorted(risks or ()), signals=[])
         was = before.get("was") if before else record["state"]
         said = dict(state=a["state"], note=note, at=now(), until=until, risks=None if risks is None else sorted(risks),
@@ -243,12 +312,8 @@ def correct(c, p, a, risks):
         chosen = "shared" if a.get("shared") else "private"
 
         def change(record):
-            old = word(record) or {}
-            # Each call says whether its own names may be shared. Listing a private name earlier never shares it.
-            lists = {k: [n for n in old.get(k, []) if n not in names] for k in ("private", "shared")}
-            lists[chosen] = [*names, *lists[chosen]][:TERMS]
-            return dict(record, own=_own(record), checks=sorted(cited(record)), said=dict(
-                said, **lists, unrelated=sorted({*old.get("unrelated", ()), *unrelated})))
+            return dict(record, own=_own(record), checks=sorted(cited(record)),
+                        said=_kept(record, dict(said, **{chosen: names}, unrelated=unrelated)))
     saved = c.put(answers.KIND, answers.key(p["id"], name), change(record), expected)
     pass_on(c, replaced, change)
     return saved
@@ -256,7 +321,8 @@ def correct(c, p, a, risks):
 
 def _withdrawn(record):
     """Take an answer back. What a person answered directly has nothing else behind it."""
-    left = dict(record, said=dict(state="unknown", at=now()), checks=sorted(cited(record)))
+    left = dict(record, said=dict(state="unknown", at=now()), checks=sorted(cited(record)),
+                heard=sorted(_heard(record))[-HEARD:])
     if _own(record):
         left.update(state="unknown", why="A person took this answer back", evidence=[], respondent_kind="unknown")
         left.pop("options", None)
