@@ -3,17 +3,25 @@
 The folder holds the questions, what is already known and the current source. Each answer is
 checked and recorded on its own, so one bad citation does not lose the rest. A report is an
 agent's work. It can never speak for a person, approve anything or spend anything.
+
+With an owner's approval the factory starts this by itself when a project is new or has changed.
 """
 from collections import Counter
 import json
+from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import tempfile
 
-from core import Error, require, uid
+from core import Error, now, require, uid
+import delivery_checks
 import guardrail_answers as answers
+from standing import WATCH
 
 KIND = "guardrail_look"
+DAY = 86400
+CHECK = 300
 REPORT = 1 << 20
 ROWS = 120
 DUE = ("look", "recheck")
@@ -77,6 +85,8 @@ question:
   `at` is when it happened and `until` is when somebody should look again, at most 400 days after `at`, so
   something older than that is no longer evidence. Say `real` or `planted` only if you saw it catch a real or
   planted fault. A message that says it did is somebody's word, so say `nothing`.
+- Your evidence replaces what was there. To keep a result that is already listed and has `status` `holds`, cite
+  `{"kind": "run", "ref": "..."}` with the same `ref`.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
@@ -84,7 +94,18 @@ question:
 """
 
 
-def _guide(p):
+ALONE = """\
+## What you can reach
+
+Only this folder. `source/` has no history and no private files, and you cannot read settings or results
+elsewhere. Cite source, checks and results that are already listed, never a new `run` or what a vendor says.
+When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+"""
+
+
+def _guide(p, alone=False):
+    if alone:
+        return GUIDE + "\n" + ALONE
     lines = [GUIDE, "## History", "",
              "`source/` has no history and no private files. Each repository's full history is here. Read it when a",
              "question needs it, never change it, and leave private files closed.", ""]
@@ -93,7 +114,38 @@ def _guide(p):
     return "\n".join([*lines, ""])
 
 
-def look(c, p, a, state, view):
+def _withhold(folder, skipped):
+    """Leave out what an agent's container would refuse. One such file would stop every examination."""
+    for path in sorted(folder.rglob("*")):
+        if path.is_file():
+            name = path.relative_to(folder).as_posix()
+            if delivery_checks.PRIVATE.search(name) or delivery_checks.SECRET.search(path.read_bytes()):
+                path.unlink()
+                skipped.append(name)
+    return skipped
+
+
+def _make_room(c, t):
+    """Somebody examines the project by hand. A look that only waits is withdrawn and does not count."""
+    import work
+
+    w = c.get(WATCH, t["project"])
+    if w and t["state"] != "suspended":
+        c.put(WATCH, w["id"], dict(w, used=max(0, w["used"] - 1)))
+    work.transition(c, t, "cancelled", "somebody examines the project by hand", authorized=False)
+
+
+def _step_aside(c, p):
+    import standing
+
+    for t in c.all("ticket"):
+        if t["project"] != p["id"] or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+            continue
+        require(not t.get("attempt"), "look_running", "An agent is examining this project now. Wait for its report.")
+        _make_room(c, t)
+
+
+def look(c, p, a, state, view, alone=False):
     """Write what one agent needs. Nothing is recorded except which source and answers it started from."""
     require({"project", "output"} <= set(a) <= {"project", "output", "all"} and type(a.get("all", False)) is bool,
             "invalid_look")
@@ -102,11 +154,15 @@ def look(c, p, a, state, view):
     import intake
 
     areas, steps = view
-    due = {q for row in steps if row["do"] in DUE for q in row["questions"]}
+    due = _due(c, p, view)[0] if alone else {q for row in steps if row["do"] in DUE for q in row["questions"]}
     every = [q for area in areas.values() for q in area["questions"]]
     asked = [q for q in every if a.get("all") or q["id"] in due]
     require(asked, "nothing_to_look_at", "Every answer still holds. Use all to examine the project again.")
-    pins = answers._pins(p)
+    if not alone:
+        _step_aside(c, p)
+    pins, before = answers._pins(p), _held(c, p["id"])
+    # A look that was never handed in passes on what it started with, so a failure in between is no fresh start.
+    tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
         left_out, unread = {}, {}
         for repo in sorted(p["mirrors"]):
@@ -114,7 +170,7 @@ def look(c, p, a, state, view):
                 require(repo in pins, "source_unavailable")
                 folder = root / "source" / repo
                 folder.mkdir(parents=True)
-                skipped = intake._export(p, repo, pins[repo], folder)
+                skipped = _withhold(folder, intake._export(p, repo, pins[repo], folder))
             except (Error, subprocess.TimeoutExpired) as e:
                 # Half a repository looks like a whole one with files missing.
                 shutil.rmtree(root / "source" / repo, ignore_errors=True)
@@ -132,9 +188,12 @@ def look(c, p, a, state, view):
             left_out=left_out, unread_repositories=unread)
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
-        intake._place(root, "README.md", _guide(p).encode())
-        held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={},
+        intake._place(root, "README.md", _guide(p, alone).encode())
+        held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
+                                         last=before.get("last"), seen=_seen(before, pins),
+                                         tried=tried,
                                          asked=[q["id"] for q in asked],
+                                         shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
                 unread_repositories=unread)
@@ -172,7 +231,13 @@ def _follow(p, rows, old, new):
     return current
 
 
-def _row(row, current):
+def _kept(item, known):
+    """A result that is already recorded need not be copied out. Its address is enough."""
+    name = "ref" if item.get("kind") == "run" else "note"
+    return next((k for k in known if k["kind"] == item.get("kind") and k[name] == item.get(name)), None)
+
+
+def _row(row, current, alone, known):
     """Keep what the report may decide. Whoever wrote it cannot choose the project, the version or who said so."""
     given = {k: row[k] for k in FIELDS if row.get(k) is not None}
     for name, limit in PROSE.items():
@@ -185,7 +250,37 @@ def _row(row, current):
     # A person's word is recorded with guardrail.correct, where a later look cannot replace it.
     require(not any(i.get("kind") == "statement" and i.get("from") != "vendor" for i in items), "person_only",
             "A report cannot say what a person said. Use guardrail.correct for that.")
+    # A newer version may have recorded more about a result than this one takes back.
+    known = [{f: v for f, v in k.items() if f == "kind" or f in answers.EVIDENCE[k["kind"]]} for k in known
+             if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
+    items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
+    require(not alone or all(i.get("kind") in ("source", "check") or i in known for i in items), "not_seen_here",
+            "An agent that works alone can cite source, checks and results that are already recorded.")
     return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
+
+
+def _held(c, project):
+    """The latest look. 1.40.49 kept no times, but it touched the record only to begin a look or take a report."""
+    held = c.get(KIND, project, {})
+    if held:
+        held.setdefault("at", held["updated"])
+    if held.get("done") and "recorded" not in held:
+        held.update(recorded=held["updated"], last=held["updated"])
+    return held
+
+
+def _seen(held, pins):
+    """What agents have already had their say about on this same source."""
+    return held.get("seen", {}) if held.get("pins") == pins else {}
+
+
+def _mark(q):
+    """What would make another look at the same source worthwhile."""
+    return [q["revision"], q["reason"], q.get("said", {}).get("standing")]
+
+
+def _questions(view):
+    return {q["id"]: q for area in view[0].values() for q in area["questions"]}
 
 
 def _plain(text, limit):
@@ -193,8 +288,9 @@ def _plain(text, limit):
     return text[:limit].encode(errors="replace").decode()
 
 
-def record(c, p, a, context):
+def record(c, p, a, context, alone=False):
     """Record every answer that holds up and say what is wrong with each of the others."""
+    import guardrails
     import intake
 
     require(set(a) == {"project", "report"}, "invalid_look")
@@ -206,7 +302,7 @@ def record(c, p, a, context):
     require(isinstance(rows, list) and 0 < len(rows) <= ROWS, "invalid_report",
             f"The report has the look from questions.json and a list of 1 to {ROWS} answers.")
     # The report names its own look. An old one would be read against newer source and newer answers.
-    held = c.get(KIND, p["id"])
+    held = _held(c, p["id"])
     require(held and held["look"] == report["look"], "look_replaced",
             "This report belongs to another look. Start again with guardrail.look.")
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
@@ -222,17 +318,218 @@ def record(c, p, a, context):
             require(name, "invalid_answer", "Each answer names its question.")
             require(count[name] == 1, "answered_twice", "Send one answer for each question.")
             other = row.get("replaces")
+            known = c.get(answers.KIND, answers.key(p["id"], name), {}).get("evidence", [])
             if isinstance(other, str):
-                at = c.get(answers.KIND, answers.key(p["id"], other), {}).get("rev", 0)
+                there = c.get(answers.KIND, answers.key(p["id"], other), {})
+                at, known = there.get("rev", 0), [*known, *there.get("evidence", [])]
                 require(at == done.get(other, held["expected"].get(other, at)), "stale_revision",
                         "The question it replaces was answered since the look began.")
-            saved = answers.assess(c, p, dict(_row(row, current), project=p["id"], respondent_kind="agent",
+            given = _row(row, current, alone, known)
+            saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
                                               expected=held["expected"].get(name, 0)), context)
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
             refused.append(dict(question=name and _plain(name, 80), code=e.code,
                                 **({"detail": _plain(e.message, 300)} if e.message != e.code else {})))
-    c.put(KIND, p["id"], dict(held, done=done))
+    # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
+    # report would end every look, or a question nobody can answer would use them all up. An agent has had its say
+    # only about what it was shown: sending a report again says nothing about what changed since.
+    rows, looked, still_open = _questions(guardrails.coverage(c, p)), {}, {}
+    seen, tried, shown = held.get("seen", {}), held.get("tried", {}), held.get("shown", {})
+    for q in {*held["asked"], *done} & set(rows):
+        revision = rows[q]["revision"]
+        if q in done:
+            # An earlier call, or a version that kept no marks, recorded the others. Leaving those costs one look.
+            if q not in held["done"]:
+                looked[q] = _mark(rows[q])
+        elif q in shown and tried.get(q) == revision:
+            looked[q] = shown[q]
+        elif revision == held["expected"].get(q, 0):
+            still_open[q] = revision
+    c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},
+                              open={**tried, **still_open}))
     return dict(recorded=recorded, refused=refused, already=already,
                 unanswered=[q for q in held["asked"] if q not in done])
+
+
+def watch(c, p, a):
+    """Approve examinations that start by themselves: which agent, how many, how long each and until when."""
+    import standing
+
+    prior = c.get(WATCH, p["id"], {})
+    if "stop" in a:
+        require(set(a) == {"project", "stop"} and a["stop"] is True, "invalid_watch")
+        require(prior and not prior.get("stopped"), "not_watched")
+        w = c.put(WATCH, p["id"], dict(prior, stopped=True, due=now()))
+        # A look that is running keeps the record, so that its ticket is closed when it ends.
+        if not _clear(c, p["id"])[0]:
+            c.delete(WATCH, w["id"])
+        return dict(project=p["id"], stopped=True)
+    limits = dict(revision=2**53, until=now() + answers.YEAR, limit=100, seconds=7200)
+    require({"project", "profile", *limits} <= set(a) <= {"project", "profile", *limits, "expected"}
+            and isinstance(a["profile"], str)
+            and all(type(a[k]) is int and 0 < a[k] <= most for k, most in limits.items())
+            and type(a.get("expected", 0)) is int and a["until"] > now(), "invalid_watch",
+            "Needs a profile and its revision, until, limit (1 to 100) and seconds for each run (up to 7200).")
+    grant = {k: a[k] for k in ("profile", *limits)}
+    require(standing.granted(c, p["id"], grant), "profile_denied",
+            "Choose an authorized, unmetered profile with the foreman role that may work on this project.")
+    # Each approval is its own, so work that began under an earlier one never passes under this one.
+    return c.put(WATCH, p["id"], dict(grant, project=p["id"], used=0, due=now(), approval=uid()),
+                 prior["rev"] if prior.get("stopped") else a.get("expected", 0))
+
+
+def _due(c, p, view):
+    """Questions worth an agent's time now, and whether a person is waiting for one of them.
+
+    An agent will not do better on the same source unless something else about the question changed. A person
+    waits only until the first look after they spoke, however that look went.
+    """
+    held, rows = _held(c, p["id"]), _questions(view)
+    seen, asked = _seen(held, answers._pins(p)), held.get("expected", {})
+    due = {q for row in view[1] if row["do"] in DUE for q in row["questions"] if seen.get(q) != _mark(rows[q])}
+    return due, any(rows[q].get("said", {}).get("standing") == "unchecked" and asked.get(q) != rows[q]["revision"]
+                    for q in due)
+
+
+def status(c, p, view):
+    """Say when an agent last reported, what waits for a look, whether one may start by itself and what went wrong."""
+    held, w = _held(c, p["id"]), c.get(WATCH, p["id"])
+    result = dict(due=len(_due(c, p, view)[0]), last=held.get("last"), starts_by_itself=False)
+    if w and not w.get("stopped"):
+        import standing
+
+        left = max(0, w["limit"] - w["used"])
+        system = c.need("system", "instance")
+        result.update(starts_by_itself=bool(left and system["autonomous"] and not system["paused"]
+                                            and not w.get("blocked") and standing.granted(c, p["id"], w)),
+                      problem=w.get("blocked") or w.get("failed"),
+                      approved={k: w[k] for k in ("profile", "until", "seconds")} | dict(left=left, revision=w["rev"]))
+    return result
+
+
+def schedule(c):
+    """Check at most one approved project per tick. A failed check never holds up other work."""
+    system = c.need("system", "instance")
+    watches = c.all(WATCH) if system["autonomous"] and not system["paused"] else []
+    if not watches:
+        return
+    w = min(watches, key=lambda row: row["due"])
+    c.wake_by(w["due"])
+    if w["due"] > now():
+        return
+    c.put(WATCH, w["id"], dict(w, due=now() + CHECK))
+    blocked = _attempt(c, _tidy, w["project"]) or _attempt(c, _start, w["project"])
+    w = c.get(WATCH, w["id"])
+    if w and w.get("blocked") != blocked:
+        c.put(WATCH, w["id"], dict(w, blocked=blocked))
+        if blocked:
+            c.event("guardrail.deferred", w["project"], dict(reason=blocked))
+
+
+def _attempt(c, step, project):
+    """Take one step. A failure undoes only that step and is returned as the reason."""
+    c.db.execute("SAVEPOINT guardrail_watch")
+    try:
+        step(c, project)
+    except (Error, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as e:
+        c.db.execute("ROLLBACK TO guardrail_watch")
+        return e.message if isinstance(e, Error) else type(e).__name__
+    finally:
+        c.db.execute("RELEASE guardrail_watch")
+
+
+def _clear(c, project):
+    """Drop examinations that failed or lost their approval. Say whether one is still open, and why one failed."""
+    import standing
+    import work
+
+    busy, failed = False, None
+    for t in c.all("ticket"):
+        if t["project"] != project or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+            continue
+        if t.get("attempt"):
+            busy = True
+        elif t["state"] != "suspended" and standing.look_approved(c, t):
+            if standing.look_overtaken(c, t):
+                _make_room(c, t)
+            else:
+                busy = True
+        else:
+            failed = t["cause"] if t["state"] == "suspended" else failed
+            work.transition(c, t, "cancelled", "examination did not finish or is no longer approved", authorized=False)
+    return busy, failed
+
+
+def _tidy(c, project):
+    busy, failed = _clear(c, project)
+    w = c.need(WATCH, project)
+    if w.get("stopped") and not busy:
+        c.delete(WATCH, project)
+    elif failed:
+        c.put(WATCH, project, dict(w, failed=failed))
+
+
+def _start(c, project):
+    import guardrails
+    import standing
+    import work
+
+    busy, w = _clear(c, project)[0], c.get(WATCH, project)
+    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w):
+        return
+    p = c.need("project", project)
+    require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
+    due, waited_for = _due(c, p, guardrails.coverage(c, p))
+    held, started = _held(c, p["id"]), w.get("started", 0)
+    # A person who corrected an answer should not wait a day. Otherwise once a day is enough. A look that somebody
+    # has started but not handed in is left alone, and one that failed is not repeated until the limit is gone.
+    handed_in = held.get("recorded", 0) >= max(started, 1)
+    if not due or now() - max(held.get("at", 0), started) < DAY and not (waited_for and handed_in):
+        return
+    w = c.put(WATCH, w["id"], dict(w, used=w["used"] + 1, started=now(), failed=None, after=held.get("rev", 0)))
+    c.consultation = {k: w[k] for k in ("approval", "profile", "revision", "until", "limit", "seconds", "after")}
+    try:
+        t = work.submit(c, dict(project=p["id"], title="Find out what this project has covered",
+                                source="guardrail.watch", kind="guardrail", scope=["look/report.json"],
+                                authorized=True, profile=w["profile"],
+                                acceptance=["Report that can be recorded"], role="foreman", dedup=uid(),
+                                max_attempts=1, budget=dict(cash=0, seconds=w["seconds"]),
+                                instructions="Read look/README.md and do what it says. "
+                                             "Write only look/report.json."))
+    finally:
+        del c.consultation
+    # Work that can never run would use up a look and stay in the queue.
+    reasons = work.blockers(c, t, False)
+    require(not reasons, "look_blocked", ", ".join(reasons))
+
+
+def examine(c, t, slot):
+    """Run one approved examination in the agent's container and record what holds up."""
+    import agents
+    import guardrails
+    import standing
+    import work
+
+    require(t["scope"] == ["look/report.json"], "scope")
+    require(standing.look_approved(c, t), "look_not_approved")
+    require(not standing.look_overtaken(c, t), "look_overtaken")
+    p = c.need("project", t["project"])
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder).resolve() / "look"
+        look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
+             guardrails.coverage(c, p), alone=True)
+        agents.launch(c, t, dict(paths={"look": str(path)}, bases={}), slot)
+        # Approval can end while the agent works. Its report is not used then.
+        require(standing.look_approved(c, c.need("ticket", t["id"])), "look_not_approved")
+        p = c.need("project", t["project"])
+        state, records, _, hints = guardrails._context(c, p)
+        result = record(c, p, dict(project=p["id"], report=str(path / "report.json")),
+                        (state, records, guardrails._risks(records, hints)), alone=True)
+    counts = {k: len(result[k]) for k in ("recorded", "refused", "unanswered")}
+    refusals = sorted({r["code"] for r in result["refused"]})
+    if counts["unanswered"]:
+        why = ", ".join([f"{counts['unanswered']} questions got no answer that could be recorded", *refusals])
+        c.put(WATCH, p["id"], dict(c.need(WATCH, p["id"]), failed=why))
+    return work.finish(c, slot, "completed", "project examined", examined=dict(counts, refusals=refusals))

@@ -288,11 +288,12 @@ def report(c, p):
     history = breakages(c, p["id"])
     active = [row for row in history["escapes"] if row["state"] == "open" and row["boundary"]]
     result = summarize(p["id"], state, records, verified, hints, {"tests"} if active else set(), changes)
+    examination = guardrail_look.status(c, p, (areas, steps))
     for proposal in result["proposals"]:
         if proposal["property"] == "tests" and active:
             proposal["incidents"] = [row["incident"] for row in active]
     return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True, areas=areas, next=steps,
-                people=corrections.people(areas), history=history, changes=changes, **result)
+                people=corrections.people(areas), examination=examination, history=history, changes=changes, **result)
 
 
 def handle(c, op, a):
@@ -303,6 +304,8 @@ def handle(c, op, a):
     p = c.need("project", safe(a.get("project")))
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
+    if op == "guardrail.watch":
+        return guardrail_look.watch(c, p, a)
     if op == "guardrail.look":
         return guardrail_look.look(c, p, a, state, coverage(c, p))
     if op == "guardrail.record":

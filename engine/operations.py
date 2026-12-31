@@ -293,6 +293,8 @@ GUARDRAILS = {
     "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
                       "{project,output,all?}",
     "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
+                       "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
                         "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
