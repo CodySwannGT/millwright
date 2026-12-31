@@ -2,7 +2,10 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from helper import Factory, ROOT
 
@@ -35,6 +38,29 @@ class QualityTools(unittest.TestCase):
         )
         replies = {m["id"]: m for m in map(json.loads, run.stdout.splitlines())}
         return replies
+
+    def test_controller_selection(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            import millwright_mcp as mcp
+
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ):
+            root = Path(tmp)
+            candidate = str(root / "installed candidate" / "millwright")
+            installed = root / "bin/millwright"
+            with patch.object(mcp, "ROOT", root), patch.object(subprocess, "run") as run:
+                run.return_value = subprocess.CompletedProcess([], 0, '{"ok":true,"result":{}}')
+                os.environ["MW_BIN"] = candidate
+                mcp.Quality("garden").invoke("quality_catalog", {})
+                self.assertEqual(run.call_args.args[0], [candidate, "rpc"])
+
+                del os.environ["MW_BIN"]
+                self.assertEqual(mcp.Quality("garden").exe, root / "target/release/millwright")
+                installed.parent.mkdir()
+                installed.touch()
+                os.environ["MW_BIN"] = ""
+                self.assertEqual(mcp.Quality("garden").exe, installed)
+                os.environ["MW_BIN"] = candidate
+                self.assertEqual(mcp.Quality("garden").exe, candidate)
 
     def test_project_boundary_and_parity(self):
         f = Factory()

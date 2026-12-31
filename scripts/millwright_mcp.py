@@ -203,7 +203,7 @@ class Quality:
 
     def __init__(self, project):
         self.project = project
-        self.exe = ROOT / (
+        self.exe = os.getenv("MW_BIN") or ROOT / (
             "bin/millwright" if (ROOT / "bin/millwright").exists() else "target/release/millwright"
         )
 
