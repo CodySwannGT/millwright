@@ -458,6 +458,53 @@ class Watch(shared.Case):
             self.assertEqual((caught.exception.code, (hand / "two").exists()), ("look_running", False))
             self.assertEqual(self.view()["examination"]["last"], last)
 
+    def test_a_look_by_hand_comes_first_even_when_nobody_cancelled_the_one_that_waits(self):
+        """1.40.49 knows no looks that start by themselves, so it leaves one in the queue."""
+        self.autonomous()
+        for handed_in in (False, True):
+            with self.subTest(handed_in=handed_in), tempfile.TemporaryDirectory() as folder:
+                for kind in ("guardrail_answer", "guardrail_look", "guardrail_watch", "ticket"):
+                    self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                self.grant()
+                waiting, = self.tick()
+                hand = Path(folder).resolve() / "look"
+                report = hand / "report.json"
+                with patch.object(guardrail_look, "_step_aside"):
+                    look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+                report.write_text(json.dumps(dict(look=look, answers=[self.row("load.speed")])))
+                if handed_in:
+                    self.c.call("guardrail.record", dict(project="p", report=str(report)))
+                self.kept_by_149()
+                self.assertEqual(self.c.need("ticket", waiting["id"])["state"], "submitted")
+                self.assertEqual(work.blockers(self.c, waiting, False), ["look_overtaken"])
+                for start in (lambda: work.claim(self.c, dict(ticket=waiting["id"])),
+                              lambda: work.claim(self.c, {}),
+                              lambda: guardrail_look.examine(self.c, waiting, dict(id="slot"))):
+                    with self.assertRaises(core.Error) as caught:
+                        start()
+                    self.assertIn(caught.exception.code, ("ineligible", "idle", "look_overtaken"))
+                self.assertEqual(self.tick(), [])
+                self.assertEqual(self.c.need("ticket", waiting["id"])["state"], "cancelled")
+                self.assertEqual(self.view()["examination"]["approved"]["left"], 3)
+                result = self.c.call("guardrail.record", dict(project="p", report=str(report)))
+                self.assertEqual((len(result["recorded"]), result["already"]),
+                                 (0, ["load.speed"]) if handed_in else (1, []))
+                self.assertEqual(len(self.tick(DAY)), 1)
+
+    def test_a_report_that_comes_in_late_replaces_the_look_that_waits(self):
+        self.autonomous()
+        self.grant()
+        with tempfile.TemporaryDirectory() as folder:
+            hand = Path(folder).resolve() / "look"
+            look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+            waiting, = self.tick(DAY)
+            (hand / "report.json").write_text(json.dumps(dict(look=look, answers=self.rows("missing"))))
+            self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
+        self.assertEqual(self.tick(), [])
+        self.assertEqual(self.c.need("ticket", waiting["id"])["state"], "cancelled")
+        self.assertEqual((self.view()["examination"]["approved"]["left"], self.view()["examination"]["problem"]),
+                         (3, None))
+
     def test_a_look_is_not_work_that_forgot_to_update_a_page(self):
         self.autonomous()
         self.grant()

@@ -198,6 +198,11 @@ def look_approved(c, t):
                 and t["budget"] == dict(cash=0, seconds=w["seconds"]) and granted(c, t["project"], w))
 
 
+def look_overtaken(c, t):
+    """Somebody began or reported a look after this one was queued. A version without this feature cannot cancel it."""
+    return t["consultation"].get("after") != c.get("guardrail_look", t["project"], {}).get("rev", 0)
+
+
 def queue_advice(c, gap, check):
     """A separate, bounded owner grant may queue one advisory attempt per incident."""
     import work

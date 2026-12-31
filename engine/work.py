@@ -214,6 +214,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("outcome_advice_inactive")
     if standing.examines(t) and not standing.look_approved(c, t):
         reasons.append("look_not_approved")
+    elif standing.examines(t) and not t.get("attempt") and standing.look_overtaken(c, t):
+        reasons.append("look_overtaken")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
         if t.get("instrument") == "objective_observation" or (trial and trial["ticket"] == t["id"]):

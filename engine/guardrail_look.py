@@ -125,19 +125,24 @@ def _withhold(folder, skipped):
     return skipped
 
 
-def _step_aside(c, p):
-    """Somebody examines the project by hand. A look that only waits makes room and does not count."""
-    import standing
+def _make_room(c, t):
+    """Somebody examines the project by hand. A look that only waits is withdrawn and does not count."""
     import work
+
+    w = c.get(WATCH, t["project"])
+    if w and t["state"] != "suspended":
+        c.put(WATCH, w["id"], dict(w, used=max(0, w["used"] - 1)))
+    work.transition(c, t, "cancelled", "somebody examines the project by hand", authorized=False)
+
+
+def _step_aside(c, p):
+    import standing
 
     for t in c.all("ticket"):
         if t["project"] != p["id"] or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
         require(not t.get("attempt"), "look_running", "An agent is examining this project now. Wait for its report.")
-        w = c.get(WATCH, p["id"])
-        if w and t["state"] != "suspended":
-            c.put(WATCH, p["id"], dict(w, used=max(0, w["used"] - 1)))
-        work.transition(c, t, "cancelled", "somebody examines the project by hand", authorized=False)
+        _make_room(c, t)
 
 
 def look(c, p, a, state, view, alone=False):
@@ -442,8 +447,13 @@ def _clear(c, project):
     for t in c.all("ticket"):
         if t["project"] != project or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
-        if t.get("attempt") or t["state"] != "suspended" and standing.look_approved(c, t):
+        if t.get("attempt"):
             busy = True
+        elif t["state"] != "suspended" and standing.look_approved(c, t):
+            if standing.look_overtaken(c, t):
+                _make_room(c, t)
+            else:
+                busy = True
         else:
             failed = t["cause"] if t["state"] == "suspended" else failed
             work.transition(c, t, "cancelled", "examination did not finish or is no longer approved", authorized=False)
@@ -464,8 +474,8 @@ def _start(c, project):
     import standing
     import work
 
-    w = c.get(WATCH, project)
-    if not w or _clear(c, project)[0] or w["used"] >= w["limit"] or not standing.granted(c, project, w):
+    busy, w = _clear(c, project)[0], c.get(WATCH, project)
+    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w):
         return
     p = c.need("project", project)
     require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
@@ -476,8 +486,8 @@ def _start(c, project):
     handed_in = held.get("recorded", 0) >= max(started, 1)
     if not due or now() - max(held.get("at", 0), started) < DAY and not (waited_for and handed_in):
         return
-    w = c.put(WATCH, w["id"], dict(w, used=w["used"] + 1, started=now(), failed=None))
-    c.consultation = {k: w[k] for k in ("approval", "profile", "revision", "until", "limit", "seconds")}
+    w = c.put(WATCH, w["id"], dict(w, used=w["used"] + 1, started=now(), failed=None, after=held.get("rev", 0)))
+    c.consultation = {k: w[k] for k in ("approval", "profile", "revision", "until", "limit", "seconds", "after")}
     try:
         t = work.submit(c, dict(project=p["id"], title="Find out what this project has covered",
                                 source="guardrail.watch", kind="guardrail", scope=["look/report.json"],
@@ -502,6 +512,7 @@ def examine(c, t, slot):
 
     require(t["scope"] == ["look/report.json"], "scope")
     require(standing.look_approved(c, t), "look_not_approved")
+    require(not standing.look_overtaken(c, t), "look_overtaken")
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
