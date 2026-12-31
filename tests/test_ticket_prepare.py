@@ -21,11 +21,16 @@ FILL = dict(value="Customers see the Saturday hours", scope=["site/hours.html"],
 
 
 class Case(shared.Tracker):
+    policy = dict(static_only=True)
+
+    def source(self, root):
+        repo(root, {"hours.html": "Friday 9-17\n", "about.html": "About us\n"})
+
     def setUp(self):
         super().setUp()
         root = self.c.home / "source"
-        repo(root, {"hours.html": "Friday 9-17\n", "about.html": "About us\n"})
-        self.c.call("project.adopt", dict(id="shop2", branch="main", repos={"site": str(root)}, policy=dict(static_only=True)))
+        self.source(root)
+        self.c.call("project.adopt", dict(id="shop2", branch="main", repos={"site": str(root)}, policy=self.policy))
         self.c.call("profile.put", dict(id="reader", provider="external", roles=["foreman"], projects=["shop2"], image=IMAGE,
                                         authorized=True, argv=["true"], expires=core.now() + 10**6))
         s = self.c.need("system", "instance")
