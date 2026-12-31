@@ -408,6 +408,7 @@ LANES = {
     "lanes.submit": "Open an unapproved ticket on a chosen target {project,expected,lane,ticket}",
     "lanes.grant": "Preview or authorize this exact ticket on its branch {project,lane,ticket,expected,production,approve?}",
     "lanes.bind": "Preview or assign a port to a synced issue {project,ticket,expected,issue,issue_expected,approve?}",
+    "lanes.confirm": "Review a reopened source for pending ports {project,lane,ticket,expected,production,reason,approve?}",
     "lanes.waive": "Preview or waive an unlanded obligation {project,ticket,expected,reason,approve?}",
     "lanes.readiness": "Read one project’s policy drift and outstanding ports {project}",
     "lanes.status": "Read delivery targets and unresolved ports {project,ticket?}",
