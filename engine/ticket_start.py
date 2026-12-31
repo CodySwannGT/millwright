@@ -187,6 +187,21 @@ def fill(c):
             c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=found["proposal"]))
 
 
+def resume(c):
+    """A version without this setting suspends work that relied on it. Go on once nothing else is in the way."""
+    import work
+
+    for t in c.all("ticket"):
+        if (t["state"] != "suspended" or t["cause"] != "ineligible" or t.get("authorized") or t.get("attempt")
+                or t.get("start", {}).get("text") != text(t) or t.get("review_target") or t.get("review_submission")
+                or c.get("pr", t.get("candidate") or "")):  # From there on, something may have landed.
+            continue
+        last = c.get("attempt", t.get("last_attempt") or "", {})
+        if (last.get("start") and last.get("reason") == "ineligible" and not last.get("launching")
+                and not work.blockers(c, t, False)):
+            work.transition(c, t, "ready", "the owner's setting counts again")
+
+
 def _names(value):
     require(isinstance(value, list) and len(value) <= 50 and all(isinstance(v, str) and v.strip() and len(v) <= 100
                                                                  for v in value), "invalid_names")

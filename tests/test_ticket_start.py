@@ -207,6 +207,38 @@ class Running(Start):
         self.c.lock()
         self.assertEqual(self.state(), ("ready", ["authorization"]))
 
+    def older(self):
+        """A version that does not know the setting refuses the running work and suspends it."""
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        with patch.object(ticket_start, "active", return_value=None), patch.object(work, "paused_by_owner", return_value=False):
+            self.c.call("recover", {})
+            self.assertEqual(self.state(), ("suspended", ["authorization"]))
+            ticket_start.resume(self.c)
+            self.assertEqual(self.state()[0], "suspended")
+
+    def test_work_an_older_version_suspended_goes_on_after_the_update(self):
+        self.older()
+        ticket_start.resume(self.c)
+        self.assertEqual(self.state(), ("ready", []))
+        self.assertTrue(self.c.need("ticket", self.key["ticket"])["checkpoint"])
+
+    def test_suspended_work_stays_when_anything_else_is_in_the_way(self):
+        self.older()
+        t = self.c.need("ticket", self.key["ticket"])
+        last = self.c.need("attempt", t["last_attempt"])
+        landed = dict(id=t["candidate"])
+        for kind, key, value in (("ticket", t["id"], dict(t, hold=True)), ("ticket", t["id"], dict(t, title="Another wish")),
+                                 ("ticket", t["id"], dict(t, cause="agent_failed")), ("ticket", t["id"], dict(t, start={})),
+                                 ("attempt", last["id"], dict(last, start=None)), ("attempt", last["id"], dict(last, launching=True)),
+                                 ("pr", t["candidate"], landed)):
+            before = self.c.get(kind, key)
+            self.c.put(kind, key, value)
+            ticket_start.resume(self.c)
+            self.assertEqual(self.state()[0], "suspended", (kind, sorted(value)))
+            self.c.put(kind, key, before) if before else self.c.delete(kind, key)
+        ticket_start.resume(self.c)
+        self.assertEqual(self.state()[0], "ready")
+
     def test_any_other_reason_still_waits_for_somebody(self):
         self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
         self.set("ask")
