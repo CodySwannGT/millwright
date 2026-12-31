@@ -759,6 +759,21 @@ class Tracker(Start):
         self.set("ask", hold=[])
         self.assertEqual([own(key) for key in "1234"], [True, False, True, False])
 
+    def test_a_status_does_not_keep_landed_work_from_its_end(self):
+        import lanes
+        self.set("ask", hold=["Later"])
+        self.connect("linear")
+        for key in "12":
+            self.issue(key, "Later")
+        self.sync()
+        t = self.of("1")
+        work.transition(self.c, self.c.put("ticket", t["id"], dict(t, authorized=True)), "sync_pending", "required ports outstanding")
+        self.assertEqual((self.of("1")["hold"], self.of("2")["hold"]), (False, "tracker"))
+        self.sync()
+        self.assertEqual((self.of("1")["hold"], self.of("2")["hold"]), (False, "tracker"))
+        lanes.settle(self.c, t["id"])  # The last port landed.
+        self.assertEqual(self.of("1")["state"], "completed")
+
     def test_one_ticket_with_a_broken_budget_stops_no_other(self):
         self.set()
         bad = self.ticket()

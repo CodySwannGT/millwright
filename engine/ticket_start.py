@@ -16,6 +16,7 @@ MODES = ("ask", "chosen", "everything")
 LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28800, day_cash=0, chain=3)
 NAMES = ("ready", "hold", "authors")
 FINISHED = ("completed", "cancelled", "rejected", "integrated", "observing")
+LANDED = (*FINISHED, "sync_pending")  # No status in the tracker keeps this back.
 TRACKER = "tracker"  # On a ticket's own `hold`: its status in the tracker says so, and not the owner.
 # These carry their own approval, or are not a change that somebody asked for.
 OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
@@ -158,7 +159,7 @@ def mirror(c, t, hold):
 
     Here `held` decides, and the owner's own hold stays as it is.
     """
-    if hold and not t.get("hold") and t["state"] not in FINISHED:
+    if hold and not t.get("hold") and t["state"] not in LANDED:
         c.put("ticket", t["id"], dict(t, hold=TRACKER))
     elif not hold and t.get("hold") == TRACKER:
         c.put("ticket", t["id"], dict(t, hold=False))
