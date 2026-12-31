@@ -211,7 +211,8 @@ def check_storage(c, attempt_id, paths):
 
 def reserve(c, ticket, attempt_id):
     import feedback
-    t = ticket
+    import ticket_start
+    t = ticket_start.staffed(c, ticket)
     require(not c.get("reservation", attempt_id), "duplicate_reservation")
     policy = _policy(c, t["project"])
     left, scopes, ledger = _available(c, t, policy)

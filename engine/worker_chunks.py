@@ -11,6 +11,7 @@ import delivery
 import delivery_inputs
 import economy
 import ops_health
+import ticket_start
 import work
 from core import canonical, digest, require
 
@@ -49,7 +50,7 @@ def permitted(c, ticket):
     project = c.need("project", ticket["project"])
     require(c.actor in project["policy"].get("workers", [])
             and ticket["role"] in c.need("worker", c.actor)["roles"]
-            and ticket["profile"] == "offline", "denied")
+            and ticket["profile"] == "offline" and ticket_start.workers(c, project, ticket) is None, "denied")
     require(not c.need("system", "instance")["paused"], "paused")
     require(not ops_health.pressure(c, ops_health.limits(c, {}))["alerts"], "storage_pressure")
     return project

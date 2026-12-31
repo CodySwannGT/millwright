@@ -34,6 +34,7 @@ NEXT = {
     "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
     "start_day": "tomorrow's allowance, or a higher limit with start.set",
     "on_hold": "a different status in the tracker",
+    "no_agent": "an enrolled agent that may work on this project, with profile.put, or one named in the ticket's profile",
 }
 
 
@@ -64,6 +65,35 @@ def text(t):
 
 def ordinary(p, t):
     return not p.get("delivery_lane") and not t.get("own_approval") and t["role"] == "implementation" and not any(t.get(k) for k in OWN_APPROVAL)
+
+
+def crew(c, p, cash=0):
+    """Enrolled agents that may change this project. One that costs money for each run needs that much in the ticket's budget."""
+    allowed = p["policy"].get("profiles")
+    return sorted(x["id"] for x in c.all("profile")
+                  if x.get("enabled") and x.get("authorized") and x["provider"] != "offline" and x.get("expires", 0) > now()
+                  and "implementation" in x.get("roles", ["implementation"]) and not x.get("resume")
+                  and (not x.get("projects") or p["id"] in x["projects"]) and (not allowed or x["id"] in allowed)
+                  and (not x.get("metered") or x["enforced_cash"] <= cash))
+
+
+def workers(c, p, t):
+    """Who may work on a ticket that starts by itself and names nobody. None when that is settled in another way.
+
+    Worked out each time and never saved on the ticket: agents come and go, and somebody may still name one.
+    """
+    if (t.get("profiles") or t.get("profile") != "offline" or "edits" in t or t.get("authorized")
+            or not active(c, p["id"]) or not ordinary(p, t)):
+        return None
+    cash = (t.get("budget") or {}).get("cash", 0)
+    found = crew(c, p, cash if type(cash) in (int, float) else 0)
+    # A worker on another machine can bring the change itself.
+    return found or (None if p["policy"].get("workers") else [])
+
+
+def staffed(c, t):
+    found = workers(c, c.need("project", t["project"]), t)
+    return dict(t, profiles=found) if found else t
 
 
 def link(c, t):
@@ -147,7 +177,24 @@ class Usage:
 
 
 def held(c, t):
-    return bool(t.get("external") and watched(c, t["project"]) and link(c, t).get("seen", {}).get("hold"))
+    if not t.get("external") or not watched(c, t["project"]):
+        return False
+    seen = link(c, t).get("seen")
+    # An older version drops what was seen when it reads a changed ticket. The next complete read says it again.
+    return bool(seen["hold"]) if seen else t.get("hold") == TRACKER
+
+
+def unread(c, t):
+    """Whether its status may hold this ticket back is not known: not read since the setting, or since an older version ran."""
+    rule = watched(c, t["project"]) if t.get("external") else None
+    row = link(c, t) if rule and rule["hold"] else {}
+    route = c.get("route", row.get("route") or "", {})
+    return bool(route.get("enabled") and "sync" in route["actions"] and row.get("seen", {}).get("names") != names(rule))
+
+
+def own_hold(c, t, wanted):
+    """What the owner's word on a hold leaves on the ticket. The status in the tracker is not the owner's to lift here."""
+    return bool(wanted) or (TRACKER if t["state"] not in LANDED and (held(c, t) or unread(c, t)) else False)
 
 
 def mirror(c, t, hold):
@@ -329,7 +376,7 @@ def show(c, a):
                     next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
     used = Usage(c).of(p["id"])
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
-                **{k: rule[k] for k in NAMES},
+                **{k: rule[k] for k in NAMES}, agents=crew(c, p),
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), meaning=NEXT)
@@ -376,7 +423,7 @@ def configure(c, a):
     approval = digest([c.instance, "start.set", proposal])
     if "approve" not in a:
         most = rule["limits"]
-        return dict(applied=False, **proposal, now=now_open, meaning=NEXT, approve=approval,
+        return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), meaning=NEXT, approve=approval,
                     effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +

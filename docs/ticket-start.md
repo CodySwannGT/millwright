@@ -26,6 +26,16 @@ Read it, then send the same request with the returned `approve` value. If a limi
 
 When you go from `chosen` to `everything`, what nobody chose until then waits too.
 
+## Who works on it
+
+Nobody has to name an agent. A ticket that names none goes to one of the [enrolled agents](control.md#coding-profiles) that may work on this project. The factory picks among them at each start, by the usual rules for cost, quota and routing. `start.show` and the preview list them under `agents`.
+
+- An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
+- An agent that costs money for each run counts only when the ticket's own budget covers it.
+- If one has used up its quota, the next one takes over.
+- If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one.
+- A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.
+
 ## Limits
 
 | Name | Default | Meaning |
@@ -54,7 +64,7 @@ On GitHub, an issue template can set labels by itself. Do not use a label from a
 
 With `chosen`, the status that new tickets get by default chooses nothing. For Linear the factory notices this and says `start_ready_is_default`. In Jira, check it yourself.
 
-A changed setting counts after the next read of the tracker.
+A changed setting counts after the next read of the tracker. If there are `hold` names, no ticket from the tracker starts before that read, not even one with its own approval. Work that is running goes on.
 
 ## Keep one ticket back
 
@@ -108,6 +118,6 @@ An older version reads no status in the tracker, so a `hold` status is also kept
 - A ticket that gets a `hold` status only then is not held back. Use `ticket.hold` for it.
 - A ticket that leaves its `hold` status only then stays back until somebody lifts it with `ticket.hold`, or until the next update.
 
-After the next update the status counts again from the first complete read. A hold that the owner set with `ticket.hold` is never changed by any of this.
+After the next update the status counts again. If there are `hold` names, a ticket from the tracker starts only after its status has been read again. A hold that the owner set with `ticket.hold` is never changed by any of this. In this version `ticket.hold` with `false` lifts only the owner's own hold. If the status holds the ticket back too, or is not known yet, the answer says `"hold":"tracker"`.
 
 Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.

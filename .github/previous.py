@@ -254,26 +254,27 @@ def intake(old, new, commits, folder):
     require(checked["rev"] == grade["rev"] and checked["grade"]["clean"] is True, "rollback grade")
 
 
-# The candidate's own engine reads a made-up tracker. The two commands cannot be given one.
+# Each version's own engine reads a made-up tracker. The two commands cannot be given one.
 TRACKER = """
 import json, sys
 from pathlib import Path
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
 import core, signals
-c = core.Context(Path(sys.argv[2]), core.uid(), True)
-c.call("integrations.configure", dict(project="guide", id="tracker", provider="linear", origin="https://example.invalid",
-                                      consent=True, hosted=True, target="team", actions=["sync"]))
-setting = dict(project="guide", tickets="ask", hold=["Later"], expected=0)
-c.call("start.set", dict(setting, approve=c.call("start.set", setting)["approve"]))
-rows = [dict(id=key, title="Update " + key, description="", updatedAt="2026-01-01T00:00:00Z", priority=1, externalUserCreator=None,
-             state=dict(name=status, type="unstarted")) for key, status in (("kept", "Later"), ("free", "Todo"))]
+c, again = core.Context(Path(sys.argv[2]), core.uid(), True), sys.argv[3] == "again"
+if not again:
+    c.call("integrations.configure", dict(project="guide", id="tracker", provider="linear", origin="https://example.invalid",
+                                          consent=True, hosted=True, target="team", actions=["sync"]))
+    setting = dict(project="guide", tickets="ask", hold=["Later"], expected=0)
+    c.call("start.set", dict(setting, approve=c.call("start.set", setting)["approve"]))
+rows = [dict(id=key, title="Update " + key, description="", updatedAt="2026-01-0%dT00:00:00Z" % (1 + again), priority=1, externalUserCreator=None,
+             state=dict(name=status, type="unstarted")) for key, status in (("kept", "Later"), ("both", "Later"), ("free", "Todo"))]
 reply = dict(data=dict(team=dict(defaultIssueState=dict(name="Todo"),
                                  issues=dict(nodes=rows, pageInfo=dict(hasNextPage=False, endCursor=None)))))
 with patch.object(signals, "http", return_value=reply):
     assert c.call("integrations.sync", dict(id="tracker"))["complete"]
 found = {}
-for t in c.all("ticket"):
+for t in c.all("ticket") if not again else ():
     goal = t["title"]
     t = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
         scope=["app/**"], acceptance=[goal], verification={goal: dict(path="app/text.md", equals="new\\n")}, authorized=True)))
@@ -284,22 +285,37 @@ print(json.dumps(found))
 """
 
 
-def tracker_hold(home, old, new):
+def tracker_hold(home, engine, old, new):
     """An approved ticket that its status keeps back must stay back on the published version, which may not read any."""
-    found = json.loads(run(sys.executable, "-IB", "-c", TRACKER, ROOT / "engine", home))
+    found = json.loads(run(sys.executable, "-IB", "-c", TRACKER, ROOT / "engine", home, "first"))
     kept = {"held", "on_hold"}
+    held = new("ticket.hold", ticket=found["both"], expected=new("status", ticket=found["both"])["rev"], hold=True)
+    require(held["hold"] is True, ("owner hold", held["hold"]))
     for which, read in [("new", new), ("rollback", old)]:
         reasons = {key: set(read("explain", ticket=found[key])["reasons"]) for key in found}
         require(reasons["kept"] & kept and not reasons["free"] & kept, (which, "tracker hold", reasons))
-    try:
-        old("claim", ticket=found["kept"])
-    except AssertionError as error:
-        require(error.args[0][1] == "claim", error.args)
-    else:
-        raise AssertionError("the published version started a ticket that its status keeps back")
+
+    def refused(key):
+        try:
+            old("claim", ticket=found[key])
+        except AssertionError as error:
+            require(error.args[0][1] == "claim", error.args)
+        else:
+            raise AssertionError("the published version started a ticket that its status keeps back: " + key)
+
+    refused("kept")
     # The other approved ticket starts there, so nothing but the status held the first one.
     require(old("claim", ticket=found["free"])["ticket"] == found["free"], "the free ticket did not start")
-    print("A ticket on hold in the tracker stayed back on both versions", flush=True)
+    # Back on the candidate, before it has read anything itself. The published version has just read the ticket anew.
+    run(sys.executable, "-IB", "-c", TRACKER, engine, home, "again")
+    kept_back = new("explain", ticket=found["kept"])["reasons"]
+    require("on_hold" in kept_back, ("return", "tracker hold", kept_back))
+    # The owner lifts only their own hold. That holds here and after one more rollback.
+    new("ticket.hold", ticket=found["both"], expected=new("status", ticket=found["both"])["rev"], hold=False)
+    kept_back = new("explain", ticket=found["both"])["reasons"]
+    require("on_hold" in kept_back, ("lifted", "tracker hold", kept_back))
+    refused("both")
+    print("A ticket on hold in the tracker stayed back on both versions and on the way back", flush=True)
 
 
 def exercise(root, old, new):
@@ -312,7 +328,7 @@ def exercise(root, old, new):
     readiness(a, b)
     intake(a, b, commits, root)
     a, b = pair(root / "tracker", (old, new), repo)
-    tracker_hold(root / "tracker", a, b)
+    tracker_hold(root / "tracker", old.parents[1] / "engine", a, b)
 
     # A candidate misreading an in-flight ticket as ready must fail the same comparison.
     a, b = pair(root / "control", (old, new), repo)

@@ -22,7 +22,7 @@ CATEGORIES = {
     "requirements": {"missing_value", "missing_scope", "missing_acceptance", "missing_risk",
                      "unverified_acceptance", "source_changed", "invalid_scope", "missing_recovery", "missing_budget", "prd_revision", "prd_coverage"},
     "attempt_limit": {"attempt_limit"},
-    "worker": {"revoked", "commission_required"},
+    "worker": {"revoked", "commission_required", "no_agent"},
     "capacity": {"capacity", "worker_busy", "start_day"},
     "verification": {"ci_backpressure"},
 }
