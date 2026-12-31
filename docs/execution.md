@@ -70,7 +70,8 @@ The number is the most the factory may run, not what it always runs. One ticket 
 
 - **Checks and releases still go one at a time.** A ticket whose work is written waits for its turn. Waiting uses none of its time limit and none of its budget.
 - **When another ticket of the project lands first,** the finished draft moves to the new base and is checked there. No new model session is needed and no attempt is used up.
-- **When both changed the same file,** the ticket starts again from what landed, as an ordinary attempt. Tickets whose scopes overlap never run together, so this is rare.
+- **When both changed the same file,** the ticket starts again from what landed. That is an ordinary attempt. When none is left, the ticket is suspended with the reason `attempt_limit` instead, and its draft stays in its history. The same goes for a ticket that was changed after its draft was finished. Tickets whose scopes overlap never run together, so this is rare.
 - **When one process dies,** the others go on. The ticket it worked on is recovered as usual.
+- **A long ticket holds up nothing else.** Every ticket has a process of its own, also with one slot. Recovery, signals and the other housekeeping go on meanwhile.
 
 More slots help while writing takes longer than checking. Once finished tickets are waiting for their checks, another slot adds cost and no speed.

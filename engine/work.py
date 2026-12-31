@@ -34,8 +34,13 @@ def check_attempt_limit(limit, used=0):
 
 
 def counted(t):
-    """Attempts that count toward the limit. One that something else ended does not."""
+    """Attempts that count toward the limit. One that needed no session, or that something else ended, does not."""
     return t.get("tries", 0) - t.get("spared", 0)
+
+
+def drafted(t):
+    """Whether the ticket's saved draft is finished work that only has to move to a new base."""
+    return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
 
 
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None):
@@ -351,7 +356,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    if counted(t) >= t.get("max_attempts", 4):
+    # A finished draft may go on, because that starts no session. If it needs one after all, `run` looks again.
+    if counted(t) >= t.get("max_attempts", 4) and not drafted(t):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -403,7 +409,7 @@ def current(c, ticket):
         and a["state"] == "active"
         and w["enabled"]
         and w["generation"] == a["generation"]
-        and a["expires"] > time.time(),
+        and ends(a) > time.time(),
         "stale_attempt",
     )
     require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
@@ -619,8 +625,10 @@ def finish(c, slot, state, why, **fields):
         import delivery_checks
         delivery_checks.remove(x["container"])
     interrupt_check(c, t, x, why)
+    x = waited(c, x["id"])
     usage = x.get("usage", {})
-    route = economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"] - x.get("waited", 0), outcome=state))
+    seconds = max(0, now() - x["started"] - x.get("waited", 0))
+    route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
 
@@ -701,6 +709,7 @@ def run(c, a):
     if a.get("continue"):
         slot = current(c, a["ticket"])
         require(slot["fence"] == a["continue"], "stale_attempt")
+        slot = waited(c, slot["id"])
     else:
         slot = claim(c, a)
     tid = slot["ticket"]
@@ -725,23 +734,32 @@ def run(c, a):
                 return t
         elif t["state"] == "planning":
             ws = c.call("git.prepare", params)
-            drafted = bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
-            finished = False
+            draft, finished = drafted(t), False
             if t.get("checkpoint"):
                 try:
                     agents.restore(c, t, ws)
-                    finished = drafted and c.need("checkpoint", t["checkpoint"])["intent"] == slot["intent"]
+                    cp = c.need("checkpoint", t["checkpoint"])
+                    finished = (draft and cp["intent"] == slot["intent"]
+                                and c.need("attempt", cp["attempt"])["version"] == slot["version"])
                 except Error as e:
-                    # Both changed the same file. The work starts again from what landed, as an ordinary attempt.
-                    if not drafted or e.code != "rebase_required":
+                    # Both changed the same file. The work starts again from what landed.
+                    if not draft or e.code != "rebase_required":
                         raise
-                    t = dict(t, spared=t["spared"] - 1)
+            spared = {}
+            if draft:
+                spared = {"drafted": None, "spared": t.get("spared", 0) + finished}
+                if not finished and counted(t) > t.get("max_attempts", 4):
+                    # Admission let this through as a move. A session needs an attempt that is left. The draft stays
+                    # in the ticket's history, and the next session starts from what landed.
+                    return finish(c, slot, "suspended", "attempt_limit", drafted=None, checkpoint=None,
+                                  spared=t.get("spared", 0) + 1)
             t = transition(c, t, "implementing", "draft moved to the new base" if finished else "workspace anchored",
-                           **({"drafted": None, "spared": t["spared"]} if drafted else {}))
+                           **spared)
             c.commit()
             if a.get("until") == "planning":
                 return t
             if not finished:
+                current(c, tid)
                 agents.launch(c, t, ws, slot)
         if t["state"] == "implementing":
             current(c, tid)
@@ -849,7 +867,6 @@ def alive(pid):
 
 CLOSED = ("completed", "cancelled", "rejected")
 TURN = 5  # Seconds between two looks at whether it is this ticket's turn.
-WAIT = 600
 MOVED = ("stale_base", "nonlinear_release")
 
 
@@ -872,27 +889,34 @@ def _ahead(c, t, slot, states, checks):
     return False
 
 
-def _credit(c, slot, seconds):
-    """Waiting for others uses none of a ticket's time. An expiring login still ends the lease."""
-    x, r = c.need("attempt", slot["id"]), c.need("reservation", slot["id"])
-    if not seconds or x["state"] != "active" or r["status"] != "reserved":
-        return
-    until = x["reserved_until"] + seconds
-    expires = min(until, x["profile_expires"]) if x.get("profile_expires") is not None else until
-    waited = x.get("waited", 0) + seconds
-    c.put("attempt", x["id"], dict(x, reserved_until=until, expires=expires, waited=waited))
-    c.put("reservation", r["id"], dict(r, waited=waited))
+def ends(x):
+    """When the lease ends. Waiting for others uses none of it. An expiring login still ends it."""
+    if not x.get("waiting"):
+        return x["expires"]
+    until = x["reserved_until"] + now() - x["waiting"]
+    return min(until, x["profile_expires"]) if x.get("profile_expires") is not None else until
+
+
+def waited(c, id):
+    """Close a wait, whoever finds it, and count what it really took."""
+    x = c.need("attempt", id)
+    if x["state"] != "active" or not x.get("waiting"):
+        return x
+    seconds = now() - x["waiting"]
+    total = x.get("waited", 0) + seconds
+    r = c.need("reservation", id)
+    c.put("reservation", id, dict(r, waited=total))
+    return c.put("attempt", id, dict(x, expires=ends(x), reserved_until=x["reserved_until"] + seconds,
+                                     waiting=None, waited=total))
 
 
 def turn(c, t, slot, states, checks=False):
     """Wait for this ticket's turn instead of giving up finished work."""
-    start = until = now()
+    if not slot.get("automatic") or not _ahead(c, t, slot, states, checks):
+        return
+    c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
     try:
-        while slot.get("automatic") and _ahead(c, t, slot, states, checks):
-            if now() + 2 * TURN >= until:
-                # Ahead of the wait, so nothing takes the lease for expired. In steps, to keep the journal short.
-                _credit(c, slot, WAIT)
-                until += WAIT
+        while _ahead(c, t, slot, states, checks):
             c.unlock()
             try:
                 time.sleep(TURN)
@@ -900,7 +924,7 @@ def turn(c, t, slot, states, checks=False):
                 c.lock()
             current(c, t["id"])
     finally:
-        _credit(c, slot, now() - until if until > start else 0)
+        waited(c, slot["id"])
 
 
 def follow(c, t):
@@ -933,8 +957,7 @@ def dispatch(c):
         return dict(state="idle")
     if _lost(c):  # Also while paused. This work was admitted before.
         return dict(state="recovered", tickets=[t["id"] for t in recover(c)])
-    s = c.need("system", "instance")
-    if not s["autonomous"] or s["paused"]:
+    if not c.need("system", "instance")["autonomous"]:
         return dict(state="idle")
     agents.qualified(c, "local")
     tried = set()
@@ -985,7 +1008,7 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
     return finish(c, slot, "ready" if retry or moved else "suspended", code, checkpoint=checkpoint,
-                  **({"drafted": checkpoint, "spared": t.get("spared", 0) + 1} if moved else {}))
+                  **({"drafted": checkpoint} if moved else {}))
 
 
 def recover_checks(c):

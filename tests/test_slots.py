@@ -141,6 +141,50 @@ class Slots(unittest.TestCase):
         self.assertEqual(seen, ["one and a half\n"])
         self.assertEqual((self.at(1)["tries"], self.at(1)["spared"]), (2, 0))
 
+    def collide(self, **extra):
+        """A finished draft of T1 whose own file changed underneath it."""
+        self.ticket(1, **extra)
+        self.c.call("run", dict(ticket="T1", until="commit"))
+        self.land("f1", "one and a half\n")
+        with self.assertRaises(Error):
+            self.go_on(self.c.need("attempt", self.at(1)["attempt"]))
+        self.assertEqual(self.at(1)["state"], "ready")
+        return self.at(1)["checkpoint"]
+
+    def test_no_session_is_paid_beyond_the_limit(self):
+        draft = self.collide(max_attempts=1)
+        with mock("agents.launch", side_effect=AssertionError("paid for a session beyond the limit")):
+            self.c.call("run", dict(ticket="T1"))
+            t = self.at(1)
+            self.assertEqual((t["state"], work.counted(t)), ("suspended", 1))
+            self.c.call("ticket.revise", dict(ticket="T1", expected=t["rev"], changes=dict(authorized=True)))
+            self.assertEqual(self.c.call("explain", dict(ticket="T1"))["reasons"], ["attempt_limit"])
+        self.assertTrue(self.c.need("checkpoint", draft)["files"])
+        self.assertIn(draft, str(self.c.call("history", dict(ticket="T1"))))
+        self.c.call("ticket.revise", dict(ticket="T1", expected=self.at(1)["rev"], changes=dict(max_attempts=2)))
+        with mock("agents.launch", side_effect=Error("stop_here")) as session, self.assertRaises(Error):
+            self.c.call("run", dict(ticket="T1"))
+        self.assertTrue(session.called)
+
+    def test_a_ticket_that_changed_since_its_draft_needs_an_ordinary_attempt(self):
+        for limit, state in ((1, "suspended"), (2, None)):
+            with self.subTest(limit):
+                n = limit + 1
+                self.ticket(n, max_attempts=limit)
+                self.c.call("run", dict(ticket=f"T{n}", until="commit"))
+                self.ticket(0 if limit == 1 else 1)
+                self.c.call("run", dict(ticket="T0" if limit == 1 else "T1"))
+                with self.assertRaises(Error):
+                    self.go_on(self.c.need("attempt", self.at(n)["attempt"]))
+                self.c.call("ticket.revise", dict(ticket=f"T{n}", expected=self.at(n)["rev"],
+                                                  changes=dict(value="Something else is wanted", authorized=True)))
+                with mock("agents.launch", side_effect=Error("stop_here")) as session:
+                    if state:
+                        self.c.call("run", dict(ticket=f"T{n}"))
+                    else:
+                        self.assertRaises(Error, self.c.call, "run", dict(ticket=f"T{n}"))
+                self.assertEqual((session.called, work.counted(self.at(n))), (not state, limit))
+
     def test_a_person_who_runs_one_step_gets_the_answer_at_once(self):
         slot = self.begin(1)
         self.land("f2", "changed\n")
@@ -167,30 +211,90 @@ class Slots(unittest.TestCase):
             self.assertEqual(self.go_on(slot)["state"], "completed")
         self.assertEqual(waited, ["verifying", "verifying"])
 
-    def test_waiting_uses_none_of_the_time_and_an_expiring_login_still_ends_it(self):
-        slot, clock = self.begin(1), [now()]
+    def wait(self, later, **clock):
+        x = self.c.need("attempt", self.at(1)["attempt"])
+        self.c.put("attempt", x["id"], dict(x, automatic=True, driver=os.getpid()))
         self.c.put("proof", "elsewhere", dict(state="running"))
-        x = self.c.need("attempt", slot["id"])
-        left = x["expires"] - clock[0]
+        self.clock = [now()]
+        tell = lambda: self.clock[0]
+        with mock.object(core, "now", side_effect=tell), mock.object(work, "now", side_effect=tell), \
+             mock.object(work.economy, "now", side_effect=tell), mock.object(work, "time", Clock(sleep=later, time=tell)):
+            work.turn(self.c, self.at(1), dict(x, automatic=True), ("staging",), checks=True)
+        return x
+
+    def test_waiting_uses_none_of_the_time(self):
+        self.begin(1)
 
         def later(_):
             self.c.lock()
-            clock[0] += 400
+            self.clock[0] += 700
             row = self.c.need("proof", "elsewhere")
-            done = clock[0] - x["started"] > 2000
-            self.c.put("proof", "elsewhere", dict(row, state="passed" if done else "running"))
-        with mock.object(core, "now", side_effect=lambda: clock[0]), mock.object(work, "now", side_effect=lambda: clock[0]), \
-             mock.object(work, "time", Clock(sleep=later, time=lambda: clock[0])):
-            work.turn(self.c, self.at(1), dict(slot, automatic=True), ("staging",), checks=True)
-            after = self.c.need("attempt", slot["id"])
-            self.assertEqual(after["expires"] - clock[0], left)
-            self.assertGreaterEqual(after["waited"], 2000)
-            self.assertEqual(self.c.need("reservation", slot["id"])["waited"], after["waited"])
-            self.c.put("attempt", slot["id"], dict(after, profile_expires=clock[0] + 100))
+            self.c.put("proof", "elsewhere", dict(row, state="passed" if self.clock[0] > start + 2000 else "running"))
+        start = now()
+        x = self.wait(later)
+        after = self.c.need("attempt", x["id"])
+        self.assertIn(after["waited"], (2100, 2800))
+        self.assertEqual(after["expires"] - x["expires"], after["waited"])
+        self.assertEqual(after["reserved_until"] - x["reserved_until"], after["waited"])
+        self.assertEqual(self.c.need("reservation", x["id"])["waited"], after["waited"])
+
+    def test_an_expiring_login_ends_the_wait(self):
+        slot = self.begin(1)
+        self.c.put("attempt", slot["id"], dict(slot, profile_expires=now() + 100))
+
+        def later(_):
+            self.c.lock()
+            self.clock[0] += 101
             self.c.put("proof", "elsewhere", dict(self.c.need("proof", "elsewhere"), state="running"))
-            with self.assertRaises(Error) as raised:
-                work.turn(self.c, self.at(1), dict(slot, automatic=True), ("staging",), checks=True)
+        with self.assertRaises(Error) as raised:
+            self.wait(later)
         self.assertEqual(raised.exception.code, "stale_attempt")
+
+    def test_a_wait_that_is_cut_off_counts_only_what_it_took(self):
+        """The work took 300 seconds and the wait 7. Another process ends it, on a hold or because this one died."""
+        for change in ("hold", "lost"):
+            with self.subTest(change):
+                slot = self.begin(1) if change == "hold" else self.begin(2)
+                name = slot["ticket"]
+                self.c.put("attempt", slot["id"], dict(slot, started=slot["started"] - 300))
+                r = self.c.need("reservation", slot["id"])
+                self.c.put("reservation", slot["id"], dict(r, at=r["at"] - 300))
+
+                def later(_):
+                    self.c.lock()
+                    self.clock[0] += 7
+                    if change == "hold":
+                        t = self.c.need("ticket", name)
+                        self.c.call("ticket.hold", dict(ticket=name, expected=t["rev"], hold=True))
+                    else:
+                        self.lose(self.c.need("attempt", slot["id"]))
+                        self.c.put("workspace", slot["id"], dict(self.c.need("workspace", slot["id"])))
+                        t = self.c.need("ticket", name)
+                        self.c.put("ticket", name, dict(t, hold=True))
+                    self.c.call("recover", {})
+                at, self.at = self.at, lambda n, at=self.at: self.c.need("ticket", name)
+                try:
+                    with self.assertRaises(Error):
+                        self.wait(later)
+                finally:
+                    self.at = at
+                spent = self.c.need("reservation", slot["id"])
+                self.assertEqual(spent["status"], "settled")
+                self.assertIn(spent["debit"]["seconds"], range(300, 320))
+                self.assertEqual(spent["waited"], 7)
+
+    def test_a_wait_whose_process_died_goes_on_with_the_time_it_had(self):
+        slot = self.lose(self.begin(1))
+        # It worked for 300 of its 900 seconds, then waited. The machine came back much later.
+        start = now() - 5300
+        self.c.put("reservation", slot["id"], dict(self.c.need("reservation", slot["id"]), at=start))
+        self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), started=start, waiting=start + 300,
+                                               reserved_until=start + 900, expires=start + 900))
+        self.assertEqual(self.c.call("dispatch", {})["tickets"], ["T1"])
+        self.assertEqual(self.at(1)["state"], "completed")
+        spent = self.c.need("reservation", slot["id"])
+        self.assertIn(spent["waited"], range(5000, 5060))
+        self.assertIn(spent["debit"]["seconds"], range(300, 360))
 
     def test_nobody_waits_for_a_ticket_whose_driver_is_gone_or_for_another_project(self):
         slot, other = self.begin(1), self.begin(2)
