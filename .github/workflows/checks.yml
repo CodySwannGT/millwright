@@ -83,6 +83,9 @@ jobs:
           dpkg-deb --extract "$tools/age.deb" "$tools"
           export PATH="$tools/usr/bin:$PATH"
           age-keygen --version
+          # Most tests wait for small safe writes. Keep their temporary files in memory, not on the runner's disk.
+          export TMPDIR="$(mktemp -d /dev/shm/mw.XXXXXXXX)"
+          df -h "$TMPDIR"
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
             test_rollout test_rollout_receiver test_check_placement test_assurance.Periodic test_assurance.Placement \
