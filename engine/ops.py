@@ -728,7 +728,7 @@ def elsewhere(reply):
 def readback(c, reply):
     """A stored restore success counts only while this home holds the writer fence it produced.
 
-    Readers up to 1.40.48 copy an archived success verbatim. The live writer decides at replay.
+    Readers up to 1.40.49 copy an archived success verbatim. The live writer decides at replay.
     The reply never covers a retirement custody receipt."""
     if reply.get("ok") is not True:
         return reply

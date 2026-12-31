@@ -226,7 +226,7 @@ class Readback(unittest.TestCase):
         self.assertEqual(self.restore(c, "restore-3", **moved), current)
         self.assertEqual(dump(c.home), state)
         self.assertEqual(self.fences(), fences)
-        # Readers up to 1.40.48 copy the archived success verbatim. Replay still checks the live fence.
+        # Readers up to 1.40.49 copy the archived success verbatim. Replay still checks the live fence.
         for copied in (earlier, dict(earlier, result={k: v for k, v in earlier["result"].items() if k != "fence"})):
             store_reply(c.home, "owner/owner/restore-1", copied)
             state = dump(c.home)
