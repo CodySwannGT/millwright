@@ -719,6 +719,26 @@ def invalidate(c):
             )
 
 
+def elsewhere(reply):
+    """A restore reply that belongs to another writer: keep what it produced, never as a success."""
+    return dict(reply, ok=False, reason="RESTORED_ELSEWHERE", next="Inspect this home's restore records.",
+                message="This request restored an earlier writer. Its result names that archive and fence.")
+
+
+def readback(c, reply):
+    """A stored restore success counts only while this home holds the writer fence it produced.
+
+    Readers up to 1.40.48 copy an archived success verbatim. The live writer decides at replay.
+    The reply never covers a retirement custody receipt."""
+    if reply.get("ok") is not True:
+        return reply
+    result = reply.get("result")
+    live = digest(json.loads(private(c.home / "writer.json"))["token"])
+    if isinstance(result, dict) and result.get("fence") == live:
+        return reply
+    return elsewhere(reply)
+
+
 def restore(c, a, *, checked=False):
     expected = a.get("snapshot_audit")
     if checked or "snapshot_audit" in a:
@@ -802,10 +822,7 @@ def restore(c, a, *, checked=False):
                     reply = json.loads(text)
                     if (isinstance(reply, dict) and reply.get("target") in ("restore", "restore.checked")
                             and reply.get("ok") is True):
-                        c.db.execute("update requests set response=? where id=?", (canonical(dict(
-                            reply, ok=False, reason="RESTORED_ELSEWHERE", next="Inspect this home's restore records.",
-                            message="This request restored an earlier writer. Its result names that archive and fence.",
-                        )), key))
+                        c.db.execute("update requests set response=? where id=?", (canonical(elsewhere(reply)), key))
             c.instance = meta["instance"]
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
             # Capture the verified prefix before relocation and access reset append events.

@@ -45,6 +45,17 @@ def table(home, sql):
         db.close()
 
 
+def store_reply(home, key, reply):
+    """Write a ledger reply directly, as an older reader's verbatim copy would leave it."""
+    db = sqlite3.connect(home / "state.db")
+    try:
+        with db:
+            db.execute("update requests set response=? where id=?",
+                       (json.dumps(reply, sort_keys=True, separators=(",", ":")), key))
+    finally:
+        db.close()
+
+
 def dump(home):
     return {t: table(home, f"select * from {t} order by 1, 2") for t in ("records", "events", "requests")}
 
@@ -84,10 +95,11 @@ class Readback(unittest.TestCase):
         files = {f.name: f.read_bytes() for f in self.authority.parent.iterdir()}
         return dict(inode=(st.st_dev, st.st_ino), files=files)
 
-    def stop(self, home, request, when):
+    def stop(self, home, request, when, args=None, authority=None):
         result = subprocess.run(
-            [sys.executable, "-IBc", STOP, ROOT / "engine", self.authority, when, ROOT / "engine/controller.py"],
-            input=json.dumps(dict(schema=1, op="restore", request=request, args=self.args)),
+            [sys.executable, "-IBc", STOP, ROOT / "engine", authority or self.authority, when,
+             ROOT / "engine/controller.py"],
+            input=json.dumps(dict(schema=1, op="restore", request=request, args=args or self.args)),
             env=dict(os.environ, MW_HOME=str(home)), capture_output=True, text=True, timeout=120,
         )
         self.assertEqual(result.returncode, -signal.SIGKILL, result.stderr)
@@ -214,6 +226,40 @@ class Readback(unittest.TestCase):
         self.assertEqual(self.restore(c, "restore-3", **moved), current)
         self.assertEqual(dump(c.home), state)
         self.assertEqual(self.fences(), fences)
+        # Readers up to 1.40.48 copy the archived success verbatim. Replay still checks the live fence.
+        for copied in (earlier, dict(earlier, result={k: v for k, v in earlier["result"].items() if k != "fence"})):
+            store_reply(c.home, "owner/owner/restore-1", copied)
+            state = dump(c.home)
+            replayed = self.restore(c, "restore-1")
+            self.assertEqual(replayed["reason"], "RESTORED_ELSEWHERE")
+            self.assertFalse(replayed["ok"])
+            self.assertEqual(replayed["result"], copied["result"])
+            self.assertEqual(dump(c.home), state)
+        self.assertEqual(self.restore(c, "restore-3", **moved), current)
+        self.assertEqual(self.fences(), fences)
+
+    def test_readback_does_not_claim_retirement_custody(self):
+        from test_ops_retirement import inspect
+
+        retiring = Factory(self.p / "retiring")
+        retiring("project.create", id="handover")
+        instance = retiring("setup")["uuid"]
+        recipient = subprocess.check_output(["age-keygen", "-y", self.key], text=True).strip()
+        report = retiring("offboard", instance=instance, recipient=recipient, output=str(self.p / "exit.age"),
+                          retain_until=0)
+        authority = Path(json.loads((retiring.home / "writer.json").read_bytes())["path"])
+        args = dict(file=report["output"], identity=str(self.key), sha256=report["sha256"])
+        successor = Factory(self.p / "successor")
+        # Stop after the writer moved, before the custody receipt is written.
+        self.stop(successor.home, "handover-1", "published", args, authority)
+        custody = authority.with_name(report["retirement"]["id"] + ".custody")
+        self.assertFalse(custody.exists())
+        reply = successor.rpc(dict(op="restore", request="handover-1", args=args))
+        self.assertTrue(reply["ok"], reply)
+        self.assertEqual(reply["result"]["fence"].encode(), authority.read_bytes())
+        self.assertNotIn("custody", json.dumps(reply))
+        self.assertFalse(custody.exists())
+        self.assertEqual(inspect(retiring.home, report, instance)["reason"], "CUSTODY_REQUIRED")
 
     def test_checked_restore_reads_back_and_failed_validation_leaves_nothing(self):
         c = Factory(self.p / "destination")
