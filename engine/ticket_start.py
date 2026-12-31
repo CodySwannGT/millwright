@@ -82,11 +82,13 @@ def own(c, p, t):
     return bool(rule and rule["tickets"] == "everything")
 
 
-def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, again=False):
+def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=False, again=False):
     """What the tracker says about one ticket. `chosen` keeps the text that somebody said yes to.
 
     Where the factory itself put the ticket says nothing new about that, neither yes nor no.
-    Whoever opens a closed issue again asks for it anew. `opened` says when that was seen.
+    A closed issue that is opened again is asked for anew. `opened` says when that was seen. It only counts when the
+    issue was seen closed since the owner's last word on what may start. Otherwise it may have been open before that.
+    Who opened it is not known here, so this says nothing about whether the team chose it.
     """
     marks = {m.strip().casefold() for m in fact["marks"]}
     before = old.get("seen", {})
@@ -102,8 +104,14 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, again=F
         chosen = before.get("chosen")
     elif marks & set(rule["ready"]) and not default:
         chosen = (None if before.get("placed") else before.get("chosen")) or digest([title, body_hash])
-    opened = now() if again and not placed else before.get("opened")
-    return dict(**({"placed": True} if placed else {}), **({"opened": opened} if opened else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+    shut, opened = before.get("closed", 0), before.get("opened")
+    if old.get("route") in rule["routes"]:  # It is listed once its first complete read is over.
+        edge = max(rule["since"], rule.get("everything_since", 0))
+        if closed and shut <= edge:
+            shut = now()
+        if again and not placed and shut > edge:
+            opened = now()
+    return dict(**({"placed": True} if placed else {}), **({"closed": shut} if shut else {}), **({"opened": opened} if opened else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
                 hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
 
 
