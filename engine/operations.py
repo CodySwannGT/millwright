@@ -292,6 +292,8 @@ GUARDRAILS = {
     "quality.guardrails": "Read which needs a project has covered, how that is known and what to do next {project}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
                         "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+    "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
+                         "{project,question,state,said,look_for?:[name],shared?,until?,expected?}",
     "guardrail.choose": "Record the client's pick or none. Opens unapproved work only "
                         "{project,question,option,expected,why?,respondent_kind?}",
 }
