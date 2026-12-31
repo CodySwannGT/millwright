@@ -357,7 +357,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("commission_required")
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
-    if p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    crew = ticket_start.workers(c, p, t)
+    if crew == [] and worker == "local":
+        reasons.append("no_agent")
+    elif (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -454,7 +457,7 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, t, uid())
+            booked = economy.reserve(c, ticket_start.staffed(c, t), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -519,10 +522,12 @@ def claim(c, a, *, comparison=False):
         t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
+    require(worker == "local" or ticket_start.portable(c, c.need("project", t["project"]), t), "denied")
     reasons = blockers(c, t, worker=worker, comparison=comparison)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
-    route = economy.reserve(c, t, id)
+    # The route of a worker on another machine is the offline one: it was checked above.
+    route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -798,11 +803,12 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the explicit candidate list can authorize another provider.
+                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
                 route = slot["route"]
                 exhausted = dict(latest.get("exhausted", {}))
                 exhausted[route["profile"]] = route["profile_revision"]
-                alternatives = set(latest.get("profiles") or [latest["profile"]]) - set(exhausted)
+                crew = ticket_start.workers(c, c.need("project", latest["project"]), latest)
+                alternatives = set(economy._options(latest) if crew is None else crew) - set(exhausted)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
