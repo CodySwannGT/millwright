@@ -33,12 +33,19 @@ _RUN = re.compile(r"\[\u2026\](?:\s+\[\u2026\])+")
 _TAIL = re.compile(r"(?i)(?<=\w)['\u2019](?:t|s|d|m|re|ve|ll)\b")
 _DATE = re.compile(r"\W*(?:19|20)\d\d(?:-\d\d){0,2}\W*")
 # Well known as passwords. Right after "password:" they are not shown, however usual they are.
-_WEAK = frozenset("access admin administrator default demo guest hello login master pass private public root secret server service system test user welcome".split())
+_WEAK = frozenset("""access admin administrator autumn backup computer default demo family green guest hello internet login manager master money network
+office operator pass password private public root secret security server service shadow spring summer support system test trust user welcome winter
+monday tuesday wednesday thursday friday saturday sunday
+january february march april june july august september october november december""".split())
 _VERBS = frozenset("is are was were".split())
 _STILL = frozenset("a always called currently just now simply still the".split())
 _LINKS = frozenset("a all an and at each every for in of on our that the this to your".split())
 _UNITS = frozenset("""attempts bytes calls characters days digits hours items kb kib letters mb mib milliseconds minutes months ms requests retries rows
 seconds times tokens tries users weeks years""".split())
+# "Longest password: 128" is a rule and no password.
+_MEASURES = frozenset("budget cost length lifetime limit limits longest max maximum min minimum per price shortest size".split())
+# The answer to such a question is the credential itself.
+_ASKED = re.compile(r"\b(?:what|which)\b[^.?!]{0,200}?(?:" + _NAMES + r"|\bpins?)\s*(?:\?|\b(?:is|are|do|does|did|should|will|can|must|for|on|in|at|to|of)\b)")
 
 
 def _small(text):
@@ -96,10 +103,10 @@ class Ordinary:
                 return False
         return True
 
-    def _value(self, part):
+    def _value(self, part, weak=True, short=0):
         """Whether a part right after "password:" may be the password. More is asked of a word there."""
-        found = words(part)
-        return any(word in _WEAK or word not in USUAL and self.used[word] < 5 and not (word.isdecimal() and len(word) < 3) for word in found)
+        found = [word for word in words(part) if len(word) >= short or not word.isalpha()]
+        return any(weak and word in _WEAK or word not in USUAL and self.used[word] < 5 and not (word.isdecimal() and len(word) < 3) for word in found)
 
     def hide(self, text, also=(), only_value=False):
         """The text without what may be a credential. Nothing when too much of it would be missing to understand it.
@@ -108,25 +115,44 @@ class Ordinary:
         """
         parts = _PARTS.split(text)
         out, named, told, linked, before, shown, hidden = [], False, False, False, "", 0, 0
+        measured = answer = gone = listed = False
+        said = ""
         for at, part in enumerate(parts):
             if at % 2:
-                told = told or named and not part.isspace()
+                told, listed = told or named and not part.isspace(), listed or gone and "," in part
                 out.append(part)
                 continue
             if not part:
                 continue
             low = _small(part).strip(".,!?()*_`\"'")
+            after = _small(parts[at + 2]).strip(".,!?()") if at + 2 < len(parts) else ""
             verb = named and low in _VERBS
-            number = named and low.isdecimal() and len(low) > 3
-            if verb or told and low in _STILL:
+            digits = low.replace(".", "").isdecimal()
+            counted = digits and (measured or after in _UNITS)
+            number = named and digits and len(low) > 3 and not counted
+            # Each part of an answer may be the value, but not the name of its field, or the reason after it.
+            colon = at + 1 < len(parts) and parts[at + 1].startswith(":")
+            answer = answer and not (colon and low in ("why", "from"))
+            slash = gone and low == "/"
+            # In a fact, "the token is server side" goes on after a word that would otherwise be a well-known password.
+            ends = not only_value or not words(after) or part[-1] in ".,;!?" or not parts[at + 1].isspace()
+            value = not counted and (told and self._value(part, ends) or (listed or answer and not colon) and self._value(part, ends, 4))
+            if verb or slash or told and low in _STILL:
                 keep = True
             elif only_value:
-                keep = not (told and self._value(part) or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
+                keep = not (value or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
             else:
-                keep = not (told and self._value(part) or number) and self._plain(part, _small(parts[at + 2]) if at + 2 < len(parts) else "", also)
+                keep = counted or not (value or number) and self._plain(part, after, also)
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)
-            told = verb or told and low in _STILL
+            told = verb or slash or told and low in _STILL
+            gone, listed = not keep, False
+            said = f"{said} {_small(part)}"[-300:]
+            measured = (measured or not _MEASURES.isdisjoint(words(part))) and not part.endswith((".", "!", "?"))
+            if part.endswith("?"):
+                answer = bool(_ASKED.search(said))
+            if part.endswith((".", "!", "?")):
+                said = ""
             both = _small(f"{before} {part}=")  # A "token lifetime" is no token, so the name has to come last.
             is_name = any(found.end() > len(before) + 1 and not _WORD.search(both, found.end()) for found in NAME.finditer(both))
             linked = not is_name and named and (linked or low in _LINKS or part[0] == "(")

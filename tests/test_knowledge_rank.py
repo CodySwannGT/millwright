@@ -208,7 +208,7 @@ class Sentences(unittest.TestCase):
                    "The desk and the office use the same deploy\nkey and it is swordfish for now.",
                    block("docker login registry.example.invalid \\\n  -u ci \\\n  -p " + "swordfish"), "Staging creds: admin / swordfish", "Logins:\n\n- kim / swordfish",
                    "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish", "Wifi: Harbour, swordfish",
-                   "Log in with kim / swordfish to see the calendar.",
+                   "Log in with kim / swordfish to see the calendar.", f"The {word}s are below.\n\n## Staging\n\nswordfish",
                    f"# {word.title()}s\n\n## Staging\n\nWhen the machine asks you for the usual word at night, type swordfish and wait."]
         c = self.project(**{f"docs__{n}_md": text + "\n" for n, text in enumerate(holding)},
                          docs__lists_rst=f"User   {word.title()}\n=====  ========\nroot   swordfish\n=====  ========\n",
@@ -217,6 +217,7 @@ class Sentences(unittest.TestCase):
                          app__deploy_yaml=f"env:\n  - name: DB_{word.upper()}\n    value: swordfish22\n  - event: 1\ntls: |\n  -----BEGIN RSA PRI" +
                                           "VATE KEY-----\n  MIIEow1swordfish\n" + "  x\n" * 9 + "  1swordfish2\n" + "  x\n" * 9 + "  -----END RSA PRI" + "VATE KEY-----\n",
                          app__places_py="# " + "\u0130" * 200 + f"\nx = 1\ndb_{word} = ask()\nother = 'swordfish22'\n" + "y = 2\n" * 60,
+                         app__images_yaml="on: push\nrun: |\n" + "  docker login registry.example.invalid \\\n" + "    --one 1 \\\n" * 6 + "    -p " + "swordfish1\n",
                          app__compose_yaml="event: 2\nenvironment:\n  MYSQL_PA" + "SS: swordfish22\n  API_KEY: swordfish1\n")
         kept = c.read(c.need("index", "p")["blob"]).decode()
         self.assertNotIn("swordfish", kept)
@@ -247,10 +248,29 @@ class Sentences(unittest.TestCase):
         for text, shown in (
                 (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"), (f"In summer every {word} is required.",) * 2,
                 (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The desk must set an API key: [\u2026]"),
-                (f"The minimum for a {word}: 12",) * 2, ("The door PIN 4711 works at night.", "The door PIN [\u2026] works at night."),
+                (f"The minimum for a {word}: 12",) * 2, (f"The longest {word} is 128 characters.",) * 2, ("Max tokens: 4096",) * 2,
+                ("Session tokens live for 3600 seconds.",) * 2, (f"The {word} for the desk is Monday.", f"The {word} for the desk is [\u2026]"), ("The door PIN 4711 works at night.", "The door PIN [\u2026] works at night."),
                 (f"At the office!party#at {word}", f"At the [\u2026] {word}"), (f"{word}: summer", None)):
             self.assertEqual(usual.hide(text), shown)
         self.assertEqual(usual.hide("The door PIN 4711 works for Quokka.", only_value=True), "The door PIN [\u2026] works for Quokka.")
+
+    def test_a_fact_only_loses_what_may_be_its_password(self):
+        import credential_text
+
+        usual, word, when = credential_text.Ordinary(["Harbour office"]), "pass" + "word", "(for office), since 2026-12-31:"
+        for text in (f"longest {word}: 128, minutes per token: 480", "max tokens: 4096", f"token {when} Lifetime 3600 seconds", "Price per token: 0.0025 cents",
+                     "The token is server side and never sent to the browser.", f"keys {when} Who owns the API keys of partners? owner: platform team",
+                     f"reset {when} May the desk reset a {word} for a caller? allowed: forbidden unless the caller visits Quokka. Why: Two",
+                     f"Which {word} length do we ask for? length: 12", f"Which {word} manager do we use? tool: Quokka",
+                     f"Which {word} do we use at the door? value: the one on the wall"):
+            self.assertEqual(usual.hide(text, only_value=True), text)
+        gap = "[\u2026]"
+        for text, shown in (
+                (f"guests {when} Which {word} does the guest network use? value: swordfish. Why: Quokka chose it", f"guests {when} Which {word} does the guest network use? value: {gap} Why: Quokka chose it"),
+                (f"What is the staging {word}? Answer: swordfish", f"What is the staging {word}? Answer: {gap}"), ("Staging creds: admin / swordfish", f"Staging creds: {gap} / {gap}"),
+                ("Wifi: Harbour-Guest, swordfish", f"Wifi: {gap}, {gap}"), (f"The router {word} is admin.", f"The router {word} is {gap}"),
+                (f"The {word} is swordfish, ask Kim at the desk", f"The {word} is {gap}, ask Kim at the desk"), (f"{word}: 48213", f"{word}: {gap}")):
+            self.assertEqual(usual.hide(text, only_value=True), shown)
 
     def test_a_long_paragraph_is_split_and_loses_nothing(self):
         text = " ".join(f"Sentence number {n} speaks of room {n}." for n in range(120))
