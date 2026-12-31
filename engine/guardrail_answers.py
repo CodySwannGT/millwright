@@ -12,7 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
-from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
+from guardrail_questions import AREAS, CONTROLS, EFFECTS, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
 import quality_inventory
 
 KIND = "guardrail_answer"
@@ -553,10 +553,13 @@ def _places(rows):
     return places
 
 
-def _options(items):
+def _options(items, pipeline=False):
     require(isinstance(items, list) and 1 <= len(items) <= 5, "invalid_options")
     for item in items:
-        require(isinstance(item, dict) and set(item) == {"id", "title", "tradeoffs", "spending"}
+        require(not pipeline or isinstance(item, dict) and item.get("effect") in tuple(EFFECTS), "invalid_options",
+                "effect says what happens to the checks before a release: " + ", ".join(EFFECTS) + ".")
+        require(isinstance(item, dict)
+                and set(item) == {"id", "title", "tradeoffs", "spending"} | ({"effect"} if pipeline else set())
                 and item["spending"] in ("none", "required", "unknown") and safe(item["id"]) != "none",
                 "invalid_options")
         _text(item["title"], 120, "invalid_options")
@@ -630,7 +633,7 @@ def assess(c, p, a, context):
         state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
-        _options(a["options"])
+        _options(a["options"], starting and name in RESULTS)
     if "ask_client" in a:
         _text(a["ask_client"], 300)
     data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
@@ -662,6 +665,26 @@ def assess(c, p, a, context):
     return saved
 
 
+def _pipeline(c, p, offer):
+    """What the ticket says about the project's own pipeline, once the chosen level allows the change."""
+    import assurance
+
+    if offer["effect"] != "same":
+        # Without a choice every check comes first. Letting one wait is the owner's decision about the level.
+        chosen = (assurance.settings_of(c, p) or {}).get("tier")
+        require(chosen in ("prototype", "standard"), "level_keeps_every_check",
+                "This lets a check wait or run less often. The owner first chooses a level that allows it with "
+                "assurance.configure." if not chosen else
+                "The chosen level runs every check before a release. Pick an option that keeps them all.")
+    return (f" This changes the project's own pipeline: {EFFECTS[offer['effect']]}. Checks for security, payments and "
+            "sign-in stay before the release, and no other check changes. If the code host does not let the factory "
+            "change pipeline files, hand the finished change to a person. Do not ask for wider access.",
+            ["Name every check that ran before a release earlier and say when each one runs now",
+             "Compare several real runs from before and after the change: how long a change waits and what failed",
+             "Show that a change with a planted fault is still stopped, or is noticed after the release if that check "
+             "now runs later"])
+
+
 def choose(c, p, a, risks, areas):
     """Record the client's pick. It opens unapproved work and changes nothing else."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
@@ -685,6 +708,8 @@ def choose(c, p, a, risks, areas):
 
         offer = next((o for o in record.get("options", []) if o["id"] == a["option"]), None)
         require(offer, "unknown_option")
+        extra, shows = _pipeline(c, p, offer) if offer.get("effect") else ("", [
+            "Show the result on this project, including a bad case that is stopped where one applies"])
         ask = record.get("ask") or QUESTIONS[record["question"]]["ask"]
         spending = {"required": " This option needs spending. Get that approved separately before any cost.",
                     "unknown": " Establish the cost first. Get any spending approved separately."}
@@ -692,9 +717,8 @@ def choose(c, p, a, risks, areas):
             project=p["id"], kind="guardrail", source="guardrail.choose",
             dedup=digest(["guardrail", p["id"], record["question"], record["rev"], offer]),
             title=offer["title"], value=ask + " " + record["why"],
-            instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], ""),
-            acceptance=["Show the result on this project, including a bad case that is stopped where one applies",
-                        "Record the answer to " + record["question"] + " again with evidence from the result"],
+            instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], "") + extra,
+            acceptance=[*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
             scope=[], authorized=False))
         choice.update(offer=offer, ticket=task["id"])
     return c.put(KIND, record["id"], dict(record, choice=choice), record["rev"])

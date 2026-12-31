@@ -94,6 +94,12 @@ QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
 
 # The source says which checks exist. Only their results can answer these.
 RESULTS = {"shipping.keeps-up", "shipping.acted-on"}
+# What a change to the project's own pipeline does to the checks before a release.
+EFFECTS = {
+    "same": "every check still runs before a release",
+    "later": "a check runs after the release instead",
+    "fewer": "a check runs less often, or not at all",
+}
 
 # When a safeguard can run, earliest first. The report says when one does. An agent judges whether that is in time.
 MOMENTS = {

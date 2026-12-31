@@ -18,7 +18,7 @@ from core import Error, now, require, uid
 import check_history
 import delivery_checks
 import guardrail_answers as answers
-from guardrail_questions import MOMENTS
+from guardrail_questions import EFFECTS, MOMENTS, RESULTS
 import recommended_level
 from standing import WATCH
 
@@ -129,12 +129,18 @@ question:
   change can affect it, not testing a commit twice, moving a slow check to after the merge, or repairing or removing
   one nobody reads. More machines help only when jobs wait for one. A check that seldom fails is not useless, and
   never suggest dropping one for security, payments or sign-in because of that.
+- When one of those two is `partial` or `missing`, add `options` with one to five changes to the project's own pipeline.
+  The owner picks one, and only then does it become work:
+  `{"id": "split-tests", "title": "Split the long test run in four", "tradeoffs": "Uses four machines for a quarter of
+  the time.", "spending": "none", "effect": "same"}`. `spending` is `none`, `required` or `unknown`. `effect` is one of
+  @EFFECTS@. Name real checks and say what the owner gives up. `level` in `questions.json` is what the owner chose.
+  With `regulated`, or with nothing chosen, start with options that are `same`. They often help most.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
 """
-for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HANDLES)):
+for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HANDLES), ("@EFFECTS@", EFFECTS)):
     GUIDE = GUIDE.replace(mark, ", ".join(f"`{name}` ({text})" for name, text in known.items()))
 
 
@@ -198,6 +204,8 @@ def look(c, p, a, state, view, alone=False):
             "Run ontology.index for this project, then ask again.")
     import intake
 
+    import assurance
+
     areas, steps = view
     due = _due(c, p, view)[0] if alone else {q for row in steps if row["do"] in DUE for q in row["questions"]}
     every = [q for area in areas.values() for q in area["questions"]]
@@ -226,7 +234,7 @@ def look(c, p, a, state, view, alone=False):
         require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
         look = uid()
         questions = dict(
-            look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
+            look=look, project=p["id"], level=(assurance.settings_of(c, p) or {}).get("tier"), areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
@@ -290,6 +298,8 @@ def _kept(item, known):
 def _row(row, current, alone, known):
     """Keep what the report may decide. Whoever wrote it cannot choose the project, the version or who said so."""
     given = {k: row[k] for k in FIELDS if row.get(k) is not None}
+    if row.get("question") in RESULTS and row.get("options"):
+        given["options"] = row["options"]
     for name, limit in PROSE.items():
         if isinstance(given.get(name), str):
             given[name] = " ".join(given[name].split())
