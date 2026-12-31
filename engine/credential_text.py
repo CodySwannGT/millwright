@@ -49,6 +49,10 @@ def near(text):
     return next(places(text), None) is not None
 
 
+def words(text):
+    return _WORD.findall(text.casefold())
+
+
 class Ordinary:
     """The words a project uses where no credential is near."""
 
@@ -58,14 +62,14 @@ class Ordinary:
             self.add(text)
 
     def add(self, text):
-        self.used.update(set(_WORD.findall(text.casefold())))
+        self.used.update(set(words(text)))
 
     def _plain(self, part, told, also):
         """Whether every word in the part is in ordinary use. Right after "password:" more is asked of it."""
-        words = _WORD.findall(part.casefold())
-        if len(words) > 1 and _ODD.search(part):
+        found = words(part)
+        if len(found) > 1 and _ODD.search(part):
             return False
-        for word in words:
+        for word in found:
             short = len(word) < 3 if told else len(word) < 4
             if word in _USUAL or word in also or short and (word.isalpha() or word.isdecimal()):
                 continue

@@ -209,7 +209,7 @@ class Sentences(unittest.TestCase):
                          docs__millwright__a_md=f"## Admin {word}\n\nswordfish 1\n",
                          app__deploy_py="db = 'postgres://" + "app:" + "swordfish7@db.example.invalid/1'\n",
                          app__deploy_yaml=f"env:\n  - name: DB_{word.upper()}\n    value: swordfish22\n  - event: 1\ntls: |\n  -----BEGIN RSA PRI" +
-                                          "VATE KEY-----\n  MIIEow1swordfish\n" + "  x\n" * 9 + "  1swordfish2\n  -----END RSA PRI" + "VATE KEY-----\n",
+                                          "VATE KEY-----\n  MIIEow1swordfish\n" + "  x\n" * 9 + "  1swordfish2\n" + "  x\n" * 9 + "  -----END RSA PRI" + "VATE KEY-----\n",
                          app__compose_yaml="event: 2\nenvironment:\n  MYSQL_PA" + "SS: swordfish22\n  API_KEY: swordfish1\n")
         kept = c.read(c.need("index", "p")["blob"]).decode()
         self.assertNotIn("swordfish", kept)
@@ -234,7 +234,7 @@ class Sentences(unittest.TestCase):
         usual = credential_text.Ordinary(["summer party at the office"] + ["it is required"] * 5)
         for text, shown in ((f"{word}: summer", f"{word}: [\u2026]"), (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"),
                             (f"In summer every {word} is required.", f"In summer every {word} is required."), ("API key: summer", "API key: [\u2026]"),
-                            (f"Minimum {word}: 12", f"[\u2026] {word}: 12"), (f"{word}: 4821", f"{word}: [\u2026]")):
+                            (f"Minimum {word}: 12", f"[\u2026] {word}: 12"), (f"{word}: 4821", f"{word}: [\u2026]"), (f"At the office!party#at {word}", f"At the [\u2026] {word}")):
             self.assertEqual(usual.hide(text), shown)
 
     def test_a_long_paragraph_is_split_and_loses_nothing(self):
