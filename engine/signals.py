@@ -232,7 +232,7 @@ def tracked(c, r, *, facts=False):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
-                        *([dict(marks=[item["name"] for item in x["labels"]], author=x["user"]["login"], default=False,
+                        *([dict(marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
                                 outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
                           if facts else []),
                     )

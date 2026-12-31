@@ -297,7 +297,7 @@ class Tracker(Start):
     def reply(self, c, r, path, body=None, *_):
         if self.provider == "github":
             return [dict(number=int(k), updated_at=v["at"], title=v["title"], body=v["body"], state="open",
-                         labels=[dict(name=v["status"])], user=dict(login=v["login"]), author_association=v["who"])
+                         labels=[dict(name=v["status"])], user=v["login"] and dict(login=v["login"]), author_association=v["who"])
                     for k, v in self.rows.items()]
         if self.provider == "jira":
             return dict(isLast=True, issues=[dict(key=k, fields=dict(
@@ -403,6 +403,31 @@ class Tracker(Start):
         self.issue("1", who=None)
         self.sync()
         self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+
+    def test_an_issue_of_a_deleted_account_stops_no_other(self):
+        self.set()
+        self.connect("github")
+        self.sync()
+        self.issue("1", who="NONE", login=None)
+        self.issue("2")
+        self.sync()
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_outside"], []))
+
+    def test_a_tracker_that_cannot_be_read_starts_nothing(self):
+        self.set()
+        self.connect("linear")
+        self.sync()
+        self.issue("1")
+        self.sync()
+        p = self.c.need("project", "shop")
+        self.c.put("project", "shop", {k: v for k, v in p.items() if k != "tracker"})
+        self.assertEqual(self.waits("1"), [])
+        self.offset += 600
+        self.assertEqual(self.waits("1"), ["authorization", "start_unread"])
+        self.sync()
+        self.assertEqual(self.waits("1"), [])
+        self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), enabled=False))
+        self.assertEqual(self.waits("1"), ["authorization", "start_unread"])
 
     def test_customers_of_other_trackers_are_outside_too(self):
         for provider in ("linear", "jira"):
