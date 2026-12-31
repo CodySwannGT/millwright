@@ -40,6 +40,15 @@ with patch.object(agents, "qualified"):
 """
 
 
+class Clock:
+    """The clock as only `work` sees it. Other code waits as usual."""
+    def __init__(self, **changed):
+        vars(self).update(changed)
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
 class Slots(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -105,7 +114,7 @@ class Slots(unittest.TestCase):
             self.assertEqual(self.c.call("run", dict(ticket="T1"))["state"], "completed")
         self.assertEqual((self.text("f1"), self.text("f2")), ("two", "two"))
         self.assertIsNone(self.at(1)["drafted"])
-        self.assertEqual((self.at(1)["tries"], self.at(1)["moved"]), (2, 1))
+        self.assertEqual((self.at(1)["tries"], self.at(1)["spared"]), (2, 1))
 
     def test_moving_a_draft_uses_up_no_attempt(self):
         self.ticket(1, max_attempts=1)
@@ -130,7 +139,7 @@ class Slots(unittest.TestCase):
         with mock("agents.launch", side_effect=session), self.assertRaises(Error):
             self.c.call("run", dict(ticket="T1"))
         self.assertEqual(seen, ["one and a half\n"])
-        self.assertEqual((self.at(1)["tries"], self.at(1)["moved"]), (2, 0))
+        self.assertEqual((self.at(1)["tries"], self.at(1)["spared"]), (2, 0))
 
     def test_a_person_who_runs_one_step_gets_the_answer_at_once(self):
         slot = self.begin(1)
@@ -144,11 +153,9 @@ class Slots(unittest.TestCase):
         other = self.begin(2)
         self.c.put("attempt", other["id"], dict(self.c.need("attempt", other["id"]), automatic=True, driver=os.getpid()))
         self.c.put("proof", "elsewhere", dict(state="running"))
-        waited, sleep = [], time.sleep
+        waited = []
 
-        def later(seconds):
-            if self.at(1)["state"] != "verifying":
-                return sleep(seconds)  # Something else in the release.
+        def later(_):
             self.c.lock()
             waited.append(self.at(1)["state"])
             if len(waited) == 1:  # The other check ends, and that ticket goes on to its release.
@@ -156,7 +163,7 @@ class Slots(unittest.TestCase):
                 self.c.put("ticket", "T2", dict(self.at(2), state="staging"))
             elif len(waited) == 2:
                 self.c.put("ticket", "T2", dict(self.at(2), state="completed"))
-        with mock.object(work.time, "sleep", side_effect=later):
+        with mock.object(work, "time", Clock(sleep=later)):
             self.assertEqual(self.go_on(slot)["state"], "completed")
         self.assertEqual(waited, ["verifying", "verifying"])
 
@@ -173,7 +180,7 @@ class Slots(unittest.TestCase):
             done = clock[0] - x["started"] > 2000
             self.c.put("proof", "elsewhere", dict(row, state="passed" if done else "running"))
         with mock.object(core, "now", side_effect=lambda: clock[0]), mock.object(work, "now", side_effect=lambda: clock[0]), \
-             mock.object(work.time, "time", side_effect=lambda: clock[0]), mock.object(work.time, "sleep", side_effect=later):
+             mock.object(work, "time", Clock(sleep=later, time=lambda: clock[0])):
             work.turn(self.c, self.at(1), dict(slot, automatic=True), ("staging",), checks=True)
             after = self.c.need("attempt", slot["id"])
             self.assertEqual(after["expires"] - clock[0], left)

@@ -67,7 +67,7 @@ An autonomous factory works on as many tickets at once as it has slots. With one
 Set the number with `configure '{"expected":REVISION,"slots":3}'`. When [other machines](worker-capacity.md) take part of the work, `local_slots` says how much of it this machine takes. A new number changes what the worker was qualified for, so pause autonomous work, set the number, run `commission` and turn autonomous work on again.
 
 - **Checks and releases still go one at a time.** A ticket whose work is written waits for its turn. Waiting uses none of its time limit and none of its budget.
-- **When another ticket of the project lands first,** the finished draft moves to the new base and is checked there. No new model session is needed and no attempt is used up. The ticket shows how often this happened in `moved`.
+- **When another ticket of the project lands first,** the finished draft moves to the new base and is checked there. No new model session is needed and no attempt is used up.
 - **When both changed the same file,** the ticket starts again from what landed, as an ordinary attempt. Tickets whose scopes overlap never run together, so this is rare.
 - **When one process dies,** the others go on. The ticket it worked on is recovered as usual.
 

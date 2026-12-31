@@ -33,6 +33,11 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
+def counted(t):
+    """Attempts that count toward the limit. One that something else ended does not."""
+    return t.get("tries", 0) - t.get("spared", 0)
+
+
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
@@ -327,7 +332,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    if t.get("tries", 0) - t.get("moved", 0) >= t.get("max_attempts", 4):
+    if counted(t) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -707,9 +712,9 @@ def run(c, a):
                     # Both changed the same file. The work starts again from what landed, as an ordinary attempt.
                     if not drafted or e.code != "rebase_required":
                         raise
-                    t = dict(t, moved=t["moved"] - 1)
+                    t = dict(t, spared=t["spared"] - 1)
             t = transition(c, t, "implementing", "draft moved to the new base" if finished else "workspace anchored",
-                           **({"drafted": None, "moved": t["moved"]} if drafted else {}))
+                           **({"drafted": None, "spared": t["spared"]} if drafted else {}))
             c.commit()
             if a.get("until") == "planning":
                 return t
@@ -866,7 +871,7 @@ def turn(c, t, slot, states, checks=False):
                 c.lock()
             current(c, t["id"])
     finally:
-        _credit(c, slot, min(now(), until) - until if until > start else 0)
+        _credit(c, slot, now() - until if until > start else 0)
 
 
 def follow(c, t):
@@ -926,7 +931,7 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
     return finish(c, slot, "ready" if retry or moved else "suspended", code, checkpoint=checkpoint,
-                  **({"drafted": checkpoint, "moved": t.get("moved", 0) + 1} if moved else {}))
+                  **({"drafted": checkpoint, "spared": t.get("spared", 0) + 1} if moved else {}))
 
 
 def recover_checks(c):
@@ -1099,7 +1104,7 @@ def handle(c, op, a):
                 t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
         if "max_attempts" in changes:
-            check_attempt_limit(changes["max_attempts"], t["tries"] - t.get("moved", 0))
+            check_attempt_limit(changes["max_attempts"], counted(t))
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
         ticket_refinement.amend(c, t, changes)
@@ -1163,12 +1168,12 @@ def handle(c, op, a):
             w = c.need("worker", "local")
             own = a.get("local_slots", a.get("slots", w["slots"]))
             require(type(own) is int and 1 <= own <= max(s["slots"], w["slots"]), "capacity")
-            if own != w["slots"]:
-                c.put("worker", "local", dict(w, slots=own))
             if s["autonomous"]:
                 import agents
 
                 agents.qualified(c, "local")
+            if own != w["slots"]:
+                c.put("worker", "local", dict(w, slots=own))
         else:
             if op == "pause" and not s.get("paused"):
                 reason = a.get("reason", "unknown")
