@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -18,6 +20,9 @@ script = Path(__file__).resolve().parents[1] / "scripts/accept.py"
 spec = importlib.util.spec_from_file_location("installed_accept", script)
 accept = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(accept)
+spec = importlib.util.spec_from_file_location("installed_accept_suite", script.with_name("accept_suite.py"))
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
 
 
 class AcceptanceBuild(unittest.TestCase):
@@ -492,7 +497,10 @@ class ParallelCases(unittest.TestCase):
         extra = {
             # Other host work finishes while the pool runs; the exclusive module must see its marker.
             # Stands in for host work outside the suite. The release's own variable never reaches a module.
-            "test_epsilon": "import os, time, unittest\nclass Other(unittest.TestCase):\n"
+            "test_epsilon": "import os, time, unittest\n"
+                            "assert 'MW_ACCEPT_EXCLUSIVE_AFTER' not in os.environ, 'marker visible at import'\n"
+                            "assert 'MW_ACCEPT_EXCLUSIVE_PATIENCE' not in os.environ, 'patience visible at import'\n"
+                            "class Other(unittest.TestCase):\n"
                             "    def test_other(self):\n"
                             "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_AFTER', os.environ)\n"
                             "        time.sleep(1)\n"
@@ -516,6 +524,28 @@ class ParallelCases(unittest.TestCase):
         self.assertEqual(timing["exclusive"]["after"], str(marker))
         self.assertEqual(timing["exclusive"]["modules"], ["test_gamma"])
         self.assertLessEqual(timing["exclusive"]["marker_mtime"], timing["exclusive"]["started_at"])
+
+    def test_only_a_regular_file_seen_before_the_deadline_is_a_marker(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "linux-done"
+        # A directory never counts, however long it is there.
+        path.mkdir()
+        start = time.monotonic()
+        self.assertIsNone(suite.marker(str(path), start + 0.3))
+        self.assertGreaterEqual(time.monotonic() - start, 0.3)
+        path.rmdir()
+        # A file written after the deadline does not count, even though it exists when the wait ends.
+        late = threading.Timer(0.6, path.write_text, args=("",))
+        late.start()
+        self.addCleanup(late.cancel)
+        self.assertIsNone(suite.marker(str(path), time.monotonic() + 0.2))
+        late.join()
+        self.assertTrue(path.is_file())
+        self.assertIsNone(suite.marker(str(path), time.monotonic()))
+        # A file seen before the deadline counts, with the stat that was observed.
+        seen = suite.marker(str(path), time.monotonic() + 5)
+        self.assertEqual(seen.st_mtime, path.stat().st_mtime)
 
     def test_exclusive_modules_fail_closed_when_the_marker_never_comes(self):
         tmp = tempfile.TemporaryDirectory()

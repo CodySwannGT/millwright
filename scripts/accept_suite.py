@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -35,6 +36,21 @@ def inventory(test):
 def ceiling():
     """The 1-minute load above which no further module starts while another is still running."""
     return float(os.environ.get("MW_ACCEPT_MAX_LOAD", os.cpu_count() or 1))  # same default as accept.py
+
+
+def marker(path, deadline):
+    """The marker's stat once it is a regular file, observed before the monotonic deadline; None if it never was."""
+    while True:
+        now = time.monotonic()
+        if now >= deadline:
+            return None  # A marker first seen after the deadline does not count.
+        try:
+            seen = os.stat(path)
+        except FileNotFoundError:
+            seen = None
+        if seen is not None and stat.S_ISREG(seen.st_mode):
+            return seen
+        time.sleep(min(2.0, deadline - now))
 
 
 def exclusive_patience(env):
@@ -88,16 +104,15 @@ class Placeholder:
 class Shards(unittest.TestSuite):
     """The selected cases, run as one child process per module."""
 
-    def __init__(self, cases, groups, jobs, limit, env):
+    def __init__(self, cases, groups, jobs, limit, env, after=None, patience=None):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
+        self.after, self.patience = after, patience
         self.limit, self.peak = limit, 0
         self.exclusive = None
         self.timings = [None] * len(groups)
 
     def run(self, result, debug=False):
-        if self.env.get(AFTER):
-            exclusive_patience(self.env)
         known = {}
         exclusive = set()
         for case in inventory(self):
@@ -167,7 +182,7 @@ class Shards(unittest.TestSuite):
                 (alone if group[0] in exclusive else parallel).append((index, group))
             # A release may start acceptance while other host work (the Linux check) is still running.
             # Then the exclusive modules run last, alone, once that work has written its marker.
-            after = self.env.get(AFTER)
+            after = self.after
             if not after:
                 for item in alone:
                     collect(shard(item, time.monotonic_ns() - origin))
@@ -176,16 +191,15 @@ class Shards(unittest.TestSuite):
                 for job in as_completed(tasks):
                     collect(job.result())
             if after and alone:
-                patience = exclusive_patience(self.env)
+                patience = self.patience
                 begun = time.monotonic()
-                while not Path(after).exists() and time.monotonic() - begun < patience:
-                    time.sleep(2)
-                arrived = Path(after).exists()
+                seen = marker(after, begun + patience)
+                arrived = seen is not None
                 # Wall-clock times let the release check the order independently: the marker, then
                 # the end of its host work (its own logs), then the first exclusive module.
                 self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),
                                       modules=sorted(group[0] for _, group in alone),
-                                      marker_mtime=Path(after).stat().st_mtime if arrived else None,
+                                      marker_mtime=seen.st_mtime if arrived else None,
                                       started_at=time.time() if arrived else None)
                 if not arrived:
                     # Fail closed: without the marker the host may still be busy, so these modules do not run.
@@ -284,6 +298,7 @@ def groups(selected, selectors):
 class Runner(unittest.TextTestRunner):
     resultclass = Result
     selectors = ()
+    after = patience = None
 
     def run(self, test):
         # A suite normally discards each child after use. Capture the exact selection first.
@@ -297,11 +312,11 @@ class Runner(unittest.TextTestRunner):
         count, limit = self.limits
         plan = groups(selected, list(self.selectors)) if count > 1 else None
         sharded = bool(plan and len(plan) > 1)
-        if os.environ.get(AFTER) and not sharded:
+        if self.after and not sharded:
             # Only the sharded runner can hold the exclusive modules back until the marker appears.
             raise ValueError(AFTER + " needs a sharded run with more than one module")
         if sharded:
-            test = Shards(selected, plan, count, limit, dict(os.environ))
+            test = Shards(selected, plan, count, limit, dict(os.environ), self.after, self.patience)
         result = super().run(test)
         result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
         if sharded:
@@ -370,6 +385,12 @@ def main(output, policy, selectors):
         execution, selectors = Path(selectors[1]), selectors[2:]
     Runner.limits = jobs(), ceiling()
     Runner.selectors = tuple(selectors)
+    # The release's marker settings never reach a test module: take them out before discovery imports any.
+    after, patience = os.environ.pop(AFTER, None), os.environ.pop(PATIENCE, None)
+    if after:
+        if not os.path.isabs(after):
+            raise ValueError(AFTER + " must be an absolute path")
+        Runner.after, Runner.patience = after, exclusive_patience({PATIENCE: patience} if patience else {})
     program = unittest.main(module=None, argv=["unittest", *selectors], testRunner=Runner, exit=False)
     if execution:
         with execution.open("x") as f:
