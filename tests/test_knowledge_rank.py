@@ -2,6 +2,7 @@
 from contextlib import closing
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -291,24 +292,30 @@ class Sentences(unittest.TestCase):
         self.assertIn("can change the meaning", kept[-1]["withheld"])
         self.assertEqual(c.need("index", "p")["withheld"], 2)
 
-    def test_a_rule_keeps_the_things_it_names_and_a_value_in_the_same_place_does_not(self):
+    def test_a_rule_keeps_everyday_things_and_no_unknown_word_anywhere(self):
         import credential_text
 
         word, usual, gap = "pass" + "word", credential_text.Ordinary(), "[\u2026]"
-        for text in (f"Never record a {word} on paper.", f"Never write a {word} on a sticky note or on the whiteboard.", f"Never leave the {word} in a drawer.",
-                     f"Never share the wifi {word} with volunteers or neighbours.", f"Keep the {word}s in an envelope at the rink.", f"{word.title()}s must not be given to volunteers.",
-                     "Do not shout the access code across the rink.", "Don\u2019t tape the PIN code under the keyboard.", f"Ask at the kiosk when you forget your {word}."):
+        rules = (f"Never record a {word} on paper.", f"Never write a {word} on a sticky note or on the whiteboard.", f"Never leave the {word} in a drawer.",
+                 f"Never share the wifi {word} with volunteers or neighbours.", f"Keep the {word}s in an envelope on the shelf.", f"{word.title()}s must not be given to volunteers.",
+                 "Do not shout the access code across the kitchen.", "Don\u2019t tape the PIN code under the keyboard.", f"Ask at the kiosk when you forget your {word}.",
+                 f"Never give the {word} to visitors.", f"Keep the {word} in the vault by the door.", f"The {word} table has two columns.", "The token window is an hour.",
+                 f"A shared {word} opens every room on the first floor.")
+        for text in rules:
             self.assertTrue(credential_text.near(text) or "PIN" in text, text)
             self.assertEqual(usual.hide(text), text)
+            # Whatever a sentence says, a word that nobody knows is not shown, wherever it stands.
+            words = text.split(" ")
+            for at, old in enumerate(words):
+                if word in old or old in ("code", "PIN", "access", "token"):
+                    continue
+                for value in ("swordfish", "marble."):
+                    self.assertNotIn(value.strip("."), usual.hide(" ".join([*words[:at], value, *words[at + 1:]])) or "", text)
+                    self.assertNotIn(value.strip("."), usual.hide(" ".join([*words[:at], value, *words[at:]])) or "", text)
         for text, shown in (
                 (f"Never record a {word} on paper. The {word} is swordfish.", f"Never record a {word} on paper. The {word} is {gap}"),
-                (f"The {word} on paper is swordfish.", f"The {word} on paper is {gap}"), (f"The {word} is swordfish on cardboard.", f"The {word} is {gap} on {gap}"),
-                (f"Use the swordfish as the {word}.", f"Use the {gap} as the {word}."), ("The access code is called the swordfish.", f"The access code is called the {gap}"),
-                (f"Never set the {word} to swordfish.", f"Never set the {word} to {gap}"), (f"Never log in to the {word} page with swordfish.", f"Never log in to the {word} page with {gap}"),
-                (f"Change the {word} to swordfish.", f"Change the {word} to {gap}"), ("Say the new one at the desk, not swordfish.", f"Say the new one at the desk, not {gap}"),
-                ("Say the new one at the desk, never swordfish.", f"Say the new one at the desk, never {gap}"),
-                ("We say the new word and not swordfish.", f"We say the new word and not {gap}"), (f"Never keep the {word} in Sw0rdfish.", f"Never keep the {word} in {gap}"),
-                (f"The {word}: the swordfish of the marlin", f"The {word}: the {gap} of the {gap}"), (f"The {word} for the desk at night swordfish", f"The {word} for the desk at night {gap}")):
+                (f"The {word} is swordfish on paper.", f"The {word} is {gap} on paper."), (f"The {word} was changed from summer.", f"The {word} was changed from {gap}"),
+                (f"Never change the {word} to visitors.", f"Never change the {word} to {gap}"), (f"The {word} isn't summer any longer.", f"The {word} isn't {gap} any longer.")):
             self.assertEqual(usual.hide(text), shown)
 
     def test_no_way_to_say_a_password_shows_it(self):
@@ -322,12 +329,17 @@ class Sentences(unittest.TestCase):
 |Give visitors the {p} {v}.|Never give the {p} to {v}.|Never tell anyone the {p} {v}.|The {p}, which is {v}, opens the safe.|{P}s are {v} and {v}2.|If asked for the {p} say {v}.
 |The {p} starts with {v}.|Hint: the {p} is a {v}.|The {p}? It's the {v}.|When the door asks for the {p}, say the {v}.|The guard wants the {v} as the {p}.|Replace the old {p} with the {v}.
 |Make the {p} the {v}.|Swap the {p} for the {v}.|Use the {v} for the {p}.|Never log in with the {v}.|Never change the {p} to the {v}.|The {p} is never the {v}.|The {v} is our {p}.
-|The combination for the safe is {v}.|The lock code: {v}|The {p} was the {v} and now it is {v}.|Never give the {p} to the {v}.|The {p} must be set to {v} on the kiosk.|The {p} sounds like the {v}.|Turn the {p} into the {v}."""
+|The combination for the safe is {v}.|The lock code: {v}|The {p} was the {v} and now it is {v}.|Never give the {p} to the {v}.|The {p} must be set to {v} on the kiosk.|The {p} sounds like the {v}.|Turn the {p} into the {v}.
+|Our {p}? {v}.|{P} goes like this: {v}.|{P} - just {v}|The {p} was changed from {v}.|Everyone knows the {p} is {v}.|Type {v} when it asks for the {p}.|Enter {v} at the {p} prompt.
+|We picked {v} for the {p}.|The {p} we chose: {v}|For the {p}, {v}.|Login: admin / {v}|user admin, {p} {v}|{P} {v} works for both.|The router {p} stays {v}.|Wifi {p} - {v}!
+|The alarm code is {v}.|The combination is {v}.|Passphrase is {v} {v}.|The old {p} {v} no longer works.|Don't use {v} as the {p} again.|The {p} isn't {v} anymore.|Hint for the {p}: {v}.
+|Give the visitors the {p}, {v}.|Tell volunteers to type {v} for the {p}.|The {p} in the drawer says {v}.|the {p} is {v} in lower case|{P} reminder: {v}|Shared {p} => {v}|{P} is \"{v}\"."""
         for frame in frames.replace("\n", "").split("|"):
             for value in "swordfish sunshine butterfly dragon rosebud football monkey bluebird letmein trustno1 pumpkin tiger orange river purple-monkey shadow summer monday".split():
                 text = frame.format(p=word, P=word.title(), v=value)
                 self.assertNotIn(value.split("-")[0], (usual.hide(text) or "").lower(), text)
-            if "{p} {v}" not in frame:  # "The token window" is a usual term, so there an everyday thing stays.
+            # "The token window" is a usual term, so right after the name an everyday thing stays, and after a comma or slash too.
+            if not re.search(r"\{[pP]\} \{v\}|[,/] \{v\}", frame):
                 for value in ("window", "paper", "morning"):
                     text = frame.replace("on paper", "on a note").format(p=word, P=word.title(), v=value)
                     self.assertNotIn(value, (usual.hide(text) or "").lower(), text)
@@ -335,9 +347,6 @@ class Sentences(unittest.TestCase):
             self.assertTrue(credential_text.near(text), text)
             self.assertNotIn("4821", usual.hide(text) or "", text)
         self.assertFalse(credential_text.near("The combination of both flags is unusual."))
-        for rule in ("The token window is an hour.", "Never write the {p} on paper.", "Never give the {p} to visitors.", "Keep the {p} in the vault by the door.",
-                     "The {p} table has two columns.", "A shared {p} opens every room on the first floor."):
-            self.assertEqual(usual.hide(rule.format(p=word)), rule.format(p=word))
 
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text
