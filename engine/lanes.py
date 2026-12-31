@@ -6,6 +6,7 @@ from core import Error, digest, require, safe
 import lane_inventory
 import lane_policy as policy
 from knowledge import git
+from operations import LANES as OPS
 
 
 def check_restore(c, version, projects):
