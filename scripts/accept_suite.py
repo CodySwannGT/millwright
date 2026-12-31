@@ -40,17 +40,20 @@ def ceiling():
 
 def marker(path, deadline):
     """The marker's stat once it is a regular file, observed before the monotonic deadline; None if it never was."""
-    while True:
-        now = time.monotonic()
-        if now >= deadline:
-            return None  # A marker first seen after the deadline does not count.
+    while time.monotonic() < deadline:
         try:
-            seen = os.stat(path)
+            # The path itself must be a regular file: a symlink to one does not count.
+            seen = os.stat(path, follow_symlinks=False)
         except FileNotFoundError:
             seen = None
+        # Read the clock after the stat: a stat that ends past the deadline does not count either.
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
         if seen is not None and stat.S_ISREG(seen.st_mode):
             return seen
-        time.sleep(min(2.0, deadline - now))
+        time.sleep(min(2.0, left))
+    return None  # A marker first seen after the deadline does not count.
 
 
 def exclusive_patience(env):
@@ -387,6 +390,7 @@ def main(output, policy, selectors):
     Runner.selectors = tuple(selectors)
     # The release's marker settings never reach a test module: take them out before discovery imports any.
     after, patience = os.environ.pop(AFTER, None), os.environ.pop(PATIENCE, None)
+    Runner.after = Runner.patience = None  # One-shot: a later call without the setting runs in the old order.
     if after:
         if not os.path.isabs(after):
             raise ValueError(AFTER + " must be an absolute path")

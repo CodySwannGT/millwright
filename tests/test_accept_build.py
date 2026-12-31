@@ -546,6 +546,30 @@ class ParallelCases(unittest.TestCase):
         # A file seen before the deadline counts, with the stat that was observed.
         seen = suite.marker(str(path), time.monotonic() + 5)
         self.assertEqual(seen.st_mtime, path.stat().st_mtime)
+        # A stat that ends after the deadline does not count, even though it found a regular file.
+        deadline = time.monotonic() + 0.05
+        real = os.stat
+
+        def slow(*args, **kwargs):
+            time.sleep(0.1)
+            return real(*args, **kwargs)
+        with mock.patch.object(suite.os, "stat", slow):
+            self.assertIsNone(suite.marker(str(path), deadline))
+        # A symlink to a regular file is not the marker.
+        link = Path(tmp.name) / "link-done"
+        link.symlink_to(path)
+        self.assertIsNone(suite.marker(str(link), time.monotonic() + 0.3))
+
+    def test_marker_settings_are_one_shot(self):
+        suite.Runner.after, suite.Runner.patience = "/stale/linux-done", 5.0
+        with mock.patch.object(suite.unittest, "main") as run, mock.patch.dict(os.environ, clear=False) as env:
+            env.pop("MW_ACCEPT_EXCLUSIVE_AFTER", None)
+            env.pop("MW_ACCEPT_EXCLUSIVE_PATIENCE", None)
+            run.return_value.result.wasSuccessful.return_value = False
+            self.assertEqual(suite.main("unused.json", "local", ["test_alpha"]), 1)
+        self.addCleanup(setattr, suite.Runner, "after", None)
+        self.assertIsNone(suite.Runner.after)
+        self.assertIsNone(suite.Runner.patience)
 
     def test_exclusive_modules_fail_closed_when_the_marker_never_comes(self):
         tmp = tempfile.TemporaryDirectory()
