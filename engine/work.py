@@ -27,7 +27,7 @@ def transition(c, t, state, why, **fields):
         import lanes
         if lanes.pending(c, t["id"]):
             state, why = "sync_pending", "required ports outstanding"
-    if state in ticket_start.FINISHED and t.get("hold") == ticket_start.TRACKER:
+    if state in ticket_start.LANDED and t.get("hold") == ticket_start.TRACKER:
         fields = {"hold": False, **fields}
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
