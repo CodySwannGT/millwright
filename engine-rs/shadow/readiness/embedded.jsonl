@@ -1,0 +1,14 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "tickets"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "factory"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "factory", "id": "onboard"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "moved", "id": "onboard"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "gapped"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "factory"}}
+{"op": "capability.inventory", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "factory"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "moved"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "gapped"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "moved"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.moved/app>>"}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "agent"}}

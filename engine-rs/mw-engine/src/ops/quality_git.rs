@@ -169,6 +169,18 @@ pub fn snapshot(
     filenames: Option<&[&str]>,
     preserved: Option<&Map<String, Value>>,
 ) -> Result<(String, Files, Vec<Value>), Error> {
+    snapshot_limited(root, reference_name, filenames, preserved, None)
+}
+
+/// `snapshot(root, ref, filenames=..., preserved=..., path_limits=...)`: `path_limits` keeps only
+/// the listed paths, each up to its byte limit.
+pub fn snapshot_limited(
+    root: &str,
+    reference_name: &str,
+    filenames: Option<&[&str]>,
+    preserved: Option<&Map<String, Value>>,
+    path_limits: Option<&[(&str, i64)]>,
+) -> Result<(String, Files, Vec<Value>), Error> {
     let root = realpath_with(root, true)?;
     require(
         root.is_dir() && reference(reference_name),
@@ -232,6 +244,15 @@ pub fn snapshot(
             "quality_source_budget",
             "",
         )?;
+        if let Some(limits) = path_limits
+            && limits
+                .iter()
+                .find(|(p, _)| *p == path)
+                .is_none_or(|(_, limit)| length > *limit)
+        {
+            // The caller checks the tree for omitted targets.
+            continue;
+        }
         if let Some(names) = filenames {
             let name = path.rsplit('/').next().unwrap_or(&path);
             if !names.contains(&name) {
