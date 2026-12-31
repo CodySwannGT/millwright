@@ -18,7 +18,7 @@ def _parts(repo):
     return owner, name
 
 
-def _api(endpoint, *, body=None, absent=False):
+def _api(endpoint, *, body=None, absent=False, shape=dict):
     # Never forward gh diagnostics, headers or unfiltered response objects to the operator.
     cmd = ["gh", "api", "--hostname", "github.com", "--include", "--method", "GET" if body is None else "POST",
            "-H", "Accept: application/vnd.github+json", endpoint]
@@ -36,7 +36,7 @@ def _api(endpoint, *, body=None, absent=False):
         data = json.loads(raw, object_pairs_hook=unique)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, RecursionError, Invalid):
         raise Invalid("github_cli_or_response_unavailable") from None
-    require(isinstance(data, dict) and "x-github-sso" not in headers, "github_access_unverified")
+    require(isinstance(data, shape) and "x-github-sso" not in headers, "github_access_unverified")
     if status == 404 and absent and p.returncode == 1 and data.get("message") == "Not Found":
         return None, headers
     require(not p.returncode and status == (200 if body is None else 201),
@@ -74,6 +74,14 @@ def resolve(repo: str) -> dict:
     _parts(repo)
     row, _ = _api("repos/" + repo)
     return _metadata(repo, row)
+
+
+def people(repo: str) -> set | None:
+    """Account IDs that can open a repository, for a comparison. None when the list may be longer than one page."""
+    _parts(repo)
+    rows, _ = _api(f"repos/{repo}/collaborators?affiliation=all&per_page=100", shape=list)
+    require(all(isinstance(row, dict) for row in rows), "github_access_unverified")
+    return {_id(row) for row in rows} if len(rows) < 100 else None
 
 
 def _actor():
