@@ -149,7 +149,7 @@ def _taken_in(held, before, later):
     told = said and _which(said) != _which(before.get("said")) and (said.get("note"), said["at"]) not in quoted
     # Its author either knew the person's last word or wrote down a new one.
     if said and _which(said) == _which(last) or told and (not last or said["at"] >= last["at"]):
-        return dict(later, checks=sorted(cited(held, later)),
+        return dict(later, said=_kept(held, said), checks=sorted(cited(held, later)),
                     heard=sorted(_heard(held) | _heard(later))[-HEARD:])
     taken = carry(held, later)[0]
     if later["state"] in ("covered", "partial"):
@@ -160,8 +160,16 @@ def _taken_in(held, before, later):
 
 
 def _kept(record, said):
-    """Names and exclusions outlive the answer they came with."""
-    return dict({k: v for k, v in (word(record) or {}).items() if k in ("private", "shared", "unrelated")}, **said)
+    """Names and exclusions outlive the answer they came with, until it is taken back.
+
+    Each call says whether its own names may be shared. Listing a private name earlier never shares it.
+    """
+    if said["state"] == "unknown":
+        return said
+    old, given = word(record) or {}, {n for k in ("private", "shared") for n in said.get(k, ())}
+    lists = {k: [*said.get(k, ()), *(n for n in old.get(k, ()) if n not in given)][:TERMS]
+             for k in ("private", "shared")}
+    return dict(said, **lists, unrelated=sorted({*old.get("unrelated", ()), *said.get("unrelated", ())}))
 
 
 def pass_on(c, record, change):
@@ -287,12 +295,8 @@ def correct(c, p, a, risks):
         chosen = "shared" if a.get("shared") else "private"
 
         def change(record):
-            old = word(record) or {}
-            # Each call says whether its own names may be shared. Listing a private name earlier never shares it.
-            lists = {k: [n for n in old.get(k, []) if n not in names] for k in ("private", "shared")}
-            lists[chosen] = [*names, *lists[chosen]][:TERMS]
-            return dict(record, own=_own(record), checks=sorted(cited(record)), said=dict(
-                said, **lists, unrelated=sorted({*old.get("unrelated", ()), *unrelated})))
+            return dict(record, own=_own(record), checks=sorted(cited(record)),
+                        said=_kept(record, dict(said, **{chosen: names}, unrelated=unrelated)))
     saved = c.put(answers.KIND, answers.key(p["id"], name), change(record), expected)
     pass_on(c, replaced, change)
     return saved

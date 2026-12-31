@@ -1134,6 +1134,56 @@ class Corrections(Case):
         kept = answers.stored(self.c, self.c.need("project", "p"), "security.attack")
         self.assertEqual((kept["checks"], kept["said"]["note"]), (["unit"], "We still do"))
 
+    def names(self):
+        said = answers.stored(self.c, self.c.need("project", "p"), "security.attack")["said"]
+        return {k: said.get(k, []) for k in ("private", "shared", "unrelated")}
+
+    def test_names_that_came_with_a_correction_survive_every_order_of_versions(self):
+        at, agent, person = core.now() - 100, dict(respondent_kind="agent"), dict(respondent_kind="human")
+        older = [self.said(at=at - DAY, note="Nobody does that")]
+        orders = dict(
+            person_on_148=[(self.rolled_back, agent), (self.forgetful, person)],
+            person_then_agent_on_148=[(self.rolled_back, agent), (self.forgetful, person), (self.forgetful, agent)],
+            person_on_146_agent_on_148=[(self.rolled_back, person), (self.forgetful, dict(agent, evidence=older))],
+            second_rollback=[(self.rolled_back, agent), (self.forgetful, person), (self.rolled_back, agent),
+                             (self.forgetful, agent)])
+        for name, steps in orders.items():
+            with self.subTest(name):
+                self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+                self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+                with patch("time.time", lambda: at):
+                    self.correct(look_for=["publicmon"], shared=True)
+                    self.correct(look_for=["quietmon"])
+                    record = self.c.need("guardrail_answer", answers.key("p", "security.attack"))
+                    self.c.put("guardrail_answer", record["id"],
+                               dict(record, said=dict(record["said"], unrelated=["unit"])), record["rev"])
+                for i, (step, extra) in enumerate(steps, 1):
+                    with patch("time.time", lambda moment=at + i: moment):
+                        step(state="missing", why=f"Step {i}", **extra)
+                kept = dict(private=["quietmon"], shared=["publicmon"], unrelated=["unit"])
+                self.assertEqual(self.names(), kept)
+                self.answer(state="missing", respondent_kind="agent")
+                self.assertEqual(self.names(), kept)
+
+    def test_a_name_keeps_the_place_it_was_given_last_through_a_rollback(self):
+        for shared in (True, False):
+            with self.subTest(shared=shared):
+                self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+                self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+                self.correct(look_for=["quietmon", "othermon"], shared=not shared)
+                self.rolled_back(state="missing", respondent_kind="agent")
+                with patch.object(corrections, "recall", lambda c, record: record):
+                    self.correct(look_for=["quietmon"], shared=shared)
+                last, first = ("shared", "private") if shared else ("private", "shared")
+                self.assertEqual(self.names(), {last: ["quietmon"], first: ["othermon"], "unrelated": []})
+
+    def test_names_taken_back_with_a_correction_stay_gone_after_a_rollback(self):
+        self.correct(look_for=["quietmon"])
+        self.correct("unknown")
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.forgetful(state="missing", why="We stopped", respondent_kind="human")
+        self.assertEqual(self.names(), dict(private=[], shared=[], unrelated=[]))
+
     def test_what_was_said_about_a_deleted_answer_stays_gone(self):
         self.correct()
         self.c.delete("guardrail_answer", answers.key("p", "security.attack"))
