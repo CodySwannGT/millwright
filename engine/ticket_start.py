@@ -16,6 +16,7 @@ MODES = ("ask", "chosen", "everything")
 LIMITS = dict(ticket_seconds=3600, ticket_cash=0, day_tickets=20, day_seconds=28800, day_cash=0, chain=3)
 NAMES = ("ready", "hold", "authors")
 FINISHED = ("completed", "cancelled", "rejected", "integrated", "observing")
+TRACKER = "tracker"  # On a ticket's own `hold`: its status in the tracker says so, and not the owner.
 # These carry their own approval, or are not a change that somebody asked for.
 OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
                 "embedded_refresh", "lane_source", "lane_grant")
@@ -145,6 +146,17 @@ class Usage:
 
 def held(c, t):
     return bool(t.get("external") and watched(c, t["project"]) and link(c, t).get("seen", {}).get("hold"))
+
+
+def mirror(c, t, hold):
+    """A version without this setting knows only a ticket's own hold, so the tracker's word is kept there too.
+
+    Here `held` decides, and the owner's own hold stays as it is.
+    """
+    if hold and not t.get("hold") and t["state"] not in FINISHED:
+        c.put("ticket", t["id"], dict(t, hold=TRACKER))
+    elif not hold and t.get("hold") == TRACKER:
+        c.put("ticket", t["id"], dict(t, hold=False))
 
 
 def _read_lately(c, route):
@@ -355,6 +367,10 @@ def configure(c, a):
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash.")
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
+    if not rule["hold"]:  # Nobody reads the status for this any more.
+        for t in c.all("ticket"):
+            if t["project"] == p["id"]:
+                mirror(c, t, False)
     return dict(applied=True, revision=saved["rev"], **{k: v for k, v in proposal.items() if k != "revision"})
 
 
