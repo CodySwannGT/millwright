@@ -207,7 +207,8 @@ class Sentences(unittest.TestCase):
                    f"# Machines\n\nThe {word}s for all machines are below.\n\n## Staging\n\nswordfish\n\n## Live\n\nswordfish2",
                    "The desk and the office use the same deploy\nkey and it is swordfish for now.",
                    block("docker login registry.example.invalid \\\n  -u ci \\\n  -p " + "swordfish"), "Staging creds: admin / swordfish", "Logins:\n\n- kim / swordfish",
-                   "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish"]
+                   "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish",
+                   f"# {word.title()}s\n\n## Staging\n\nWhen the machine asks you for the usual word at night, type swordfish and wait."]
         c = self.project(**{f"docs__{n}_md": text + "\n" for n, text in enumerate(holding)},
                          docs__lists_rst=f"User   {word.title()}\n=====  ========\nroot   swordfish\n=====  ========\n",
                          docs__millwright__a_md=f"## Admin {word}\n\nswordfish 1\n",
@@ -247,6 +248,7 @@ class Sentences(unittest.TestCase):
                 (f"The minimum for a {word}: 12",) * 2, ("The door PIN 4711 works at night.", "The door PIN [\u2026] works at night."),
                 (f"At the office!party#at {word}", f"At the [\u2026] {word}"), (f"{word}: summer", None)):
             self.assertEqual(usual.hide(text), shown)
+        self.assertEqual(usual.hide("The door PIN 4711 works for Quokka.", only_value=True), "The door PIN [\u2026] works for Quokka.")
 
     def test_a_long_paragraph_is_split_and_loses_nothing(self):
         text = " ".join(f"Sentence number {n} speaks of room {n}." for n in range(120))
