@@ -336,9 +336,6 @@ record("attempt", [APP, query], r)
 # Confirmation and readback over a disposable store (gen.Ctx), as publisher_recovery uses them.
 sys.path.insert(0, str(HERE))
 import gen  # noqa: E402
-import work  # noqa: E402
-
-work.finish = gen.pending("work.finish")
 
 
 def stored(kind, fn, args, rows, replies):

@@ -12,9 +12,8 @@
 //! operations are served now (as `signals.rs` does). `discover_reviews` calls `ticket.submit` only
 //! after database writes, so `learning.scan` falls back there naturally when a lesson is due.
 //!
-//! Calls into modules not in Rust yet are `pending`: `work.submit`, `work.blockers`,
-//! `delivery.rollback`, `delivery.heads`, `delivery.production`, `readiness.reconcile` and
-//! `readiness_outcomes.measurements`.
+//! `experiment.reverse` with a reason that is not text goes to Python before `delivery.rollback`,
+//! whose Rust port takes the reason as text.
 
 use super::Owner;
 use super::{economy, economy_exchange, economy_trials, standing};
@@ -339,26 +338,48 @@ fn work_blockers(c: &mut Store, t: &Value, admit: bool) -> Result<Value, Error> 
     Ok(json!(reasons))
 }
 
-fn delivery_rollback(_c: &mut Store, _r: &Value, _reason: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.rollback"))
+/// `delivery.rollback(c, r, reason)`. A reason Rust cannot pass as text goes to Python before
+/// the rollback's first effect.
+fn delivery_rollback(c: &mut Store, r: &Value, reason: &Value) -> Result<Value, Error> {
+    let Some(reason) = reason.as_str() else {
+        return Err(Error::new(FALLBACK, "rollback reason is not text"));
+    };
+    super::delivery::rollback(c, r, reason, false)
 }
 
-fn delivery_heads(_project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+/// `delivery.heads(project)`.
+fn delivery_heads(project: &Value) -> Result<Value, Error> {
+    super::delivery::heads(project)
 }
 
-fn delivery_production(_c: &Store, _r: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.production"))
+/// `delivery.production(c, r)`.
+fn delivery_production(c: &mut Store, r: &Value) -> Result<Value, Error> {
+    super::delivery::production(c, r, false)
 }
 
-/// `readiness.reconcile(c, project, ...)`.
-fn readiness_reconcile(_c: &mut Store, _project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("readiness.reconcile"))
+/// `readiness.reconcile(c, project, create=False, only={oid})`.
+fn readiness_reconcile(c: &mut Store, project: &Value, oid: &str) -> Result<(), Error> {
+    super::readiness::reconcile(c, project, false, Some(&[json!(oid)]), false, None)?;
+    Ok(())
 }
 
-/// `readiness_outcomes.measurements(c)`.
-fn readiness_measurements(_c: &Store) -> Result<Value, Error> {
-    Err(crate::pending("readiness_outcomes.measurements"))
+/// `observations = readiness_outcomes.measurements(c); result = observations(o)`, then
+/// `readiness.reconcile(c, project, only={oid}, ingest=True, observations=observations)` and
+/// `protect_exposure(c, o["project"])`.
+fn standing_record(c: &mut Store, o: &Value, oid: &str) -> Result<Value, Error> {
+    let mut observations = super::readiness_outcomes::Measurements::new(None);
+    let result = observations.observe(c, o, None)?;
+    let project = c.need_value("project", at(o, "project")?)?;
+    super::readiness::reconcile(
+        c,
+        &project,
+        true,
+        Some(&[json!(oid)]),
+        true,
+        Some(&mut observations),
+    )?;
+    protect_exposure(c, at(o, "project")?)?;
+    Ok(result)
 }
 
 // ---- The module.
@@ -925,7 +946,7 @@ pub fn objective(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         if py::truthy(get(&o, "standing")?) || py::truthy(&prior_standing) {
             standing::watch(c, at(&o, "project")?)?;
             let project = c.need_value("project", at(&o, "project")?)?;
-            readiness_reconcile(c, &project)?;
+            readiness_reconcile(c, &project, &oid)?;
         }
         let rev = at(&o, "rev")?.clone();
         let definition = with(&o, &[("revision", rev.clone())])?;
@@ -983,9 +1004,7 @@ pub fn objective(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         record_row(c, &o, &oid, &row, a, trial.as_ref())?;
     }
     let result = if py::truthy(get(&o, "standing")?) && trial.is_none() {
-        // `observations = readiness_outcomes.measurements(c); result = observations(o)`, then
-        // `readiness.reconcile(...)` and `protect_exposure(c, o["project"])`: not in Rust yet.
-        readiness_measurements(c)?
+        standing_record(c, &o, &oid)?
     } else {
         outcome(c, &o, trial.as_ref(), false, None)?
     };

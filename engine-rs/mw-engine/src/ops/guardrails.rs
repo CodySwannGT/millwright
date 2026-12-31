@@ -121,19 +121,20 @@ fn caught(e: &Error, classes: &[&str]) -> bool {
     py::is_error(e) || classes.iter().any(|c| py::raised(e, c))
 }
 
-/// `delivery.heads(p)`: `delivery` is not in Rust yet.
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+/// `delivery.heads(p)`.
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
-/// `delivery_baseline.checked(c, p, pins, ref)`: `delivery_baseline` is not in Rust yet.
+/// `delivery_baseline.checked(c, p, pins, ref)`.
 fn delivery_baseline_checked(
-    _c: &Store,
-    _p: &Value,
-    _pins: &Value,
-    _ref: &Value,
+    c: &mut Store,
+    p: &Value,
+    pins: &Value,
+    reference: &Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery_baseline.checked"))
+    super::delivery_baseline::checked(c, p, pins, reference)?;
+    Ok(())
 }
 
 /// `json.loads(c.read(h))`.

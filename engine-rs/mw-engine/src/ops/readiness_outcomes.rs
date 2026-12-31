@@ -1,8 +1,8 @@
 //! `engine/readiness_outcomes.py`: read-only mission projections. A measured objective is not a
 //! winning experiment. Helper-only: `readiness` calls `measurements`, `assess` and `stats`.
 //!
-//! `economy_learn` (`outcome`, `gain`) is not in Rust yet, so every measurement is `pending`.
-//! The factory ledger (`stats`) reaches it only for an experiment with a release.
+//! The factory ledger (`stats`) reaches `economy_learn.outcome` only for an experiment with a
+//! release.
 
 use super::{outcome_evidence, standing};
 use crate::py;
@@ -10,18 +10,13 @@ use mw_store::{Error, FALLBACK, Store, now};
 use serde_json::{Map, Value, json};
 
 /// `economy_learn.outcome(c, o, experiment, as_of=as_of)`.
-fn outcome(
-    _c: &Store,
-    _o: &Value,
-    _experiment: Option<&Value>,
-    _as_of: i64,
-) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.outcome"))
+fn outcome(c: &Store, o: &Value, experiment: Option<&Value>, as_of: i64) -> Result<Value, Error> {
+    super::economy_learn::outcome(c, o, experiment, false, Some(&json!(as_of)))
 }
 
 /// `economy_learn.gain(o, estimate, reference)`.
-pub fn gain(_o: &Value, _estimate: &Value, _reference: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.gain"))
+pub fn gain(o: &Value, estimate: &Value, reference: &Value) -> Result<Value, Error> {
+    super::economy_learn::gain(o, estimate, reference)
 }
 
 /// `measurements(c, as_of=None)`: share an observation cutoff and indexed results across this

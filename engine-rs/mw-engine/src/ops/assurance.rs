@@ -2931,9 +2931,11 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
     Ok(json!({"project": pid, "release": active, "results": results}))
 }
 
-/// Until `delivery_baseline.run_at` can run a check in Rust (it needs `delivery.plan`), a request in
-/// which `periodic` would run a check goes to Python before its first write: `complete` commits after every step, and a request must never
-/// reach Python after a commit. This follows `periodic`, `complete` and `step` up to the measurement.
+/// `delivery_baseline.run_at` is called in Rust (`run_at`), but its own chain (`delivery_baseline`'s
+/// calls into `delivery`) and the incident `work.submit` may open still hold `pending` calls. Until
+/// they are gone, a request in which `periodic` would run a check goes to Python before its first
+/// write: `complete` commits after every step, and a request must never reach Python after a
+/// commit. This follows `periodic`, `complete` and `step` up to the measurement.
 fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<(), Error> {
     let mut selected = selected.to_vec();
     for current in unfinished(c, Some(pid))? {
@@ -3125,8 +3127,8 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
         return Ok(());
     };
     // Running a check releases the writer, so the lease is committed first. Until
-    // delivery_baseline.run_at can run a check in Rust, a step that would run one goes to Python
-    // before that.
+    // delivery_baseline.run_at's chain holds no `pending` (see `measures`), a step that would run
+    // one goes to Python before that.
     let trace = c.need_value("assurance_trace", &trace_id)?;
     if at(&trace, "state")? == "running" && !leased(&trace, &holder)? && would_measure(c, &trace)? {
         return Err(crate::pending("delivery_baseline.run_at"));

@@ -1,11 +1,14 @@
 //! Port of `engine/github_app.py`: bind one GitHub App installation to an enrolled repository.
 //! Owner operations only.
 //!
-//! Never contacts GitHub without a credential from the gateway. The gateway exchange
-//! (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py`) and `knowledge` are not
-//! in Rust yet, so every path that reaches them is `pending`. The HTTPS
-//! transport of `api` is also pending: Python uses `http.client` with the system trust store, and a
-//! Rust TLS client is a separate decision. `request` builds the exact request Python sends.
+//! Never contacts GitHub without a credential from the gateway. The controller's side of the
+//! gateway (`scripts/gateway_host.py`, `gateway_remote.py`, `factory_common.py` and
+//! `gateway_github.installation_allows`) is ported here (`operator`, `installation_allows`).
+//!
+//! `api` sends the request `http.client` sends, over `ureq` and rustls with the platform's roots
+//! (PORTING.md "HTTPS client"): the same method, target, headers, body and 20 second timeouts. The
+//! header order differs (`http.client` sends Host, Accept-Encoding and Content-Length first). A
+//! target the HTTP crate would read differently goes to Python before the credential is requested.
 
 use super::Owner;
 use crate::py;
@@ -13,6 +16,7 @@ use mw_core::{canonical, digest};
 use mw_store::{Error, Store, now, require, safe};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
+use std::io::Read;
 
 pub const OWNER: Owner = Owner {
     module: "github_app",
@@ -267,24 +271,71 @@ fn number_ok(n: &str) -> bool {
     !b.is_empty() && (b'1'..=b'9').contains(&b[0]) && b[1..].iter().all(u8::is_ascii_digit)
 }
 
+/// `gateway_github.MAXIMUM`: the most a binding may ask of an installation.
+const MAXIMUM: &[(&str, &str)] = &[
+    ("contents", "write"),
+    ("issues", "write"),
+    ("pull_requests", "write"),
+    ("checks", "read"),
+    ("statuses", "read"),
+    ("actions", "read"),
+];
+
+/// `gateway_github._subset(requested, maximum)`. An omitted permissions object would grant every
+/// permission of the installation.
+fn subset(requested: &Value, maximum: &dyn Fn(&str) -> Option<Value>) -> bool {
+    let Value::Object(m) = requested else {
+        return false;
+    };
+    !m.is_empty()
+        && m.iter().all(|(k, v)| match maximum(k) {
+            Some(most) => py::eq(v, &json!("read")) || py::eq(v, &most),
+            None => false,
+        })
+}
+
+/// `gateway_github.installation_allows(installation, operations)`.
+pub fn installation_allows(installation: &Value, operations: &Value) -> bool {
+    let most = |k: &str| {
+        MAXIMUM
+            .iter()
+            .find(|(name, _)| *name == k)
+            .map(|(_, level)| json!(level))
+    };
+    subset(installation, &most) && subset(operations, &|k: &str| installation.get(k).cloned())
+}
+
 /// An installation may serve several repositories. The binding grants govern token issuance.
-pub fn installation_pin(config: &Value, _grants: &Value) -> Result<Map<String, Value>, Error> {
+pub fn installation_pin(config: &Value, grants: &Value) -> Result<Map<String, Value>, Error> {
     if !has(config, "installation_permissions")? {
         return Ok(Map::new());
     }
-    Err(crate::pending("gateway_github.installation_allows"))
+    let pin = item(config, "installation_permissions")?;
+    require(
+        installation_allows(pin, grants),
+        "invalid_github_permissions",
+        "",
+    )?;
+    let mut out = Map::new();
+    out.insert("installation_permissions".into(), pin.clone());
+    Ok(out)
 }
 
-/// The trust anchor and subject belong to the controller operator. No project lookup.
-pub fn gateway(_path: &str, _request: Option<Value>) -> Result<Value, Error> {
-    Err(crate::pending("factory_common.private"))
+/// `gateway(path, request=None)`: the operator's gateway identity, or with a request one token
+/// from the gateway. The trust anchor and subject belong to the controller operator. No project
+/// lookup.
+pub fn gateway(path: &str, request: Option<Value>) -> Result<Value, Error> {
+    match operator::gateway(path, request) {
+        Err(e) if operator::unavailable(&e) => Err(Error::new("github_credential_unavailable", "")),
+        other => other,
+    }
 }
 
-/// The per-Context token cache, `vars(c)["_github_tokens"]`. Only `gateway` fills it, and gateway is
-/// pending, so every Rust request starts and stays with an empty cache, as a fresh Python Context.
-/// When gateway lands, this becomes a field of the request's Store.
-fn cached(_c: &Store, _key: &str) -> Option<Value> {
-    None
+/// The per-Context token cache, `vars(c)["_github_tokens"]`: one RPC long, never stored.
+const TOKENS: &str = "_github_tokens";
+
+fn cached(c: &Store, key: &str) -> Option<Value> {
+    c.attrs.get(TOKENS).and_then(|m| m.get(key)).cloned()
 }
 
 pub fn token(c: &mut Store, app: &Value, wanted: &Value) -> Result<String, Error> {
@@ -338,14 +389,26 @@ pub fn token(c: &mut Store, app: &Value, wanted: &Value) -> Result<String, Error
         .cloned()
         .unwrap_or(json!(0));
     if py::cmp(&expires, &json!(now() + 65)) == Some(std::cmp::Ordering::Less) {
+        // `Path(app["gateway"])`.
+        let path = match item(app, "gateway")? {
+            Value::String(p) => pure_path(p),
+            _ => return Err(Error::raised("TypeError")),
+        };
         let reply = gateway(
-            item(app, "gateway")?.as_str().unwrap_or_default(),
+            &path,
             Some(json!({
                 "op": "github-token", "operation": item(app, "operation")?,
                 "github": item(app, "github")?, "permissions": wanted, "project": project,
                 "instance": c.instance, "identity": item(app, "identity")?,
             })),
         )?;
+        let tokens = c
+            .attrs
+            .entry(TOKENS)
+            .or_insert_with(|| Value::Object(Map::new()));
+        if let Value::Object(m) = tokens {
+            m.insert(key.clone(), reply.clone());
+        }
         c.event(
             "github.access",
             &py::str(item(app, "id")?),
@@ -421,9 +484,138 @@ pub fn api(
     body: Option<&Value>,
 ) -> Result<Value, Error> {
     require(path_allowed(method, path), "github_path", "")?;
+    readable(app, path)?;
     let auth = token(c, app, permissions)?;
-    let _request = request(app, method, path, body, &auth)?;
-    Err(crate::pending("github_app.api HTTPS transport"))
+    let request = request(app, method, path, body, &auth)?;
+    send(&request, &Origin::github())
+}
+
+/// A request target `http.client` would send but the HTTP crate reads differently goes to Python
+/// before the credential is requested, the first effect of `api`.
+fn readable(app: &Value, path: &str) -> Result<(), Error> {
+    match app.get("repository") {
+        Some(Value::String(repository)) => readable_target(&format!("/repos/{repository}{path}")),
+        _ => Ok(()), // `request` raises as Python does, after the credential.
+    }
+}
+
+/// Whether the HTTP crate sends `target` as `http.client` does. A target `http.client` refuses
+/// (control characters, spaces, non-ASCII) is refused after the credential in both.
+pub fn readable_target(target: &str) -> Result<(), Error> {
+    if target
+        .chars()
+        .any(|ch| ch <= ' ' || ch == '\x7f' || !ch.is_ascii())
+    {
+        return Ok(());
+    }
+    let same = ureq::http::Uri::try_from(format!("{ORIGIN}{target}"))
+        .ok()
+        .and_then(|u| u.path_and_query().map(|p| p.as_str() == target))
+        .unwrap_or(false);
+    if !same {
+        return Err(Error::new(
+            mw_store::FALLBACK,
+            "a GitHub path the HTTP crate reads differently",
+        ));
+    }
+    Ok(())
+}
+
+/// Where `api` connects: `https://api.github.com` with the platform's trust roots, as
+/// `http.client.HTTPSConnection("api.github.com", timeout=20)` with Python's default context.
+pub struct Origin {
+    base: String,
+    roots: Vec<ureq::tls::Certificate<'static>>,
+}
+
+impl Origin {
+    fn github() -> Origin {
+        let roots = rustls_native_certs::load_native_certs()
+            .certs
+            .iter()
+            .map(|cert| ureq::tls::Certificate::from_der(cert.as_ref()).to_owned())
+            .collect();
+        Origin {
+            base: ORIGIN.to_string(),
+            roots,
+        }
+    }
+}
+
+/// The request `api` sends, its status check and its JSON reply. A reply Python parses into
+/// values Rust cannot hold (NaN, integers past 64 bits, lone surrogates) arrives after the
+/// credential was issued, so it reads as unavailable.
+fn send(request: &Request, origin: &Origin) -> Result<Value, Error> {
+    let unavailable = || Error::new("github_unavailable", "");
+    // http.client refuses control characters and spaces, and sends the request line as ASCII.
+    if request
+        .target
+        .chars()
+        .any(|ch| ch <= ' ' || ch == '\x7f' || !ch.is_ascii())
+    {
+        return Err(unavailable());
+    }
+    let tls = ureq::tls::TlsConfig::builder()
+        .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(
+            origin.roots.clone(),
+        )))
+        .build();
+    let twenty = Some(std::time::Duration::from_secs(request.timeout_seconds));
+    let agent: ureq::Agent = ureq::Agent::config_builder()
+        .tls_config(tls)
+        .proxy(None)
+        .max_redirects(0)
+        .max_redirects_will_error(false)
+        .http_status_as_error(false)
+        .user_agent("")
+        .accept("")
+        .accept_encoding("identity")
+        .timeout_resolve(twenty)
+        .timeout_connect(twenty)
+        .timeout_send_request(twenty)
+        .timeout_send_body(twenty)
+        .timeout_recv_response(twenty)
+        .timeout_recv_body(twenty)
+        .build()
+        .into();
+    let mut builder = ureq::http::Request::builder()
+        .method(request.method.as_str())
+        .uri(format!("{}{}", origin.base, request.target));
+    for (name, value) in &request.headers {
+        let Ok(value) = ureq::http::HeaderValue::from_str(value) else {
+            return Err(unavailable());
+        };
+        builder = builder.header(*name, value);
+    }
+    // `_get_content_length`: no body is `Content-Length: 0` for the methods that expect one.
+    let body = match (&request.body, request.method.as_str()) {
+        (Some(data), _) => Some(data.clone()),
+        (None, "POST" | "PUT" | "PATCH") => Some(Vec::new()),
+        (None, _) => None,
+    };
+    let sent = match body {
+        Some(data) => builder.body(data).map(|r| agent.run(r)),
+        None => builder.body(()).map(|r| agent.run(r)),
+    };
+    let Ok(Ok(mut response)) = sent else {
+        return Err(unavailable());
+    };
+    let status = response.status().as_u16();
+    require((200..300).contains(&status), &format!("http_{status}"), "")?;
+    const LIMIT: u64 = 4 << 20;
+    let mut raw = Vec::new();
+    let read = response
+        .body_mut()
+        .with_config()
+        .limit(u64::MAX)
+        .reader()
+        .take(LIMIT + 1)
+        .read_to_end(&mut raw);
+    if read.is_err() {
+        return Err(unavailable());
+    }
+    require(raw.len() as u64 <= LIMIT, "oversize", "")?;
+    py::json::loads(&raw).map_err(|_| unavailable())
 }
 
 pub fn probe(c: &mut Store, app: &Value) -> Result<Value, Error> {
@@ -1278,6 +1470,590 @@ pub fn tracker(
     )
 }
 
+/// The controller side of the operator's gateway: `gateway_host.protected`,
+/// `factory_common.private` and `unique`, `gateway_remote.endpoint`, `certificate` and `exchange`
+/// (scripts/), as `github_app.gateway` uses them.
+///
+/// The exchange is one TLS 1.3 connection with the operator's client certificate, pinned to the
+/// gateway's exact certificate. Python's `ssl` (OpenSSL) trusts the pinned certificate as its own
+/// anchor and checks its dates and IP address; rustls is given the same checks: the exact DER,
+/// the dates and the IP address in its subject alternative names. Not reproduced exactly: OpenSSL's
+/// key-usage and purpose checks of the pinned certificate, a client key encrypted with an empty
+/// password, and reply values Python parses but Rust cannot hold (NaN, integers past 64 bits, lone
+/// surrogates), which read as an unavailable gateway because the token has been issued by then.
+mod operator {
+    use crate::py;
+    use crate::pylib::json::{self as pyjson, Options};
+    use crate::pylib::text;
+    use mw_core::{canonical, digest, sha256_hex};
+    use mw_store::{Error, FALLBACK, current_uid, now, require};
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
+    use rustls::{DigitallySignedStruct, SignatureScheme};
+    use serde_json::{Value, json};
+    use std::io::{Read, Write};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::sync::Arc;
+    use std::time::Duration;
+
+    /// `factory_common.Invalid` and the built-in exceptions `gateway` turns into
+    /// `github_credential_unavailable`. Never leaves this module's caller.
+    const INVALID: &str = "factory_common.Invalid";
+
+    fn invalid() -> Error {
+        Error::new(INVALID, "")
+    }
+
+    /// What `gateway`'s `except (OSError, KeyError, TypeError, ValueError, AttributeError,
+    /// RecursionError, Invalid)` catches. A `core.Error` raised by `gateway` itself passes.
+    pub fn unavailable(e: &Error) -> bool {
+        e.code == INVALID || (e.exception.is_some() && e.code != FALLBACK)
+    }
+
+    fn os(e: &std::io::Error) -> Error {
+        py::os_error(e)
+    }
+
+    /// `PurePosixPath(path).parent` for a normalized path.
+    fn parent(path: &str) -> String {
+        if matches!(path, "/" | "//" | ".") {
+            return path.to_string();
+        }
+        match path.rfind('/') {
+            None => ".".to_string(),
+            Some(0) => "/".to_string(),
+            Some(1) if path.starts_with("//") => "//".to_string(),
+            Some(i) => path[..i].to_string(),
+        }
+    }
+
+    /// `PurePosixPath(directory) / name`.
+    fn join(directory: &str, name: &str) -> String {
+        match directory {
+            "." => name.to_string(),
+            d if d.ends_with('/') => format!("{d}{name}"),
+            d => format!("{d}/{name}"),
+        }
+    }
+
+    /// `factory_common.private(path)`: an owner-only directory, not a link.
+    fn private(path: &str) -> Result<(), Error> {
+        let s = std::fs::symlink_metadata(path).map_err(|e| os(&e))?;
+        if !(s.is_dir() && s.uid() == current_uid() && s.mode() & 0o077 == 0) {
+            return Err(invalid());
+        }
+        Ok(())
+    }
+
+    /// `gateway_host.protected(path)`: an owner-only regular file with one link, at most 64 KiB.
+    fn protected(path: &str) -> Result<Vec<u8>, Error> {
+        let stream = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .open(path)
+            .map_err(|e| os(&e))?;
+        let info = stream.metadata().map_err(|e| os(&e))?;
+        if !(info.file_type().is_file()
+            && info.uid() == current_uid()
+            && info.nlink() == 1
+            && info.mode() & 0o077 == 0
+            && info.size() <= 65536)
+        {
+            return Err(invalid());
+        }
+        let mut value = Vec::new();
+        stream
+            .take(65537)
+            .read_to_end(&mut value)
+            .map_err(|e| os(&e))?;
+        if value.is_empty() || value.len() > 65536 {
+            return Err(invalid());
+        }
+        Ok(value)
+    }
+
+    /// `json.loads(raw, object_pairs_hook=unique)`. A value Python holds and Rust cannot goes to
+    /// Python while nothing has happened yet (`late` false), and reads as invalid after.
+    fn loads(raw: &[u8], late: bool) -> Result<Value, Error> {
+        let decoded = pyjson::decode(raw).map_err(|_| invalid())?;
+        let options = Options {
+            unique_keys: true,
+            ..Options::default()
+        };
+        pyjson::loads(&decoded.text, options).map_err(|_| invalid())?;
+        let unrepresentable = || {
+            if late {
+                invalid()
+            } else {
+                Error::new(FALLBACK, "gateway JSON outside Rust's exact range")
+            }
+        };
+        if decoded.surrogates {
+            return Err(unrepresentable());
+        }
+        match py::json::loads_str(&decoded.text) {
+            Ok(v) => Ok(v),
+            Err(py::json::Loads::Invalid(_)) => Err(invalid()),
+            Err(py::json::Loads::Unrepresentable) => Err(unrepresentable()),
+        }
+    }
+
+    /// `config[key]`: KeyError (caught) when missing, TypeError when `config` is not a dict.
+    fn field<'a>(config: &'a Value, key: &str) -> Result<&'a Value, Error> {
+        py::item(config, key)
+    }
+
+    fn keys_are(config: &Value, keys: &[&str]) -> bool {
+        config
+            .as_object()
+            .is_some_and(|m| m.len() == keys.len() && keys.iter().all(|k| m.contains_key(*k)))
+    }
+
+    /// `gateway_remote.endpoint(config)`: a private IPv4 address and a port.
+    fn endpoint(config: &Value) -> Result<SocketAddr, Error> {
+        let address = field(config, "address")?;
+        let port = field(config, "port")?;
+        let Value::String(address) = address else {
+            return Err(invalid());
+        };
+        let port = match port {
+            Value::Number(n) if n.is_i64() || n.is_u64() => n.as_i64().unwrap_or(0),
+            _ => return Err(invalid()),
+        };
+        if !(1..=65535).contains(&port) {
+            return Err(invalid());
+        }
+        let ip: Ipv4Addr = address.parse().map_err(|_| Error::raised("ValueError"))?;
+        let o = ip.octets();
+        let private = o[0] == 127
+            || o[0] == 10
+            || (o[0] == 172 && (16..32).contains(&o[1]))
+            || (o[0] == 192 && o[1] == 168);
+        if ip.to_string() != *address || !private {
+            return Err(invalid());
+        }
+        Ok(SocketAddr::from((ip, port as u16)))
+    }
+
+    const HEADER: &str = "-----BEGIN CERTIFICATE-----";
+    const FOOTER: &str = "-----END CERTIFICATE-----";
+
+    /// `gateway_remote.certificate(pem)`: exactly one certificate in `ssl`'s own PEM form; its DER.
+    fn certificate(pem: &Value) -> Result<Vec<u8>, Error> {
+        let Value::String(pem) = pem else {
+            return Err(invalid());
+        };
+        if pem.matches("-----BEGIN").count() != 1 || py::len(pem) >= 8192 {
+            return Err(invalid());
+        }
+        // `ssl.PEM_cert_to_DER_cert`, then `DER_cert_to_PEM_cert(der).strip() == pem.strip()`:
+        // only `ssl`'s own layout survives the round trip.
+        let stripped = text::strip(pem);
+        if !pem.starts_with(HEADER)
+            || !stripped.ends_with(FOOTER)
+            || stripped.len() < HEADER.len() + FOOTER.len()
+        {
+            return Err(Error::raised("ValueError"));
+        }
+        let middle: String = stripped[HEADER.len()..stripped.len() - FOOTER.len()]
+            .chars()
+            .filter(|ch| *ch != '\n')
+            .collect();
+        let der = super::super::replay_bundle::b64decode_strict(&Value::String(middle))
+            .map_err(|_| Error::raised("ValueError"))?;
+        let encoded = super::super::replay_bundle::b64encode(&der);
+        let mut again = vec![HEADER.to_string()];
+        let bytes = encoded.as_bytes();
+        for chunk in bytes.chunks(64) {
+            again.push(String::from_utf8_lossy(chunk).into_owned());
+        }
+        again.push(format!("{FOOTER}\n"));
+        if text::strip(&again.join("\n")) != stripped {
+            return Err(invalid());
+        }
+        Ok(der)
+    }
+
+    /// `github_app.gateway(path, request)` up to the reply checks; `path` is normalized.
+    pub fn gateway(path: &str, request: Option<Value>) -> Result<Value, Error> {
+        let directory = parent(path);
+        private(&directory)?;
+        let config = loads(&protected(path)?, false)?;
+        let Value::Object(fields) = &config else {
+            return Err(Error::raised("AttributeError"));
+        };
+        let base = ["kind", "address", "port", "certificate", "subject"];
+        require(
+            fields.get("kind").is_some_and(|k| k == "mtls") && keys_are(&config, &base),
+            "dedicated_mtls_client_required",
+            "",
+        )?;
+        endpoint(&config)?;
+        let peer = protected(&join(&directory, "client.pem"))?;
+        let identity =
+            digest(&json!([config, sha256_hex(&peer)])).map_err(|_| Error::raised("ValueError"))?;
+        let Some(mut request) = request else {
+            return Ok(Value::String(identity));
+        };
+        let given = match &mut request {
+            Value::Object(m) => m
+                .shift_remove("identity")
+                .ok_or_else(|| Error::raised("KeyError"))?,
+            _ => return Err(Error::raised("AttributeError")),
+        };
+        require(
+            py::eq(&json!(identity), &given),
+            "gateway_identity_changed",
+            "",
+        )?;
+        let reply = exchange(path, &request)?;
+        let expiring = json!({"ok": false, "reason": "gateway_github_policy_expiring"});
+        if py::eq(&reply, &expiring) {
+            return Err(Error::new("github_policy_expiring", ""));
+        }
+        let Value::Object(answer) = &reply else {
+            return Err(Error::raised("AttributeError"));
+        };
+        require(
+            answer.get("ok") == Some(&Value::Bool(true)),
+            "github_credential_unavailable",
+            "",
+        )?;
+        let result = py::item(&reply, "result")?.clone();
+        let expires = py::item(&result, "expires")?;
+        let at = now();
+        let ok = matches!(expires, Value::Number(n) if n.is_i64() || n.is_u64())
+            && expires
+                .as_i64()
+                .is_some_and(|e| at + 5 < e && e <= at + 3700)
+            && match py::item(&result, "token")? {
+                Value::String(token) => {
+                    (1..=8192).contains(&token.chars().count())
+                        && token.bytes().all(|b| (b'!'..=b'~').contains(&b))
+                }
+                _ => false,
+            };
+        require(ok, "github_credential_unavailable", "")?;
+        Ok(result)
+    }
+
+    /// `factory_common.read(path)`: a regular file, not a link, at most 1 MiB, as unique JSON.
+    fn read(path: &str) -> Result<Value, Error> {
+        let followed = std::fs::metadata(path).ok();
+        let link = std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+        let ok = followed
+            .as_ref()
+            .is_some_and(|m| m.is_file() && m.len() <= 1024 * 1024)
+            && !link;
+        if !ok {
+            return Err(invalid());
+        }
+        let raw = std::fs::read(path).map_err(|e| os(&e))?;
+        loads(&raw, false)
+    }
+
+    /// `gateway_remote.exchange(path, request)` for the controller's mTLS client: one framed
+    /// request and one reply line over TLS 1.3, pinned to the configured gateway certificate.
+    fn exchange(path: &str, request: &Value) -> Result<Value, Error> {
+        let config = read(path)?;
+        let base = ["address", "port", "certificate", "subject", "kind"];
+        let kind = field(&config, "kind")?;
+        require(kind == "mtls", "invalid_remote", "").map_err(|_| invalid())?;
+        if !keys_are(&config, &base) {
+            return Err(invalid());
+        }
+        let target = endpoint(&config)?;
+        let subject = match field(&config, "subject")? {
+            Value::String(s) if mw_store::safe(s).is_ok() => s.clone(),
+            _ => return Err(invalid()),
+        };
+        let frame = json!({"subject": subject, "request": request});
+        let pin = certificate(field(&config, "certificate")?)?;
+        // `ctx.load_verify_locations(cadata=...)` reads the same single certificate.
+        if !path.starts_with('/') || super::realpath(path)? != path {
+            return Err(invalid());
+        }
+        let directory = parent(path);
+        private(&directory)?;
+        let key = join(&directory, "client.key");
+        protected(&key)?;
+        // `ctx.load_cert_chain(client.pem, client.key, password=b"")`.
+        let chain: Vec<CertificateDer<'static>> =
+            CertificateDer::pem_file_iter(join(&directory, "client.pem"))
+                .map_err(|_| invalid())?
+                .collect::<Result<_, _>>()
+                .map_err(|_| invalid())?;
+        if chain.is_empty() {
+            return Err(invalid());
+        }
+        let key = PrivateKeyDer::from_pem_file(&key).map_err(|_| invalid())?;
+        let provider = Arc::new(ring());
+        let verifier = Arc::new(Pinned {
+            pin: pin.clone(),
+            provider: provider.clone(),
+        });
+        let tls = rustls::ClientConfig::builder_with_provider(provider)
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .map_err(|_| invalid())?
+            .dangerous()
+            .with_custom_certificate_verifier(verifier)
+            .with_client_auth_cert(chain, key)
+            .map_err(|_| invalid())?;
+        let name = ServerName::IpAddress(target.ip().into());
+        let mut connection =
+            rustls::ClientConnection::new(Arc::new(tls), name).map_err(|_| invalid())?;
+        let six = Some(Duration::from_secs(6));
+        let mut socket =
+            TcpStream::connect_timeout(&target, Duration::from_secs(6)).map_err(|e| os(&e))?;
+        socket.set_read_timeout(six).map_err(|e| os(&e))?;
+        socket.set_write_timeout(six).map_err(|e| os(&e))?;
+        while connection.is_handshaking() {
+            connection.complete_io(&mut socket).map_err(|_| invalid())?;
+        }
+        let peer = connection
+            .peer_certificates()
+            .and_then(|certs| certs.first())
+            .map(|c| c.as_ref().to_vec());
+        if peer.as_deref() != Some(pin.as_slice()) {
+            return Err(invalid());
+        }
+        let seventy = Some(Duration::from_secs(70));
+        socket.set_read_timeout(seventy).map_err(|e| os(&e))?;
+        socket.set_write_timeout(seventy).map_err(|e| os(&e))?;
+        let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+        let mut line = canonical(&frame)
+            .map_err(|_| Error::raised("ValueError"))?
+            .into_bytes();
+        line.push(b'\n');
+        stream.write_all(&line).map_err(|e| os(&e))?;
+        stream.flush().map_err(|e| os(&e))?;
+        // `stream.readline(65537)`; a peer that closes without close_notify ends the line, as
+        // Python's `suppress_ragged_eofs` does.
+        let mut reply = Vec::new();
+        let mut buffer = [0u8; 4096];
+        while reply.len() < 65537 && !reply.contains(&b'\n') {
+            match stream.read(&mut buffer) {
+                Ok(0) => break,
+                Ok(n) => reply.extend_from_slice(&buffer[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+                Err(e) => return Err(os(&e)),
+            }
+        }
+        let end = match reply.iter().position(|b| *b == b'\n') {
+            Some(i) if i < 65537 => i + 1,
+            _ => reply.len().min(65537),
+        };
+        reply.truncate(end);
+        if !reply.ends_with(b"\n") {
+            return Err(invalid());
+        }
+        loads(&reply, true)
+    }
+
+    /// The ring provider ureq builds on. rustls 0.23.48 deprecates it for lacking post-quantum key
+    /// exchange; the gateway is a loopback or private-network peer pinned by certificate, and the
+    /// same crate already serves every other HTTPS request here.
+    #[allow(deprecated)]
+    pub(super) fn ring() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::ring::default_provider()
+    }
+
+    /// The gateway's certificate as Python's client context accepts it: exactly the pinned DER,
+    /// within its dates, naming the connected IP address.
+    #[derive(Debug)]
+    struct Pinned {
+        pin: Vec<u8>,
+        provider: Arc<rustls::crypto::CryptoProvider>,
+    }
+
+    impl ServerCertVerifier for Pinned {
+        fn verify_server_cert(
+            &self,
+            end_entity: &CertificateDer<'_>,
+            _intermediates: &[CertificateDer<'_>],
+            server_name: &ServerName<'_>,
+            _ocsp_response: &[u8],
+            now: UnixTime,
+        ) -> Result<ServerCertVerified, rustls::Error> {
+            let refuse = |why: &str| Err(rustls::Error::General(why.to_string()));
+            if end_entity.as_ref() != self.pin.as_slice() {
+                return refuse("not the pinned gateway certificate");
+            }
+            let Some((start, end)) = validity(end_entity.as_ref()) else {
+                return refuse("unreadable validity");
+            };
+            let at = now.as_secs() as i64;
+            if at < start || at > end {
+                return refuse("outside its validity");
+            }
+            let parsed = rustls::server::ParsedCertificate::try_from(end_entity)?;
+            rustls::client::verify_server_name(&parsed, server_name)?;
+            Ok(ServerCertVerified::assertion())
+        }
+
+        fn verify_tls12_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(
+                message,
+                cert,
+                dss,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn verify_tls13_signature(
+            &self,
+            message: &[u8],
+            cert: &CertificateDer<'_>,
+            dss: &DigitallySignedStruct,
+        ) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(
+                message,
+                cert,
+                dss,
+                &self.provider.signature_verification_algorithms,
+            )
+        }
+
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.provider
+                .signature_verification_algorithms
+                .supported_schemes()
+        }
+    }
+
+    /// One DER element: its tag, its contents and the rest of the input.
+    fn element(der: &[u8]) -> Option<(u8, &[u8], &[u8])> {
+        let (&tag, rest) = der.split_first()?;
+        let (&first, rest) = rest.split_first()?;
+        let (length, rest) = if first < 0x80 {
+            (first as usize, rest)
+        } else {
+            let n = (first & 0x7f) as usize;
+            if n == 0 || n > 4 || rest.len() < n {
+                return None;
+            }
+            let length = rest[..n].iter().fold(0usize, |a, b| (a << 8) | *b as usize);
+            (length, &rest[n..])
+        };
+        if rest.len() < length {
+            return None;
+        }
+        Some((tag, &rest[..length], &rest[length..]))
+    }
+
+    /// The certificate's notBefore and notAfter as Unix seconds.
+    fn validity(der: &[u8]) -> Option<(i64, i64)> {
+        let (_, certificate, _) = element(der)?;
+        let (_, tbs, _) = element(certificate)?;
+        let mut rest = tbs;
+        let (tag, _, after) = element(rest)?;
+        if tag == 0xa0 {
+            rest = after; // version
+        }
+        for _ in 0..3 {
+            rest = element(rest)?.2; // serialNumber, signature, issuer
+        }
+        let (_, dates, _) = element(rest)?;
+        let (t1, start, rest) = element(dates)?;
+        let (t2, end, _) = element(rest)?;
+        Some((time(t1, start)?, time(t2, end)?))
+    }
+
+    /// UTCTime (`YYMMDDHHMMSSZ`) or GeneralizedTime (`YYYYMMDDHHMMSSZ`) as Unix seconds.
+    fn time(tag: u8, value: &[u8]) -> Option<i64> {
+        let text = std::str::from_utf8(value).ok()?;
+        let digits = text.strip_suffix('Z')?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let (year, rest) = match (tag, digits.len()) {
+            (0x17, 12) => {
+                let y: i64 = digits[..2].parse().ok()?;
+                (if y >= 50 { 1900 + y } else { 2000 + y }, &digits[2..])
+            }
+            (0x18, 14) => (digits[..4].parse().ok()?, &digits[4..]),
+            _ => return None,
+        };
+        let n = |i: usize| rest[i..i + 2].parse::<i64>().ok();
+        let (month, day, hour, minute, second) = (n(0)?, n(2)?, n(4)?, n(6)?, n(8)?);
+        if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || minute > 59 {
+            return None;
+        }
+        // Days from 1970-01-01 to the civil date (Howard Hinnant's algorithm).
+        let y = if month <= 2 { year - 1 } else { year };
+        let era = y.div_euclid(400);
+        let yoe = y - era * 400;
+        let m = if month > 2 { month - 3 } else { month + 9 };
+        let doy = (153 * m + 2) / 5 + day - 1;
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+        let days = era * 146_097 + doe - 719_468;
+        Some(days * 86400 + hour * 3600 + minute * 60 + second)
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn parents_follow_pure_paths() {
+            assert_eq!(parent("/a/b/c.json"), "/a/b");
+            assert_eq!(parent("/c.json"), "/");
+            assert_eq!(parent("//c.json"), "//");
+            assert_eq!(parent("c.json"), ".");
+            assert_eq!(parent("/"), "/");
+            assert_eq!(join(".", "client.pem"), "client.pem");
+            assert_eq!(join("/", "client.pem"), "/client.pem");
+        }
+
+        #[test]
+        fn endpoints_are_private_ipv4_addresses() {
+            let ok = |a: Value, p: Value| endpoint(&json!({"address": a, "port": p})).is_ok();
+            assert!(ok(json!("127.0.0.1"), json!(9443)));
+            assert!(ok(json!("172.31.0.9"), json!(1)));
+            assert!(ok(json!("192.168.1.1"), json!(65535)));
+            assert!(!ok(json!("172.32.0.1"), json!(9443)));
+            assert!(!ok(json!("8.8.8.8"), json!(9443)));
+            assert!(!ok(json!("127.0.0.01"), json!(9443)));
+            assert!(!ok(json!("127.0.0.1"), json!(0)));
+            assert!(!ok(json!("127.0.0.1"), json!(true)));
+            assert!(!ok(json!("127.0.0.1"), json!(9443.0)));
+            assert!(!ok(json!(1), json!(9443)));
+        }
+
+        #[test]
+        fn times_read_as_unix_seconds() {
+            assert_eq!(time(0x17, b"700101000000Z"), Some(0));
+            assert_eq!(time(0x17, b"491231235959Z"), Some(2_524_607_999));
+            assert_eq!(time(0x18, b"20261231052600Z"), Some(1_798_694_760));
+            assert_eq!(time(0x17, b"7001010000Z"), None);
+        }
+
+        #[test]
+        fn certificates_keep_ssl_layout() {
+            let der: Vec<u8> = (0..100u8).collect();
+            let body = super::super::super::replay_bundle::b64encode(&der);
+            let lines: Vec<&str> = body
+                .as_bytes()
+                .chunks(64)
+                .map(|c| std::str::from_utf8(c).unwrap())
+                .collect();
+            let pem = format!("{HEADER}\n{}\n{FOOTER}\n", lines.join("\n"));
+            assert_eq!(certificate(&json!(pem)).unwrap(), der);
+            assert!(certificate(&json!(pem.replace('\n', "\r\n"))).is_err());
+            assert!(certificate(&json!(format!(" {pem}"))).is_err());
+            assert!(certificate(&json!(format!("{pem}{pem}"))).is_err());
+            assert!(certificate(&json!(1)).is_err());
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1494,5 +2270,385 @@ mod tests {
                 "{args}"
             );
         }
+    }
+}
+
+/// The HTTPS transport and the gateway exchange against loopback TLS servers with certificates
+/// from the local `openssl` (skipped where there is none). No network.
+#[cfg(test)]
+mod transport_tests {
+    use super::*;
+    use rustls::pki_types::pem::PemObject;
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::os::unix::fs::PermissionsExt;
+    use std::path::{Path, PathBuf};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    fn scratch() -> PathBuf {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "mw-github-app-{}-{}",
+            std::process::id(),
+            N.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        dir.canonicalize().unwrap()
+    }
+
+    /// A self-signed P-256 certificate for 127.0.0.1, or None without `openssl`.
+    fn certificate(dir: &Path, name: &str, extra: &[&str]) -> Option<()> {
+        let key = dir.join(format!("{name}.key"));
+        let pem = dir.join(format!("{name}.pem"));
+        let mut args = vec![
+            "req",
+            "-x509",
+            "-newkey",
+            "ec",
+            "-pkeyopt",
+            "ec_paramgen_curve:prime256v1",
+            "-nodes",
+            "-sha256",
+            "-subj",
+            "/CN=millwright-test",
+            "-addext",
+            "basicConstraints=critical,CA:FALSE",
+        ];
+        args.extend_from_slice(extra);
+        let ok = std::process::Command::new("openssl")
+            .args(&args)
+            .arg("-keyout")
+            .arg(&key)
+            .arg("-out")
+            .arg(&pem)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success());
+        if !ok {
+            eprintln!("skipped: no openssl");
+            return None;
+        }
+        for path in [&key, &pem] {
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        Some(())
+    }
+
+    fn der(dir: &Path, name: &str) -> CertificateDer<'static> {
+        CertificateDer::from_pem_file(dir.join(format!("{name}.pem"))).unwrap()
+    }
+
+    /// Serve one TLS connection: read until the request ends, answer `reply`, and return what
+    /// arrived.
+    fn serve(
+        dir: &Path,
+        name: &str,
+        reply: Vec<u8>,
+        http: bool,
+    ) -> (u16, std::thread::JoinHandle<Vec<u8>>) {
+        let chain = vec![der(dir, name)];
+        let key = PrivateKeyDer::from_pem_file(dir.join(format!("{name}.key"))).unwrap();
+        let provider = Arc::new(operator::ring());
+        let config = rustls::ServerConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(chain, key)
+            .unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(std::time::Duration::from_secs(10)))
+                .unwrap();
+            let mut connection = rustls::ServerConnection::new(Arc::new(config)).unwrap();
+            let mut stream = rustls::Stream::new(&mut connection, &mut socket);
+            let mut got = Vec::new();
+            let mut buffer = [0u8; 4096];
+            loop {
+                let done = if http {
+                    got.windows(4)
+                        .position(|w| w == b"\r\n\r\n")
+                        .is_some_and(|end| {
+                            let head = String::from_utf8_lossy(&got[..end]).to_lowercase();
+                            let length = head
+                                .lines()
+                                .find_map(|l| l.strip_prefix("content-length: "))
+                                .map_or(0, |n| n.trim().parse::<usize>().unwrap());
+                            got.len() >= end + 4 + length
+                        })
+                } else {
+                    got.contains(&b'\n')
+                };
+                if done {
+                    break;
+                }
+                match stream.read(&mut buffer) {
+                    Ok(0) | Err(_) => break,
+                    Ok(n) => got.extend_from_slice(&buffer[..n]),
+                }
+            }
+            let _ = stream.write_all(&reply);
+            let _ = stream.flush();
+            stream.conn.send_close_notify();
+            let _ = stream.conn.complete_io(stream.sock);
+            got
+        });
+        (port, handle)
+    }
+
+    fn http(status: &str, body: &[u8]) -> Vec<u8> {
+        let mut out = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n",
+            body.len()
+        )
+        .into_bytes();
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn origin(dir: &Path, port: u16) -> Origin {
+        Origin {
+            base: format!("https://127.0.0.1:{port}"),
+            roots: vec![ureq::tls::Certificate::from_der(der(dir, "server").as_ref()).to_owned()],
+        }
+    }
+
+    #[test]
+    fn api_sends_the_http_client_request() {
+        let dir = scratch();
+        if certificate(
+            &dir,
+            "server",
+            &["-days", "2", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        .is_none()
+        {
+            return;
+        }
+        let app = json!({"repository": "octo/widgets"});
+        let body = json!({"title": "é"});
+        let r = request(&app, "POST", "/issues", Some(&body), "TOKEN").unwrap();
+        let (port, server) = serve(&dir, "server", http("201 Created", b"{\"id\": 5}"), true);
+        assert_eq!(send(&r, &origin(&dir, port)).unwrap(), json!({"id": 5}));
+        let got = String::from_utf8(server.join().unwrap()).unwrap();
+        let (head, sent) = got.split_once("\r\n\r\n").unwrap();
+        let mut lines = head.lines();
+        assert_eq!(
+            lines.next(),
+            Some("POST /repos/octo/widgets/issues HTTP/1.1")
+        );
+        let mut headers: Vec<String> = lines.map(str::to_lowercase).collect();
+        headers.sort();
+        assert_eq!(
+            headers,
+            [
+                "accept-encoding: identity",
+                "accept: application/vnd.github+json",
+                "authorization: bearer token",
+                "content-length: 18",
+                "content-type: application/json",
+                format!("host: 127.0.0.1:{port}").as_str(),
+                "user-agent: millwright",
+            ]
+        );
+        assert_eq!(sent, "{\"title\":\"\\u00e9\"}");
+    }
+
+    #[test]
+    fn api_reports_status_size_and_parse_failures() {
+        let dir = scratch();
+        if certificate(
+            &dir,
+            "server",
+            &["-days", "2", "-addext", "subjectAltName=IP:127.0.0.1"],
+        )
+        .is_none()
+        {
+            return;
+        }
+        let app = json!({"repository": "octo/widgets"});
+        let r = request(&app, "GET", "", None, "TOKEN").unwrap();
+        for (reply, code) in [
+            (http("404 Not Found", b"{}"), "http_404"),
+            (http("200 OK", b""), "github_unavailable"),
+            (http("200 OK", b"NaN"), "github_unavailable"),
+            (http("200 OK", &vec![b' '; (4 << 20) + 1]), "oversize"),
+        ] {
+            let (port, server) = serve(&dir, "server", reply, true);
+            assert_eq!(send(&r, &origin(&dir, port)).unwrap_err().code, code);
+            let got = server.join().unwrap();
+            assert!(got.starts_with(b"GET /repos/octo/widgets HTTP/1.1\r\n"));
+            assert!(
+                !String::from_utf8_lossy(&got)
+                    .to_lowercase()
+                    .contains("content-length")
+            );
+        }
+        // A certificate the platform does not trust: refused before any request.
+        let (port, server) = serve(&dir, "server", http("200 OK", b"{}"), true);
+        let untrusted = Origin {
+            base: format!("https://127.0.0.1:{port}"),
+            roots: Vec::new(),
+        };
+        assert_eq!(send(&r, &untrusted).unwrap_err().code, "github_unavailable");
+        assert!(server.join().unwrap().is_empty());
+        // http.client refuses spaces and non-ASCII targets before connecting.
+        let bad = request(&app, "GET", "/a b", None, "TOKEN").unwrap();
+        assert_eq!(
+            send(&bad, &origin(&dir, 9)).unwrap_err().code,
+            "github_unavailable"
+        );
+    }
+
+    #[test]
+    fn readable_targets_go_to_python_when_read_differently() {
+        assert!(readable_target("/repos/octo/widgets/issues?state=all&page=2").is_ok());
+        assert!(readable_target("/repos/octo/widgets/a b").is_ok()); // refused by both later
+        assert_eq!(
+            readable_target("/repos/octo/widgets/a#b").unwrap_err().code,
+            mw_store::FALLBACK
+        );
+    }
+
+    /// An operator directory as `gateway_remote.identity` and the operator leave it.
+    fn operator_dir(dir: &Path, port: u16, pin: &str) -> String {
+        let operator = dir.join("operator");
+        std::fs::create_dir(&operator).unwrap();
+        std::fs::set_permissions(&operator, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let config = json!({
+            "kind": "mtls", "address": "127.0.0.1", "port": port,
+            "certificate": std::fs::read_to_string(dir.join(format!("{pin}.pem"))).unwrap(),
+            "subject": "controller-1",
+        });
+        let write = |name: &str, data: &[u8]| {
+            let path = operator.join(name);
+            std::fs::write(&path, data).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        };
+        write("gateway.json", config.to_string().as_bytes());
+        write(
+            "client.pem",
+            &std::fs::read(dir.join("client.pem")).unwrap(),
+        );
+        write(
+            "client.key",
+            &std::fs::read(dir.join("client.key")).unwrap(),
+        );
+        operator.join("gateway.json").to_string_lossy().into_owned()
+    }
+
+    #[test]
+    fn gateway_exchanges_one_pinned_frame() {
+        let dir = scratch();
+        let ip = ["-days", "2", "-addext", "subjectAltName=IP:127.0.0.1"];
+        if certificate(&dir, "server", &ip).is_none() {
+            return;
+        }
+        certificate(&dir, "client", &["-days", "2"]).unwrap();
+        certificate(&dir, "other", &ip).unwrap();
+        let expires = now() + 3600;
+        let answer = format!(
+            "{{\"ok\": true, \"result\": {{\"token\": \"ghs_abc\", \"expires\": {expires}, \"x\": 1}}}}\n"
+        );
+        let (port, server) = serve(&dir, "server", answer.into_bytes(), false);
+        let path = operator_dir(&dir, port, "server");
+        let identity = gateway(&path, None).unwrap();
+        assert_eq!(identity.as_str().map(str::len), Some(64));
+        let request = json!({"op": "github-token", "operation": "op1", "github": {"a": 1},
+                             "permissions": {"issues": "read"}, "project": "demo",
+                             "instance": "i-1", "identity": identity});
+        let result = gateway(&path, Some(request.clone())).unwrap();
+        assert_eq!(
+            result,
+            json!({"token": "ghs_abc", "expires": expires, "x": 1})
+        );
+        let frame = server.join().unwrap();
+        assert_eq!(
+            String::from_utf8(frame).unwrap(),
+            "{\"request\":{\"github\":{\"a\":1},\"instance\":\"i-1\",\"op\":\"github-token\",\
+             \"operation\":\"op1\",\"permissions\":{\"issues\":\"read\"},\"project\":\"demo\"},\
+             \"subject\":\"controller-1\"}\n"
+        );
+        // A changed identity is refused before any connection.
+        let changed = py::merge(&request, json!({"identity": "0".repeat(64)}));
+        assert_eq!(
+            gateway(&path, Some(changed)).unwrap_err().code,
+            "gateway_identity_changed"
+        );
+        // The policy-expiring reply, and replies that are not a usable credential.
+        for (reply, code) in [
+            (
+                "{\"ok\": false, \"reason\": \"gateway_github_policy_expiring\"}\n".to_string(),
+                "github_policy_expiring",
+            ),
+            (
+                format!(
+                    "{{\"ok\": 1, \"result\": {{\"token\": \"t\", \"expires\": {expires}}}}}\n"
+                ),
+                "github_credential_unavailable",
+            ),
+            (
+                format!(
+                    "{{\"ok\": true, \"result\": {{\"token\": \"t\", \"expires\": {}}}}}\n",
+                    now()
+                ),
+                "github_credential_unavailable",
+            ),
+            (
+                format!(
+                    "{{\"ok\": true, \"result\": {{\"token\": \"a b\", \"expires\": {expires}}}}}\n"
+                ),
+                "github_credential_unavailable",
+            ),
+            (
+                "{\"ok\": false, \"ok\": false}\n".to_string(),
+                "github_credential_unavailable",
+            ),
+            (
+                "{\"ok\": false}".to_string(),
+                "github_credential_unavailable",
+            ),
+            (
+                "{\"ok\": NaN}\n".to_string(),
+                "github_credential_unavailable",
+            ),
+        ] {
+            let (port, server) = serve(&dir, "server", reply.into_bytes(), false);
+            let config = Path::new(&path);
+            let mut data: Value = serde_json::from_slice(&std::fs::read(config).unwrap()).unwrap();
+            data["port"] = json!(port);
+            std::fs::write(config, data.to_string()).unwrap();
+            let identity = gateway(&path, None).unwrap();
+            let request = py::merge(&request, json!({"identity": identity}));
+            assert_eq!(gateway(&path, Some(request)).unwrap_err().code, code);
+            server.join().unwrap();
+        }
+        // A gateway presenting another certificate than the pinned one.
+        std::fs::remove_dir_all(dir.join("operator")).unwrap();
+        let (port, server) = serve(&dir, "server", b"{}\n".to_vec(), false);
+        let path = operator_dir(&dir, port, "other");
+        let identity = gateway(&path, None).unwrap();
+        let request = py::merge(&request, json!({"identity": identity}));
+        assert_eq!(
+            gateway(&path, Some(request)).unwrap_err().code,
+            "github_credential_unavailable"
+        );
+        assert!(server.join().unwrap().is_empty());
+        // An operator directory others can read.
+        std::fs::set_permissions(dir.join("operator"), std::fs::Permissions::from_mode(0o750))
+            .unwrap();
+        assert_eq!(
+            gateway(&path, None).unwrap_err().code,
+            "github_credential_unavailable"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
