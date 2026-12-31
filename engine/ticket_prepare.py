@@ -18,7 +18,8 @@ KIND = "ticket_fill"
 GAPS = {"missing_value", "missing_scope", "missing_acceptance", "missing_outcome_input", "unverified_acceptance",
         "source_changed"}
 FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk")
-CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent"}
+# A version that does not know this job takes it for advice, stops before any agent starts and says "scope".
+CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "scope"}
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 AGENT = dict(revision=2**53, until=2**53, seconds=7200)

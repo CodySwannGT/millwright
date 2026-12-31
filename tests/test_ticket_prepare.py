@@ -209,6 +209,18 @@ class Prepare(Case):
         self.assertEqual(self.turn(), 2)
         self.assertEqual(self.gaps(), [])
 
+    def test_a_job_that_an_older_version_suspended_costs_no_try(self):
+        self.new()
+        ticket_prepare.schedule(self.c)
+        job, = self.jobs()
+        work.transition(self.c, job, "suspended", "scope")
+        self.turn()
+        self.assertEqual((self.row()["state"], self.row()["runs"]), ("waiting", 0))
+        self.offset += 300
+        self.sync()
+        self.assertEqual(self.turn(), 1)
+        self.assertEqual(self.gaps(), [])
+
     def test_a_text_the_factory_has_not_read_yet_waits_for_the_next_read(self):
         self.new()
         self.issue("1", body="Something else")
