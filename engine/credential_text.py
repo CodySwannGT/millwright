@@ -91,7 +91,7 @@ class Ordinary:
             return True
         for word in found:
             short = len(found) == 1 and len(word) < 4 and word.isalpha()
-            if not (short or word in USUAL or word[:-1] in USUAL and word[-1] == "s" or word in also or self.used[word] or _ONLY.fullmatch(word)
+            if not (short or word in USUAL or word[:-1] in USUAL and word[-1] == "s" or word + "s" in USUAL or word in also or self.used[word] or _ONLY.fullmatch(word)
                     or word in ("pass", "key", "keys", "pin")):
                 return False
         return True

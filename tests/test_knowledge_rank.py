@@ -225,7 +225,7 @@ class Sentences(unittest.TestCase):
 
     def test_a_rule_about_passwords_stays_readable_in_a_small_project(self):
         word = "pass" + "word"
-        rules = [f"Never log a {word}.", f"{word.title()}s mustn't be written to the log.", "Tokens shouldn\u2019t leave the browser.",
+        rules = [f"Never log a {word}.", f"A {word} needs at least 12 characters and one digit.", f"{word.title()}s mustn't be written to the log.", "Tokens shouldn\u2019t leave the browser.",
                  "Mask every token unless the owner asks for it.", f"Neither tokens nor {word}s may be sent by mail.",
                  "Session tokens expire after 3600 seconds, refresh tokens after 14 days.", f"{word.title()}s in tickets are forbidden.",
                  "API keys are optional for guests but required for partners.", "The secretary of the harbour desk books Quinoa and the design tokens review."]
