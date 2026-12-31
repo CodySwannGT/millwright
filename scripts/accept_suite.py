@@ -34,7 +34,7 @@ def inventory(test):
 
 def ceiling():
     """The 1-minute load above which no further module starts while another is still running."""
-    return float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * (os.cpu_count() or 1)))
+    return float(os.environ.get("MW_ACCEPT_MAX_LOAD", os.cpu_count() or 1))  # same default as accept.py
 
 
 def exclusive_patience(env):
@@ -51,7 +51,7 @@ def exclusive_patience(env):
 def jobs():
     value = os.environ.get(JOBS)
     if value is None:
-        return max(1, min(4, os.cpu_count() or 1))
+        return max(1, min(8, os.cpu_count() or 1))  # same default as accept.py
     if not value.isdigit() or int(value) < 1:
         raise ValueError(JOBS + " must be a positive integer")
     return int(value)

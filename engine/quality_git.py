@@ -14,7 +14,7 @@ PRIVATE = re.compile(
 )
 
 
-def snapshot(root, ref="HEAD", *, filenames=None, preserved=None):
+def snapshot(root, ref="HEAD", *, filenames=None, preserved=None, path_limits=None):
     root = Path(root).resolve(strict=True)
     require(root.is_dir() and re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_./-]*", ref), "invalid_source")
     env = dict(
@@ -59,7 +59,15 @@ def snapshot(root, ref="HEAD", *, filenames=None, preserved=None):
     for row in read("ls-tree", "-rlz", rev).split(b"\0")[:-1]:
         attrs, path = row.split(b"\t", 1)
         mode, typ, oid, size = attrs.split()
-        path = path.decode()
+        try:
+            path = path.decode()
+        except UnicodeDecodeError:
+            # Git paths are bytes. Keep the original identity outside the text
+            # namespace, even when a real filename contains U+FFFD.
+            count += 1
+            require(count <= 100000, "quality_source_budget")
+            skipped.append(dict(path=None, path_hex=path.hex(), reason="non-UTF-8 path"))
+            continue
         if path in missing:
             quality_assets.pinned(mode, typ, oid, preserved[path])
             skipped.append(dict(path=path, reason="preserved in Git only"))
@@ -71,6 +79,9 @@ def snapshot(root, ref="HEAD", *, filenames=None, preserved=None):
         total += int(size)
         count += 1
         require(total <= 512 * 1024**2 and count <= 100000, "quality_source_budget")
+        if path_limits is not None and (path not in path_limits or int(size) > path_limits[path]):
+            # The caller checks the tree for omitted targets.
+            continue
         if filenames is not None and path.rsplit("/", 1)[-1] not in filenames:
             continue
         entries.append((path, oid, int(size)))

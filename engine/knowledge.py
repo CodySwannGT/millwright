@@ -162,8 +162,10 @@ def index(c, p):
     import quality_git
     import quality_inventory
     import readiness_inventory
+    import guardrail_inventory
 
     readiness = readiness_inventory.start(c.root)
+    readiness["guardrails"] = {}
     rows, gaps, clients = [], [], []
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
@@ -171,6 +173,8 @@ def index(c, p):
                                                      preserved=p.get("preserved_assets", {}).get(name))
         reports[name] = quality_git.inspect_snapshot(rev, files, skipped)
         readiness_inventory.inspect(readiness, c.root, name, path, rev, files, skipped)
+        native = p["policy"].get("quality", {}).get("native", {})
+        readiness["guardrails"][name] = guardrail_inventory.capture(files, reports[name], name, native)
         sources[name] = rev
         # Store locations and content identities separately from observations.
         inventory[name] = {}
@@ -221,6 +225,7 @@ def index(c, p):
     import quality
 
     quality.ingest(c, p, sources, reports=reports)
+    readiness["guardrail_changes"] = guardrail_inventory.changes(c, p["id"], readiness["guardrails"])
     data = c.blob(canonical(rows).encode())
     return c.put(
         "index",
@@ -349,6 +354,7 @@ def words(value):
 
 
 def search(c, a, *, at=None):
+    import intake
     project = a["project"]
     idx = c.need("index", project)
     at = now() if at is None else at
@@ -360,12 +366,14 @@ def search(c, a, *, at=None):
     # Search evidence and domain language, excluding administrative keys and timestamps.
     fields = ("id", "meaning", "aliases", "links", "rule", "scope", "labels", "answer", "rationale",
               "value", "question", "fields", "options", "recommendation", "evidence", "problem", "success",
-              "requirements", "exclusions", "acceptance", "recovery", "source")
+              "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind in ("term", "decision", "claim", "question", "prd"):
+    for kind in ("term", "decision", "claim", "question", "prd", "intake_question"):
         for f in c.all(kind):
             if f.get("project") != project:
+                continue
+            if kind == "intake_question" and not intake.told(f):
                 continue
             if kind == "decision":
                 f = governing(c, f["id"], project, at)
@@ -467,6 +475,7 @@ def pins(c, t, at=None):
 def brief(c, t, role):
     import checkpoint_context
     import feedback
+    import intake_words
     import ticket_investigation
     import ticket_refinement
     at = now()
@@ -519,6 +528,7 @@ def brief(c, t, role):
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
+        **({"written_context": intake_words.WORKER} if c.get("intake", t["project"]) else {}),
     )
 
 

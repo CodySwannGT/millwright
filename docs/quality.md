@@ -22,10 +22,23 @@ millwright quality inventory --path /absolute/repository --ref HEAD
 millwright project adopt '{"id":"portal","repos":{"app":"/absolute/repository"},"policy":{"quality":{"packs":["react"],"protected":["ui.fixture-import"]}}}'
 millwright record --kind quality_intake --id portal
 millwright quality inventory --project portal
+millwright quality guardrails --project portal
 millwright quality scan --project portal
 ```
 
+Adoption takes an inventory. Use [intake](intake.md) to find out whether an agent new to the project could run it and to write down what is missing.
+
+Use the [guardrail report](guardrails.md) to see which needs the project has covered, whether anyone has seen each one work, and what to offer for the gaps that matter.
+
 Adoption, refresh and indexing attach pinned file hashes, source locations, rule declarations, thresholds, exceptions, overrides, plugins, hooks and design-system leads to the project. Agents see a summary in their work context. The optional path inspection reads local Git objects only. It excludes links, binary content and known private paths. Uncommitted content needs separate inspection. Discovery is static and conservative. Counts include repeated declarations. Dynamic values, tooling defaults, installed hooks, external presets, job wiring and other gaps require independent proof. The [Lisa operation](ops.md#lisa-migration) checks retained inventory hashes before and after ownership transfer. Unknown configurations need review. The synthetic wrapper proofs do not qualify a real migration.
+
+### Git paths with legacy encodings
+
+Git stores path names as bytes. When a full path is not valid UTF-8, adoption and refresh retain it in the repository mirror and leave its content out of text indexing. Use `quality.inventory` for the exact revision and the list of skipped entries. For these names, `path` is null, `path_hex` contains the original path bytes as hexadecimal, and the reason is `non-UTF-8 path`. A readable name containing the literal character U+FFFD has a separate identity.
+
+The text index is incomplete for that revision. With quality packs enabled, the controller defers the baseline scan and keeps any earlier baseline. No scan or training sample is credited for the partial tree. Any existing pins on archived files still have to match exactly. Refresh with a complete tree to resume baseline checks.
+
+Workspaces and worker transfers require every Git path to be representable. `unsupported_path_encoding` stops a new checkout reservation. A project refresh invalidates an existing claim. Checkout also checks every pinned tree before adding the first worktree. Staging preserves the Git index when a legacy name exists only there. A returned change with an unrepresentable path is also refused, including an intermediate commit that introduced the name and later removed it. Review the original bytes with a byte-aware Git tool. An authorized repository maintainer can choose a distinct UTF-8 name, commit the change at the source and then refresh the project. Millwright does not rename the file or infer a character set.
 
 ## Enforce the ratchet
 

@@ -103,11 +103,13 @@ def power():
 def limits():
     """Normalize only the two settings shared by preflight and the installed runner."""
     cpus = os.cpu_count() or 1
-    count = os.environ.get("MW_ACCEPT_JOBS", str(min(4, cpus)))
+    # Eight lanes with the ceiling at the CPU count ran 1.40.38's 1658 cases in 804 s on an idle 18-CPU host,
+    # against 1312-1354 s at four lanes and three quarters, with no failures.
+    count = os.environ.get("MW_ACCEPT_JOBS", str(min(8, cpus)))
     if not count.isdecimal() or int(count) < 1:
         raise ValueError("MW_ACCEPT_JOBS must be a positive integer")
     try:
-        ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", 0.75 * cpus))
+        ceiling = float(os.environ.get("MW_ACCEPT_MAX_LOAD", cpus))
     except ValueError:
         ceiling = math.nan
     if not math.isfinite(ceiling) or ceiling < 0:

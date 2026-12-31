@@ -163,14 +163,14 @@ def _available(c, t, policy):
 def _checkout_floor(c, t):
     """Estimate the minimum size of files materialized for this attempt."""
     from knowledge import git
+    import delivery_inputs
+
     if t.get("role") in ("evaluation", "foreman"):
         return 0
     p = c.need("project", t["project"])
     if p.get("preserved_assets") or p.get("policy", {}).get("omit_private"):
         # Use the same path, mode and object checks as sparse checkout. Measure
         # the actual workspace separately after preparation and after edits.
-        import delivery_inputs
-
         pins = {name: "refs/heads/" + p["branch"] for name in p["mirrors"]}
         return sum(size for *_, size in delivery_inputs.entries(p, pins, git))
     size = 0
@@ -178,7 +178,10 @@ def _checkout_floor(c, t):
         tree = git(mirror, "ls-tree", "-rzl", "refs/heads/" + p["branch"], binary=True)
         for line in tree.split(b"\0"):
             if line:
-                length = line.split(b"\t", 1)[0].split()[-1]
+                meta, path = line.split(b"\t", 1)
+                # A reservation is only useful if checkout can represent the whole tree.
+                delivery_inputs.path_text(path)
+                length = meta.split()[-1]
                 if length.isdigit():
                     size += int(length)
     return size

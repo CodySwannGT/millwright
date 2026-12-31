@@ -107,6 +107,10 @@ def inventory(p, limit=10 << 20, *, hashes=False):
     size = 0
     files = {}
     for f in (p / "source").rglob("*"):
+        try:
+            f.name.encode()
+        except UnicodeEncodeError:
+            raise RuntimeError("unsupported_path_encoding") from None
         require(not f.is_symlink() and f.name.lower() != ".git", "invalid entry")
         if f.is_dir():
             continue
@@ -408,6 +412,13 @@ def work(a):
     lease = json.loads(private(p / "lease"))
     require(lease["instance"] == a.instance and lease["expires"] > time.time(), "stale lease")
     inventory(p, lease.get("limit", 10 << 20))
+    # An index can contain names that this filesystem cannot represent.
+    # Check all components before staging could silently drop such an entry.
+    for repo in lease["bases"]:
+        try:
+            git(p, repo, "ls-files", "-z")
+        except UnicodeDecodeError:
+            raise RuntimeError("unsupported_path_encoding") from None
     patches = {}
     for repo in lease["bases"]:
         git(p, repo, "add", "-f", "-A", ".")

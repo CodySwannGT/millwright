@@ -10,7 +10,7 @@ from operations import READINESS as OPS
 
 OPERATIONS = {"intake", "delivery", "automation", "worker", "integration"}
 OUTCOMES = {"objective", "experiment", "factory"}
-NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement"}
+NAMED = {"instrumentation", "effort", "feedback", "path", "proxy", "capability", "worker", "integration", "objective", "experiment", "decision", "check", "measurement", "guardrail"}
 
 
 def validate(a):
@@ -49,6 +49,10 @@ def validate(a):
             if kind == "capability" and "expect" in item:
                 require(item["expect"] in ("required", "restricted"), "invalid_need")
                 keys.add("expect")
+        if kind == "guardrail":
+            from guardrail_questions import AREAS
+
+            require(item["id"] in AREAS, "invalid_need")
         if kind == "measurement":
             import metrics
             import metric_events
@@ -218,6 +222,7 @@ def report(c, p, selected=None, observations=None, only=None):
     import readiness_outcomes
     observations = observations or readiness_outcomes.measurements(c)
     missions, cache, actions, references = [], {}, {}, {}
+    covered = None
     declared = definitions(c, p)
     env = dict(kind="environment")
     if only is None:
@@ -241,6 +246,10 @@ def report(c, p, selected=None, observations=None, only=None):
                         and (need["id"], need["environment"]) in restricted):
                     cache[key] = [row("blocked", "conflicting_expectations", "human",
                                       "Resolve conflicting mission requirements. Keep the restriction in force.")]
+                elif need["kind"] == "guardrail":
+                    import guardrails
+                    covered = covered or guardrails.coverage(c, p)
+                    cache[key] = guardrails.mission(covered, need["id"])
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:
@@ -259,6 +268,10 @@ def report(c, p, selected=None, observations=None, only=None):
                     # Missing experiment authority is a separate human decision.
                     kind = "objective"
                 scope = need.get("environment") or need.get("outcome") or need.get("sample") or check.get("action")
+                if kind == "embedded" and "proposal" in check["evidence"]:
+                    # Retain a single episode per repository and reason, including
+                    # across unrelated commits, holds and declined proposals.
+                    scope = check["evidence"]["proposal"]["repository"]
                 if kind == "instrumentation":
                     scope = [need["route"], need["metric"]]
                 identity = digest([p["id"], kind, name, scope, check["reason"]])
@@ -303,8 +316,13 @@ def reconcile(c, p, *, create=True, only=None, ingest=False, observations=None):
     if not create and not active:
         return
     result, actions, references = report(c, p, only=only, observations=observations)
+    # A stale or incomplete mirror is neither recovery nor a new proposal.
+    # Preserve prior tickets (including holds and dismissals) until a complete
+    # comparison or an explicit mission change resolves the episode.
+    uncertain = any(action["kind"] == "embedded" and "proposal" not in references[key][0]["evidence"]
+                    for key, action in actions.items())
     for key, gap in active.items():
-        if key in actions:
+        if key in actions or (uncertain and gap["action"]["kind"] == "embedded"):
             continue
         ticket = c.get("ticket", gap.get("ticket"))
         if ticket and ticket["rev"] == 1 and not ticket["authorized"] and ticket["state"] == "submitted":
@@ -315,6 +333,8 @@ def reconcile(c, p, *, create=True, only=None, ingest=False, observations=None):
                 work.transition(c, task, "cancelled", "standing outcome recovered or replaced", authorized=False)
         c.put("mission_gap", key, dict(gap, active=False), gap["rev"])
     for key, action in actions.items():
+        if uncertain and action["kind"] == "embedded":
+            continue
         info = {k: v for k, v in action.items() if k != "ticket"}
         prior = active.get(key)
         check = next((r for r in references[key] if r["kind"] == "objective"), references[key][0])
@@ -332,12 +352,16 @@ def reconcile(c, p, *, create=True, only=None, ingest=False, observations=None):
             # No claim rights, write scope, tracker link or execution profile are delegated by a gap.
             title = ("Investigate standing " + subject if watched else
                      "Restore " + subject + " · " + action["reason"])
-            task = work.submit(c, dict(project=project, kind="readiness", source="mission.scan", dedup=uid(),
-                                      title=title,
-                                      value="Unblock " + ", ".join(action["missions"]),
-                                      instructions=action["next"], scope=[], authorized=False,
-                                      acceptance=["Verify " + subject + " through mission.status",
-                                                  "Confirm the original evidence gap is closed"]))
+            request = dict(project=project, kind="readiness", source="mission.scan", dedup=uid(), title=title,
+                           value="Unblock " + ", ".join(action["missions"]),
+                           instructions=action["next"], scope=[], authorized=False,
+                           acceptance=["Verify " + subject + " through mission.status",
+                                       "Confirm the original evidence gap is closed"])
+            if action["kind"] == "embedded" and "proposal" in check["evidence"]:
+                import readiness_inventory
+                request.update(readiness_inventory.upgrade_request(check))
+            refresh = request.pop("embedded_refresh", None)
+            task = work.submit(c, request, embedded_refresh=refresh)
             ticket = task["id"]
             action["ticket"] = ticket
             for check in references[key]:
@@ -453,11 +477,15 @@ def handle(c, op, a):
     p = c.need("project", safe(a.get("project")))
     project = p["id"]
     if op == "mission.status":
-        require(set(a) <= {"project", "id"}, "invalid_mission")
+        require(set(a) <= {"project", "id", "guardrails"} and type(a.get("guardrails", False)) is bool,
+                "invalid_mission")
         from delivery_transport import announcement_readbacks
         result = report(c, p, safe(a["id"]) if "id" in a else None)[0]
         if "id" not in a:
             result["announcement_readbacks"] = announcement_readbacks(c, project)
+        if a.get("guardrails"):
+            import guardrails
+            result["guardrails"] = guardrails.report(c, p)
         return result
     if op == "mission.scan":
         require(set(a) == {"project"}, "invalid_mission")

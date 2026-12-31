@@ -153,10 +153,8 @@ def observe(path, c):
     if c["provider"] == "aws":
         if (path / "recovery-storage.json").exists():
             import factory_recovery
-            ok, cause = factory_recovery.archive_status(path, c, receipt)
-            add("backups", ok, cause or "offsite_archive_unverified", factory_recovery.STEPS.get(
-                cause, "Check the recovery timer, role and latest S3 version. Rehearse restoration separately."),
-                state="partial", kind="s3")
+            ok, cause, step = factory_recovery.archive_report(path, c, receipt)
+            add("backups", ok, cause or "offsite_archive_unverified", step, state="partial", kind="s3")
             add("restore", **factory_recovery.drill_status(path, receipt))
         from factory_access import readiness
         data.update(readiness(path, c, receipt))
@@ -226,7 +224,12 @@ def adopt(path, c, cfg, approval):
                         effect="Inventory and mirror local Git sources on the target. No client checkout writes.")
         expected = sha(encode(proposal))
         if approval is None:
-            return dict(proposal, plan_sha256=expected)
+            import enroll_placement
+            status = read(path / "status.json") if (path / "status.json").is_file() else {}
+            here = {x["project"] for x in status.get("checks", []) if x["id"] == "project" and "project" in x
+                    and x["reason"] != "project_missing"} - {cfg["id"]}
+            why = ["This command cannot compare who can open the projects. The list comes from the last status."]
+            return dict(proposal, placement=enroll_placement.ask(cfg["id"], here, why), plan_sha256=expected)
         if approval == expected:
             # Older hosts ignore unknown project fields. Require an ownership-aware host.
             return remote(c, receipt, dict(op="adopt-v2", project=project, instance=receipt["controller"], approval=approval))

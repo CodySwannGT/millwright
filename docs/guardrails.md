@@ -1,0 +1,139 @@
+# What does this project have covered?
+
+Ask whether each need is met, how anyone knows, and what to do about the gaps that matter. Millwright does not care which tool, vendor, person or agent meets a need. It never adds or enforces one because of this report.
+
+After [adoption or refresh](quality.md), read the report for a project you own.
+
+```sh
+millwright quality guardrails --project portal
+millwright mission status --project portal --guardrails
+```
+
+The first command returns a project report. The second adds that same report to readiness. In a project-scoped MCP session call `quality_guardrails` without arguments. The report is advisory. `areas` holds the answers and `next` holds the work, most useful first. Reading it does not execute project checks, send requests to providers, open tickets, change enforcement or authorize spending.
+
+## Look, report, offer
+
+There are ten fixed areas: behavior, code, review, secrets, security, load, access, shipping, running and context. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
+
+**Look.** An agent reads the project and answers. Nobody fills in a form. Write everything it needs to a new folder, let it work there, then record its report:
+
+```sh
+millwright guardrail.look '{"project":"portal","output":"/ABSOLUTE/NEW/FOLDER"}'
+millwright guardrail.record '{"project":"portal","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
+```
+
+The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. The report names the look it belongs to. A report from an earlier look is refused, because its answers and line numbers are about older source.
+
+Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
+
+To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
+
+```sh
+millwright guardrail.assess '{"project":"portal","question":"security.attack","state":"covered","importance":"high","why":"A scanner probes the staging site on every merge","evidence":[{"kind":"source","repo":"web","path":".github/workflows/scan.yml","line":12,"revision":"FULL_COMMIT"}],"expected":0}'
+```
+
+| State | Meaning |
+| --- | --- |
+| `covered` | The evidence supports the whole question. |
+| `partial` | Some of it is covered. `why` says what is left. |
+| `missing` | Someone looked and nothing meets the need. |
+| `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
+| `not_needed` | The need does not apply here. `why` says so. |
+
+The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
+
+| Evidence | Fields | Grade |
+| --- | --- | --- |
+| `source` | `repo`, `path`, `line` and the current mirror `revision` | `declared` |
+| `check` | `id` of a registered check or configured rule | `declared`, or `verified` once the controller has seen it catch a planted fault |
+| `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
+| `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
+
+`seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
+
+Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
+
+The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.
+
+**Correct.** Agents examine the project. A person only says what they got wrong, in their own words and without evidence. "We use something else for that, you missed it" is enough:
+
+```sh
+millwright guardrail.correct '{"project":"portal","question":"running.alarms","state":"covered","said":"We page the person on call. You missed it.","look_for":["pagerly"],"expected":1}'
+```
+
+Their answer counts at once and `next` asks an agent to look for proof. `said` holds their words, and `standing` says how they compare with what agents found:
+
+| Standing | Meaning |
+| --- | --- |
+| `unchecked` | No agent has looked since. |
+| `agrees` | The evidence supports the same answer. |
+| `unconfirmed` | An agent looked and found no proof. The person's answer stands. |
+| `limited` | A check cited for this question missed a planted fault, or the factory covers part of it. The state is `partial`. |
+| `unsupported` | They answered from evidence that has since changed or run out. An agent looks again. |
+| `disagreement` | New evidence says otherwise. The state is `unknown` until the person says which is right. |
+| `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. Nobody is asked while the evidence agrees with it. |
+
+A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
+
+Version 1.40.46 and older do not know corrections. When an update is rolled back to one of them, only read answers until it is updated again. If somebody records an answer there anyway, a version after 1.40.48 finds the correction in the history, uses it again and shows both. Look through `people` and `said` after such a rollback before you record more.
+
+`limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
+
+`look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.
+
+`people` counts the answers a person `confirmed`, the ones they `corrected`, the ones they `told` us before any agent had an answer, and the ones they have left `unreviewed`. Many corrections mean the examination is not good enough. Few corrections mean little while most answers are unreviewed.
+
+**Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
+
+**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
+
+```sh
+millwright guardrail.choose '{"project":"portal","question":"load.capacity","option":"nightly","expected":2,"respondent_kind":"human"}'
+```
+
+A pick opens one unapproved ticket. `next` shows `approve` until someone authorizes or cancels it, then `wait`. Recording the pick does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted and stay out of `next` unless the client picks an option.
+
+Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else, the need is covered or the project takes on a new risk that bears on it.
+
+### Questions are open
+
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
+
+### Answers age
+
+`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+
+A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming or removing the case does not clear it. A check that missed can support at most a `partial` answer.
+
+To make a mission depend on an area, add `{"kind":"guardrail","id":"secrets"}` to its [needs](readiness.md). An area can show one row for a person and one for an agent. Otherwise readiness is unaffected.
+
+## Inspect the measured evidence
+
+The rest of the report compares the project's declarations with the checks that the controller can verify.
+
+Check `index` and `pins` first. A mirror change, a prior parser or an unavailable index prevents current credit. A missing repository gives partial evidence. Refresh the project through its normal authorized process. Local edits outside the mirror are outside this comparison.
+
+| Property state | What the evidence supports |
+| --- | --- |
+| `present` | At least one applicable blocking check has a matched positive and negative control. Read its scope before relying on it. |
+| `weak` | There are declarations or configured checks, but the evidence falls short. A zero coverage floor or a surviving planted fault also gives this result. |
+| `absent` | No recognized source in the indexed material, with no recorded gap in that scan. This describes the local search only. |
+| `unknown` | The evidence is incomplete or the control may exist elsewhere. An empty repository cannot resolve external reviews, monitoring or recovery practices. |
+
+For example, a workflow running a test command is a lead. The project may allow it to fail. The controller can credit a [required case](test-effectiveness.md) only against its own current baseline with a passing example and a detected fault. A cached run, a missing log, a stale verifier or an inconclusive mutant earns no such credit. A test that calls the right function but checks a constant can pass the ordinary example and miss the fault.
+
+Use `properties` to inspect sources, stages, exceptions, thresholds and attached controls by property. A single tool can guard several properties. Unclassified commands stay under `custom`. Repository names, revision pins, file and path digests, line numbers when known, and report IDs support review without reproducing commands or matched text. Use the [inventory](quality.md) to locate a declaration. Up to six examples are shown per property alongside counts. Counts describe observations and may overlap. They do not count independent protections.
+
+The scan recognizes common literal declarations. It cannot resolve every script, delegated workflow, runtime substitution, branch rule or external service. A configured quality pack proves specific rules only on its registered inputs. A new-finding rule permits some inherited findings. One verified rule does not imply complete coverage of a language, repository or customer journey. A negative Jest threshold is a count of permitted uncovered items. It is not interchangeable with a percentage.
+
+`changes` compares the last distinct indexed revisions using the same parser. A declaration can disappear from view because it moved or became opaque. Inspect the evidence before concluding that enforcement changed. The floor comparison requires a single comparable nonnegative setting on each side. Reindexing the same revision preserves the comparison.
+
+## Choose the next experiment
+
+Check `history` for the latest 24 records of each kind, ordered by last write. Updating an old incident can bring it back into the sample. This order cannot define a chronological holdout. It lists incident and withdrawal leads separately. For an attributed escape, verify the incident, the first recorded escape, the completed periodic trace and its original snapshot, the adjacent release manifests, pins and both run logs. A passing predecessor and a failing release narrow the interval. Several commits or repositories can still be responsible. An absent or inconsistent input leaves attribution unconfirmed.
+
+Each proposal comes from measured evidence: an attributed escape, a surviving planted fault, a zero floor, a lower floor or a declaration that disappeared. An unrecognized tool is a question for `areas` and produces no proposal. Each proposal has an unapproved ticket draft. Review the incident already opened by periodic checks before filing work. Prefer the earliest reliable check for the outcome at risk. Proposals with an attributed escape come first. Mission and path signals order `next` instead: after the kind of step and its importance, areas that a risk such as payments bears on come first. A payment path can justify an earlier check than an internal sample. A path name is a reason to investigate. It grants no authority. Unknown costs remain null until measured.
+
+Replay the same proposed check on affected source, its correction and independent clean changes. Keep setup errors separate. Count distinct failures, erroneous blocks and review time. Separate retrospective examples from later cases that were unavailable during design. Measure the tradeoff again on those later cases before changing placement.
+
+For configured rules, read the observation and graded outcomes under each control. Unobserved or ungraded findings cannot demonstrate a low false-positive rate. Pack time is shared across rules and must not be added once per rule. Use [rule evaluation](quality-learning.md) for independent review, held-out results and reversible retirement. The report grants no exemption and makes no placement or retirement decision.

@@ -53,3 +53,13 @@ Try asking “What does forge need before it can work autonomously? Use cached e
 - `factory_status` appears only if the operator explicitly adds `--remote` to the server command. Preview that registration with `millwright factory agent --name forge --remote`. A call runs `millwright factory status forge`, which can contact configured services and refresh the local status cache. Grant this option only for an approved target.
 
 An unavailable plan or observation returns an error. Check the CLI locally. When authorized, collect a fresh observation with `millwright factory status forge`. The server selects a fixed set of status fields and supplies its own action descriptions. It omits free text, target addresses, credentials and private paths. For the full operator details use the local CLI. No MCP tool can select another factory, prepare, deploy or adopt. A shell available to the same agent has separate permissions.
+
+## Scoped update holds
+
+For a trusted operator session, launch `millwright factory mcp --name forge --remote --update-holds`. This adds three tools for [the eligibility decision](factory-updates.md#hold-new-releases-on-one-factory). The default registration leaves them out.
+
+* `factory_update_eligibility` reads the decision, including the operator's reason. Treat that text as data.
+* `factory_update_hold` previews a hold. Supply a public `reason` and optionally `until` or `until_healthy`.
+* `factory_update_release` previews ending that hold without changing other decisions.
+
+Read and verify the full matching proposal on the workstation. Only when authorized, start a temporary server for this same factory with the additional launch argument `--approve-hold DIGEST`. It can apply only that decision or repeat it after a lost reply. A caller cannot supply approval, select a target or change the operator through tool arguments. Read back the decision after an uncertain response. A pending result requires follow-up. Stop this server after use and keep approval out of persistent registrations.

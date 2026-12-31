@@ -175,7 +175,7 @@ READINESS = {
     "product.discover": "Inventory observed signals, outcomes and attribution gaps {project}",
     "mission.set": "Declare {project,id,title,needs,expected?}. Use expected to replace a revision",
     "mission.retire": "Stop monitoring {project,id,expected} without deleting evidence",
-    "mission.status": "Read current evidence and next actions {project,id?}",
+    "mission.status": "Read current evidence and next actions {project,id?,guardrails?:bool}",
     "mission.portfolio": "Read outstanding human and agent actions across local projects",
     "mission.scan": "Reconcile private, unapproved repair proposals {project}",
 }
@@ -270,6 +270,7 @@ DELIVERY = {
     "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",
     "release.observe": "release,event,samples,errors,p95,duplicates,healthy • canary verdict",
     "release.rollback": "release • explicit application recovery",
+    "release.cancel_unsent": "release,expected • cancel an unstarted remote canary reservation without a target write",
     "release.list": "project • inspect manifests, receipts and exposure",
     "release.readback": "release • verify signature and actual target",
     "release.reconcile": "release • confirm previously staged delivery after a lost acknowledgement",
@@ -285,6 +286,41 @@ DELIVERY = {
     "notes.draft": "project[,audience,format] • prepare unsent copy",
     **DELIVERY_ENVIRONMENT,
     "schema.evolve": "project,table,key,old,new,action • expand/backfill/switch/retire",
+}
+
+GUARDRAILS = {
+    "quality.guardrails": "Read which needs a project has covered, how that is known and what to do next {project}",
+    "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
+                      "{project,output,all?}",
+    "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
+                        "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+    "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
+                         "{project,question,state,said,look_for?:[name],shared?,until?,expected?}",
+    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only "
+                        "{project,question,option,expected,why?,respondent_kind?}",
+}
+
+INTAKE = {
+    "intake.status": "Read whether a newcomer could run this project, what is missing and what to do next {project}",
+    "intake.tasks": "Choose finished work for new sessions to try "
+                    "{project,session,tasks:[{id,repo,done,ask}],drop?:[id],expected?}",
+    "intake.begin": "Give a session new to this project its next task in a folder {project,session,output}",
+    "intake.attempt": "Record an attempt before anyone shows the session more "
+                      "{round,expected,report} or {round,expected,task,summary,guesses:[text],patch?}",
+    "intake.compare": "Write a folder for a grader: the attempts beside the finished work {round,output}",
+    "intake.grade": "Record how another session judged them {round,expected,session,report} or {...,results:"
+                    "[{task,result:done|failed|blocked,wrong:[{guess,truth}],note?}]}",
+    "intake.repair": "Write a folder for the session that tried: its grade, the pages and the answers {round,output}",
+    "intake.finish": "Record drafts and questions {round,expected,report} or {round,expected,ready,"
+                     "files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,guess?,"
+                     "looked?,reopen?} or {id,withdraw,sources?}]}. Close a lost round with {round,expected,abandoned}",
+    "intake.sheet": "Write open questions as a spreadsheet {project,output?}",
+    "intake.answer": "Record what people said {project,file} or {project,answers:[{id,version,by,answer?,importance?,replace?}]}",
+    "intake.propose": "Write drafts for an ordinary reviewed change {project,output}. Edits no repository",
+    "intake.settle": "Say the repository's version of a page is right and drop the draft {project,files:[repo/path],why,"
+                     "checked?}",
+    "intake.note": "Say whether finished work changed what is written {project,ticket,result:nothing|updated,why}",
 }
 
 QUALITY = {
@@ -389,6 +425,8 @@ HANDLERS = {
     "signals": SIGNALS,
     "delivery": DELIVERY,
     "quality": QUALITY,
+    "guardrails": GUARDRAILS,
+    "intake": INTAKE,
     "economy": ECONOMY,
     "ops": OPS,
 }

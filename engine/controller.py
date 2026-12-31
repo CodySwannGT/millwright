@@ -147,6 +147,8 @@ def invoke(q, *, timer=False):
                     "improvement.next",
                     "ticket.refine",
                     "mission.status",
+                    "quality.guardrails",
+                    "intake.status",
                     "objective.result",
                     "capability.inventory",
                     "github.inventory",

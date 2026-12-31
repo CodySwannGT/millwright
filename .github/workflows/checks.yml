@@ -10,6 +10,31 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  # Named after the need. main requires this name, so the scanner behind it can change.
+  secrets:
+    name: Secret check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Install the scanner
+        run: |
+          mkdir "$RUNNER_TEMP/scanner" && cd "$RUNNER_TEMP/scanner"
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 -o scanner.tar.gz \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
+          echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  scanner.tar.gz" | sha256sum -c -
+          tar -xzf scanner.tar.gz gitleaks
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Prove that a planted credential is stopped
+        run: python3 -IB .github/test_secret_check.py -v
+      - name: Check the new commits
+        env:
+          OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
   verify:
     name: Build and smoke test
     runs-on: ubuntu-24.04
@@ -59,7 +84,7 @@ jobs:
           age-keygen --version
           export MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests"
           python3 -B "$GITHUB_WORKSPACE/.github/smoke.py" --cache \
-            test_rollout test_rollout_receiver test_check_placement test_assurance.Periodic \
+            test_rollout test_rollout_receiver test_check_placement test_assurance.Periodic test_assurance.Placement \
             test_environment_readiness test_effectiveness.Effectiveness.test_controlled_price \
             test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_archive_multipart test_stale_install \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
@@ -68,9 +93,9 @@ jobs:
             test_backup_concurrency.SnapshotBoundary.test_incomplete_frozen_data_cannot_be_published \
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
             test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \
-            test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_publisher_restore test_github_report test_github_attempt test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_workspace_recovery test_workspace_storage test_github_app test_github_actions test_factory_github test_verification_work test_factory test_lisa test_enroll test_preserved_assets test_enroll_inventory test_enroll_github \
+            test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_publisher_restore test_github_report test_github_attempt test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_workspace_recovery test_workspace_storage test_github_app test_github_actions test_factory_github test_verification_work test_factory test_lisa test_enroll test_issue_ownership test_preserved_assets test_enroll_inventory test_enroll_github \
             test_ops_retirement test_lisa_source \
-            test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_infrastructure \
+            test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_github test_gateway_aws test_checkpoint_layout \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
             test_replay_outcomes test_ci_outcomes test_standing_outcomes test_outcome_samples test_discovery \
@@ -88,15 +113,18 @@ jobs:
             test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
+            test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \
+            test_quality.Quality.test_refresh_keeps_asset_checks_with_new_and_existing_legacy_names \
+            test_quality.Quality.test_opaque_name_cannot_stand_in_for_a_pinned_asset \
             test_quality.Quality.test_adoption_and_candidate \
             test_quality.Quality.test_greenfield_and_protected \
             test_factory_updates.Host.test_current_check_keeps_every_copy_when_the_running_release_is_unknown \
             test_factory_updates.Host.test_cleanup_stops_on_a_changed_or_lost_running_release \
             test_factory_updates.Host.test_cleanup_rechecks_the_running_release_for_each_removal \
-            test_quality.Quality.test_retirement_and_rollback test_quality_learning test_guidance \
+            test_quality.Quality.test_retirement_and_rollback test_quality_learning test_guidance test_readiness_inventory \
             test_guidance_facts test_guidance_patterns test_friction.Episodes test_quality_portfolio \
             test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources test_route_time \
-            test_question_notify test_quality_mcp test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
+            test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_intake test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
             test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \
             test_runtime.Runtime.test_agent_ownership test_runtime.Runtime.test_delegated_authority \
