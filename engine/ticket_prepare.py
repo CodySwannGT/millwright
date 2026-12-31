@@ -24,7 +24,8 @@ CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
 # Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
-YES = {"yes", "yes please", "yes thanks", "yes thank you", "yep", "yeah", "y", "ok", "okay", "sure", "agreed", "as recommended"}
+YES = {"yes", "yes please", "yes thanks", "yes thank you", "yes do it", "yep", "yeah", "y", "ok", "ok thanks", "okay", "okay thanks",
+       "sure", "agreed", "as recommended", "go ahead", "looks good", "sounds good"}
 NO = {"no", "nope", "keep"}
 WHAT = dict(value="what this is for", scope="which files may change", acceptance="the result",
             verification="how to check the result", instructions="how to do it")
