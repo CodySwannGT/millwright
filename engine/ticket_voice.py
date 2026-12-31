@@ -18,6 +18,9 @@ REFUSED = ("The answer seems to hold a password or a key, so it was not taken. P
            "password or key wherever it is used, and answer without it.")
 ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
 STOPPED = "An agent began with this and could not finish it (`{}`). Somebody who runs the factory has to look at it."
+APPROVAL = "This needs a yes from the people who run the factory before work starts, because {}. There is nothing to do here."
+BIG = dict(start_risk="it could do harm if it goes wrong", start_budget="it is bigger than what may start by itself",
+           start_chain="it came out of a long row of other tickets")
 WORKING = ("planning", "implementing", "verifying", "integrating", "integrated", "observing")
 STUCK = ("An agent could not work out what to change here, or how to tell that it worked. Please describe the result you "
          "want and where it should show, in the text of this ticket.")
@@ -92,6 +95,15 @@ def _given_up(c, t):
     return row["why"] if final and row["text"] == ticket_start.text(t) and not t.get("attempt") else None
 
 
+def _too_big(c, t):
+    """Only the owner can start this one. Whose ticket it is, or how old, is no news for the people on it."""
+    import work
+
+    if t.get("authorized") or t.get("attempt") or t["state"] not in work.CLAIMABLE:
+        return None
+    return next((BIG[r] for r in ticket_start.reasons(c, c.need("project", t["project"]), t, admit=False) if r in BIG), None)
+
+
 def _stopped(c, t):
     """Work that ended without a result, and nothing took it up again."""
     last = c.get("attempt", t.get("last_attempt") or "", {})
@@ -103,7 +115,7 @@ def _wanted(c, t, rule, row, open_questions):
         # What was finished before the owner turned this on is no news.
         ended = c.get("attempt", t.get("last_attempt") or "", {}).get("ended", 0)
         return "done" if row.get("wanted") or ended >= rule["tell_since"] else None
-    if open_questions or _given_up(c, t) or _stopped(c, t):
+    if open_questions or _given_up(c, t) or _stopped(c, t) or _too_big(c, t):
         return "person"
     return "working" if t.get("attempt") or t["state"] in WORKING else None
 
@@ -191,7 +203,8 @@ def _one(c, t, rule, route):
 def _text(c, t, pending, mine):
     """What a person has to know, and which questions it holds."""
     if mine:
-        rows = [q["question"].removeprefix(t["title"][:80] + ": ") for q in mine]
+        # An agent's words call nobody by name.
+        rows = [q["question"].removeprefix(t["title"][:80] + ": ").replace("@", "@\u200b") for q in mine]
         lead = "Before work can start, one decision is needed:" if len(rows) == 1 else f"Before work can start, {len(rows)} decisions are needed:"
         return "\n".join([lead, "", *(f"{n}. {row}" for n, row in enumerate(rows, 1)), "",
                           "Please answer in a comment here. \"As recommended\" is enough."]), {q["id"]: digest(q["question"]) for q in mine}
@@ -199,7 +212,9 @@ def _text(c, t, pending, mine):
         return ELSEWHERE, {}
     if why := _given_up(c, t):
         return SECRET if "credential" in why else STUCK, {}
-    return STOPPED.format(t["cause"]), {}
+    if _stopped(c, t):
+        return STOPPED.format(t["cause"]), {}
+    return APPROVAL.format(_too_big(c, t)), {}
 
 
 def _comment(c, route, key, name, body):

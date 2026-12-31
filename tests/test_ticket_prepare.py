@@ -213,13 +213,13 @@ class Prepare(Case):
 
     def test_the_agent_is_still_there_when_the_setting_comes_back(self):
         a = dict(project="shop2")
-        for tickets in ("ask", "everything"):
+        for key, tickets in (("1", "ask"), ("2", "everything")):
             rule = self.c.need("ticket_start", "shop2")
             a.update(tickets=tickets, expected=rule["rev"])
             self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
             self.assertEqual(self.c.need("ticket_start", "shop2")["agent"], rule["agent"])
             self.offset += 5
-            self.new(tickets)
+            self.new(key, title="Hours " + key)
             self.assertEqual(self.turn(), int(tickets == "everything"))
 
     def test_how_to_tell_that_it_worked_stays_as_a_person_corrected_it(self):

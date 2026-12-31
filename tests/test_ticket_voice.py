@@ -362,6 +362,31 @@ class Voice(Case):
         self.assertIn("could not finish it (`agent_failed`)", note["text"])
         self.assertEqual(self.status(), "Needs input")
 
+    def test_a_ticket_that_needs_the_owners_yes_says_so(self):
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill=dict(FILL, risk="high"))]
+        self.new()
+        self.issue("2", who="customer")
+        self.sync()
+        self.turn()
+        for _ in range(3):
+            self.speak(later=400)
+        note, = self.notes["1"]
+        self.assertIn("could do harm", note["text"])
+        self.assertEqual((self.status(), self.status("2"), list(self.notes)), ("Needs input", "Todo", ["1"]))
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.speak(later=400)
+        self.assertEqual(self.status(), "Todo")
+
+    def test_a_question_calls_nobody_by_name(self):
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill={}, ask=[dict(question="Is @everybody-team right?", recommendation="Yes")])]
+        self.new()
+        self.turn()
+        self.speak()
+        self.assertIn("Is @\u200beverybody-team right?", self.notes["1"][0]["text"])
+
     def test_every_answer_is_heard_when_many_tickets_wait(self):
         self.turn_on(tell=TELL)
         for n in range(8):

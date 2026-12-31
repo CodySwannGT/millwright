@@ -102,7 +102,7 @@ Leave out what you do not want. The tracker connection must be allowed to write 
 - **What counts is their own words.** Quoted or copied lines of the question are left out. The answer is taken once. Changing or deleting the comment later changes nothing. If it settles nothing, the agent reads what was written since and asks again. An answer that seems to hold a password is not taken, and the ticket says so.
 - **The status** shows that the ticket is being worked on, needs a person or is done. After an answer the ticket goes back to where it was.
 - **Only questions from the agent that fills in tickets** are written on the ticket. A question for other people stays where it was asked, and the ticket only says that a decision is open. While `ask` is on, that agent does not see comments from outside the team, so that nobody there can steer what is asked.
-- **When an agent gives up**, work stops without a result, or a ticket seems to hold a password, the ticket says so once. A fault that can pass bothers nobody.
+- **When an agent gives up**, work stops without a result, only the owner can start it, or a ticket seems to hold a password, the ticket says so once. A fault that can pass bothers nobody.
 - **What was finished before** you turned this on is left alone.
 - **The factory does not argue.** If somebody moves the ticket, it stays there until something new happens.
 - **Where the factory puts a ticket is nobody's yes.** With `chosen`, only a person's move to a `ready` status counts.
