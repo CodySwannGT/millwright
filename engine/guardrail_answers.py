@@ -130,16 +130,18 @@ def _registered(p):
             | quality._owners(policy.get("quality", {})).keys())
 
 
-def _survivors(c, p):
+def _survivors(c, p, dropped=()):
     """Checks with a planted fault that no later measurement has caught, on any revision.
 
     A later commit ends the credit for a pass. It does not repair a check that missed.
-    Each case answers for itself, so one case passing cannot excuse another.
+    Each case answers for itself, so one case passing cannot excuse another. Dropped checks have left the
+    policy. Renaming or removing one does not repair what it missed.
     """
     import assurance
     import delivery_cases
 
-    required = {name: set(spec.get("cases", [])) for name, spec in assurance.local_checks(p["policy"]).items()}
+    required = {name: set() for name in dropped} | {
+        name: set(spec.get("cases", [])) for name, spec in assurance.local_checks(p["policy"]).items()}
     pending, outcomes, missed = set(required), defaultdict(dict), set()
     for row in c.db.execute("""SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
                                AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%')
@@ -396,9 +398,8 @@ def view(c, p, index, records, verified, risks):
     cited = {(i["repo"], i["path"]) for r in rows.values() for i in r["evidence"] if i["kind"] == "source"}
     found, unreadable = _lines(p, pins, cited)
     lines = {name: _places(rows) for name, rows in found.items()}, unreadable
-    checks = any(i["kind"] == "check" for r in rows.values() for i in r["evidence"]) or any(
-        (r.get("said") or r.get("heard") or {}).get("checks") for r in rows.values())
-    registered, missed = _registered(p), _survivors(c, p) if checks else ()
+    checks, registered = corrections.cited(*rows.values()), _registered(p)
+    missed = _survivors(c, p, checks - registered) if checks else ()
     controls = defaultdict(list)
     for _, row in verified:
         controls[row["rule"]].append(row)
@@ -429,9 +430,9 @@ def view(c, p, index, records, verified, risks):
             # An open ticket needs an answer from a person even after the gap changed.
             if step != "approve" and _open(c, choice or {}) and not ticket.get("authorized"):
                 todo.append("approve")
-            if standing not in (None, "agrees", "limited"):
+            if standing not in (None, "agrees", "limited", "unsupported"):
                 reason = "person_" + (standing if standing in corrections.ASK else "said")
-            todo = corrections.steps((record or {}).get("said"), standing, todo)
+            todo = corrections.steps(corrections.word(record), standing, todo)
             evidence = [*items, *own]
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
@@ -592,7 +593,10 @@ def assess(c, p, a, context):
         data["choice"] = choice
     # What a person said about a starting question also speaks to the one that takes its place.
     data = corrections.carry(prior, data, c.get(KIND, key(p["id"], starter)) if starter and starter != before else None)
-    return c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
+    saved = c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
+    if before and before != starter:
+        corrections.give_back(c, p, before, saved)
+    return saved
 
 
 def choose(c, p, a, risks, areas):
