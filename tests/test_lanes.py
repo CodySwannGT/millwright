@@ -564,6 +564,145 @@ class Lanes(fixture.Case):
         self.assertFalse(self.c.need("ticket", issue["id"])["authorized"])
         self.assertEqual("sync_pending", self.c.need("ticket", root["id"])["state"])
         lanes.check_restore(self.c, 5, self.c.all("project"))
+    def chain(self):
+        root, _, _, args = self.hosted_port()
+        middle = self.execute(self.approve("lanes.bind", **args))
+        return root, middle, self.pending(middle)
+
+    def refresh_issue(self, t, revision, *, closed=False, title="Verify the change", body=""):
+        import signals
+        rows = [("17", revision, title, closed, 0, body)]
+        with patch.object(signals, "tracked", return_value=rows):
+            self.assertTrue(self.call("integrations.sync", {"id": "qa-issues"})["complete"])
+        return self.c.need("ticket", t["id"])
+
+    def confirmation(self, t):
+        return dict(self.permissions(t), reason="The same requirements still apply")
+
+    def test_reopened_source_is_confirmed_only_for_its_outstanding_ports(self):
+        import lanes
+        root, middle, last = self.chain()
+        grant = self.call("lanes.grant", self.permissions(last))["approve"]
+        closed = self.refresh_issue(middle, "v2", closed=True)
+        with self.code("invalid_lane_confirmation"):
+            self.call("lanes.confirm", self.confirmation(closed))
+        reopened = self.refresh_issue(middle, "v3")
+        with self.code("active_or_complete"):
+            self.call("ticket.revise", dict(ticket=middle["id"], expected=reopened["rev"], changes={}))
+        with self.code("invalid_lane_ticket"):
+            self.call("lanes.grant", self.permissions(reopened))
+        with self.code("lane_source_closed"):
+            self.call("lanes.grant", self.permissions(last))
+        report = self.call("lanes.status", dict(project="dev", ticket=middle["id"]))
+        self.assertIn("lanes.confirm", next(r for r in report["obligations"] if r["id"] == last["id"])["review"]["action"])
+        args = self.confirmation(reopened)
+        before = self.call("audit.verify", {})
+        preview = self.call("lanes.confirm", args)
+        self.assertEqual(before, self.call("audit.verify", {}))
+        self.assertEqual("qa-issues/17", preview["issue"]["external"])
+        self.assertEqual([last["id"]], [p["ticket"] for p in preview["ports"]])
+        self.assertEqual(middle["candidate"], preview["landing"]["candidate"])
+        self.assertEqual("v3", preview["tracker_revision"])
+        with self.code("approval_changed"):
+            self.call("lanes.confirm", dict(args, reason="something else", approve=preview["approve"]))
+        saved = self.call("lanes.confirm", dict(args, approve=preview["approve"]))
+        self.assertFalse(saved["authorized"])
+        self.assertTrue(saved["source_changed"])
+        report = self.call("lanes.status", dict(project="dev", ticket=middle["id"]))
+        self.assertEqual(preview["approve"], report["last_confirmation"]["approval"])
+        self.assertEqual(last, self.pending(root))
+        with self.code("stale_revision"):
+            self.call("lanes.confirm", dict(args, approve=preview["approve"]))
+        with self.code("approval_changed"):
+            self.call("lanes.grant", dict(self.permissions(last), approve=grant))
+        self.assertEqual("completed", self.execute(last)["state"])
+        self.assertEqual(3, len(self.c.all("release")))
+        self.assertEqual(3, len(self.c.all("attempt")))
+        for t in (root, middle):
+            self.assertEqual("completed", self.c.need("ticket", t["id"])["state"])
+        lanes.check_restore(self.c, 5, self.c.all("project"))
+
+    def test_another_tracker_edit_stops_old_decisions_and_waiver_needs_new_review(self):
+        import lanes
+        import work
+        root, middle, last = self.chain()
+        last = self.approve("lanes.grant", **self.permissions(last))
+        args = dict(project="dev", ticket=last["id"], expected=last["rev"], reason="No production deployment")
+        waiver = self.call("lanes.waive", args)["approve"]
+        self.refresh_issue(middle, "v2", closed=True)
+        first = self.refresh_issue(middle, "v3")
+        self.approve("lanes.confirm", **self.confirmation(first))
+        self.assertIn("lane_grant_required", work.blockers(self.c, last))
+        view = self.call("lanes.status", dict(project="dev", ticket=last["id"]))
+        only, = [r for r in view["obligations"] if r["state"] == "pending"]
+        self.assertEqual("lane_grant_required", only["review"]["reason"])
+        with self.code("approval_changed"):
+            self.call("lanes.waive", dict(args, approve=waiver))
+        for v, change in (("v4", dict(body="New scope")), ("v5", dict(title="New name"))):
+            updated = self.refresh_issue(middle, v, **change)
+            with self.code("lane_issue_changed"):
+                self.call("lanes.confirm", self.confirmation(updated))
+            with self.code("lane_source_closed"):
+                self.call("lanes.waive", args)
+        current = self.refresh_issue(middle, "v6")
+        with self.code("lane_source_closed"):
+            self.call("lanes.waive", args)
+        self.approve("lanes.confirm", **self.confirmation(current))
+        self.assertEqual("waived", self.approve("lanes.waive", **args)["state"])
+        self.assertEqual("completed", self.c.need("ticket", root["id"])["state"])
+        self.assertEqual(2, len(self.c.all("attempt")))
+        lanes.check_restore(self.c, 5, self.c.all("project"))
+
+    def test_confirmation_rechecks_the_original_approval_ancestry_and_destination(self):
+        import delivery
+        import work
+        root, middle, last = self.chain()
+        self.refresh_issue(middle, "v2", closed=True)
+        current = self.refresh_issue(middle, "v3")
+        args = self.confirmation(current)
+        with self.code("confirmation_reason"):
+            self.call("lanes.confirm", dict(args, reason=" "))
+        with self.code("production_grant_required"):
+            self.call("lanes.confirm", dict(args, production=0))
+        observed = self.c.need("sync", "qa-issues")["updated"]
+        with patch.object(work, "now", return_value=observed + 301), self.code("tracker_incomplete"):
+            self.call("lanes.confirm", args)
+        apply = dict(args, approve=self.call("lanes.confirm", args)["approve"])
+        self.call("ticket.hold", dict(ticket=last["id"], expected=last["rev"], hold=True))
+        with self.code("approval_changed"):
+            self.call("lanes.confirm", apply)
+        held = self.call("ticket.hold", dict(ticket=root["id"], expected=root["rev"], hold=True))
+        with self.code("lane_source_closed"):
+            self.call("lanes.confirm", args)
+        self.call("ticket.hold", dict(ticket=root["id"], expected=held["rev"], hold=False))
+        delivery.withdrawn(self.c, self.c.need("release", middle["release"]), None, "rolled back")
+        with self.code("invalid_lane_confirmation"):
+            self.call("lanes.confirm", self.confirmation(self.c.need("ticket", middle["id"])))
+        self.assertFalse(self.c.need("ticket", middle["id"])["authorized"])
+        self.assertEqual(2, len(self.c.all("release")))
+
+    def test_confirmation_can_resume_the_reviewed_attempt_without_another_claim(self):
+        import lanes
+        root, middle, last = self.chain()
+        work = self.execute(last, until="verify")
+        cid = work["candidate"]
+        run = self.c.need("proof", cid)["run"]
+        self.refresh_issue(middle, "v2", closed=True)
+        current = self.refresh_issue(middle, "v3")
+        with self.code("ineligible"):
+            self.call("git.land", dict(candidate=cid))
+        args = self.confirmation(current)
+        preview = self.call("lanes.confirm", args)
+        outstanding, = preview["ports"]
+        self.assertEqual(work["attempt"], outstanding["attempt"])
+        self.assertEqual(work["lane_grant"]["approval"], outstanding["grant"])
+        self.call("lanes.confirm", dict(args, approve=preview["approve"]))
+        self.call("git.land", dict(candidate=cid))
+        self.assertEqual(run, self.c.need("pr", cid)["verified_run"])
+        self.assertEqual("completed", self.c.need("ticket", root["id"])["state"])
+        self.assertEqual(3, len(self.c.all("attempt")))
+        lanes.check_restore(self.c, 5, self.c.all("project"))
+
     def test_promotions_check_each_target_and_close_the_parent(self):
         self.setup_lanes()
         t = self.propose("dev")
@@ -640,7 +779,7 @@ class Lanes(fixture.Case):
                                                  changes={"risk": "customer data"}))
         self.assertIn("lane_grant_required", work.blockers(self.c, amended))
         for role in ["worker", "inspector", "enroll"]:
-            for op in ["adopt", "configure", "grant", "submit", "bind", "waive", "status", "assess", "readiness"]:
+            for op in ["adopt", "configure", "grant", "submit", "bind", "confirm", "waive", "status", "assess", "readiness"]:
                 with patch.object(self.c, "role", role), self.code("denied"):
                     self.call("lanes." + op, {})
 
