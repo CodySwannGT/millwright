@@ -15,6 +15,7 @@ import standing
 import worker_policy
 import ticket_investigation
 import ticket_refinement
+import ticket_start
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 from operations import WORK as OPS
 
@@ -26,6 +27,8 @@ def transition(c, t, state, why, **fields):
         import lanes
         if lanes.pending(c, t["id"]):
             state, why = "sync_pending", "required ports outstanding"
+    if state in ticket_start.LANDED and t.get("hold") == ticket_start.TRACKER:
+        fields = {"hold": False, **fields}
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
 
@@ -33,7 +36,12 @@ def check_attempt_limit(limit, used=0):
     require(type(limit) is int and 1 <= limit <= 12 and limit >= used, "bounds")
 
 
-def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None):
+def counted(t):
+    """The tries that count. A stop by the owner's setting or a status in the tracker is nobody's failure."""
+    return t.get("tries", 0) - t.get("spared", 0)
+
+
+def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
@@ -139,6 +147,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     t["forecast"] = economy.forecast(c, t)
     if incident:
         t["episode"] = identity
+    if ask and ticket_start.active(c, a["project"]):
+        t["own_approval"] = True
     if incident or not t["scope"] or not t["acceptance"]:
         t["initial_investigation"] = ticket_investigation.draft(project, t, [incident] if incident else [])
     saved = c.put("ticket", id, t, 0)
@@ -183,6 +193,10 @@ class _QueueReads:
         return [a for a in self.c.all("attempt") if a["state"] == "active"]
 
     @cached_property
+    def usage(self):
+        return ticket_start.Usage(self.c)
+
+    @cached_property
     def running(self):
         return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
 
@@ -211,6 +225,7 @@ def tracker_ready(c, p, t, *, internal=False):
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     reasons = []
+    reads = reads or _QueueReads(c)
     p = c.need("project", t["project"])
     s = c.need("system", "instance")
     protected = (t["role"] == "evaluation" and t.get("instrument") == "protected_comparison"
@@ -234,10 +249,14 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("stale_policy")
         if worker != "local":
             reasons.append("controller_release")
-    if t.get("hold"):
+    if t.get("hold") and t["hold"] != ticket_start.TRACKER:
         reasons.append("held")
     if not t.get("authorized"):
-        reasons.append("authorization")
+        reasons.extend(ticket_start.reasons(c, p, t, admit=admit, usage=reads.usage))
+    if ticket_start.held(c, t):
+        reasons.append("on_hold")
+    if admit and "start_unread" not in reasons and ticket_start.unread(c, t):
+        reasons.append("start_unread")
     if admit and t.get("review_submission"):
         reasons.append("review_submitted")
     if target := t.get("review_target"):
@@ -259,7 +278,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if not tracker_ready(c, p, t, internal=protected or bool(request)):
+    if not tracker_ready(c, p, t, internal=protected or bool(request) or ticket_start.own(c, p, t)):
         reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
@@ -313,7 +332,6 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             (policy.get("product") or policy.get("remote_checks") or policy.get("static_only") is True
              or t.get("prd"))):
         reasons.append("missing_check")
-    reads = reads or _QueueReads(c)
     for q in reads.questions:
         if t["id"] in q["tickets"]:
             reasons.append("question:" + q["id"])
@@ -327,7 +345,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    if t.get("tries", 0) >= t.get("max_attempts", 4):
+    if counted(t) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -339,7 +357,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("commission_required")
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
-    if p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    crew = ticket_start.workers(c, p, t)
+    if crew == [] and worker == "local":
+        reasons.append("no_agent")
+    elif (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -436,7 +457,7 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, t, uid())
+            booked = economy.reserve(c, ticket_start.staffed(c, t), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -447,6 +468,8 @@ def explain(c, t, preview=False, *, reads=None):
     for reason in reasons:
         if reason.startswith(("decision:", "question:")):
             wake.append("governing answer")
+        elif reason in ticket_start.NEXT and (reason != "authorization" or len(reasons) == 1):
+            wake.append(ticket_start.NEXT[reason])
         elif reason == "missing_outcome_input":
             wake.append("use ticket.refine to locate missing copy, supply approved text or bind a behavior check")
         elif reason.startswith("unbound_intent:"):
@@ -499,10 +522,12 @@ def claim(c, a, *, comparison=False):
         t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
+    require(worker == "local" or ticket_start.portable(c, c.need("project", t["project"]), t), "denied")
     reasons = blockers(c, t, worker=worker, comparison=comparison)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
-    route = economy.reserve(c, t, id)
+    # The route of a worker on another machine is the offline one: it was checked above.
+    route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -534,6 +559,7 @@ def claim(c, a, *, comparison=False):
             context=c.blob(canonical(knowledge.brief(c, t, t["role"])).encode()),
             ticket_revision=t["rev"],
             # Record the origin of a qualification independently of how its lease ends.
+            **(standing_yes := ticket_start.evidence(c, t)),
             **({"commission": True} if getattr(c, "qualifying_ticket", None) == t["id"] else {}),
             runtime=digest(Path(__file__).read_bytes()),
         ),
@@ -547,6 +573,7 @@ def claim(c, a, *, comparison=False):
         tries=t["tries"] + 1,
         route=route,
         frozen=t.get("frozen", route["forecast"]),
+        **standing_yes,
     )
     return slot
 
@@ -776,11 +803,12 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the explicit candidate list can authorize another provider.
+                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
                 route = slot["route"]
                 exhausted = dict(latest.get("exhausted", {}))
                 exhausted[route["profile"]] = route["profile_revision"]
-                alternatives = set(latest.get("profiles") or [latest["profile"]]) - set(exhausted)
+                crew = ticket_start.workers(c, c.need("project", latest["project"]), latest)
+                alternatives = set(economy._options(latest) if crew is None else crew) - set(exhausted)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
@@ -789,7 +817,7 @@ def run(c, a):
                 finish(c, slot, "ready" if alternatives else "suspended", e.code,
                        checkpoint=cp, exhausted=exhausted)
             else:
-                finish(c, slot, "suspended", e.code)
+                set_aside(c, latest, slot, e.code)
         c.commit()
         raise
 
@@ -802,6 +830,19 @@ def alive(pid):
     return True
 
 
+def paused_by_owner(c, t, code):
+    """The owner's setting or a status in the tracker stopped this. It goes on when that changes back."""
+    return (code == "ineligible" and t["state"] in ("planning", "implementing", "verifying")
+            and not c.get("pr", t.get("candidate") or "") and not t.get("review_target")
+            and (reasons := set(blockers(c, t, False))) and reasons <= set(ticket_start.NEXT))
+
+
+def set_aside(c, t, slot, code, **fields):
+    if paused_by_owner(c, t, code):
+        return finish(c, slot, "ready", code, spared=t.get("spared", 0) + 1, **fields)
+    return finish(c, slot, "suspended", code, **fields)
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -810,6 +851,8 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
+    if not retry and not slot.get("launching"):
+        return set_aside(c, t, slot, code, checkpoint=checkpoint)
     return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
 
 
@@ -903,7 +946,7 @@ def wait_identity(value):
 
 def handle(c, op, a):
     if op == "ticket.submit":
-        return submit(c, a)
+        return submit(c, a, ask=a.get("authorized") is False)
     if op == "ticket.refine":
         return ticket_refinement.inspect(c, a)
     if op == "ticket.timeline":
@@ -924,7 +967,7 @@ def handle(c, op, a):
         t = c.need("ticket", a["ticket"])
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
-            saved = c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+            saved = c.put("ticket", t["id"], dict(t, hold=ticket_start.own_hold(c, t, a["hold"])))
             if not saved["hold"] and saved["state"] == "sync_pending":
                 import lanes
                 lanes.settle(c, t["id"])
@@ -983,9 +1026,12 @@ def handle(c, op, a):
                 t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
         if "max_attempts" in changes:
-            check_attempt_limit(changes["max_attempts"], t["tries"])
+            check_attempt_limit(changes["max_attempts"], counted(t))
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
+            t.pop("own_approval", None)
+            if not changes["authorized"] and ticket_start.active(c, t["project"]):
+                t["own_approval"] = True
         ticket_refinement.amend(c, t, changes)
         result = transition(
             c, t, "integrated" if t["state"] == "integrated" else "refined", "revised", version=t.get("version", 0) + 1, reforecast=economy.forecast(c, t)
@@ -1032,6 +1078,7 @@ def handle(c, op, a):
             instance=c.need("system", "instance"),
             queue=[explain(c, t, reads=reads) for t in order(c)],
             workers=c.all("worker"),
+            ticket_start=ticket_start.summary(c),
             now=now(),
         )
     if op in ("pause", "resume", "configure"):
@@ -1161,6 +1208,8 @@ def handle(c, op, a):
                 raise
             import friction
 
+            ticket_start.resume(c)
+            ticket_start.fill(c)
             eligible = []
             reads = _QueueReads(c)
             for t in order(c):
