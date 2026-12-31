@@ -400,6 +400,13 @@ CODE_REVIEW = {
     "review.record": "Verify and retain one signed review {candidate,data,signature}",
 }
 
+TICKET_START = {
+    "start.show": "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
+    "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
+                 "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
+                 "hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+}
+
 LANES = {
     "lanes.adopt": "Preview or adopt with a branch assessment {project,expected:0,settings,rules?,approve?}",
     "lanes.configure": "Preview or approve a delivery policy {project,expected,lanes,rules?,approve?}",
@@ -415,6 +422,7 @@ LANES = {
 
 
 HANDLERS = {
+    "ticket_start": TICKET_START,
     "lanes": LANES,
     "assurance": ASSURANCE,
     "code_review": CODE_REVIEW,
