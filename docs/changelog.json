@@ -2,6 +2,22 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.54", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "correction-1.40.53", "title": "Corrects 1.40.53", "body": "1.40.53 stopped in its private Mac acceptance on a test fixture that used the unresolved macOS temporary path; it was never distributed. This release carries the same product changes as 1.40.53 (#286, #292, #268) with the fixture fixed."}
+      ]
+    },
+    {
+      "version":"1.40.53", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-286", "title": "Delivery through approved branches", "body": "An owner can configure delivery lanes with their own branch, policy, required follow-ups and authorization; a production lane always needs an owner decision. The original ticket stays incomplete until every required destination has the change or an owner records a waiver. Enabling lanes moves the home to reader 5 and archive format 6 and needs a healthy signed fallback that also supports lanes; 1.40.51 cannot open such a home."},
+        {"id": "pr-292", "title": "Ordinary words are no longer taken for keys", "body": "sk- inside a word (risk-, task-, desk-, disk-) is a key only when more than ordinary words and numbers follow; at a word start nothing changes. A ticket title that seems to hold a credential is left out with a short note and every other ticket is read; a blank title becomes [no title]. On 1.40.51 a replaced blank title gives conflicting_revision until the ticket changes, and a left-out title gives sensitive."},
+        {"id": "pr-268", "title": "Upgrades are checked against the published program", "body": "Every pull request installs the signed public release beside the candidate and checks that projects, tickets in all 13 unfinished states, a corrected readiness answer and half an intake round carry across in both directions."}
+      ]
+    },
+    {
       "version":"1.40.51", "date":"2026-12-31",
       "audience":"operators",
       "changes":[
