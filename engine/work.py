@@ -263,6 +263,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.extend(ticket_start.reasons(c, p, t, admit=admit, usage=reads.usage))
     if ticket_start.held(c, t):
         reasons.append("on_hold")
+    if admit and "start_unread" not in reasons and ticket_start.unread(c, t):
+        reasons.append("start_unread")
     if admit and t.get("review_submission"):
         reasons.append("review_submitted")
     if target := t.get("review_target"):
@@ -374,7 +376,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("commission_required")
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
-    if p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    crew = ticket_start.workers(c, p, t)
+    if crew == []:
+        reasons.append("no_agent")
+    elif crew is None and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -827,11 +832,11 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the explicit candidate list can authorize another provider.
+                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
                 route = slot["route"]
                 exhausted = dict(latest.get("exhausted", {}))
                 exhausted[route["profile"]] = route["profile_revision"]
-                alternatives = set(latest.get("profiles") or [latest["profile"]]) - set(exhausted)
+                alternatives = set(economy._options(ticket_start.staffed(c, latest))) - set(exhausted)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
@@ -990,7 +995,7 @@ def handle(c, op, a):
         t = c.need("ticket", a["ticket"])
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
-            saved = c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+            saved = c.put("ticket", t["id"], dict(t, hold=ticket_start.own_hold(c, t, a["hold"])))
             if not saved["hold"] and saved["state"] == "sync_pending":
                 import lanes
                 lanes.settle(c, t["id"])

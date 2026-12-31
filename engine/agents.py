@@ -19,6 +19,7 @@ import worker_io
 import response_edits
 import scopes
 import ticket_notice
+import ticket_start
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import AGENTS as OPS
 
@@ -646,7 +647,8 @@ def remote(c, op, a):
         require(
             c.actor in project["policy"].get("workers", [])
             and t["role"] in w["roles"]
-            and t["profile"] == "offline",
+            and t["profile"] == "offline"
+            and ticket_start.workers(c, project, t) is None,
             "denied",
         )
         x = work.claim(c, dict(ticket=t["id"], expected=a["expected"], worker=c.actor))
