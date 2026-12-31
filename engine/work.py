@@ -212,6 +212,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
+    if standing.examines(t) and not standing.look_approved(c, t):
+        reasons.append("look_not_approved")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
         if t.get("instrument") == "objective_observation" or (trial and trial["ticket"] == t["id"]):
@@ -488,6 +490,8 @@ def claim(c, a, *, comparison=False):
     if t.get("monitor"):
         watch = c.need("objective", t["monitor"]["id"])["standing"]
         deadline = min(deadline, watch["advisor"]["until"])
+    if standing.examines(t):
+        deadline = min(deadline, t["consultation"]["until"])
     require(deadline > time.time(), "budget_exhausted")
     slot = c.put(
         "attempt",
@@ -662,6 +666,9 @@ def run(c, a):
     c.commit()
     try:
         if t["role"] == "foreman":
+            if standing.examines(t):
+                import guardrail_look
+                return guardrail_look.examine(c, t, slot)
             return advise(c, t, slot)
         if t["state"] == "planning" and t.get("release_request"):
             if a.get("until") == "planning":
@@ -1111,6 +1118,8 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import guardrail_look
+            guardrail_look.schedule(c)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.

@@ -26,6 +26,19 @@ The folder has instructions, the questions that need a look, what is already kno
 
 Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
 
+**Let it look by itself.** Nothing starts on its own until the owner approves it for a project. The approval names one agent profile, how many times it may look, how many seconds each look may take and when the approval ends:
+
+```sh
+millwright guardrail.watch '{"project":"portal","profile":"reader","revision":1,"limit":10,"seconds":1800,"until":UNIX_TIME}'
+millwright guardrail.watch '{"project":"portal","stop":true}'
+```
+
+The profile must have the `foreman` role, may work on this project and must not be billed per use. An unpaused autonomous factory then looks when a project is new or its source changed, at most once a day. A person who corrects an answer does not wait for the next day. The agent works in its own container with only the folder. It has no history, no private files and no results from elsewhere, so it says `unknown` more often than an agent you start yourself. Questions it could not answer are not asked again until the source changes.
+
+To change the approval, send it again with `expected` set to the current revision. That starts the count again. A changed profile, a changed approval, a pause or `stop` ends waiting looks, and a report from a look that was still running is not used. A failed look counts against the limit and is tried again after a day.
+
+`examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself and how many are left. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
+
 To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh
