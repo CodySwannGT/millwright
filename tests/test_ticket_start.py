@@ -240,6 +240,17 @@ class Running(Start):
         self.set("chosen", ready=["Go"])
         self.c.call("recover", {})
         self.assertEqual(self.state(), ("ready", ["authorization", "start_not_chosen"]))
+        row, = self.c.call("start.show", dict(project="docs"))["stopped"]
+        self.assertEqual(row, dict(ticket=self.key["ticket"], state="ready", stopped="terms changed",
+                                   reasons=["authorization", "start_not_chosen"],
+                                   changed=dict(tickets=dict(before="everything", now="chosen"),
+                                                ready=dict(before=[], now=["go"]))))
+        self.assertEqual(self.c.call("status", {})["ticket_start"]["docs"]["stopped"], [row])
+        self.set("ask")
+        row, = self.c.call("start.show", dict(project="docs"))["stopped"]
+        self.assertEqual(row["changed"]["tickets"], dict(before="everything", now="ask"))
+        self.set(ready=[])
+        self.assertEqual(self.c.call("start.show", dict(project="docs"))["stopped"], [])
 
     def test_suspended_work_stays_when_anything_else_is_in_the_way(self):
         self.older()
@@ -420,6 +431,8 @@ class Tracker(Start):
         self.assertEqual(self.waits("1"), [])
         self.set(authors=["helper[bot]"])
         self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
+        row, = self.c.call("start.show", dict(project="shop"))["stopped"]
+        self.assertEqual(row["changed"], dict(authors=dict(before=["alerts[bot]"], now=["helper[bot]"])))
 
     def test_only_the_chosen_status(self):
         self.set("chosen", ready=["Ready"])

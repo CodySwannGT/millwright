@@ -46,7 +46,7 @@ def names(rule):
 
 def terms(rule):
     """Who may start. While the owner keeps this as it was, work that has begun need not be chosen again."""
-    return digest([rule["tickets"], rule["ready"], rule["authors"]])[:16]
+    return {k: rule[k] for k in ("tickets", "ready", "authors")}
 
 
 def text(t):
@@ -208,6 +208,20 @@ def resume(c):
             work.transition(c, t, "ready", "the owner's setting counts again")
 
 
+def stopped(c, rule):
+    """Work that had begun and no longer fits, because the owner changed who may start. Says what changed."""
+    p, new, found = c.need("project", rule["project"]), terms(rule), []
+    for t in c.all("ticket"):
+        old = t.get("start", {}).get("terms")
+        if (t["project"] != p["id"] or not old or old == new or t.get("authorized") or t["start"]["text"] != text(t)
+                or t["state"] in ("completed", "cancelled", "rejected", "integrated", "observing")
+                or not (why := reasons(c, p, t, admit=False))):
+            continue
+        found.append(dict(ticket=t["id"], state=t["state"], stopped="terms changed", reasons=why,
+                          changed={k: dict(before=old[k], now=new[k]) for k in new if old[k] != new[k]}))
+    return found
+
+
 def _names(value):
     require(isinstance(value, list) and len(value) <= 50 and all(isinstance(v, str) and v.strip() and len(v) <= 100
                                                                  for v in value), "invalid_names")
@@ -262,7 +276,8 @@ def show(c, a):
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
                 **{k: rule[k] for k in NAMES},
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
-                now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None, meaning=NEXT)
+                now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
+                stopped=stopped(c, rule), meaning=NEXT)
 
 
 def configure(c, a):
@@ -312,7 +327,8 @@ def brief(c, project):
 def summary(c):
     usage = Usage(c)
     return {r["project"]: dict(tickets=r["tickets"], limits=r["limits"],
-                               last_day_tickets=len(usage.of(r["project"])["tickets"])) for r in c.all(KIND)}
+                               last_day_tickets=len(usage.of(r["project"])["tickets"]), stopped=stopped(c, r)[:20])
+            for r in c.all(KIND)}
 
 
 def handle(c, op, a):
