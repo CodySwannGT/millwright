@@ -226,13 +226,13 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("incomplete_inventory")
     if p.get("tracker"):
         sync = c.get("sync", p["tracker"], {})
-        # Controller comparisons and owner-pinned releases have no source
-        # issue. Neither internal marker can be set through ticket submission.
+        # Controller comparisons, owner-pinned releases and approved examinations have no
+        # source issue. No internal marker can be set through ticket submission.
         route = c.get("route", p["tracker"], {})
         current = (route.get("enabled") and route.get("project") == p["id"]
                    and "sync" in route["actions"] and sync.get("complete")
                    and 0 <= now() - sync.get("updated", 0) <= 300)
-        linked = protected or bool(request)
+        linked = protected or bool(request) or standing.examines(t)
         if not linked and t.get("external"):
             link = c.get("source", digest([p["id"], t["external"]]), {})
             linked = (link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
@@ -273,7 +273,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("prd_revision")
         if any(c.call("prd.coverage", {"id": t["prd"]}).values()):
             reasons.append("prd_coverage")
-    if p["policy"].get("allowed_scope") and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
+    # An examination writes one report outside the project, so the limits on changing it do not apply.
+    if p["policy"].get("allowed_scope") and not standing.examines(t) and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
         reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
@@ -287,7 +288,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     applicable = [cmd for cmd in commands if intent.applicable(policy, t, cmd)]
     for rule in sorted({key for cmd in applicable for key in intent.check_rules(cmd)} - set(t["rules"])):
         reasons.append("unbound_intent:" + rule)
-    if (commands and not applicable and not intent.document_scope(t["scope"]) and not
+    if (commands and not applicable and not standing.examines(t) and not intent.document_scope(t["scope"]) and not
             (policy.get("product") or policy.get("remote_checks") or policy.get("static_only") is True
              or t.get("prd"))):
         reasons.append("missing_check")
@@ -358,7 +359,8 @@ def current(c, ticket):
         and a["expires"] > time.time(),
         "stale_attempt",
     )
-    require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
+    # An examination is checked against the current source and approval when it ends, not the ones it began with.
+    require(a["project_revision"] == c.need("project", t["project"])["rev"] or standing.examines(t), "stale_policy")
     require(a["intent"] == knowledge.pins(c, t) and t.get("version", 0) == a["version"], "stale_intent")
     require(
         c.need("profile", a["route"]["profile"])["rev"] == a["route"]["profile_revision"], "profile_changed"

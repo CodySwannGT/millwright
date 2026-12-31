@@ -17,6 +17,7 @@ sys.path.insert(0, str(ROOT / "engine"))
 try:
     import agents
     import guardrail_look
+    import intake
     import standing
     import work
 finally:
@@ -53,7 +54,7 @@ class Watch(shared.Case):
         guardrail_look.schedule(self.c)
         return [t for t in self.c.all("ticket") if standing.examines(t) and t["state"] == "submitted"]
 
-    def finish(self, rows=(), state="completed"):
+    def finish(self, rows=(), check=None, meanwhile=None):
         """Stand in for the container: hand out the folder, take back this report, close the ticket."""
         task, = [t for t in self.c.all("ticket") if standing.examines(t) and t["state"] == "submitted"]
         given = {}
@@ -62,6 +63,9 @@ class Watch(shared.Case):
             path = Path(workspace["paths"]["look"])
             given.update(json.loads((path / "questions.json").read_text()), guide=(path / "README.md").read_text())
             (path / "report.json").write_text(json.dumps(dict(look=given["look"], answers=list(rows))))
+            for action in (check and (lambda: check(path)), meanwhile):
+                if action:
+                    action()
 
         def finish(c, slot, state, why, **fields):
             return work.transition(c, c.need("ticket", task["id"]), state, why, **fields)
@@ -117,7 +121,7 @@ class Watch(shared.Case):
             self.row("running.alarms", "covered", evidence=[self.ran()]),
             self.row("load.speed")])
         self.assertEqual(self.closed["examined"], dict(
-            recorded=2, refused=1, unanswered=len(shared.QUESTIONS) - 2, refusals=["run_not_seen"]))
+            recorded=2, refused=1, unanswered=len(shared.QUESTIONS) - 2, refusals=["not_seen_here"]))
         self.assertEqual(len(given["questions"]), len(shared.QUESTIONS))
         self.assertNotIn("git -C", given["guide"])
         self.assertEqual(self.question("security.attack")["state"], "covered")
@@ -151,6 +155,177 @@ class Watch(shared.Case):
         self.assertEqual((asked["id"], asked["look_for"]), ("running.alarms", ["pagerly"]))
         self.assertEqual(self.question("running.alarms")["state"], "covered")
         self.assertEqual(self.tick(), [])
+
+    def test_one_correction_starts_one_look_however_it_goes(self):
+        self.autonomous()
+        self.grant(limit=10)
+        self.tick()
+        self.finish(self.rows("missing"))
+        self.c.call("guardrail.correct", dict(project="p", question="running.alarms", state="covered", expected=1,
+                                              said="We use something else. You missed it."))
+        self.tick()
+        self.finish([self.row("running.alarms", "covered", evidence=[self.ran()])])
+        self.assertEqual(self.closed["examined"]["refused"], 1)
+        self.assertEqual([self.tick(), self.tick(), self.tick(DAY)], [[], [], []])
+        self.assertEqual(self.view()["examination"]["approved"]["left"], 8)
+        self.assertEqual(self.question("running.alarms")["said"]["standing"], "unchecked")
+        # Newer source is a reason to look again, but no longer an urgent one.
+        self.commit(**{"new.yml": "steps:\n  - run: something else\n"})
+        self.assertEqual(len(self.tick()), 1)
+        self.finish([self.row("load.speed")])
+        self.commit(**{"newer.yml": "steps:\n  - run: another thing\n"})
+        self.assertEqual(self.tick(), [])
+
+    def test_a_correction_made_while_an_agent_looks_gets_its_own_look(self):
+        self.autonomous()
+        self.grant()
+        self.tick()
+
+        def correct():
+            self.c.call("guardrail.correct", dict(project="p", question="running.alarms", state="covered",
+                                                  said="We use something else. You missed it."))
+
+        self.finish(self.rows("missing"), meanwhile=correct)
+        self.assertEqual(self.closed["examined"]["refusals"], ["stale_revision"])
+        self.assertEqual(len(self.tick()), 1)
+
+    def test_proof_somebody_else_saw_is_kept_and_none_can_be_made_up(self):
+        self.autonomous()
+        line = dict(kind="source", repo="src", path="scan.yml", line=2)
+        self.answer("security.attack", "covered", evidence=[self.cite(), self.ran()])
+        self.assertTrue(self.question("security.attack")["seen_working"])
+        self.commit(**{"scan.yml": "steps:\n  - run: zap-baseline.py -t https://new.example.com\n"})
+        self.grant()
+        self.tick()
+        ref = self.ran()["ref"]
+        vendor = dict(kind="statement", note="We test it.", at=self.clock[0] - 60, until=self.clock[0] + DAY)
+        vendor["from"] = "vendor"
+        given = self.finish([self.row("security.attack", "covered", evidence=[line, dict(kind="run", ref=ref)]),
+                             self.row("load.speed", "covered", evidence=[dict(kind="run", ref=ref)]),
+                             self.row("load.capacity", "covered", evidence=[vendor])])
+        self.assertIn('{"kind": "run", "ref": "..."}', given["guide"])
+        self.assertEqual((self.closed["examined"]["recorded"], self.closed["examined"]["refusals"]),
+                         (1, ["not_seen_here"]))
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["seen_working"]), ("covered", True))
+
+    def test_limits_on_changing_a_project_do_not_stop_a_look(self):
+        self.autonomous()
+        project = self.project()
+        # Changes here are limited to one folder and have to come from the client's issue tracker.
+        self.c.put("route", "issues", dict(enabled=True, project="p", actions=["sync"]))
+        self.c.put("sync", "issues", dict(complete=True, updated=self.clock[0] + guardrail_look.CHECK))
+        self.c.put("project", "p", dict(project, tracker="issues", policy=dict(
+            project["policy"], allowed_scope=["src/docs/**"])))
+        self.grant()
+        task, = self.tick()
+        self.assertEqual(work.blockers(self.c, task, False), [])
+
+    def test_a_look_that_can_never_run_is_not_counted_and_the_report_says_why(self):
+        self.autonomous()
+        self.grant()
+        with patch.object(work, "blockers", return_value=["incomplete_inventory"]):
+            self.assertEqual((self.tick(), self.tick()), ([], []))
+        shown = self.view()["examination"]
+        self.assertEqual((shown["problem"], shown["starts_by_itself"], shown["approved"]["left"]),
+                         ("incomplete_inventory", False, 3))
+        self.assertEqual(len(self.tick()), 1)
+        self.assertIsNone(self.view()["examination"]["problem"])
+        project = self.project()
+        self.c.put("project", "p", dict(project, policy=dict(project["policy"], profiles=["another"])))
+        with self.assertRaises(core.Error) as caught:
+            self.grant(expected=self.c.need("guardrail_watch", "p")["rev"])
+        self.assertEqual(caught.exception.code, "profile_denied")
+
+    def test_no_ticket_is_left_behind(self):
+        self.autonomous()
+        self.grant(limit=1)
+        task, = self.tick()
+        work.transition(self.c, task, "suspended", "agent_timeout")
+        self.tick()
+        self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+        self.assertEqual(self.view()["examination"]["problem"], "agent_timeout")
+        self.grant(until=self.clock[0] + 2 * DAY, expected=self.c.need("guardrail_watch", "p")["rev"])
+        task, = self.tick(DAY)
+        self.tick(2 * DAY)
+        self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+
+    def test_an_approval_given_again_does_not_cover_work_from_the_one_before(self):
+        self.autonomous()
+        terms = dict(until=self.clock[0] + 50 * DAY)
+        self.grant(**terms)
+        task, = self.tick()
+        slot = work.claim(self.c, dict(ticket=task["id"]))
+        self.assertTrue(standing.look_approved(self.c, self.c.need("ticket", task["id"])))
+        self.c.call("guardrail.watch", dict(project="p", stop=True))
+        self.assertFalse(self.view()["examination"]["starts_by_itself"])
+        self.assertNotIn("approved", self.view()["examination"])
+        self.grant(**terms)
+        running = self.c.need("ticket", task["id"])
+        self.assertFalse(standing.look_approved(self.c, running))
+        work.finish(self.c, slot, "suspended", "look_not_approved")
+        self.tick()
+        self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+
+    def test_a_question_nobody_could_answer_stays_closed_after_a_smaller_look(self):
+        self.autonomous()
+        self.grant()
+        self.tick()
+        self.finish(self.rows())
+        self.c.call("guardrail.correct", dict(project="p", question="running.alarms", state="covered", expected=1,
+                                              said="We use something else. You missed it."))
+        self.tick()
+        self.finish([self.row("running.alarms")])
+        self.assertEqual(self.view()["examination"]["due"], 0)
+        self.assertEqual(self.tick(2 * DAY), [])
+
+    def test_a_refresh_during_the_look_does_not_lose_the_report(self):
+        self.autonomous()
+        self.grant()
+        task, = self.tick()
+        work.claim(self.c, dict(ticket=task["id"]))
+        self.commit(**{"notes.md": "Unrelated\n"})
+        self.assertTrue(work.current(self.c, task["id"]))
+        self.c.call("guardrail.watch", dict(project="p", stop=True))
+        with self.assertRaises(core.Error):
+            work.current(self.c, task["id"])
+
+    def test_a_file_the_container_would_refuse_is_left_out(self):
+        self.commit(**{"example_test.py": "key = 'AKIA" + "ABCDEFGHIJKLMNOP'\n"})
+        self.autonomous()
+        self.grant()
+        self.tick()
+        given = self.finish(self.rows(), check=lambda path: agents.tree({"look": str(path)}))
+        self.assertEqual(given["left_out"]["src"]["names"], ["example_test.py"])
+
+    def test_a_look_by_hand_comes_first(self):
+        self.autonomous()
+        self.grant()
+        waiting, = self.tick()
+        with tempfile.TemporaryDirectory() as folder:
+            hand = Path(folder).resolve()
+            given = self.c.call("guardrail.look", dict(project="p", output=str(hand / "one")))
+            self.assertEqual(self.c.need("ticket", waiting["id"])["state"], "cancelled")
+            self.assertEqual(self.view()["examination"]["approved"]["left"], 3)
+            report = hand / "one" / "report.json"
+            report.write_text(json.dumps(dict(look=given["look"], answers=self.rows("missing"))))
+            self.c.call("guardrail.record", dict(project="p", report=str(report)))
+            self.commit(**{"scan.yml": "steps:\n  - run: something else\n", "new.yml": "a: b\n"})
+            self.answer("load.speed", "unknown", respondent_kind="agent")
+            last = self.view()["examination"]["last"]
+            running, = self.tick(DAY)
+            work.claim(self.c, dict(ticket=running["id"]))
+            with self.assertRaises(core.Error) as caught:
+                self.c.call("guardrail.look", dict(project="p", output=str(hand / "two"), all=True))
+            self.assertEqual((caught.exception.code, (hand / "two").exists()), ("look_running", False))
+            self.assertEqual(self.view()["examination"]["last"], last)
+
+    def test_a_look_is_not_work_that_forgot_to_update_a_page(self):
+        self.autonomous()
+        self.grant()
+        self.tick()
+        self.finish(self.rows())
+        self.assertEqual(intake._unchecked(self.c, self.project(), 0), [])
 
     def test_the_limit_and_the_end_date_hold(self):
         self.autonomous()

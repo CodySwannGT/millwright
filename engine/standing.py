@@ -177,9 +177,10 @@ def advisor_available(c, o):
 def granted(c, project, a):
     """An owner approved this exact profile for advice on this project, without a metered cost, until a set time."""
     p = c.get("profile", safe(a["profile"]), {})
+    allowed = c.need("project", project)["policy"].get("profiles")
     return bool(p.get("rev") == a["revision"] and p.get("authorized") and p.get("enabled")
                 and not p.get("metered") and p.get("provider") != "offline" and "foreman" in p.get("roles", [])
-                and (not p.get("projects") or project in p["projects"])
+                and (not p.get("projects") or project in p["projects"]) and (not allowed or a["profile"] in allowed)
                 and min(p.get("expires", 0), a["until"]) > now())
 
 
@@ -191,7 +192,8 @@ def examines(t):
 def look_approved(c, t):
     """The approval an examination started under must still stand, unchanged."""
     w, s, given = c.get(WATCH, t["project"]), c.need("system", "instance"), t["consultation"]
-    return bool(w and s["autonomous"] and not s["paused"] and all(w[k] == given[k] for k in given)
+    return bool(w and not w.get("stopped") and s["autonomous"] and not s["paused"]
+                and all(w.get(k) == given[k] for k in given)
                 and t["profile"] == w["profile"] and not t.get("profiles")
                 and t["budget"] == dict(cash=0, seconds=w["seconds"]) and granted(c, t["project"], w))
 
