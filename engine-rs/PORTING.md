@@ -90,8 +90,11 @@ identical results.
   headers, body bytes, timeouts) identical to Python's.
 - **Regular expressions:** `pylib::re` (fancy-regex) reproduces Python patterns, including
   look-around. Prefer it over ad hoc matching.
-- **Laptop helpers run by the CLI** (`engine/ops_tunnel.py`) move into the `millwright` binary when
-  it dispatches to Rust, not into `mw-engine`.
+- **Laptop helpers run by the CLI** move into the `millwright` binary, not into `mw-engine`.
+  `engine/ops_tunnel.py` is ported to `src/tunnel.rs` (the service runs as the internal
+  `millwright __preview-serve ALIAS`); the CLI no longer runs the Python file, which stays pinned
+  in `ported.json` until the Python engine is removed. `tests/preview_tunnel.rs` replays its
+  scenarios against both while the Python file exists.
 - **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
   per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,
   headers and body out); the HTTP listener and process entry move into the `millwright` binary with
