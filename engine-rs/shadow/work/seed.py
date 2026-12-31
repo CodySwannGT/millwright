@@ -1,5 +1,5 @@
 """Synthetic project and tickets for engine-rs/shadow/work/*.jsonl, submitted through Python's own
-work.submit. No request here reaches a path that is still pending in Rust (ticket_refinement)."""
+work.submit."""
 import os
 import sys
 from pathlib import Path
