@@ -193,6 +193,7 @@ class Sentences(unittest.TestCase):
                    f"Place | {word.title()}\n--- | ---\nHarbour | swordfish", f"## Admin {word}\n\nswordfish",
                    f"## Admin {word}\n\n### Harbour\n\nadmin / swordfish", f"Admin {word}\n---\n\nswordfish", f"## {word.title()} swordfish\n\nNo more.",
                    f"**Admin {word}**\n\nswordfish", f"The {word}:\n\n- swordfish\n- swordfish2", f"- {word}s\n  - Harbour, swordfish\n",
+                   f"- We keep one {word} for each office.\n  - Harbour, swordfish\n",
                    f"```sh\nexport {word.upper()}=1\nlogin swordfish\n```", "p" + "wd: swordfish", "\u5bc6\u7801: swordfish",
                    f"<table>\n<tr><th>{word}</th></tr>\n\n<tr><td>swordfish</td></tr>\n</table>",
                    f"Set `{key}swordfish` first.", "Open https://" + "me:" + "swordfish7@example.invalid now."]
