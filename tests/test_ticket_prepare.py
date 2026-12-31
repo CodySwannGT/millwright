@@ -212,7 +212,8 @@ class Prepare(Case):
         # The text changed since. So the factory asks before it replaces anything, and shows no old words.
         q, = self.c.all("question")
         self.assertEqual((self.row()["state"], q["state"], self.packets[1]["changed_since"]), ("asked", "pending", True))
-        self.assertIn("somebody had set how to do it, which files may change. May an agent set that anew?", q["question"])
+        self.assertIn('had set how to do it, which files may change. May this stand there instead? How to do it: "Add one row.". '
+                      'Which files may change: "site/hours.html". Only a plain yes changes it.', q["question"])
         self.assertNotIn("footer", q["question"])
         self.assertIn("footer", str(q["evidence"]))
         self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
@@ -241,42 +242,132 @@ class Prepare(Case):
         t = self.of("1")
         self.assertEqual((t["verification"], t["instructions"], self.gaps()), (mine, "Add two rows.", []))
 
-    def replaced(self, answer, fill, **more):
+    MINE = "The hours page shows Saturday 9 to 14"
+
+    @staticmethod
+    def shows(day):
+        result = "The hours page shows " + day
+        return dict(acceptance=[result], verification={result: dict(path="site/hours.html", contains=day)})
+
+    def mine(self):
+        """A person puts their own words there."""
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            acceptance=[self.MINE], verification={self.MINE: dict(path="site/hours.html", contains="Saturday 9-14")})))
+
+    def changed(self, *answers):
         """A person set the result, then the text of the ticket changed, and the agent thinks that they no longer fit."""
         self.new()
         self.turn()
-        t, mine = self.of("1"), "The hours page shows Saturday 9 to 14"
-        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
-            acceptance=[mine], verification={mine: dict(path="site/hours.html", contains="Saturday 9-14")})))
+        self.mine()
         self.new(body="Show Sunday instead of Saturday.")
-        self.answers = [dict(fill={}, ask=[dict(question="Sunday as well?", recommendation="Yes")]), dict(fill=self.SUNDAY), dict(fill=fill)]
+        self.answers = list(answers or [dict(fill=self.shows("Sunday"))])
         self.turn()
-        q, = self.c.all("question")
-        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="Yes")))
-        self.turn()
-        self.assertEqual((self.row()["state"], self.of("1")["acceptance"]), ("asked", [mine]))
+
+    def says(self, answer, *then, **more):
         q, = (q for q in self.c.all("question") if q["state"] == "pending")
-        self.assertIn('May the result be: "The hours page shows Sunday"?', q["question"])
         self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer=answer), **more))
+        self.answers = list(then)
         self.turn()
-        return mine
+        return q["question"]
 
-    SUNDAY = dict(acceptance=["The hours page shows Sunday"], verification={"The hours page shows Sunday": dict(path="site/hours.html", contains="Sunday")})
+    def shown(self):
+        return self.row()["state"], self.of("1")["acceptance"], self.gaps()
 
-    def test_a_person_lets_the_agent_replace_what_they_wrote(self):
-        self.replaced("Yes, Sunday", self.SUNDAY)
+    def test_a_plain_yes_puts_in_exactly_what_was_shown(self):
+        self.changed(dict(fill={}, ask=[dict(question="Sunday as well?", recommendation="Yes")]))
+        self.says("Yes", dict(fill=self.shows("Sunday")))
+        self.assertEqual(self.shown()[:2], ("asked", [self.MINE]))
+        asked = self.says("yes!", dict(fill=self.shows("nothing")))
+        self.assertIn('The result: "The hours page shows Sunday". How to check the result: "The hours page shows Sunday: '
+                      'path: site/hours.html, contains: Sunday". Only a plain yes changes it. Recommended: Yes', asked)
+        self.assertEqual(self.shown(), ("filled", ["The hours page shows Sunday"], []))
+        # No agent had another word in it. And from now on it is the person's.
+        self.assertEqual((len(self.packets), self.of("1")["verification"]), (3, self.shows("Sunday")["verification"]))
+        self.assertNotIn("acceptance", self.c.call("explain", dict(ticket=self.of("1")["id"]))["filled_in_by_agent"]["fields"])
+
+    def test_a_yes_is_good_for_once(self):
+        self.changed()
+        self.says("Yes")
+        for again in (lambda: None, self.mine):  # The words they said yes to stay as well as their own.
+            again()
+            before = self.of("1")["acceptance"]
+            self.new(body="Mention the parking. " + str(self.offset))
+            self.answers = [dict(fill=self.shows("parking"))]
+            self.turn()
+            self.assertEqual(self.shown()[:2], ("asked", before))
+            self.says("No", dict(fill={}))
+
+    def test_a_yes_to_a_text_that_changed_since_changes_nothing(self):
+        self.changed()
+        self.new(body="Show Monday.")
+        self.says("Yes", dict(fill=self.shows("Monday")))
+        self.assertEqual(self.shown()[:2], ("asked", [self.MINE]))
+        self.assertIn("Monday", self.says("As recommended"))
+        self.assertEqual(self.shown(), ("filled", ["The hours page shows Monday"], []))
+
+    def test_words_that_a_person_wrote_after_the_question_stay(self):
+        self.changed()
+        t, own = self.of("1"), self.shows("Sunday 11 to 12")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=own))
+        self.says("Yes")
+        self.assertEqual((self.of("1")["acceptance"], self.gaps(), len(self.packets)), (own["acceptance"], [], 2))
+
+    def test_a_no_keeps_what_a_person_wrote(self):
+        self.changed()
+        self.says("No, keep it", dict(fill=dict(instructions="Leave Saturday.")))
+        self.assertEqual((self.shown(), self.of("1")["instructions"]), (("filled", [self.MINE], []), "Leave Saturday."))
+        # It still counts when the text changes once more.
+        self.new(body="Mention the parking.")
+        self.answers = [dict(fill=self.shows("parking"))]
+        self.turn()
+        self.assertEqual(self.shown()[:2], ("asked", [self.MINE]))
+
+    def test_an_agent_that_does_not_take_a_no_goes_to_a_person(self):
+        self.changed()
+        self.says("No! Saturday stays, only add a line.", dict(fill=self.shows("Sunday")))
+        self.assertEqual((self.shown()[:2], self.row()["why"]), (("failed", [self.MINE]), "written_by_a_person"))
+
+    def test_an_answer_that_is_neither_leads_to_another_question(self):
+        self.changed()
+        self.says("Sunday, but only 10 to 12", dict(fill=self.shows("Sunday 10 to 12")))
+        self.assertEqual(self.packets[2]["decisions"][0]["answer"], dict(answer="Sunday, but only 10 to 12"))
+        self.assertEqual(self.shown()[:2], ("asked", [self.MINE]))
+        self.assertIn("Sunday 10 to 12", self.says("Yes"))
+        self.assertEqual(self.shown(), ("filled", ["The hours page shows Sunday 10 to 12"], []))
+
+    def test_an_agents_yes_allows_nothing_and_does_not_go_on_forever(self):
+        self.changed()
+        while [q for q in self.c.all("question") if q["state"] == "pending"]:
+            self.says("Yes", dict(fill=self.shows("Sunday")), respondent_kind="agent")
+            self.assertEqual(self.of("1")["acceptance"], [self.MINE])
+            self.assertLess(len(self.packets), 9)
+        self.assertEqual(len(self.packets), 1 + 1 + ticket_prepare.RUNS)
+
+    def test_nobody_is_asked_about_what_they_cannot_see_or_what_would_not_hold(self):
+        self.new()
+        self.turn()
+        self.mine()
         t = self.of("1")
-        self.assertEqual((self.row()["state"], t["acceptance"], t["verification"], self.gaps()),
-                         ("filled", self.SUNDAY["acceptance"], self.SUNDAY["verification"], []))
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(instructions="By hand.")))
+        for fill, why in ((dict(instructions="x" * ticket_prepare.SHOWN), "written_by_a_person"),
+                          (dict(instructions="Turn it \u202eround"), "written_by_a_person"),
+                          (dict(verification={"The hours page shows Sunday": ["no-such-check"]}), "still_incomplete")):
+            with self.subTest(fill=str(fill)[:50]):
+                self.new(body="Another text " + str(self.offset))
+                self.answers = [dict(fill=dict(self.shows("Sunday"), **fill))]
+                self.turn()
+                self.assertEqual((self.shown()[:2], self.row()["why"], self.c.all("question")), (("failed", [self.MINE]), why, []))
 
-    def test_a_person_keeps_what_they_wrote(self):
-        mine = self.replaced("No, keep it", dict(instructions="Leave Saturday."))
-        t = self.of("1")
-        self.assertEqual((self.row()["state"], t["acceptance"], t["instructions"], self.gaps()), ("filled", [mine], "Leave Saturday.", []))
-
-    def test_an_agents_answer_replaces_nothing_of_a_person(self):
-        mine = self.replaced("Yes", self.SUNDAY, respondent_kind="agent")
-        self.assertEqual((self.of("1")["acceptance"], self.row()["state"]), ([mine], "asked"))
+    def test_chat_shows_the_whole_question_with_its_number(self):
+        self.changed(dict(fill=self.shows("Sunday" + " and Monday" * 20)))
+        q, = self.c.all("question")
+        self.assertGreater(len(q["question"]), 700)
+        self.c.put("route", "chat", dict(project="shop2", provider="slack", enabled=True, actions=["notify"], members={}, channel="C1", owned=True))
+        sent = []
+        with patch.object(signals, "send", side_effect=lambda c, r, action, key, b, **_: sent.append(signals.outbound(r, action, b, key))):
+            signals.notify(self.c, self.c.need("route", "chat"), dict(question=q["id"]))
+        self.assertEqual(sent[0][1]["text"], f"{q['question']} [{q['id']} rev {q['rev']}]")
 
     def test_repeating_what_a_person_wrote_is_no_change(self):
         self.new()

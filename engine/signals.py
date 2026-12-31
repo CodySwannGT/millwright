@@ -609,7 +609,7 @@ def outbound(r, action, b, key):
     target = r.get("target")
     marker = "mw-" + key
     if action == "notify":
-        text = clean(b["text"])
+        text = clean(b["text"], limit=2500)  # Whoever answers has to see all of the question, and its number at the end.
         thread = b.get("thread")
         if p == "slack":
             payload = dict(channel=r["channel"], text=text, mrkdwn=False, unfurl_links=False)
