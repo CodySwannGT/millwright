@@ -86,6 +86,25 @@ For each ticket that may start and only lacks details, one at a time for a proje
 
 The text of the ticket and its comments is not stored. A ticket that seems to hold a credential is not given to an agent.
 
+## Ask and report on the ticket itself
+
+People should not have to look anywhere else. Turn this on in `start.set`, with the names your tracker uses:
+
+```json
+{"tell": {"ask": true, "working": "In Progress", "person": "Needs input", "done": "Done"}}
+```
+
+Leave out what you do not want. The tracker connection must be allowed to write issues: `issue`, or `issues` for a GitHub App. On GitHub the names are labels.
+
+- **A question** appears as one comment, with a recommended answer. Somebody on the team answers in a comment below it, in their own words. "As recommended" is enough. An answer in chat counts too. What people outside the team write is not an answer.
+- **The status** shows that the ticket is being worked on, needs a person or is done. After an answer the ticket goes back to where it was.
+- **When an agent gives up**, or a ticket seems to hold a password, the ticket says so once. A fault that can pass bothers nobody.
+- **The factory does not argue.** If somebody moves the ticket, it stays there until something new happens.
+- **Where the factory puts a ticket is nobody's yes.** With `chosen`, only a person's move to a `ready` status counts.
+- **A comment is never sent twice.** If the tracker did not confirm one, the question still waits in the factory and in chat.
+
+`start.show` lists under `on_the_tickets` how many tickets wait for an answer and what did not work, for example `unknown_status`. `null` turns it off.
+
 ## Turn it off
 
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. The same happens when a ticket gets a `hold` status and later leaves it.
@@ -94,7 +113,7 @@ When the owner changes who may start (`tickets`, `ready` or `authors`), work tha
 
 ## For maintainers
 
-One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`, and what the factory said on it in one of kind `ticket_voice`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 

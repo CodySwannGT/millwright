@@ -190,8 +190,10 @@ def _request(c, t):
         return dict(text=t.get("instructions") or "", comments=[])
     link = ticket_start.link(c, t)
     found = signals.read_ticket(c, c.need("route", link["route"]), t["external"].split("/", 1)[1])
-    require(signals.clean(found["title"]) == t["title"] and digest(found["text"]) == link["body_hash"], "ticket_changed")
-    return dict(text=found["text"], comments=found["comments"])
+    require(signals.clean(found["title"]) == t["title"] and found.get("body_hash", digest(found["text"])) == link["body_hash"], "ticket_changed")
+    # What people said last matters most. Programs that report on a ticket would push it out.
+    people = [n for n in found["comments"] if not n.get("bot")]
+    return dict(text=found["text"], comments=[dict(at=n["at"], outside=n["outside"], text=n["text"]) for n in people[-30:]])
 
 
 def prepare(c, t, slot):

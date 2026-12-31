@@ -75,15 +75,21 @@ def own(c, p, t):
     return bool(rule and rule["tickets"] == "everything")
 
 
-def observe(rule, old, title, body_hash, fact):
-    """What the tracker says about one ticket. `chosen` keeps the text that somebody said yes to."""
+def observe(rule, old, title, body_hash, fact, ours=lambda marks: False):
+    """What the tracker says about one ticket. `chosen` keeps the text that somebody said yes to.
+
+    Where the factory itself put the ticket says nothing new about that, neither yes nor no.
+    """
     marks = {m.strip().casefold() for m in fact["marks"]}
     before = old.get("seen", {})
     default = bool(fact.get("default") and rule["tickets"] == "chosen" and marks & set(rule["ready"]))
     chosen = None
-    if marks & set(rule["ready"]) and not default:
-        chosen = before.get("chosen") or digest([title, body_hash])
-    return dict(names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+    placed = ours(marks)
+    if placed:
+        chosen = before.get("chosen")
+    elif marks & set(rule["ready"]) and not default:
+        chosen = (None if before.get("placed") else before.get("chosen")) or digest([title, body_hash])
+    return dict(**({"placed": True} if placed else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
                 hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
 
 
@@ -273,6 +279,11 @@ def filling(c, project):
     return ticket_prepare.summary(c, project)
 
 
+def voice(c, project):
+    import ticket_voice
+    return ticket_voice.summary(c, project)
+
+
 def show(c, a):
     require(set(a) <= {"project"}, "invalid_start")
     p = c.need("project", a["project"])
@@ -285,12 +296,13 @@ def show(c, a):
                 **{k: rule[k] for k in NAMES},
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
-                stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), meaning=NEXT)
+                stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]),
+                tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "tell", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -304,6 +316,10 @@ def configure(c, a):
     if agent and ("agent" in a or a["tickets"] != "ask"):
         import ticket_prepare
         rule["agent"] = ticket_prepare.validate(c, p["id"], agent)
+    tell = a["tell"] if "tell" in a else before.get("tell")
+    if tell and ("tell" in a or a["tickets"] != "ask"):
+        import ticket_voice
+        rule["tell"] = ticket_voice.validate(c, p["id"], rule, tell)
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
     require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
     stamp, routes = now(), before.get("routes", {})
@@ -327,7 +343,8 @@ def configure(c, a):
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
-                     " A ticket that leaves something out waits for somebody to add it."))
+                     " A ticket that leaves something out waits for somebody to add it.") +
+                    (" The factory writes on the tickets." if rule.get("tell") else ""))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     return dict(applied=True, revision=saved["rev"], **{k: v for k, v in proposal.items() if k != "revision"})

@@ -1213,7 +1213,9 @@ def handle(c, op, a):
             ticket_start.resume(c)
             ticket_start.fill(c)
             import ticket_prepare
+            import ticket_voice
             ticket_prepare.schedule(c)
+            ticket_voice.schedule(c)
             eligible = []
             reads = _QueueReads(c)
             for t in order(c):
