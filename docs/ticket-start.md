@@ -20,7 +20,7 @@ Read it, then send the same request with the returned `approve` value. If a limi
 | `chosen` | Only tickets that somebody gave one of the `ready` statuses |
 | `ask` | Nothing without its own approval |
 
-**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed.
+**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. The same holds when you go from `chosen` to `everything`: what nobody chose until then waits.
 
 ## Limits
 
@@ -40,13 +40,13 @@ A ticket above a limit, or with a risk other than `routine`, waits for its own a
 - **The team's.** In Linear and Jira that is everybody except external users and customers. On GitHub it is owners, members and collaborators.
 - **Tools and bots** that open issues on GitHub, when their login is listed in `authors`, for example `["alerts[bot]"]`. `start.show` lists who is waiting outside.
 - **Alerts and the factory's own tickets.** They need no issue in the tracker, but the tracker must be readable.
-- **Not a stranger's.** Somebody on the team can take one over by giving it a `ready` label. That yes holds for the text at that moment. If the text changes, the label has to be removed and set again.
+- **Not a stranger's.** Somebody on the team can take one over by giving it a `ready` label. That yes holds for the text at that moment. If the text changes, the label has to be removed and set again. A status that new tickets get by themselves is nobody's yes. In Jira, a stranger's ticket has to have been in another status first.
 
 On GitHub, an issue template can set labels by itself. Do not use a label from a template in `ready`.
 
 ## Statuses
 
-`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops too, see below.
+`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops too, see below. It also counts with `ask`.
 
 With `chosen`, the status that new tickets get by default chooses nothing. For Linear the factory notices this and says `start_ready_is_default`. In Jira, check it yourself.
 
@@ -58,7 +58,7 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 ## Alerts
 
-If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody to say what fixing it means.
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means. An alert that has stopped meanwhile is worked on as well, because its cause is usually still there.
 
 ## Let an agent fill in what is missing
 
@@ -79,12 +79,12 @@ For each ticket that may start and only lacks details, one at a time for a proje
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
 - **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
 - **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
-- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it again. If the work already runs, use `ticket.hold` first.
+- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it again. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
-- **A changed text is read again.** Only what an agent wrote is replaced.
+- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the agent asks.
 - **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. `start.show` lists those under `filling`.
 
-The text of the ticket and its comments is not stored. A ticket that seems to hold a credential is not given to an agent.
+The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
 
 ## Turn it off
 
