@@ -8,7 +8,9 @@ from unittest.mock import patch
 from helper import ROOT
 
 sys.path.insert(0, str(ROOT / "engine"))
+import agents
 import core
+import delivery_checks
 import signals
 
 
@@ -66,6 +68,48 @@ class Pages(unittest.TestCase):
         # Another title is another text, also when both are left out.
         self.assertTrue(self.sync(linear([dict(row, title=row["title"] + " again", updatedAt="2026-01-02") for row in rows]))["complete"])
         self.assertTrue(all(t["source_changed"] for t in self.c.all("ticket")))
+
+    def test_real_keys_are_caught_and_common_words_are_not(self):
+        s = "s" + "k-"
+        keys = [s + "a1B2" * 8, s + "proj-" + "a1B2" * 8, s + "ant-api03-" + "a1B2" * 8, s.upper() + "A1B2" * 8, s + "short"]
+        for key in keys:
+            for text in (key, "Use " + key, "key=" + key, "key:" + key, '"' + key + '"', "(" + key + ")", "`" + key + "`", "a/" + key,
+                         "a_" + key, "a-" + key, "a\n" + key, "a," + key):
+                with self.subTest(text=text), self.assertRaisesRegex(core.Error, "sensitive"):
+                    signals.clean(text)
+                if key in keys[:3]:
+                    self.assertTrue(delivery_checks.SECRET.search(text.encode()), text)
+        glued = [*keys[:3], s + "a1B2" * 5, s + "3f2a9c41" * 4, s + "svcacct-" + "a1B2" * 8, s + "or-v1-" + "a1B2" * 8,
+                 s + "aB3_dE-fG7hJ_kL-mN9pQ_rS2tU-vW"]
+        for key in glued:
+            for before in ("KEY", "key", "ri", "7"):
+                with self.subTest(glued=before + key), self.assertRaisesRegex(core.Error, "sensitive"):
+                    signals.clean(before + key + " is in the log")
+                if len(key) >= 35:
+                    found = delivery_checks.SECRET.sub(b"[redacted]", (before + key + " is in the log").encode())
+                    self.assertEqual(found, before.encode() + b"[redacted] is in the log")
+        for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me",
+                     "risk-assessment-2026", "risk-assessment-for-new-customers", "task-list-for-release-2026-q1-and-q2",
+                     "disk-usage_by_customer_2026", "task-internationalization", "risk-internationalizations",
+                     "risk-assessment-framework-2026", "task-listingforallprojects"):  # Letters alone are a word, however long.
+            with self.subTest(text=text):
+                self.assertEqual(signals.clean("A " + text), "A " + text)
+                self.assertFalse(delivery_checks.SECRET.search(text.encode()))
+
+    def test_a_long_name_in_the_source_is_no_private_file(self):
+        names = ("task-list-item-checkbox-container-wrapper", "https://example.invalid/blog/desk-setup-for-small-rooms-and-big-teams-2026",
+                 "disk-usage-by-customer-and-region-report.md", "task-list__item--checkedState-of-the-outer-wrapper",
+                 "task-" * 60 + "list", "/kiosk-with-2nd-screen-and-3d-model-for-10-visitors")
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder).resolve() / "page.html"
+            for name in names:
+                with self.subTest(name=name):
+                    page.write_text(f'<a class="{name}">Open</a>')
+                    self.assertEqual(list(agents.tree(dict(web=str(page.parent)))), ["web/page.html"])
+            page.write_text("KEYs" + "k-" + "a1B2" * 12)
+            with self.assertRaises(core.Error) as refused:
+                agents.tree(dict(web=str(page.parent)))
+            self.assertEqual(refused.exception.code, "private_file")
 
     def test_missing_or_repeated_cursor_drops_the_entire_snapshot(self):
         self.register("linear")

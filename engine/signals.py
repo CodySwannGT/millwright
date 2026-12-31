@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import delivery_checks
 import ops
 import ticket_investigation
 import ticket_start
@@ -316,7 +317,8 @@ def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
-        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)", text),
+        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)", text)
+        and not delivery_checks.INSIDE_A_WORD.search(text.encode(errors="replace")),
         "sensitive",
     )
     return " ".join(text.split())[:limit]
