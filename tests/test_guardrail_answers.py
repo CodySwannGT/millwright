@@ -228,8 +228,11 @@ class Answers(Case):
                 self.answer(name, "covered", evidence=[self.ran()])
                 self.assertEqual(self.question(name)["ask"], "Is it better worded?")
 
-    def test_the_two_names_that_1_40_49_added_are_kept_apart_too(self):
+    def test_a_projects_own_question_named_running_cause_stays_that_question(self):
         self.taken("running.cause", "running", "running.alarms")
+
+    def test_a_projects_own_question_named_security_entry_stays_that_question(self):
+        self.taken("security.entry", "security", "security.attack", replaces="security.attack")
 
     def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
         self.start()
