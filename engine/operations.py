@@ -290,6 +290,9 @@ DELIVERY = {
 
 GUARDRAILS = {
     "quality.guardrails": "Read which needs a project has covered, how that is known and what to do next {project}",
+    "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
+                      "{project,output,all?}",
+    "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,look,report}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
                         "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "

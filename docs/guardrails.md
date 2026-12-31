@@ -15,7 +15,18 @@ The first command returns a project report. The second adds that same report to 
 
 There are ten fixed areas: behavior, code, review, secrets, security, load, access, shipping, running and context. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
 
-**Look.** An agent reads the project and answers. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
+**Look.** An agent reads the project and answers. Nobody fills in a form. Write everything it needs to a new folder, let it work there, then record its report:
+
+```sh
+millwright guardrail.look '{"project":"portal","output":"/ABSOLUTE/NEW/FOLDER"}'
+millwright guardrail.record '{"project":"portal","look":"LOOK_ID","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
+```
+
+The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. `guardrail.look` returns the `look` ID.
+
+Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
+
+To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh
 millwright guardrail.assess '{"project":"portal","question":"security.attack","state":"covered","importance":"high","why":"A scanner probes the staging site on every merge","evidence":[{"kind":"source","repo":"web","path":".github/workflows/scan.yml","line":12,"revision":"FULL_COMMIT"}],"expected":0}'
