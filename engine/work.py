@@ -371,7 +371,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     crew = ticket_start.workers(c, p, t)
     if crew == [] and worker == "local":
         reasons.append("no_agent")
-    elif crew is None and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    elif (crew is None or worker != "local") and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -536,10 +536,11 @@ def claim(c, a, *, comparison=False):
         t = next((x for x in order(c) if not blockers(c, x, worker=worker, reads=reads)), None)
         require(t, "idle")
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
+    require(worker == "local" or ticket_start.portable(c, c.need("project", t["project"]), t), "denied")
     reasons = blockers(c, t, worker=worker, comparison=comparison)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
-    # A worker on another machine brings the change itself, so its route is the offline one.
+    # The route of a worker on another machine is the offline one: it was checked above.
     route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.

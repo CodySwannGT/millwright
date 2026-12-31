@@ -644,8 +644,7 @@ def remote(c, op, a):
         require(
             c.actor in project["policy"].get("workers", [])
             and t["role"] in w["roles"]
-            and t["profile"] == "offline"
-            and not ticket_start.workers(c, project, t),
+            and ticket_start.portable(c, project, t),
             "denied",
         )
         x = work.claim(c, dict(ticket=t["id"], expected=a["expected"], worker=c.actor))

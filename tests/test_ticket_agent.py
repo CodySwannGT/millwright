@@ -201,6 +201,43 @@ class Agents(Case):
         self.assertEqual((attempt["worker"], attempt["route"]["profile"], attempt["start"]["origin"]), ("far", "offline", "team"))
         self.assertEqual(self.of("1")["state"], "implementing")
 
+    def test_another_machine_never_gets_an_agent_that_the_ticket_names(self):
+        for key in ("factory", "project-docs"):
+            self.c.put("allowance", key, dict(limits=dict(cash=9)))
+        self.set(limits=dict(ticket_cash=5, day_cash=5))
+        self.sync()
+        self.agent("paid", provider="claude", argv=None, metered=True, enforced_cash=2, hard_cap_reference="cap", credential="key")
+        self.far()
+        # The list names the agent. The single profile next to it still is the default.
+        for key, fields in (("1", {}), ("2", dict(authorized=True))):
+            t = self.complete(key, profiles=["paid"], budget=dict(cash=2, seconds=900), **fields)
+            self.assertEqual((t["profile"], self.who(key)), ("offline", ["paid"]))
+        import worker_chunks
+        with self.as_far():
+            for key in "12":
+                self.refused("denied", "worker.pull", ticket=self.of(key)["id"], expected=self.of(key)["rev"])
+                with self.assertRaises(core.Error) as caught:
+                    worker_chunks.permitted(self.c, self.of(key))
+                self.assertEqual(caught.exception.code, "denied")
+                # And the claim behind both of them does not trust them.
+                with self.assertRaises(core.Error) as caught:
+                    work.claim(self.c, dict(ticket=self.of(key)["id"], worker="far"))
+                self.assertEqual(caught.exception.code, "denied")
+        self.assertEqual((self.c.all("attempt"), self.c.all("reservation")), ([], []))
+
+    def test_another_machine_keeps_to_the_profiles_of_the_project(self):
+        self.set()
+        self.sync()
+        t = self.complete()
+        self.far()
+        self.assertEqual(work.blockers(self.c, t, worker="far"), [])
+        p = self.c.need("project", "docs")
+        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(p["policy"], profiles=["someone"])))
+        self.assertEqual(work.blockers(self.c, t, worker="far"), ["profile_denied"])
+        with self.as_far():
+            self.refused("ineligible", "worker.pull", ticket=t["id"], expected=t["rev"])
+        self.assertEqual(self.c.all("attempt"), [])
+
     def test_a_worker_on_another_machine_takes_none_that_an_agent_does(self):
         self.set()
         self.sync()
