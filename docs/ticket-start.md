@@ -26,6 +26,8 @@ Read it, then send the same request with the returned `approve` value. If a limi
 
 When you go from `chosen` to `everything`, what nobody chose until then waits too.
 
+**A ticket needs somebody to work on it.** Name an enrolled agent in its `profile` or `profiles`. A ticket from the tracker names nobody by itself. It would start with the offline worker, change nothing and stop with `no_change`.
+
 ## Limits
 
 | Name | Default | Meaning |
@@ -82,6 +84,6 @@ An older version reads no status in the tracker, so a `hold` status is also kept
 - A ticket that gets a `hold` status only then is not held back. Use `ticket.hold` for it.
 - A ticket that leaves its `hold` status only then stays back until somebody lifts it with `ticket.hold`, or until the next update.
 
-After the next update the status counts again from the first complete read. A hold that the owner set with `ticket.hold` is never changed by any of this.
+After the next update the status counts again from the first complete read. Until then a ticket that was held back by its status still is. A hold that the owner set with `ticket.hold` is never changed by any of this. In this version `ticket.hold` with `false` lifts only the owner's own hold. If the status holds the ticket back too, the answer says `"hold":"tracker"`.
 
 Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.

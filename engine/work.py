@@ -959,7 +959,7 @@ def handle(c, op, a):
         t = c.need("ticket", a["ticket"])
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
-            saved = c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+            saved = c.put("ticket", t["id"], dict(t, hold=ticket_start.own_hold(c, t, a["hold"])))
             if not saved["hold"] and saved["state"] == "sync_pending":
                 import lanes
                 lanes.settle(c, t["id"])

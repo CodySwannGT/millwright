@@ -146,7 +146,16 @@ class Usage:
 
 
 def held(c, t):
-    return bool(t.get("external") and watched(c, t["project"]) and link(c, t).get("seen", {}).get("hold"))
+    if not t.get("external") or not watched(c, t["project"]):
+        return False
+    seen = link(c, t).get("seen")
+    # An older version drops what was seen when it reads a changed ticket. The next complete read says it again.
+    return bool(seen["hold"]) if seen else t.get("hold") == TRACKER
+
+
+def own_hold(c, t, wanted):
+    """What the owner's word on a hold leaves on the ticket. The status in the tracker is not the owner's to lift here."""
+    return bool(wanted) or (TRACKER if t["state"] not in LANDED and held(c, t) else False)
 
 
 def mirror(c, t, hold):

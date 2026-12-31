@@ -732,6 +732,11 @@ class Tracker(Start):
         owner("2", False)
         owner("3", True)
         self.assertEqual(self.waits("2"), ["authorization", "on_hold"])
+        # A rollback can come before the next read, so the field is right at once.
+        self.assertEqual([own(key) for key in "123"], [True, "tracker", True])
+        owner("1", False)
+        self.assertEqual(own("1"), "tracker")
+        owner("1", True)
         self.sync()
         self.assertEqual([own(key) for key in "123"], [True, "tracker", True])
         for key in "123":
@@ -750,6 +755,21 @@ class Tracker(Start):
         self.assertEqual((own("4"), own("2")), (False, "tracker"))
         self.set("ask", hold=[])
         self.assertEqual([own(key) for key in "1234"], [True, False, True, False])
+
+    def test_a_hold_outlives_a_read_by_a_version_that_keeps_no_status(self):
+        self.set("ask", hold=["Later"])
+        self.connect("linear")
+        for key in "12":
+            self.issue(key, "Later" if key == "1" else "Todo")
+        self.sync()
+        for key in "12":
+            # An older version writes this record anew when the text changes, and leaves out what it does not know.
+            row = self.c.need("source", core.digest(["shop", self.of(key)["external"]]))
+            self.c.put("source", row["id"], {k: v for k, v in row.items() if k != "seen"})
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "on_hold"], ["authorization"]))
+        self.issue("1", "Todo")
+        self.sync()
+        self.assertEqual((self.waits("1"), self.of("1")["hold"]), (["authorization"], False))
 
     def test_a_status_does_not_keep_landed_work_from_its_end(self):
         import lanes
