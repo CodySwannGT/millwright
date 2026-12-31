@@ -40,9 +40,35 @@ The project needs a current index before an answer can be recorded. When `next` 
 
 `seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
 
-Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record a dated `statement`.
+Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
 The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.
+
+**Correct.** Agents examine the project. A person only says what they got wrong, in their own words and without evidence. "We use something else for that, you missed it" is enough:
+
+```sh
+millwright guardrail.correct '{"project":"portal","question":"running.alarms","state":"covered","said":"We page the person on call. You missed it.","look_for":["pagerly"],"expected":1}'
+```
+
+Their answer counts at once and `next` asks an agent to look for proof. `said` holds their words, and `standing` says how they compare with what agents found:
+
+| Standing | Meaning |
+| --- | --- |
+| `unchecked` | No agent has looked since. |
+| `agrees` | The evidence supports the same answer. |
+| `unconfirmed` | An agent looked and found no proof. The person's answer stands. |
+| `limited` | A check cited for this question missed a planted fault, or the factory covers part of it. The state is `partial`. |
+| `unsupported` | They answered from evidence that has since changed or run out. An agent looks again. |
+| `disagreement` | New evidence says otherwise. The state is `unknown` until the person says which is right. |
+| `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. Nobody is asked while the evidence agrees with it. |
+
+A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
+
+`limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
+
+`look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.
+
+`people` counts the answers a person `confirmed`, the ones they `corrected`, the ones they `told` us before any agent had an answer, and the ones they have left `unreviewed`. Many corrections mean the examination is not good enough. Few corrections mean little while most answers are unreviewed.
 
 **Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
 

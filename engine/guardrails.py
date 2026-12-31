@@ -6,6 +6,7 @@ import subprocess
 from core import Error, digest, require, safe
 from operations import GUARDRAILS as OPS
 import guardrail_answers as answers
+import guardrail_corrections as corrections
 from guardrail_history import breakages
 import guardrail_inventory as inventory
 import quality
@@ -290,7 +291,7 @@ def report(c, p):
         if proposal["property"] == "tests" and active:
             proposal["incidents"] = [row["incident"] for row in active]
     return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True, areas=areas, next=steps,
-                history=history, changes=changes, **result)
+                people=corrections.people(areas), history=history, changes=changes, **result)
 
 
 def handle(c, op, a):
@@ -302,5 +303,7 @@ def handle(c, op, a):
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
     if op == "guardrail.choose":
-        return answers.choose(c, p, a, risks)
+        return answers.choose(c, p, a, risks, coverage(c, p)[0])
+    if op == "guardrail.correct":
+        return corrections.correct(c, p, a, risks if state in ("current", "partial") else None)
     return answers.assess(c, p, a, (state, records, risks))
