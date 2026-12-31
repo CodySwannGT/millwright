@@ -1344,7 +1344,7 @@ def handle(c, op, a):
             start = c.db.execute("SELECT max(seq) FROM events").fetchone()[0]
         c.commit()
         recover(c, drive=not service)
-        start = service and _lost(c)
+        lost = service and _lost(c)
         # Scheduled withdrawals can become effective without another write.
         for decision in c.all("decision"):
             if not decision.get("withdrawn"):
@@ -1398,7 +1398,7 @@ def handle(c, op, a):
             if service and (busy or eligible):
                 # Optional work waits, as it always did while there are tickets.
                 c.call("schedule.record", dict(id=job, stage="success"))
-                return dict(state="working", start=bool(start or eligible))
+                return dict(state="working", start=bool(lost or eligible))
             for t in eligible:
                 try:
                     c.call("schedule.record", dict(id=job, stage="progress"))
@@ -1426,4 +1426,4 @@ def handle(c, op, a):
             row = c.db.execute("SELECT kind,id,hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
             if row[0] == "telemetry" and row[1] == "scheduler":
                 return dict(state="idle", poll=dict(hash=row[2], until=c.recheck))
-        return dict(state="idle", **({"start": True} if start else {}))
+        return dict(state="idle", **({"start": True} if lost else {}))
