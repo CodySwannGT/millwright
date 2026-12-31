@@ -10,6 +10,7 @@ import subprocess
 
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
+import guardrail_corrections as corrections
 from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
 import quality_inventory
 
@@ -388,7 +389,9 @@ def _step(record, state, recheck, ticket):
 
 def view(c, p, index, records, verified, risks):
     pins = _pins(p)
-    rows = {r["question"]: r for r in c.all(KIND) if r["project"] == p["id"]}
+    everyone = c.all(KIND)
+    rows = {r["question"]: r for r in everyone if r["project"] == p["id"]}
+    known = corrections.terms(everyone, p["id"])
     replaced = {r["replaces"] for r in rows.values() if r.get("replaces")}
     cited = {(i["repo"], i["path"]) for r in rows.values() for i in r["evidence"] if i["kind"] == "source"}
     found, unreadable = _lines(p, pins, cited)
@@ -412,12 +415,23 @@ def view(c, p, index, records, verified, risks):
             own = factory.get(source, [])
             leads = _leads(source, tools)
             state, reason, recheck = _settle(record, items, own, leads, risks, current)
+            found_, standing, said = state, None, None
+            if record:
+                state, standing, said = corrections.weigh(
+                    record, items, state, own, lambda since: current and _exposed(area, risks, since))
             choice = (record or {}).get("choice")
             ticket = c.get("ticket", choice["ticket"]) if choice and choice.get("ticket") else None
             step = _step(record, state, recheck, ticket)
             if step == "recheck" and not recheck:
                 reason = "work_finished"
             todo = [step] if step else []
+            if standing in ("disagreement", "expired", "new_risk"):
+                # Only the person can say which is right, or whether what they said still holds.
+                reason, todo = "person_" + standing, ["ask", *(s for s in todo if s == "recheck")]
+            elif standing in ("unchecked", "unconfirmed"):
+                reason = "person_said"
+                if standing == "unchecked" and "recheck" not in todo:
+                    todo = ["look"]
             # An open ticket needs an answer from a person even after the gap changed.
             if step != "approve" and _open(c, choice or {}) and not ticket.get("authorized"):
                 todo.append("approve")
@@ -427,14 +441,20 @@ def view(c, p, index, records, verified, risks):
             question = dict(
                 id=name, ask=record.get("ask") if record and name not in QUESTIONS else QUESTIONS[name]["ask"],
                 state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
-                seen_working=any(r["status"] == "holds" and r["grade"] in GRADES[:2] for r in proof),
+                # What a person said is not proof, whatever else the agent saw working.
+                seen_working=state == found_ and any(
+                    r["status"] == "holds" and r["grade"] in GRADES[:2] for r in proof),
                 revision=record["rev"] if record else 0)
             if record:
                 question.update({k: record[k] for k in ("why", "importance", "respondent_kind", "options", "ask_client",
                                                         "replaces", "choice") if record.get(k) is not None},
                                 recorded=record["state"], at=record["updated"])
+                if said:
+                    question["said"] = dict(said, standing=standing)
             else:
                 question["examples"] = QUESTIONS[name]["examples"]
+            if known.get(source):
+                question["look_for"] = known[source]
             questions.append(question)
             for step in todo:
                 steps.append(dict(do=step, area=area, question=name, why=reason if record else "not_examined",
@@ -573,7 +593,7 @@ def assess(c, p, a, context):
     choice = _decision(c, area, state, risks, own, new)
     if choice:
         data["choice"] = choice
-    return c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
+    return c.put(KIND, key(p["id"], name), corrections.carry(prior, data), a.get("expected", 0))
 
 
 def choose(c, p, a, risks):
@@ -585,7 +605,9 @@ def choose(c, p, a, risks):
     record = c.need(KIND, key(p["id"], a["question"]))
     require(record["rev"] == a["expected"], "stale_revision")
     require(not _replacing(c, p, a["question"]), "question_replaced")
-    require(record["state"] in ("missing", "partial"), "no_open_gap")
+    said = record.get("said") or {}
+    require(record["state"] in ("missing", "partial") and not (
+        said.get("state") in ("covered", "not_needed") and now() < said["until"]), "no_open_gap")
     prior = record.get("choice", {})
     require(not _open(c, prior), "choice_in_progress", prior.get("ticket", ""))
     choice = dict(option=a["option"], at=now(), respondent_kind=a.get("respondent_kind", "unknown"),
