@@ -1423,7 +1423,10 @@ pub fn pending_publications(c: &Store) -> Result<Vec<Value>, Error> {
     for (kind, state) in [("git_effect", "pending"), ("github_effect", "uncertain")] {
         for r in c.all(kind)? {
             if r.get("state").and_then(Value::as_str) == Some(state) {
-                let id = r.get("id").cloned().ok_or_else(|| Error::raised("KeyError"))?;
+                let id = r
+                    .get("id")
+                    .cloned()
+                    .ok_or_else(|| Error::raised("KeyError"))?;
                 out.push(json!({"kind": kind, "id": id}));
             }
         }
