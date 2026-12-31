@@ -9,4 +9,6 @@ Start with the [issue tracker](https://github.com/CodySwannGT/millwright/issues)
 3. Run `cargo test --locked`, `cargo fmt --check` and `cargo clippy --locked --all-targets -- -D warnings`. The [build guide](README.md#build-and-exercise) describes the installed suites. Use a private disposable account and synthetic inputs. Never run untrusted pull requests on a controller with access to real credentials.
 4. Open a pull request with what you observed and which tests you could run. CI builds and exercises a locally signed test installation on Linux. It covers a subset of acceptance. Maintainers run broader checks before promotion.
 
+Run `python3 .github/secret_check.py install` once in your clone. It stops a commit or push that contains what looks like a credential, while you can still take it out. It needs [gitleaks](https://github.com/gitleaks/gitleaks). CI makes the same check for everyone, but by then a credential in a public repository has leaked and must be revoked.
+
 GitHub Issues records public requests. An issue or a comment grants no permission to dispatch work, incur charges or publish a release. Contributors can work through GitHub alone. Keep private work graphs, local signing keys and factory state outside the source tree.
