@@ -8,6 +8,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
+import delivery_checks
 import ops
 import ticket_investigation
 from core import Error, canonical, digest, now, require, safe
@@ -301,10 +302,28 @@ def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
-        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|sk-|@everyone|<!)", text),
+        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)", text)
+        and not delivery_checks.INSIDE_A_WORD.search(text.encode(errors="replace")),
         "sensitive",
     )
     return " ".join(text.split())[:limit]
+
+
+LEFT_OUT, NO_TITLE = "[title left out, it seems to hold a credential ", "[no title]"
+
+
+def heading(title):
+    """The title of one ticket. One that is blank or seems to hold a credential gets a note, and stops no other ticket."""
+    require(isinstance(title, str), "invalid_page")
+    try:
+        return clean(title) or NO_TITLE
+    except Error:
+        return LEFT_OUT + digest(title)[:12] + "]"
+
+
+def stands_in(title):
+    """Whether this is exactly such a note. A real title may begin with the same words."""
+    return title == NO_TITLE or bool(re.fullmatch(re.escape(LEFT_OUT) + r"[0-9a-f]{12}\]", title))
 
 
 def github_links(c, route):
@@ -349,7 +368,7 @@ def handoff(c, r, a):
                 and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
                 and ticket["external"] == link["external"] == prior["id"] + "/" + number
                 and revision == link["revision"] == ticket["tracker_revision"]
-                and clean(title) == ticket["title"] and closed == ticket["external_closed"]
+                and heading(title) == (ticket["title"] or NO_TITLE) and closed == ticket["external_closed"]
                 and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
                 "handoff_mismatch")
         changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
@@ -397,7 +416,7 @@ def sync(c, r, *, open_only=False):
             require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
         for key, rev, title, closed, priority, body in rows:
-            title = clean(title)
+            title = heading(title)
             require(isinstance(rev, str) and rev, "source_revision")
             ext = r["id"] + "/" + key
             seen.add(ext)
@@ -421,7 +440,7 @@ def sync(c, r, *, open_only=False):
                 t = c.need("ticket", old["ticket"])
             body_hash = digest(body)
             if old and old["revision"] == rev:
-                require(t["title"] == title and old.get("body_hash", body_hash) == body_hash
+                require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
@@ -435,13 +454,17 @@ def sync(c, r, *, open_only=False):
                 t.get("external_closed"),
                 t.get("dispute"),
             ) != (title, priority, rev, closed, False) or body_changed:
-                changed = t["title"] != title or closed or body_changed
+                # Before 1.40.52 a blank title was kept as it was. Its note is no other title.
+                changed = (t["title"] or NO_TITLE) != title or closed or body_changed
+                # A new ticket takes its purpose from its title. A note stands there only until there is a real one.
+                follow = stands_in(t["title"]) and t.get("value") == t["title"]
                 t = c.put(
                     "ticket",
                     t["id"],
                     dict(
                         t,
                         title=title,
+                        value=title if follow else t.get("value"),
                         priority=priority,
                         external_closed=closed,
                         tracker_revision=rev,

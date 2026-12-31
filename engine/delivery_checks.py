@@ -40,8 +40,15 @@ RUNTIME = [
     "--env=PYTHONHASHSEED=0",
 ]
 ROOT = Path(__file__).resolve().parent
+# "sk-" also ends the first half of task-list and desk-setup. Behind another letter it is no key when only ordinary words
+# and numbers follow. The counts are bounds, so that a long row of such words costs little time.
+_WORD = rb"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3})"
+_WORDS = _WORD + rb"(?:[-_]{1,3}" + _WORD + rb"){0,60}[-_]{0,3}(?![a-zA-Z0-9_-])"
+_GLUED = rb"sk-(?!" + _WORDS + rb")[a-zA-Z0-9_-]"
+INSIDE_A_WORD = re.compile(_GLUED + rb"{20}")
 SECRET = re.compile(
-    rb"-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|(?:AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{32,}|sk-(?:proj-)?[a-zA-Z0-9_-]{32,})"
+    rb"-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{32,}"
+    rb"|(?<![a-zA-Z0-9])sk-[a-zA-Z0-9_-]{32,}|" + _GLUED + rb"{32,}"
 )
 PRIVATE = re.compile(r"(^|/)(\.env(?:\..*)?|\.git|\.npmrc|\.netrc|id_rsa|[^/]+\.(?:pem|p12|key))($|/)", re.I)
 
