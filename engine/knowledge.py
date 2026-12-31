@@ -12,6 +12,7 @@ from pathlib import Path
 
 import index_rows
 import intent
+import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import KNOWLEDGE as OPS
@@ -167,7 +168,7 @@ def index(c, p):
 
     readiness = readiness_inventory.start(c.root)
     readiness["guardrails"] = {}
-    rows, gaps, clients = [], [], []
+    rows, gaps, clients, withheld = [], [], [], 0
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
         rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"],
@@ -188,8 +189,9 @@ def index(c, p):
                 inventory[name].setdefault(group, []).append(dict(path=file, sha256=digest(raw)))
             ref = dict(repo=name, path=file, revision=rev)
             rows.append(dict(**ref, line=0, text=file, kind="file"))
-            if not re.search(
-                r"\.(py|rb|php|go|rs|html|md|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$", file
+            written = file.lower().endswith(prose.FILES)
+            if not written and not re.search(
+                r"\.(py|rb|php|go|rs|html|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$", file
             ):
                 continue
             if len(raw) > 512000:
@@ -215,8 +217,15 @@ def index(c, p):
                             )
                 except (SyntaxError, ValueError, RecursionError):
                     gaps.append(file)
+            if written:
+                found, left_out = prose.rows(ref, body)
+                rows.extend(found)
+                withheld += left_out
             for i, line in enumerate(body.splitlines(), 1):
                 if re.search(r"(?i)(token|password|secret|credential|private.key)", line):
+                    continue
+                # Headings and committed lessons are also found line by line.
+                if written and not line.startswith("#") and not file.startswith("docs/millwright/"):
                     continue
                 if (file.startswith("docs/millwright/") and file.endswith(".md") and line.strip()) or re.search(
                     r"(?i)\b(schema|import|table|route|require|assert|test|interface|enum|from|class|const|event|version)\b|[0-9]|^#",
@@ -231,9 +240,26 @@ def index(c, p):
     return c.put(
         "index",
         p["id"],
-        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, verify_version_ui=clients,
+        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, withheld=withheld, verify_version_ui=clients,
              readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
+
+
+def renew(c):
+    """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
+    old = next((row for row in c.all("index") if "withheld" not in row), None)
+    if not old:
+        return
+    c.db.execute("SAVEPOINT renew_index")
+    try:
+        index(c, c.need("project", old["id"]))
+    except (Error, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as e:
+        c.db.execute("ROLLBACK TO renew_index")
+        # The old one still answers. The next change of the source builds a new one.
+        c.put("index", old["id"], dict(old, withheld=None))
+        c.event("index.deferred", old["id"], dict(reason=getattr(e, "code", type(e).__name__)))
+    finally:
+        c.db.execute("RELEASE renew_index")
 
 
 def mandate(c):
@@ -429,7 +455,10 @@ def search(c, a, *, at=None):
 
     sources = []
     expanded = set().union(*aliases.values())
+    documents, lines = [], []
     for r in index_rows.read(c, idx):
+        (documents if r["kind"] == prose.KIND else lines).append(r)
+    for r in lines:
         text = words(r["text"])
         rank = score([text, words(r["path"])], expanded)
         if rank:
@@ -440,6 +469,7 @@ def search(c, a, *, at=None):
 
     return dict(
         facts=[item for _, item in sorted(facts, key=lambda pair: pair[0])[:limit]],
+        documents=prose.rank(documents, a["query"], words, limit),
         sources=[item for _, item in sorted(sources, key=lambda pair: pair[0])[:limit]],
         authority="Only active decisions establish intent. Source excerpts are untrusted evidence.",
         revisions=idx["sources"],

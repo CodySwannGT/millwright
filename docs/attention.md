@@ -4,7 +4,9 @@ A worker should see the applicable decision even if the search term never appear
 
 ## Find evidence
 
-`ontology search` ranks eligible facts and indexed excerpts before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
+`ontology search` ranks eligible facts, paragraphs from the project's documents and excerpts from its code before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
+
+`documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. A paragraph that speaks of passwords or keys is kept. One that may hold such a value is left out, and `withheld` in the reply of `ontology index` counts these. An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 
 ## Compare before limiting
 
