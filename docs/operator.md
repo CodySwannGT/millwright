@@ -17,7 +17,7 @@ The tap builds from the release tag. Alternatively use the signed package in [Gi
 
 > Use millwright-operator to plan a factory named forge for our AWS account. Use our existing private subnet, three worker slots, Claude and Codex. Include Rex and Tailscale. Show me the exact target, what will cost money and which authorizations I need to provide. Stop before provisioning.
 
-The agent can use the commands below. One factory belongs to one trust domain. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
+The agent can use the commands below. Give each client one factory and keep all of that client's projects in it. One factory belongs to one trust domain, so clients never share one. For more work at once, raise its slots first. [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything. Use separate protected operating system accounts when operators cannot share trust. Keep AWS credentials, SSH private keys, model logins, signing keys and the private operator directory outside project workspaces and worker mounts.
 
 For optional account creation, private networking or a separate runner fleet, see [independent deployments](aws-deployment.md).
 

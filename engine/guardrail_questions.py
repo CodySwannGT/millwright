@@ -79,6 +79,20 @@ AREAS = {
 QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
              for area, (_, items) in AREAS.items() for key, (ask, examples) in items.items()}
 
+# When a safeguard can run, earliest first. The report says when one does. An agent judges whether that is in time.
+MOMENTS = {
+    "agent": "while an agent works",
+    "commit": "before a commit",
+    "push": "before a push",
+    "post": "before a comment or message is posted",
+    "pull_request": "on a pull request",
+    "merge": "before a merge",
+    "main": "after a merge",
+    "deploy": "before or after a deployment",
+    "schedule": "on a schedule",
+    "hand": "only when somebody starts it",
+}
+
 # What the source scan noticed can point an agent at a question. It never answers one.
 LEADS = {
     "behavior.pieces": ("tests",),
