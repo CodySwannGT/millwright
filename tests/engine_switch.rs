@@ -538,6 +538,86 @@ fn worker_requests_fall_back_unrecorded() {
     assert_eq!(state(&python), state(&rust));
 }
 
+/// A one-commit Git repository on `main` holding `level`.
+fn repo(path: &Path) {
+    fs::create_dir(path).unwrap();
+    fs::write(path.join("level"), "0\n").unwrap();
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=n",
+            "commit",
+            "-qm",
+            "baseline",
+        ],
+    ] {
+        let ok = Command::new("git")
+            .args(args)
+            .current_dir(path)
+            .status()
+            .unwrap()
+            .success();
+        assert!(ok);
+    }
+}
+
+/// Adaptive routing between two eligible profiles of one kind: `explain` groups them by the
+/// Python tuple `(preference, metered)`. Rust once took that pair for an unhashable list and
+/// answered TypeError (test_economy_guardrails test_cost_after_reversion).
+#[test]
+fn adaptive_routing_explains_like_python() {
+    let dir = Scratch::new("adaptive");
+    let base = base(&dir.0, None);
+    let src = dir.0.join("src");
+    repo(&src);
+    let expires = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 1800;
+    let check = json!({"id": "positive", "cwd": "gauge", "argv": ["python3", "-ISc", "print(1)"],
+                       "cases": ["positive"]});
+    let mut setup = vec![
+        json!({"op": "project.adopt", "schema": 1, "args": {"id": "range",
+               "repos": {"gauge": src.to_str().unwrap()}, "issue_ownership": "factory",
+               "policy": {"checks": [check]}}}),
+        json!({"op": "cost.policy", "schema": 1, "args": {"id": "range", "mode": "adaptive",
+               "prices": {"scale": {"input": 8, "output": 4, "date": "2026-01-01", "source": "fixture"}}}}),
+    ];
+    for name in ["short", "steady"] {
+        setup.push(json!({"op": "profile.put", "schema": 1, "args": {"id": name,
+            "provider": "external", "authorized": true, "model": "scale", "expected_cost": 0.002,
+            "image": "python@sha256:5b5fe805d367f8f5a359ded6ab2652b7f9a206453ee6ee789c0045ba6ec15016",
+            "argv": ["python3", "-ISc", "print(1)"], "expires": expires}}));
+    }
+    setup.push(
+        json!({"op": "ticket.submit", "schema": 1, "args": {"project": "range",
+        "title": "Level 9", "profiles": ["short", "steady"], "authorized": true,
+        "scope": ["gauge/level"], "acceptance": ["positive"]}}),
+    );
+    let mut ticket = Value::Null;
+    for q in &setup {
+        let out: Value = serde_json::from_slice(&rpc(&base, q, true)).unwrap();
+        assert_eq!(out["ok"], true, "{q} -> {out}");
+        ticket = out["result"]["id"].clone();
+    }
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    let q = json!({"op": "explain", "schema": 1, "args": {"ticket": ticket}, "request": "x-1"});
+    let (p, r) = (rpc(&python, &q, true), rpc(&rust, &q, false));
+    let reply: Value = serde_json::from_slice(&r).unwrap();
+    assert_eq!(reply["ok"], true, "{reply}");
+    assert_eq!(reply["result"]["route"]["policy"], "adaptive", "{reply}");
+    let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
+    assert_eq!(mask(&p), mask(&r));
+    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    assert_eq!(masked(&state(&python)), masked(&state(&rust)));
+}
+
 /// `project.migrate` is served in Rust (its migration authority's HTTPS request is ported), with
 /// Python's answer and no fallback.
 #[test]

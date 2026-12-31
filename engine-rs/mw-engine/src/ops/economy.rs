@@ -1016,8 +1016,14 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
     {
         let mut kinds: Vec<Value> = Vec::new();
         for (n, p) in &eligible {
-            let pair = json!([options_map[n]["preference"], truthy(&get(p, "metered")?)]);
-            set_add(&mut kinds, pair)?;
+            // A Python tuple `(preference, metered)`: hashable when its items are, so it is the
+            // items, not the pair, that must pass `hashable` (a JSON array would always fail).
+            let preference = &options_map[n]["preference"];
+            py::value::hashable(preference)?;
+            let pair = json!([preference, truthy(&get(p, "metered")?)]);
+            if !kinds.iter().any(|k| py::eq(k, &pair)) {
+                kinds.push(pair);
+            }
         }
         if kinds.len() == 1 {
             let profiles = if is_adaptive && independent && truthy(&w(1)?) {
