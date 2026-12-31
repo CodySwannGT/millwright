@@ -474,8 +474,8 @@ fn reader_5_homes_are_served_by_python() {
     for q in [
         json!({"op": "status", "schema": 1, "args": {}, "request": "r5-1"}),
         json!({"op": "list", "schema": 1, "args": {"kind": "project"}, "request": "r5-2"}),
-        json!({"op": "project.create", "schema": 1, "args": {"id": "demo"}, "request": "r5-3"}),
-        json!({"op": "lanes.status", "schema": 1, "args": {"project": "demo"}, "request": "r5-4"}),
+        json!({"op": "record", "schema": 1, "args": {"kind": "system", "id": "instance"}, "request": "r5-3"}),
+        json!({"op": "lanes.status", "schema": 1, "args": {"project": "none"}, "request": "r5-4"}),
     ] {
         let (p, out) = (rpc(&python, &q, true), rpc(&rust, &q, false));
         let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
