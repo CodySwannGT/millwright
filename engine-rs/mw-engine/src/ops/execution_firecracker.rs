@@ -828,13 +828,33 @@ mod tests {
     use super::*;
     use crate::ops::testkit::{check, unhex, vectors};
 
+    /// A vector's bytes: hex, or `{"segments": [[hex, count], ...], "sha256"}` for inputs past
+    /// 1 MiB (gen_execution_inputs.compact), checked against the digest of the bytes Python used.
+    fn input(v: &Value) -> Vec<u8> {
+        if let Some(hex) = v.as_str() {
+            return unhex(hex);
+        }
+        let mut out = Vec::new();
+        for segment in v["segments"].as_array().unwrap() {
+            let unit = unhex(segment[0].as_str().unwrap());
+            for _ in 0..segment[1].as_u64().unwrap() {
+                out.extend_from_slice(&unit);
+            }
+        }
+        assert_eq!(mw_core::sha256_hex(&out), v["sha256"].as_str().unwrap());
+        out
+    }
+
     #[test]
     fn matches_python_vectors() {
+        let mut large = 0;
         for case in vectors("execution_firecracker") {
+            large += usize::from(case["args"][0].is_object());
             let a = &case["args"];
             let got = match case["fn"].as_str().unwrap() {
-                "decode" => decode(&unhex(a[0].as_str().unwrap()), &a[1])
-                    .map(|(rc, out, rest)| json!([rc, out, rest])),
+                "decode" => {
+                    decode(&input(&a[0]), &a[1]).map(|(rc, out, rest)| json!([rc, out, rest]))
+                }
                 "initramfs" => Ok(json!(mw_core::sha256_hex(&initramfs(
                     unhex(a[0].as_str().unwrap()),
                     &unhex(a[1].as_str().unwrap()),
@@ -852,6 +872,7 @@ mod tests {
             });
             check(&case, got);
         }
+        assert_eq!(large, 2, "the two decode inputs past 1 MiB");
     }
 
     #[test]

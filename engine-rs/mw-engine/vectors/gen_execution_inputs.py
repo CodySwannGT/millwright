@@ -36,6 +36,35 @@ def write(name, value):
     (HERE / f"{name}.json").write_text("[\n" + rows + "\n]\n")
 
 
+def compact(data, limit=1 << 20):
+    """Bytes for a vector: hex, or past `limit` bytes {"segments": [[hex, count], ...], "sha256"}
+    where the longest stretch of one repeated unit (up to 64 bytes) is stored once with its count.
+    Delivered files stay under delivery_checks' 8 MiB limit; the test checks the sha256."""
+    if len(data) <= limit:
+        return data.hex()
+    mid, best = len(data) // 2, None
+
+    def reach(fits):
+        lo, hi = 0, 1
+        while fits(hi):
+            lo, hi = hi, hi * 2
+        while hi - lo > 1:
+            m = (lo + hi) // 2
+            lo, hi = (m, hi) if fits(m) else (lo, m)
+        return lo
+
+    for p in range(1, 65):
+        unit = data[mid:mid + p]
+        right = reach(lambda k: mid + p * k <= len(data) and data[mid:mid + p * k] == unit * k)
+        left = reach(lambda k: mid - p * k >= 0 and data[mid - p * k:mid] == unit * k)
+        if best is None or p * (left + right) > best[0]:
+            best = (p * (left + right), p, unit, mid - p * left)
+    covered, p, unit, start = best
+    end = start + covered
+    segments = [[data[:start].hex(), 1], [unit.hex(), covered // p], [data[end:].hex(), 1]]
+    return {"segments": [s for s in segments if s[0]], "sha256": hashlib.sha256(data).hexdigest()}
+
+
 class Script:
     """git(root, *args, binary=False, data=None) answering from `replies` in order."""
 
@@ -206,7 +235,7 @@ def firecracker_vectors():
                 return [rc, out, rest]
             except ValueError:
                 raise ValueError from None
-        cases.append({"fn": "decode", "args": [raw.hex(), req], "expect": outcome(run)})
+        cases.append({"fn": "decode", "args": [compact(raw), req], "expect": outcome(run)})
 
     ok = record()
     case(b"boot log\n" + line(ok) + b"\nshutdown\n")
