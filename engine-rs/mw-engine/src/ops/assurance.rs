@@ -1,9 +1,8 @@
 //! Port of `engine/assurance.py`: the client quality policy (which checks block a release), the
 //! debt ledger of deferred checks, and periodic verification against deployed releases.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery_baseline.run_at`, and the
-//! pending parts of `work.submit` (`work::submit_ported`), which `incident` and `escape` reach
-//! after a measurement.
+//! Calls that are not in Rust yet are `pending(...)` where they occur; requests that would reach
+//! one after a measurement or a check go to Python before their first write.
 //! `check.periodic` commits between steps, so a request whose traces would run a check goes to
 //! Python before its first write (`measures`), never after a commit.
 
@@ -368,13 +367,8 @@ fn rollout_enabled(policy: &Value) -> Result<bool, Error> {
 const CONTROL: &str = super::delivery_rollout::CONTROL;
 
 /// `delivery_baseline.run_at(c, p, pins, checks)`: runs checks in containers.
-fn run_at(
-    _c: &mut Store,
-    _p: &Value,
-    _pins: &Value,
-    _checks: &[Value],
-) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("delivery_baseline.run_at"))
+fn run_at(c: &mut Store, p: &Value, pins: &Value, checks: &[Value]) -> Result<Vec<Value>, Error> {
+    super::delivery_baseline::run_at(c, p, pins, checks)
 }
 
 /// `work.submit(c, a, incident=...)`.
@@ -2937,8 +2931,8 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
     Ok(json!({"project": pid, "release": active, "results": results}))
 }
 
-/// Until `delivery_baseline.run_at` is in Rust, a request in which `periodic` would run a check goes
-/// to Python before its first write: `complete` commits after every step, and a request must never
+/// Until `delivery_baseline.run_at` can run a check in Rust (it needs `delivery.plan`), a request in
+/// which `periodic` would run a check goes to Python before its first write: `complete` commits after every step, and a request must never
 /// reach Python after a commit. This follows `periodic`, `complete` and `step` up to the measurement.
 fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<(), Error> {
     let mut selected = selected.to_vec();
@@ -3131,7 +3125,8 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
         return Ok(());
     };
     // Running a check releases the writer, so the lease is committed first. Until
-    // delivery_baseline.run_at is in Rust, a step that would run one goes to Python before that.
+    // delivery_baseline.run_at can run a check in Rust, a step that would run one goes to Python
+    // before that.
     let trace = c.need_value("assurance_trace", &trace_id)?;
     if at(&trace, "state")? == "running" && !leased(&trace, &holder)? && would_measure(c, &trace)? {
         return Err(crate::pending("delivery_baseline.run_at"));

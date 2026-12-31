@@ -1,9 +1,7 @@
 //! `engine/quality.py`: project-owned quality controls, pinned baselines and evidence-bound
 //! retirement. Owner of the `QUALITY` operations.
 //!
-//! Not in Rust yet (`pending`): `guidance_delivery.inspect` and `.settings` (so `guidance.selection`
-//! and `validate`), `guidance.audit`, `guidance.inspect` (inside `quality_git.inspect`, so
-//! `quality.inventory {path}` and `ingest`).
+//! Calls that are not in Rust yet are `pending(...)` where they occur.
 //!
 //! `evaluator` binds every result to `sys.version` of the interpreter serving the engine. Rust asks
 //! the same `python3` that runs the Python pack (`quality_packs`) for it once per process; without
@@ -1522,7 +1520,7 @@ pub fn review(c: &mut Store, p: &Value, spec: &Value, a: &Value) -> Result<Value
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     if op == "guidance.selection" {
-        return Err(crate::pending("guidance_delivery.inspect"));
+        return super::guidance_delivery::inspect(c, a);
     }
     if op == "guidance.audit" {
         return super::guidance::audit(c, a);
@@ -1609,8 +1607,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 /// `guidance_delivery.settings(policy)`.
-fn guidance_delivery_settings(_policy: &Value) -> Result<(), Error> {
-    Err(crate::pending("guidance_delivery.settings"))
+fn guidance_delivery_settings(policy: &Value) -> Result<(), Error> {
+    super::guidance_delivery::settings(policy).map(|_| ())
 }
 
 /// `delivery.heads(p)`.

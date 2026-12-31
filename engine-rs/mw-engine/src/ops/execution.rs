@@ -1,7 +1,7 @@
 //! Port of `engine/execution.py`: controller verification providers. Policy filters before
 //! preference, independently of inference.
 //!
-//! Calls into modules not in Rust yet are `pending`: `execution_study.idle`/`compare`.
+//! Every module it calls is in Rust.
 
 use super::Owner;
 use crate::py;
@@ -739,7 +739,7 @@ fn guard(
 }
 
 /// `time.monotonic()`: seconds on a clock that never goes back.
-fn monotonic() -> f64 {
+pub fn monotonic() -> f64 {
     static START: OnceLock<Instant> = OnceLock::new();
     START.get_or_init(Instant::now).elapsed().as_secs_f64() + 1.0
 }
@@ -987,7 +987,63 @@ pub fn sandbox(c: &mut Store, a: &Value) -> Result<Value, Error> {
         return Ok(json!({"scope": scope, "approve": sha, "executed": false}));
     }
     require(py::eq(&a["approve"], &json!(sha)), "approval_changed", "")?;
-    Err(crate::pending("execution_study.idle"))
+    super::execution_study::idle(c)?;
+    let path = c.home.join("artifacts").join(
+        artifact
+            .as_str()
+            .ok_or_else(|| Error::raised("TypeError"))?,
+    );
+    c.unlock()?;
+    let outcome = (|| {
+        let policy = item(&project, "policy")?;
+        let study = Study {
+            provider: py::str(item(&choice, "selected")?),
+            deadline: monotonic()
+                + item(&choice, "seconds")?
+                    .as_f64()
+                    .ok_or_else(|| Error::raised("TypeError"))?,
+        };
+        dispatch(
+            c,
+            &choice,
+            &path,
+            policy,
+            cmd,
+            &json!("."),
+            b"",
+            Some(&study),
+        )
+    })();
+    c.lock()?;
+    let (rc, log, receipt) = outcome?;
+    current(c, &choice)?;
+    let ok = py::eq(
+        item(&c.need("proof", text_id(item(&run, "id")?)?)?, "rev")?,
+        item(&run, "rev")?,
+    ) && py::eq(item(&receipt, "artifact")?, &artifact);
+    require(ok, "superseded", "")?;
+    let request = text_id(item(&receipt, "request")?)?.to_string();
+    let observation = c.put(
+        "execution_experiment",
+        &request,
+        py::merge(&scope, json!({"receipt": receipt, "rc": rc}))
+            .as_object()
+            .ok_or_else(|| Error::raised("TypeError"))?,
+        None,
+    )?;
+    Ok(json!({
+        "experiment": observation, "executed": true, "output": py::slice(&log, Some(-4000), None),
+        "evidence_for_release": false,
+    }))
+}
+
+/// A record key read from stored data: text, or Python's sqlite3 binding (left to Python).
+fn text_id(v: &Value) -> Result<&str, Error> {
+    match v {
+        Value::String(s) => Ok(s),
+        Value::Array(_) | Value::Object(_) => Err(Error::raised("ProgrammingError")),
+        _ => Err(Error::new(FALLBACK, "non-text key")),
+    }
 }
 
 /// Serialize owner experiments and qualification across the interval the controller releases its
@@ -1045,7 +1101,7 @@ pub fn invoke(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             plan(c, &p, t.as_ref())
         }
         "execution.sandbox" => sandbox(c, a),
-        "execution.compare" => Err(crate::pending("execution_study.compare")),
+        "execution.compare" => super::execution_study::compare(c, a),
         _ => Err(Error::new("unknown_operation", "")),
     }
 }

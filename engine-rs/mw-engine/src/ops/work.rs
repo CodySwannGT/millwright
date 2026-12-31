@@ -303,8 +303,8 @@ fn ticket_refinement_inspect(_c: &mut Store, _a: &Value) -> Result<Value, Error>
     Err(crate::pending("ticket_refinement.inspect"))
 }
 
-fn publication_review_target(_c: &mut Store, _t: &Value, _target: &Value) -> Result<Value, Error> {
-    Err(crate::pending("publication.review_target"))
+fn publication_review_target(c: &mut Store, t: &Value, target: &Value) -> Result<Value, Error> {
+    super::publication::review_target(c, t, target)
 }
 
 fn economy_learn_authorize_change(_c: &mut Store, _t: &Value) -> Result<Value, Error> {

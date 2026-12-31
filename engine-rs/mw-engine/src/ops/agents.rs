@@ -7,8 +7,7 @@
 //! `commission` and `qualified` are helpers for `work` and `worker_capacity`.
 //!
 //! Calls into modules that are not in Rust yet are `pending`: `delivery` (`validate`, `source`),
-//! `work` (`current`, `claim`, `transition`, `finish`), `guidance_delivery` (`select`, `confirm`),
-//! `workspace_storage.change` and `workspace_recovery.rebuild`.
+//! `work` (`current`, `claim`, `transition`, `finish`), `workspace_storage.change` and `workspace_recovery.rebuild`.
 //!
 //! Processes run as Python runs them: the trusted offline tool (`engine/offline.py`), the preview
 //! server (`engine/preview.py`) and the commissioning readback (`engine/controller.py`) are started
@@ -1275,23 +1274,23 @@ pub fn copytree(src: &Path, dst: &Path) -> Result<(), Error> {
 }
 
 /// `guidance_delivery.select(c, ticket, work)`: `(sent, proposed, selection)`.
-fn guidance_select(
-    _c: &mut Store,
-    _t: &Value,
-    _work: &Value,
-) -> Result<(Value, Value, Value), Error> {
-    Err(crate::pending("guidance_delivery.select"))
+fn guidance_select(c: &mut Store, t: &Value, work: &Value) -> Result<(Value, Value, Value), Error> {
+    let (sent, proposed, selection) = super::guidance_delivery::select(c, t, work)?;
+    Ok((Value::Array(sent), Value::Object(proposed), selection))
 }
 
 /// `guidance_delivery.confirm(c, ticket, sent, selected, used)`.
 fn guidance_confirm(
-    _c: &mut Store,
-    _t: &Value,
-    _sent: &Value,
-    _proposed: &Value,
-    _used: &Value,
+    c: &mut Store,
+    t: &Value,
+    sent: &Value,
+    proposed: &Value,
+    used: &Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("guidance_delivery.confirm"))
+    let (Value::Array(sent), Value::Object(proposed)) = (sent, proposed) else {
+        return Err(Error::raised("TypeError"));
+    };
+    super::guidance_delivery::confirm(c, t, sent, proposed, used)
 }
 
 /// `work.current(c, ticket)`.

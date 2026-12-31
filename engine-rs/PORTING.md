@@ -92,6 +92,10 @@ identical results.
   look-around. Prefer it over ad hoc matching.
 - **Laptop helpers run by the CLI** (`engine/ops_tunnel.py`) move into the `millwright` binary when
   it dispatches to Rust, not into `mw-engine`.
+- **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
+  per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,
+  headers and body out); the HTTP listener and process entry move into the `millwright` binary with
+  `delivery.gateway`.
 - **Reference interpreter:** Python 3.14. Record vectors and check standard-library behaviour
   against it (for example, `sum()` compensates ints after a float in 3.14, not in 3.12).
 - **Following Python changes:** `ported.json` pins the SHA-256 of the Python file behind each port

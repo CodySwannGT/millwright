@@ -1,6 +1,6 @@
 //! `engine/publisher_recovery.py`: read existing publication outcomes after a restore. No provider
 //! writes or new approvals. Helper only (`effects.reconcile` in signals.py calls `readback`);
-//! `publication.head` is not in Rust yet.
+//! everything it calls is in Rust.
 
 use crate::py;
 use crate::py::value::{getitem, hashable};
@@ -130,8 +130,11 @@ pub fn git(c: &mut Store, effect: &Value, args: &Map<String, Value>) -> Result<V
         py::eq(reference, &json!(format!("refs/heads/agent/{ticket}")))
     };
     require(target, "publication_target", "")?;
-    // publication.head(c, current, ref) reads the remote branch: not in Rust yet.
-    Err(crate::pending("publication.head"))
+    let observed = super::publication::head(c, &current, reference)?;
+    require(py::eq(&json!(observed), sha), "remote_reconciliation", "")?;
+    let ident = super::publication::key(getitem(effect, "id")?)?;
+    let confirmed = py::merge(effect, json!({"state": "confirmed", "receipt": sha}));
+    super::publication::put(c, "git_effect", &ident, &confirmed, getitem(effect, "rev")?)
 }
 
 /// `github(c, effect, args)`.

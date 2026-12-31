@@ -5,7 +5,7 @@
 //! transport are still pending there: a request that reaches GitHub goes back to Python before any
 //! effect. Everything decided before the first request, and every replay of a confirmed effect, is
 //! served here. Calls into modules that are not in Rust yet are `pending`: `delivery`
-//! (`preflight`, `report`), `delivery_baseline.for_merge`,
+//! (`preflight`, `report`; `delivery_baseline.for_merge` reaches `delivery.plan`),
 //! `ticket_refinement.fingerprint` and `work` (`finish`, `transition`).
 //!
 //! `github_attempt` and `github_reports` are this owner's helpers for `github.attempt`,
@@ -944,14 +944,14 @@ fn delivery_report(_c: &mut Store, _candidate: &Value, _key: &Value) -> Result<V
 
 /// `delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)`.
 fn delivery_baseline_for_merge(
-    _c: &mut Store,
-    _project: &Value,
-    _candidate: &Value,
-    _manifest: &Value,
-    _remote: &Value,
-    _baseline: &Value,
+    c: &mut Store,
+    project: &Value,
+    candidate: &Value,
+    manifest: &Value,
+    remote: &Value,
+    baseline: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_baseline.for_merge"))
+    super::delivery_baseline::for_merge(c, project, candidate, manifest, remote, baseline)
 }
 
 /// `ticket_refinement.fingerprint(t)`.

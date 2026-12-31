@@ -2,8 +2,8 @@
 //! signal disposition.
 //!
 //! Calls into code that is not in Rust yet are `pending`: `work.submit`'s own pending calls
-//! (`work::submit_ported`: a new incident ticket),
-//! `publication.check_pull_request` and `delivery.guard` (pull requests through a GitHub App), and
+//! (`work::submit_ported`: a new incident ticket), `delivery.preflight` (inside
+//! `publication.check_pull_request`) and `delivery.guard` (pull requests through a GitHub App), and
 //! the GitHub App transport inside `github_app.api`. Operations reached through `c.call`
 //! (`ticket.submit`, `decision.answer`, `ontology.search`, `release.rollback`) run through
 //! `crate::call`, which hands the request to Python while their owners are not ported. Where such a
@@ -1668,6 +1668,7 @@ pub fn send(
         }
     }
     let action_text = action.as_str().unwrap_or_default().to_string();
+    let mut trailer = String::new();
     let review = py::truthy(get(r, "github_app")?) && action_text == "pr";
     if review {
         let applied = c.need("git_effect", &safe_v(key)?)?;
@@ -1681,9 +1682,27 @@ pub fn send(
                 ))
         })()?;
         require(verified, "verified_publication_required", "")?;
-        return Err(crate::pending("publication.check_pull_request"));
+        let (ticket, repo) = super::publication::check_pull_request(c, &applied)?;
+        if py::truthy(get(&ticket, "review_target")?) {
+            let empty = json!({});
+            let plan = py::get(&ticket, "review_submission", &empty)?;
+            let ok = py::eq(get(plan, "publication")?, key)
+                && py::eq(at(plan, "pull_request")?, &json!(eid))
+                && py::eq(at(plan, "disclosure")?, b)
+                && py::eq(
+                    at(&ticket, "rev")?,
+                    &py::add(at(plan, "revision")?, &json!(1))?,
+                );
+            require(ok, "review_changed", "")?;
+        }
+        trailer = github_app::work_item(c, &ticket, text(&repo)?)?;
     }
-    let (path, body) = outbound(r, &action_text, b, &eid)?;
+    let (path, mut body) = outbound(r, &action_text, b, &eid)?;
+    if !trailer.is_empty() {
+        // Append the controller's trailer after normalizing user text and adding the retry marker.
+        let joined = py::add(at(&body, "body")?, &json!(format!("\n\n{trailer}")))?;
+        body["body"] = joined;
+    }
     let attempt = py::add(
         py::get(old.as_ref().unwrap_or(&json!({})), "attempt", &json!(0))?,
         &json!(1),

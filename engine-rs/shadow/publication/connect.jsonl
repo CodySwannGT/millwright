@@ -1,0 +1,15 @@
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr/../usr/bin", "actions": ["fetch"], "expected": 1}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/tmp", "actions": ["fetch"], "expected": true}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": 3.0}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": "3"}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": 3.0}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r1", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "expected": null}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r2", "project": "demo", "repo": "app", "url": "/var", "actions": []}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r3", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch", "publish"], "zero_charge": true}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r4", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r4", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"], "zero_charge": 1}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r4", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish", "fetch"], "zero_charge": false}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r5", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"], "credential": "", "zero_charge": "x"}}
+{"op": "git.connect", "schema": 1, "args": {"id": "r6", "project": "demo", "repo": "app", "url": "/", "actions": ["fetch"], "extra": 1}}

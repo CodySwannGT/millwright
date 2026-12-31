@@ -617,7 +617,6 @@ def publisher_recovery_vectors():
         # As github_actions' Rust tests answer a request with no canned reply.
         raise Error("github_unreachable")
 
-    publication.head = pending("publication.head")
     github_app.api = unreachable
     cases = []
     remote = {"project": "p1", "repo": "app", "url": "u", "actions": ["fetch", "publish"], "rev": 3}
@@ -651,6 +650,7 @@ def publisher_recovery_vectors():
         (effect, [rows[1]], events),
         (dict(effect, remote=7), [("git_remote", "7", remote), rows[1]], [("git_remote", "7", remote)]),
         (dict(effect, remote=None), rows, events),
+        (effect, rows + [("project", "p1", {"mirrors": {"app": "/nonexistent-mw-vectors/app.git"}})], events),
     ]:
         rs = [r for r in rs if r[0] != "git_effect"] + [("git_effect", eid, e)]
         with_ctx(cases, readback, [a], rows=rs, events=evs)

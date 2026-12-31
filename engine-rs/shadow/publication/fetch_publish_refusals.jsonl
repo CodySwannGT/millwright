@@ -1,0 +1,24 @@
+{"op": "git.connect", "schema": 1, "args": {"id": "rf", "project": "demo", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "rn", "project": "nobranch", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "rb", "project": "badbranch", "repo": "app", "url": "/usr", "actions": ["fetch"]}}
+{"op": "git.connect", "schema": 1, "args": {"id": "rp", "project": "demo", "repo": "app", "url": "/usr", "actions": ["publish"], "zero_charge": true}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "none", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "bad id", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rf"}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rf", "expected": 2}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rf", "expected": "1"}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rp", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rn", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rb", "expected": 1}}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rb", "expected": 1}, "request": "req-f"}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rb", "expected": 1}, "request": "req-f"}
+{"op": "git.fetch", "schema": 1, "args": {"id": "rn", "expected": 1}, "request": "req-f"}
+{"op": "git.publish", "schema": 1, "args": {"id": "rf", "expected": 1, "candidate": "c2"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 0, "candidate": "c2"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "nope"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c-orphan"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": ["c2"]}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c2", "approve": "x"}}
+{"op": "git.publish", "schema": 1, "args": {"id": "rp", "expected": 1, "candidate": "c2", "approve": null}}
