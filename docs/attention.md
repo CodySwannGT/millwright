@@ -22,7 +22,7 @@ The assignment holds what matches the words of the ticket. A rule often turns up
 - **An agent outside**, connected to the [read-only MCP server](agent-first.md), calls `project_knowledge` with a question. It gets the same facts, with paragraphs and code from the source.
 - **On the command line** it is `ontology ask --project NAME --query TEXT`.
 
-All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. Facts follow the rule above: near the name of a credential, an unusual word becomes `[…]`. The page takes at most 256 kB, decisions first, and names what did not fit. `project_knowledge` shows nothing from the source until its index has been built by this version. If it cannot be made, the work starts without it.
+All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. In a fact, only what looks like a key or directly follows "password:" or "password is" becomes `[…]`, because no file holds the rest of it. The page takes at most 256 kB, decisions first, and names what did not fit. If the page cannot be made, the work starts without it. `project_knowledge` shows nothing from the source until its index has been built by this version.
 
 ## Compare before limiting
 

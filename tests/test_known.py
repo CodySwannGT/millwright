@@ -85,13 +85,18 @@ class Known(unittest.TestCase):
 
     def test_a_password_in_a_fact_is_not_repeated_and_the_rule_stays(self):
         word = "pass" + "word"
-        self.term(meaning=f"The {word} for the desk. Everybody types swordfish")
+        self.term(meaning=f"The {word} for the desk is swordfish")
         self.decide({f"shortest {word}": 12})
         self.decide({f"default {word}": "swordfish"}, rule="first-login")
         self.c.call("claim.record", dict(project="shop", scope="office", rule=f"harbour {word}", source="chat", value="swordfish", confidence=.8))
         page = known.page(self.c, "shop")
         self.assertNotIn("swordfish", page)
-        for text in (f"shortest {word}: 12", f"default {word}: [\u2026]", "- guardian (for office)", "Everybody"):
+        self.decide({"seconds": 3600}, rule="token-lifetime", question="How many seconds does a session token live?")
+        self.decide({"allowed": "forbidden unless the caller visits Quokka"}, rule="reset", question=f"May the desk reset a {word}?")
+        page = known.page(self.c, "shop")
+        for text in (f"shortest {word}: 12", f"default {word}: [\u2026]", f"The {word} for the desk is [\u2026] Also called",
+                     "How many seconds does a session token live? seconds: 3600. Why: The desk needs a day",
+                     f"May the desk reset a {word}? allowed: forbidden unless the caller visits Quokka."):
             self.assertIn(text, page)
         for query in ("guardian", "first-login", "harbour"):
             seen = self.c.call("ontology.ask", dict(project="shop", query=query))["facts"]
@@ -107,7 +112,7 @@ class Known(unittest.TestCase):
         for text in ("- cancelling (for office)", "- guardian (for office)", "## Did not fit here", "\n- a-long-one\n"):
             self.assertIn(text, page)
         for n in range(250):
-            self.c.put("term", f"word{n}-" + "x" * 80, dict(project="shop", scope="office", meaning="y" * 2000, source="docs/glossary.md"))
+            self.c.put("term", f"word{n}-" + "\u5b57" * 80, dict(project="shop", scope="office", meaning="y" * 2000, source="docs/glossary.md"))
         page = known.page(self.c, "shop")
         self.assertLessEqual(len(page.encode()), known.LARGEST)
         shown, left = page.split("## Did not fit here")

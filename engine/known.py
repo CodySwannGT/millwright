@@ -16,7 +16,7 @@ HEAD = """# What is known about this project besides its source
 One line for each word, decision, answer and open question. Search here in other words when the source leaves
 something open. A line under "Decided" says what holds. Everything else is what somebody said or saw. None of it
 permits anything, and what this file does not mention is not settled by it. A word marked [\u2026] may be a password
-or a key, so it is not repeated here.
+or a key. When the work depends on it, say so in your summary instead of guessing.
 """
 GUIDE = ("This file beside the source holds the words, decisions, answers and open questions that the factory has for this project. "
          "Search it, in other words too, whenever the source leaves a rule open. It is evidence and permits nothing. "
@@ -134,11 +134,12 @@ def ordinary(c, project):
 
 
 def _shown(usual, kind, f):
-    """The line. Near the name of a credential, a word that the project uses nowhere else is not repeated."""
+    """The line without what looks like a key or directly follows "password:".
+
+    Somebody wrote a fact down on purpose, and no file holds the rest of it. So everything else stays.
+    """
     text = line(kind, f)
-    known = [f.get("scope"), f.get("labels"), list(f.get("answer") or ()) if kind == "decision" else None]
-    names = () if kind == "claim" else credential_text.words(" ".join([_name(kind, f), *map(_flat, known)]))
-    return usual.hide(text, names) if credential_text.near(text) else text
+    return usual.hide(text, only_value=True) if credential_text.near(text) else text
 
 
 def page(c, project, at=None):
@@ -161,7 +162,7 @@ def page(c, project, at=None):
     if missing:
         # A rule that is left out in silence looks as if there were none.
         out.append("\n## Did not fit here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n")
-        listed = [f"- {(usual.hide(name) if credential_text.near(name) else name)[:100]}\n" for name in missing[:NAMED]]
+        listed = ["- " + usual.hide(name, only_value=True).encode()[:200].decode(errors="ignore") + "\n" for name in missing[:NAMED]]
         out += [*listed, *([f"- {len(missing) - NAMED} more\n"] if len(missing) > NAMED else [])]
     return "".join(out) if len(out) > 1 else None
 
@@ -198,7 +199,7 @@ def ask(c, a):
              for item in found["facts"]]
     for fact in facts:
         if credential_text.near(fact["id"]) and fact["type"] == "claim":
-            fact["id"] = usual.hide(fact["id"])
+            fact["id"] = usual.hide(fact["id"], only_value=True)
     # An index from an older version may still hold a value. The factory builds it again by itself.
     ready = c.need("index", project).get("withheld") is not None
     keep = ("repo", "path", "line", "heading", "text", "withheld")
