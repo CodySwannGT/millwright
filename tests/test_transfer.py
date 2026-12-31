@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 from helper import Factory, BIN, ROOT
-from test_control import git, repo, patch
+from test_control import commit_index_files, git, repo, patch
 
 
 class Transfer(unittest.TestCase):
@@ -159,25 +159,101 @@ class Transfer(unittest.TestCase):
             )
             print("verified merged files at", git(mirror, "rev-parse", "main"), f("audit.verify"))
 
+    def prepared_worker(self, directory):
+        f = Factory(directory / "factory")
+        instance = f("setup")["uuid"]
+        client = [sys.executable, "-IB", ROOT / "scripts/worker.py", "--local", BIN,
+                  "--instance", instance, "--credential", directory / "worker"]
+
+        def send(*args, ok=True):
+            result = subprocess.run([*client, *args], env=dict(os.environ, MW_HOME=str(f.home)),
+                                    text=True, capture_output=True, timeout=100)
+            self.assertEqual(result.returncode, 0 if ok else 1, result.stdout)
+            return json.loads(result.stdout)
+
+        invitation = directory / "invitation"
+        f("invite", id="line", output=str(invitation), roles=["implementation"])
+        send("join", "--invitation", invitation)
+        send("heartbeat")
+        self.assertTrue(f("commission", worker="line")["qualified"])
+        return f, send
+
+    def count_ticket(self, f, repos, **policy):
+        policy["checks"] = [dict(id="probe", cwd="app", argv=["python3", "-c", "print('count')"], cases=["count"])]
+        project = f("project.adopt", id="site", repos=repos, policy=policy)
+        ticket = f("ticket.submit", project="site", title="Count", scope=["app/**"], authorized=True,
+                   acceptance=["count 2"], verification={"count 2": {"path": "app/count.txt", "equals": "2\n"}})
+        return project, ticket
+
+    def test_legacy_name_blocks_reservations_for_full_and_sparse_checkout(self):
+        for sparse in (False, True):
+            with self.subTest(sparse=sparse), tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "source"
+                repo(src, {"count.txt": "1\n", ".env.stage": "private\n"})
+                commit_index_files(src, {b"caf\xe9.txt": b"legacy\n"})
+                f = Factory(Path(tmp) / "factory")
+                policy = dict(omit_private={"app/.env.stage": git(src, "rev-parse", "HEAD:.env.stage")}) if sparse else {}
+                _, ticket = self.count_ticket(f, dict(app=str(src)), **policy)
+                self.assertEqual(f.fail("claim", ticket=ticket["id"]), "unsupported_path_encoding")
+                for kind in ("reservation", "attempt"):
+                    self.assertFalse(f("list", kind=kind))
+
+    def test_legacy_name_blocks_both_worker_transfers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            f, send = self.prepared_worker(directory)
+            src, plain = directory / "source", directory / "plain"
+            for path in (src, plain):
+                repo(path, {"count.txt": "1\n"})
+            commit_index_files(src, {b"caf\xe9.txt": b"legacy\n"})
+            project, ticket = self.count_ticket(f, dict(app=str(plain), data=str(src)),
+                                                workers=["line"], worker_transfer_mib=16)
+
+            def branches():
+                return [(git(m, "worktree", "list", "--porcelain"), git(m, "branch", "--list"))
+                        for m in project["mirrors"].values()]
+
+            before = branches()
+            attempts = f("list", kind="attempt")
+            reservations = f("list", kind="reservation")
+            for name, opts in [("ordinary", []), ("chunked", ["--chunked-mib", "16"])]:
+                work = directory / name
+                result = send("pull", "--ticket", ticket["id"], "--expected", str(ticket["rev"]),
+                              "--workspace", work, *opts, ok=False)
+                self.assertEqual(result["error"], "unsupported_path_encoding")
+                self.assertFalse((work / "source").exists())
+                self.assertEqual(f("list", kind="attempt"), attempts)
+                self.assertEqual(branches(), before)
+            self.assertEqual(f("list", kind="reservation"), reservations)
+            self.assertEqual(f("list", kind="attempt"), attempts)
+            self.assertEqual(branches(), before)
+
+    def test_refresh_after_claim_blocks_checkout_before_the_first_worktree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            plain, src = Path(tmp) / "plain", Path(tmp) / "source"
+            for path in (plain, src):
+                repo(path, {"count.txt": "1\n"})
+            f = Factory(Path(tmp) / "factory")
+            project, ticket = self.count_ticket(f, dict(app=str(plain), data=str(src)))
+            lease = f("claim", ticket=ticket["id"], expected=ticket["rev"])
+            commit_index_files(src, {b"caf\xe9.txt": b"legacy\n"})
+            # Moving just the second mirror between claim and checkout
+            # exercises the pin check independently of the project revision.
+            git(project["mirrors"]["data"], "fetch", "-q", str(src), "main:refs/heads/main")
+            mirror = project["mirrors"]["app"]
+            before = git(mirror, "worktree", "list", "--porcelain")
+            self.assertEqual(f.fail("git.prepare", ticket=ticket["id"], attempt=lease["id"]), "unsupported_path_encoding")
+            self.assertEqual(git(mirror, "worktree", "list", "--porcelain"), before)
+            self.assertFalse((f.home / "workspaces" / lease["id"]).exists())
+            f("project.refresh", project="site", expected=project["rev"])
+            self.assertEqual(f.fail("git.prepare", ticket=ticket["id"], attempt=lease["id"]), "stale_policy")
+            self.assertEqual(git(mirror, "worktree", "list", "--porcelain"), before)
+            self.assertFalse((f.home / "workspaces" / lease["id"]).exists())
+
     def test_remote_limit_precedes_checkout(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            f = Factory(directory / "factory")
-            instance = f("setup")["uuid"]
-            client = [sys.executable, "-IB", ROOT / "scripts/worker.py", "--local", BIN,
-                      "--instance", instance, "--credential", directory / "worker"]
-
-            def send(*args, ok=True):
-                result = subprocess.run([*client, *args], env=dict(os.environ, MW_HOME=str(f.home)),
-                                        text=True, capture_output=True, timeout=100)
-                self.assertEqual(result.returncode, 0 if ok else 1, result.stdout)
-                return json.loads(result.stdout)
-
-            invitation = directory / "invitation"
-            f("invite", id="line", output=str(invitation), roles=["implementation"])
-            send("join", "--invitation", invitation)
-            send("heartbeat")
-            self.assertTrue(f("commission", worker="line")["qualified"])
+            f, send = self.prepared_worker(directory)
 
             addr = directory / "start"
             # Each file fits, the encoded map does not.
@@ -207,6 +283,52 @@ class Transfer(unittest.TestCase):
             workspace = f("git.prepare", ticket=ticket["id"], attempt=slot["id"])
             self.assertEqual((Path(workspace["paths"]["app"]) / "part-0.txt").stat().st_size, 768 << 10)
 
+    def test_legacy_name_staged_only_in_index_survives_a_refused_return(self):
+        from test_control import stage_index_files
+
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "start"
+            repo(src, {"count.txt": "1\n"})
+            f = Factory(Path(tmp) / "factory")
+            _, ticket = self.count_ticket(f, dict(app=str(src)))
+            lease = f("claim", ticket=ticket["id"], expected=ticket["rev"])
+            args = dict(ticket=ticket["id"], attempt=lease["id"])
+            work = Path(f("git.prepare", **args)["paths"]["app"])
+            (work / "count.txt").write_text("2\n")
+            stage_index_files(work, {b"menu\xe9.txt": b"menu\n"})
+            before = git(work, "write-tree")
+            self.assertEqual(f.fail("git.commit", **args), "unsupported_path_encoding")
+            self.assertEqual(git(work, "write-tree"), before)
+            self.assertFalse(f("list", kind="candidate"))
+
+    def test_legacy_path_in_intermediate_history_cannot_disappear_on_return(self):
+        for merges in (False, True):
+            with self.subTest(merges=merges), tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp) / "start"
+                repo(src, {"count.txt": "1\n"})
+                f = Factory(Path(tmp) / "factory")
+                _, ticket = self.count_ticket(f, dict(app=str(src)))
+                lease = f("claim", ticket=ticket["id"], expected=ticket["rev"])
+                args = dict(ticket=ticket["id"], attempt=lease["id"])
+                work = Path(f("git.prepare", **args)["paths"]["app"])
+                base = git(work, "rev-parse", "HEAD")
+                added = commit_index_files(work, {b"caf\xe9.txt": b"legacy\n"})
+                git(work, "read-tree", base)
+                if merges:
+                    # Only the two merge commits add and remove the name. A
+                    # history walk that skips merge diffs sees a clean tree.
+                    clean = base + "^{tree}"
+                    side = git(work, "commit-tree", clean, "-p", base, "-m", "side")
+                    intro = git(work, "commit-tree", added + "^{tree}", "-p", base, "-p", side, "-m", "add")
+                    later = git(work, "commit-tree", clean, "-p", side, "-m", "later")
+                    drop = git(work, "commit-tree", clean, "-p", intro, "-p", later, "-m", "remove")
+                    git(work, "update-ref", "HEAD", drop, added)
+                (work / "count.txt").write_text("2\n")
+                git(work, "add", "count.txt")
+                git(work, "commit", "-qm", "ordinary final tree")
+                self.assertEqual(f.fail("git.commit", **args), "unsupported_path_encoding")
+                self.assertFalse(f("list", kind="candidate"))
+
     def test_transfer_budget_counts_escaped_names_and_base64_padding(self):
         from test_assurance import delivery, core
 
@@ -230,6 +352,60 @@ class Transfer(unittest.TestCase):
                             with self.assertRaisesRegex(core.Error, "transfer_limit"):
                                 delivery.check_transfer_size(sizes)
         self.assertTrue({-1, 0, 1} <= seen)
+
+    @staticmethod
+    def worker_client():
+        import importlib.util
+
+        spec = importlib.util.spec_from_file_location("worker_client", ROOT / "scripts/worker.py")
+        client = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(client)
+        return client
+
+    def test_worker_keeps_staged_name_and_sends_no_partial_return(self):
+        from unittest.mock import patch as replace
+
+        client = self.worker_client()
+        with tempfile.TemporaryDirectory() as tmp:
+            job = Path(tmp) / "job"
+            job.mkdir()
+            bases = {"app": "start"}
+            client.checkout(job, dict(bases=bases, files={"app/count.txt": "MQo="}, context={}))
+            client.atomic(job / "lease", dict(instance="test", bases=bases, expires=client.time.time() + 300,
+                                              attempt="example", fence="fixture"))
+            oid = client.git(job, "app", "hash-object", "-w", "--stdin", data=b"menu\n").strip()
+            client.git(job, "app", "update-index", "--add", "-z", "--index-info",
+                       data=b"100644 " + oid.encode() + b"\tmenu\xe9.txt\0")
+            (job / "source/app/count.txt").write_text("2\n")
+            before = client.git(job, "app", "write-tree")
+            args = client.parser().parse_args(["return", "--local", "unused", "--instance", "test",
+                                               "--workspace", str(job), "--credential", str(Path(tmp) / "unused")])
+            with replace.object(client, "rpc", return_value={}) as send:
+                with self.assertRaisesRegex(RuntimeError, "unsupported_path_encoding"):
+                    client.work(args)
+            self.assertEqual([call.args[1] for call in send.call_args_list], ["worker.heartbeat"])
+            self.assertEqual(client.git(job, "app", "write-tree"), before)
+            self.assertFalse((job / "receipt").exists())
+
+    def test_unencodable_worker_entry_stops_before_reading_its_contents(self):
+        from unittest.mock import patch as replace
+
+        client = self.worker_client()
+        with replace.object(sys, "path", [str(ROOT / "engine"), *sys.path]):
+            import agents
+            import core
+
+        # Model a byte filename exposed by the local Python filesystem API.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            path = root / "source" / "caf\udce9.txt"
+            with (replace.object(Path, "rglob", return_value=[path]),
+                  replace.object(Path, "read_bytes", side_effect=AssertionError("unexpected file read"))):
+                with self.assertRaisesRegex(RuntimeError, "unsupported_path_encoding"):
+                    client.inventory(root)
+                with self.assertRaises(core.Error) as stopped:
+                    agents.tree({"app": root / "source"})
+                self.assertEqual(stopped.exception.code, "unsupported_path_encoding")
 
     def test_chunked_pull_resume_and_revoke(self):
         # The source stays private until completion and every read requires a live lease.
