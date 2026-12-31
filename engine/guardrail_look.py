@@ -42,7 +42,7 @@ offers to its own users does not show that the project uses it.
 A question can come with more. `leads` are places to start, not answers. `look_for` names things people here
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
 remember that finding nothing does not make it wrong. Evidence of kind `factory` is what the factory does to
-changes it delivers. It is already counted, so do not cite it.
+changes it delivers. It is added to your answer, so answer only for what the project does itself.
 
 ## The answer
 
@@ -70,6 +70,7 @@ Write `report.json` in this folder, one row for each question:
 - For a result, a settings page or a commit you read yourself, cite `{"kind": "run", "ref": "ADDRESS or COMMIT",
   "at": SECONDS, "until": SECONDS, "caught": "nothing"}`. `at` is when it happened and `until` is when somebody
   should look again, at most 400 days later. Say `real` or `planted` only if you saw it catch a real or planted fault.
+  A message that says it did is somebody's word, so say `nothing`.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take that question's place.
