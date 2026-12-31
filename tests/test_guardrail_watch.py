@@ -318,6 +318,10 @@ class Watch(shared.Case):
         line = dict(kind="source", repo="src", path="scan.yml", line=2)
         self.answer("security.attack", "covered", evidence=[self.cite(), self.ran()])
         self.assertTrue(self.question("security.attack")["seen_working"])
+        # A newer version recorded more about it. After going back to this one, the result still counts.
+        saved, = [r for r in self.c.all("guardrail_answer") if r["question"] == "security.attack"]
+        self.c.put("guardrail_answer", saved["id"], dict(saved, evidence=[
+            dict(e, runs=dict(when=["schedule"])) for e in saved["evidence"]]))
         self.commit(**{"scan.yml": "steps:\n  - run: zap-baseline.py -t https://new.example.com\n"})
         self.grant()
         self.tick()
