@@ -2,6 +2,16 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.49", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-257", "title": "Keep a project readable when Git filenames are not UTF-8", "body": "A legacy filename that is not valid UTF-8 no longer stops adoption or refresh. Readable files are indexed; quality.inventory lists each skipped name with its revision, reason and hexadecimal path, and a revision with a non-UTF-8 path cannot create or replace a quality baseline. A checkout that cannot represent the complete tree stops with unsupported_path_encoding and leaves reservations, attempts, worktrees and branches unchanged; no file is renamed."},
+        {"id": "pr-264", "title": "Keep a person's correction when an older version answered over it", "body": "In all but a few rare cases (#266), a correction is used again once you update to this release after a rollback to 1.40.46, even if somebody answered the same question there; the other answer is shown beside it. Search names, their private or shared mark and ruled-out checks come back with it, and a correction that was taken back stays taken back. Keep these answers read-only while a factory runs 1.40.46, and on 1.40.48 for a correction this release brought back."},
+        {"id": "pr-259", "title": "Let one agent examine a whole project and hand back one report", "body": "guardrail.look puts a project's code and its open readiness questions in one folder for one agent; guardrail.record takes the report back and checks each answer on its own. An answer that says a need is covered, fully or partly, must cite evidence, and lines of code are checked against the examined source. What a person said is never replaced. Nothing starts by itself."},
+        {"id": "pr-260", "title": "Ask why it broke and who can get in, and notice unused-code tools beyond JavaScript", "body": "Two new readiness questions, on finding out why something broke and on who can get into the live system, start as not looked at in every project. Unused-code tools are now noticed for Python, Swift, Rust and Go, also through uv run, poetry run and cargo +nightly. Some answered questions may ask for a recheck after the next index; their answers stay."}
+      ]
+    },
+    {
       "version":"1.40.48", "date":"2026-12-31",
       "audience":"operators",
       "changes":[
