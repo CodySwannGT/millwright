@@ -203,7 +203,11 @@ class Sentences(unittest.TestCase):
                    block("DB_PA" + "SS=swordfish"), block("mysql -u root -p" + "swordfish shop"), block("curl -u " + "admin:" + "swordfish https://api.example.invalid"),
                    block("docker login -u ci -p " + "swordfish registry.example.invalid"), "Login: admin / swordfish", "Das Kennwort lautet swordfish.",
                    "\u5bc6\u7801: swordfish", f"<table>\n<tr><th>{word}</th></tr>\n\n<tr><td>swordfish</td></tr>\n</table>", f"> {word}:\n>\n> swordfish",
-                   f"Set `{key}swordfish` first.", "Open https://" + "me:" + "swordfish7@example.invalid now.", f"The {word} is sw0rd!swordfish#9."]
+                   f"Set `{key}swordfish` first.", "Open https://" + "me:" + "swordfish7@example.invalid now.", f"The {word} is sw0rd!swordfish#9.",
+                   f"# Machines\n\nThe {word}s for all machines are below.\n\n## Staging\n\nswordfish\n\n## Live\n\nswordfish2",
+                   "The desk and the office use the same deploy\nkey and it is swordfish for now.",
+                   block("docker login registry.example.invalid \\\n  -u ci \\\n  -p " + "swordfish"), "Staging creds: admin / swordfish", "Logins:\n\n- kim / swordfish",
+                   "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish"]
         c = self.project(**{f"docs__{n}_md": text + "\n" for n, text in enumerate(holding)},
                          docs__lists_rst=f"User   {word.title()}\n=====  ========\nroot   swordfish\n=====  ========\n",
                          docs__millwright__a_md=f"## Admin {word}\n\nswordfish 1\n",
@@ -218,23 +222,30 @@ class Sentences(unittest.TestCase):
         self.assertEqual(len({row["path"] for row in rows}), len(holding) + 2)
         self.assertIn("Read it in the file", rows[0]["withheld"])
 
-    def test_a_rule_about_passwords_stays_readable(self):
+    def test_a_rule_about_passwords_stays_readable_in_a_small_project(self):
         word = "pass" + "word"
-        c = self.project(docs__rules_md=f"# Rules\n\nNever log a {word}.\n\nTokens expire after 24 hours.\n\nThe harbour desk uses Quokka for it.\n",
-                         docs__desk_md="# Desk\n\nThe desk is open for some hours. Visits expire. Lock the harbour door.\n",
-                         docs__other_md="# Other rules\n\nThe secretary books Quinoa and the design tokens review.\n")
-        shown = {row["text"]: "withheld" in row for query in (word, "tokens expire", "harbour desk", "secretary") for row in self.search(c, query)["documents"][:1]}
-        self.assertEqual(shown, {f"Never log a {word}.": False, "Tokens expire after 24 hours.": False, "The harbour desk uses [\u2026] for it.": True,
-                                 "The secretary books Quinoa and the design tokens review.": False})
-        self.assertGreater(c.need("index", "p")["withheld"], 0)
+        rules = [f"Never log a {word}.", f"{word.title()}s mustn't be written to the log.", "Tokens shouldn\u2019t leave the browser.",
+                 "Mask every token unless the owner asks for it.", f"Neither tokens nor {word}s may be sent by mail.",
+                 "Session tokens expire after 3600 seconds, refresh tokens after 14 days.", f"{word.title()}s in tickets are forbidden.",
+                 "API keys are optional for guests but required for partners.", "The secretary of the harbour desk books Quinoa and the design tokens review."]
+        c = self.project(**{f"docs__{n}_md": f"# Rules\n\n{text}\n" for n, text in enumerate(rules)},
+                         docs__desk_md=f"# Desk\n\nThe {word} for the harbour desk is with Quokka in the office.\n\nQuokka zebu gnu {word} okapi.\n")
+        kept = [row for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["kind"] == "prose"]
+        self.assertEqual([row["text"] for row in kept if row["path"] != "docs/desk.md"], rules)
+        self.assertEqual([(row["line"], row["text"]) for row in kept if row["path"] == "docs/desk.md"],
+                         [(3, f"The {word} for the harbour desk is with [\u2026] in the office."), (5, word)])
+        self.assertIn("can change the meaning", kept[-1]["withheld"])
+        self.assertEqual(c.need("index", "p")["withheld"], 2)
 
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text
         word = "pass" + "word"
         usual = credential_text.Ordinary(["summer party at the office"] + ["it is required"] * 5)
-        for text, shown in ((f"{word}: summer", f"{word}: [\u2026]"), (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"),
-                            (f"In summer every {word} is required.", f"In summer every {word} is required."), ("API key: summer", "API key: [\u2026]"),
-                            (f"Minimum {word}: 12", f"[\u2026] {word}: 12"), (f"{word}: 4821", f"{word}: [\u2026]"), (f"At the office!party#at {word}", f"At the [\u2026] {word}")):
+        for text, shown in (
+                (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"), (f"In summer every {word} is required.",) * 2,
+                (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The desk must set an API key: [\u2026]"),
+                (f"The minimum for a {word}: 12",) * 2, ("The door PIN 4711 works at night.", "The door PIN [\u2026] works at night."),
+                (f"At the office!party#at {word}", f"At the [\u2026] {word}"), (f"{word}: summer", None)):
             self.assertEqual(usual.hide(text), shown)
 
     def test_a_long_paragraph_is_split_and_loses_nothing(self):
@@ -278,10 +289,11 @@ class Sentences(unittest.TestCase):
         import credential_text
         started = time.process_time()
         for body in ("-" * 400000 + "x", "# a" + "=" * 400000 + "b", "`" * 400000 + "x", "|" * 400000, "a " * 200000, "-----BEGIN " * 40000,
-                     "x\n" * 200000, "://" * 130000, "pass" * 100000):
+                     "x\n" * 200000, "://" * 130000, "pass" * 100000, '{\\"a\\":\\"b\\"},' * 30000):
             for path in ("a.md", "a.rst", "a.adoc"):
                 self.prose.rows(dict(path=path), body)
             credential_text.Ordinary().hide(body)
+            credential_text.QUOTED.sub(" ", body)
         self.assertLess(time.process_time() - started, 60)
         found = self.prose.rows(dict(path="a.md"), "# " + "long " * 4000 + "\n\n" + "- a\n" * 2000)[0]
         self.assertLess(sum(len(row["heading"]) for row in found), 2100 * self.prose.TRAIL)
