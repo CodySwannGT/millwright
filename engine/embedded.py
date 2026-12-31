@@ -32,15 +32,23 @@ def owned(files):
     raw = files.get(RECEIPT)
     if raw is None:
         return {}
-    receipt = json.loads(raw)
-    require(isinstance(receipt, dict) and set(receipt) == {"schema", "managed"} and receipt["schema"] == 1
+    def unique(pairs):
+        obj = dict(pairs)
+        require(len(obj) == len(pairs), "invalid_receipt")
+        return obj
+
+    receipt = json.loads(raw, object_pairs_hook=unique)
+    require(isinstance(receipt, dict) and set(receipt) == {"schema", "managed"} and type(receipt["schema"]) is int
+            and receipt["schema"] == 1
             and isinstance(receipt.get("managed"), dict), "invalid_receipt")
     managed = receipt["managed"]
     # Nothing from a checkout may select new destinations.
     require(set(managed) <= set(PATHS[:-1]) and all(
-        isinstance(v, dict) and set(v) == {"mode", "sha256"} and v["mode"] in ("file", "block")
-        and isinstance(v["sha256"], str)
-        for v in managed.values()), "invalid_receipt")
+        isinstance(v, dict) and set(v) == {"mode", "sha256"}
+        and (v["mode"] == "file" or (v["mode"] == "block" and path in GUIDES))
+        and isinstance(v["sha256"], str) and len(v["sha256"]) == 64
+        and all(c in "0123456789abcdef" for c in v["sha256"])
+        for path, v in managed.items()), "invalid_receipt")
     return managed
 
 
@@ -92,7 +100,7 @@ def project_files(files, root, remove=False):
                 left, start, rest = before.partition(START.encode())
                 body, end, right = rest.partition(END.encode())
                 block = start + body + end
-                require(digest(block) == entry["sha256"], "modified_managed_block", name)
+                require(end and digest(block) == entry["sha256"], "modified_managed_block", name)
                 if remove:
                     # Only remove the separator we supplied with this block.
                     output[name] = left.removesuffix(b"\n\n") + right.removeprefix(b"\n")
@@ -120,17 +128,43 @@ def project_files(files, root, remove=False):
             fragment = guide_fragment(name, before, want)
             output[name] = before + b"\n\n" + fragment + b"\n"
             managed[name] = dict(mode="block", sha256=digest(fragment))
-    output[RECEIPT] = (json.dumps(dict(schema=1, managed=managed), indent=2, sort_keys=True) + "\n").encode() if managed else None
+    # Reformatting a receipt leaves the managed bytes unchanged.
+    if managed != previous or remove:
+        output[RECEIPT] = (json.dumps(dict(schema=1, managed=managed), indent=2, sort_keys=True)
+                           + "\n").encode() if managed else None
     return {k: v for k, v in output.items() if files.get(k) != v}
 
 
 def inspect(files, root):
-    """Advisory result for the existing scoped guidance audit on pinned Git blobs."""
+    """Compare the committed integration with the same preview used in a checkout."""
     try:
         edits = project_files(files, root)
-        return dict(state="update" if edits else "current", paths=list(edits))
+        managed = owned(files)
+        # An initial installation is also a nonempty plan. It is not an upgrade.
+        drift = ("behind" if edits else "current") if managed else "unmanaged"
+        after = {name: digest(data) if data is not None else None for name, data in edits.items()}
+        result = dict(state="update" if edits else "current", paths=list(edits), drift=drift, after=after)
+        if "AGENTS.md" in managed and "AGENTS.md" in files:
+            result["mandate"] = "behind" if "AGENTS.md" in edits else "current"
+        if managed.keys() - files.keys():
+            result.update(drift="unknown", reason="missing_managed_path")
+        elif managed and (edits.keys() - managed.keys() - {RECEIPT}):
+            result.update(drift="unknown", reason="new_integration_path")
+        return result
     except (Error, ValueError, RecursionError) as exc:
-        return dict(state="conflict", reason=exc.code if isinstance(exc, Error) else "invalid_receipt")
+        reason = exc.code if isinstance(exc, Error) else "invalid_receipt"
+        result = dict(state="conflict", reason=reason, drift="unknown")
+        if reason in ("modified_managed_block", "modified_managed_file"):
+            before = files[exc.message]
+            if reason == "modified_managed_block" and (
+                before.count(START.encode()) != 1 or before.count(END.encode()) != 1
+                or before.find(END.encode()) < before.find(START.encode())
+            ):
+                return result
+            result.update(drift="customized", path=exc.message)
+            if exc.message == "AGENTS.md":
+                result["mandate"] = "customized"
+        return result
 
 
 def read(root, name):

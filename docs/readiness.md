@@ -34,7 +34,7 @@ Until a project declares a mission, status shows local or selected tracker intak
 | Need | Evidence and limits |
 | --- | --- |
 | `capability` with operation `id`, `environment` and optional `expect` | [Bind scoped evidence](capabilities.md) from a gateway, brokered read, integration action or protected check. Use `restricted` to identify an intentional boundary. |
-| `embedded` | The indexed Git heads have current [project guidance and skills](embedded.md) for this installation. Agent host trust and discovery require separate confirmation. |
+| `embedded` | Compare [guidance and skills](embedded.md#review-upgrades-through-the-factory) at the indexed Git heads with the installed platform. Review each repository separately. Host trust and discovery require separate confirmation. |
 | `path` with operation `id` and `environment` | [Source to ticket](feedback.md#prove-a-path) on the selected hosted tracker. Requires a signed observation, control results, a complete sync and the matching imported ticket. |
 | `proxy` with proxy objective `id` and distinct `outcome` | [Compare populations and gains](feedback.md#challenge-a-product-measure) for two standing objectives. |
 | `feedback` with measure `id` and `sample` | [Coverage](feedback.md#monitor-coverage) of forecasts, receipts or handoffs on recent implementation tickets. |

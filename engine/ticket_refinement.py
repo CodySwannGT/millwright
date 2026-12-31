@@ -64,6 +64,10 @@ def plan(c, p, t, inventory=None):
     ids = checks(p, t, inventory)
     names = {}
     unresolved, rows = [], []
+    if "embedded_refresh" in t:
+        import readiness_inventory
+        if reason := readiness_inventory.refresh_problem(c, p, t):
+            unresolved.append(dict(field="embedded_refresh", reason=reason))
     if p["policy"].get("product") and t.get("scenario", "basic") not in ("basic", "checkout", "waitlist"):
         unresolved.append(dict(field="scenario", reason="unknown_scenario"))
     obligations = []
@@ -148,8 +152,11 @@ def plan(c, p, t, inventory=None):
 
 
 def fingerprint(t):
-    return digest({k: t.get(k) for k in ("title", "tracker_body_hash", "scope", "acceptance",
-                   "verification", "requirements", "prd_revision", "rules", "instrument")})
+    fields = ("title", "tracker_body_hash", "scope", "acceptance", "verification", "requirements",
+              "prd_revision", "rules", "instrument")
+    if "embedded_refresh" in t:
+        fields += ("embedded_refresh",)
+    return digest({k: t.get(k) for k in fields})
 
 
 def matches(files, spec):
@@ -294,7 +301,8 @@ def inspect(c, a):
     p = c.need("project", t["project"])
     changes = a.get("changes", {})
     require(isinstance(changes, dict) and set(changes) <= {"value", "scope", "rules", "acceptance", "verification",
-                                                           "dependencies", "risk", "recovery", "instructions"},
+                                                           "dependencies", "risk", "recovery", "instructions",
+                                                           "embedded_refresh"},
             "invalid_refinement")
     if changes:
         t = dict(t)
@@ -342,6 +350,17 @@ def amend(c, t, changes):
                     "invalid_" + key)
     if t.get("prd") and "scope" in changes:
         require(scopes.within(changes["scope"], c.need("prd", t["prd"])["scope"]), "scope_creep")
+    if "embedded_refresh" in changes:
+        # Only a previously proposed refresh may be rebound. Its old authorization
+        # cannot travel to a different checkout or a changed renderer.
+        target = changes["embedded_refresh"]
+        require("embedded_refresh" in t and isinstance(target, dict) and set(target) == {"repository", "binding"}
+                and target["repository"] == t["embedded_refresh"]["repository"]
+                and isinstance(target["binding"], str) and re.fullmatch("[a-f0-9]{64}", target["binding"]),
+                "invalid_embedded_refresh")
+        if target != t["embedded_refresh"]:
+            require(not changes.get("authorized"), "review_required")
+            t["authorized"] = False
     if "acceptance" in changes:
         if "verification" in t:
             t["verification"] = {name: v for name, v in t["verification"].items()

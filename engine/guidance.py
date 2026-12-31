@@ -118,7 +118,7 @@ def observations(c, project):
 
 def audit(c, args):
     """Re-evaluate fresh mirror heads and current analyzers even after an upgrade."""
-    import embedded
+    import readiness_inventory
     import friction
     import quality
     from delivery import heads
@@ -133,17 +133,17 @@ def audit(c, args):
     for name, revision in pins.items():
         _, files, skipped = quality_git.snapshot(project["mirrors"][name], revision,
                                                  preserved=project.get("preserved_assets", {}).get(name))
-        report = dict(inspect(files), skipped=len(skipped), embedded=embedded.inspect(files, c.root))
-        if project["managed"]:
-            # Compare the bootstrap file only for projects created by this factory.
-            # A deliberate local customization can be correct.
-            report["matches_current_mandate"] = files.get("AGENTS.md", b"").strip() == charter
+        preview = readiness_inventory.preview(c.root, project["mirrors"][name], revision, files)
+        report = dict(inspect(files), skipped=len(skipped), embedded=preview)
+        if "mandate" in preview:
+            report["matches_current_mandate"] = preview["mandate"] == "current"
         repos[name] = report
     analyzers = [digest(Path(mod.__file__).read_bytes()) for mod in (guidance_facts, guidance_patterns)]
+    platform = readiness_inventory.platform_digest(c.root)
     return dict(
         schema=1, project=project["id"], advisory=True, pins=pins, intake_pins=intake["pins"],
         gaps=project.get("gaps", {}), repositories=repos,
-        analyzer=digest([digest(Path(__file__).read_bytes()), *analyzers]),
+        analyzer=digest([digest(Path(__file__).read_bytes()), *analyzers, platform]), embedded_platform=platform,
         mandate_sha256=digest(charter), observed=observations(c, project["id"]),
         mandate_bytes=len(charter), maintenance=maintenance(c, project["id"]),
         quality=quality.portfolio(c, project), friction=friction.report(c, project["id"]),
