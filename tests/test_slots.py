@@ -239,6 +239,43 @@ class Slots(unittest.TestCase):
         self.assertEqual(after["reserved_until"] - x["reserved_until"], b - a)
         self.assertEqual(self.c.need("reservation", x["id"])["waited"], b - a)
 
+    def test_a_clock_that_moves_during_the_count_changes_nothing(self):
+        slot = self.begin(1)
+        start = slot["started"]
+        time_is, put = [start + 100], self.c.put
+
+        def tick():  # A second passes at every look at the clock.
+            time_is[0] += 1
+            return time_is[0]
+
+        def write(*a, **k):  # And one at every write.
+            time_is[0] += 1
+            return put(*a, **k)
+        for step in ("look", "write"):
+            with self.subTest(step):
+                x = self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), waiting=time_is[0]))
+                before = self.c.need("reservation", slot["id"]).get("waited", 0)
+                with mock.object(work, "now", side_effect=tick if step == "look" else lambda: time_is[0]), \
+                     mock.object(self.c, "put", side_effect=write if step == "write" else put):
+                    time_is[0] += 50
+                    after = work.waited(self.c, slot["id"])
+                a, b = after["waits"][-1]
+                self.assertEqual({b - a, after["expires"] - x["expires"], after["reserved_until"] - x["reserved_until"],
+                                  self.c.need("reservation", slot["id"])["waited"] - before}, {b - a})
+        open_wait = dict(state="active", started=start, expires=start + 900, reserved_until=start + 900, waiting=start + 100)
+        with mock.object(work, "now", side_effect=tick):
+            self.assertEqual(work.worked(open_wait), 900)
+
+    def test_the_end_of_an_attempt_is_one_moment(self):
+        slot = self.begin(1)
+        start = slot["started"]
+        self.c.put("attempt", slot["id"], dict(slot, waiting=start + 100))
+        clock = iter(range(start + 200, start + 900))
+        with mock.object(work, "now", side_effect=lambda: next(clock)):
+            work.finish(self.c, slot, "suspended", "stopped")
+        x = self.c.need("attempt", slot["id"])
+        self.assertEqual((x["waits"][-1][1], work.worked(x)), (x["ended"], 100))
+
     def test_a_second_wait_adds_to_the_first(self):
         slot, start = self.begin(1), now()
         for a, b in ((start, start + 40), (start + 60, start + 70)):

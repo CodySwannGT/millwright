@@ -409,7 +409,7 @@ def current(c, ticket):
         and a["state"] == "active"
         and w["enabled"]
         and w["generation"] == a["generation"]
-        and ends(a) > time.time(),
+        and ends(a, at := time.time()) > at,
         "stale_attempt",
     )
     require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
@@ -625,11 +625,12 @@ def finish(c, slot, state, why, **fields):
         import delivery_checks
         delivery_checks.remove(x["container"])
     interrupt_check(c, t, x, why)
-    x = waited(c, x["id"])
+    at = now()
+    x = waited(c, x["id"], at)
     usage = x.get("usage", {})
-    seconds = max(0, worked(dict(x, ended=now())))
+    seconds = max(0, worked(dict(x, ended=at)))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
-    c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
+    c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=at))
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
 
 
@@ -889,30 +890,32 @@ def _ahead(c, t, slot, states, checks):
     return False
 
 
-def ends(x):
-    """When the lease ends. Waiting for others uses none of it. An expiring login still ends it."""
+def ends(x, at):
+    """When the lease ends, seen from `at`. Waiting for others uses none of it. An expiring login still ends it."""
     if not x.get("waiting"):
         return x["expires"]
-    until = x["reserved_until"] + now() - x["waiting"]
+    until = x["reserved_until"] + at - x["waiting"]
     return min(until, x["profile_expires"]) if x.get("profile_expires") is not None else until
 
 
 def worked(x, since=0):
     """Seconds of work after `since`, without the waits for others. Work that runs counts with the time reserved for it."""
-    end = x["ended"] if x.get("ended") else ends(x)
-    waits = [*x.get("waits", []), *([[x["waiting"], now()]] if x.get("waiting") else [])]
+    at = now()  # Once, so that the parts of one count agree.
+    end = x["ended"] if x.get("ended") else ends(x, at)
+    waits = [*x.get("waits", []), *([[x["waiting"], at]] if x.get("waiting") else [])]
     return max(0, end - max(x["started"], since)) - sum(max(0, min(b, end) - max(a, since)) for a, b in waits)
 
 
-def waited(c, id):
+def waited(c, id, at=None):
     """Close a wait, whoever finds it, and keep when it was."""
     x = c.need("attempt", id)
     if x["state"] != "active" or not x.get("waiting"):
         return x
-    waits = [*x.get("waits", []), [x["waiting"], now()]]
+    at = now() if at is None else at
+    waits = [*x.get("waits", []), [x["waiting"], at]]
     r = c.need("reservation", id)
     c.put("reservation", id, dict(r, waited=sum(b - a for a, b in waits)))
-    return c.put("attempt", id, dict(x, expires=ends(x), reserved_until=x["reserved_until"] + now() - x["waiting"],
+    return c.put("attempt", id, dict(x, expires=ends(x, at), reserved_until=x["reserved_until"] + at - x["waiting"],
                                      waiting=None, waits=waits))
 
 
