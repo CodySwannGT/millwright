@@ -257,7 +257,7 @@ class Watch(shared.Case):
 
                 send("load.speed")
                 if legacy:
-                    self.recorded_by_149()
+                    self.kept_by_149()
                 if between:
                     send("security.code")
                 before = self.view()["examination"]["due"]
@@ -268,12 +268,12 @@ class Watch(shared.Case):
                 self.assertEqual(self.view()["examination"]["due"], before + (again == "load.speed"))
                 self.assertIn("load.speed", self.due())
 
-    def recorded_by_149(self):
+    def kept_by_149(self):
         """Leave the look as 1.40.49 keeps it: which source, what it asked and what it recorded."""
         data = json.loads(self.c.db.execute("SELECT data FROM records WHERE kind='guardrail_look'").fetchone()[0])
         for key in set(data) - {"project", "look", "pins", "done", "asked", "expected", "id", "rev", "updated"}:
             self.c.db.execute("UPDATE records SET data=json_remove(data, ?) WHERE kind='guardrail_look'", ("$." + key,))
-        self.assertFalse({"seen", "tried", "shown", "last"} & set(self.c.need("guardrail_look", "p")))
+        self.assertFalse({"seen", "tried", "shown", "last", "at", "recorded"} & set(self.c.need("guardrail_look", "p")))
 
     def due(self):
         project = self.c.need("project", "p")
@@ -484,6 +484,34 @@ class Watch(shared.Case):
         self.assertEqual(self.tick(), [])
         self.assertEqual(self.c.need("guardrail_look", "p")["look"], look)
         self.assertEqual(len(self.tick(DAY)), 1)
+
+    def test_a_look_from_the_version_before_is_left_alone_until_it_is_handed_in(self):
+        """1.40.49 did not write down when a look began or whether a report came in."""
+        self.autonomous()
+
+        def correct():
+            self.c.call("guardrail.correct", dict(
+                project="p", question="load.speed", state="covered", said="You missed it",
+                expected=self.question("load.speed")["revision"]))
+
+        for handed_in, corrected, first in ((False, False, 0), (False, True, 0), (True, False, 0), (True, True, 1)):
+            with self.subTest(handed_in=handed_in, corrected=corrected), tempfile.TemporaryDirectory() as folder:
+                for kind in ("guardrail_answer", "guardrail_look", "guardrail_watch", "ticket"):
+                    self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                hand = Path(folder).resolve() / "look"
+                look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+                if handed_in:
+                    (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[self.row("load.speed")])))
+                    self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
+                began = self.clock[0]
+                self.kept_by_149()
+                self.grant()
+                self.assertEqual(self.view()["examination"]["last"], began if handed_in else None)
+                if corrected:
+                    correct()
+                self.assertEqual(len(self.tick()), first)
+                self.assertEqual(self.c.need("guardrail_look", "p")["look"], look)
+                self.assertEqual(len(self.tick(DAY)), 1)
 
     def test_ending_the_approval_stops_work_that_is_waiting_or_running(self):
         self.autonomous()

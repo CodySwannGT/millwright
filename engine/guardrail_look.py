@@ -155,7 +155,7 @@ def look(c, p, a, state, view, alone=False):
     require(asked, "nothing_to_look_at", "Every answer still holds. Use all to examine the project again.")
     if not alone:
         _step_aside(c, p)
-    pins, before = answers._pins(p), c.get(KIND, p["id"], {})
+    pins, before = answers._pins(p), _held(c, p["id"])
     # A look that was never handed in passes on what it started with, so a failure in between is no fresh start.
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
@@ -252,6 +252,16 @@ def _row(row, current, alone, known):
     return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
 
 
+def _held(c, project):
+    """The latest look. 1.40.49 kept no times, but it touched the record only to begin a look or take a report."""
+    held = c.get(KIND, project, {})
+    if held:
+        held.setdefault("at", held["updated"])
+    if held.get("done") and "recorded" not in held:
+        held.update(recorded=held["updated"], last=held["updated"])
+    return held
+
+
 def _seen(held, pins):
     """What agents have already had their say about on this same source."""
     return held.get("seen", {}) if held.get("pins") == pins else {}
@@ -285,7 +295,7 @@ def record(c, p, a, context, alone=False):
     require(isinstance(rows, list) and 0 < len(rows) <= ROWS, "invalid_report",
             f"The report has the look from questions.json and a list of 1 to {ROWS} answers.")
     # The report names its own look. An old one would be read against newer source and newer answers.
-    held = c.get(KIND, p["id"])
+    held = _held(c, p["id"])
     require(held and held["look"] == report["look"], "look_replaced",
             "This report belongs to another look. Start again with guardrail.look.")
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
@@ -369,7 +379,7 @@ def _due(c, p, view):
     An agent will not do better on the same source unless something else about the question changed. A person
     waits only until the first look after they spoke, however that look went.
     """
-    held, rows = c.get(KIND, p["id"], {}), _questions(view)
+    held, rows = _held(c, p["id"]), _questions(view)
     seen, asked = _seen(held, answers._pins(p)), held.get("expected", {})
     due = {q for row in view[1] if row["do"] in DUE for q in row["questions"] if seen.get(q) != _mark(rows[q])}
     return due, any(rows[q].get("said", {}).get("standing") == "unchecked" and asked.get(q) != rows[q]["revision"]
@@ -378,7 +388,7 @@ def _due(c, p, view):
 
 def status(c, p, view):
     """Say when an agent last reported, what waits for a look, whether one may start by itself and what went wrong."""
-    held, w = c.get(KIND, p["id"], {}), c.get(WATCH, p["id"])
+    held, w = _held(c, p["id"]), c.get(WATCH, p["id"])
     result = dict(due=len(_due(c, p, view)[0]), last=held.get("last"), starts_by_itself=False)
     if w and not w.get("stopped"):
         import standing
@@ -460,7 +470,7 @@ def _start(c, project):
     p = c.need("project", project)
     require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
     due, waited_for = _due(c, p, guardrails.coverage(c, p))
-    held, started = c.get(KIND, p["id"], {}), w.get("started", 0)
+    held, started = _held(c, p["id"]), w.get("started", 0)
     # A person who corrected an answer should not wait a day. Otherwise once a day is enough. A look that somebody
     # has started but not handed in is left alone, and one that failed is not repeated until the limit is gone.
     handed_in = held.get("recorded", 0) >= max(started, 1)
