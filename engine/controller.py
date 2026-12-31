@@ -168,6 +168,7 @@ def invoke(q, *, timer=False):
                     "evidence",
                     "audit.verify",
                     "tick",
+                    "dispatch",
                     "logs",
                     "workspace.list",
                 )

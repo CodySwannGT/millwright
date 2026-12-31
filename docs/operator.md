@@ -38,7 +38,7 @@ Whoever runs a factory can see everything in it: the code, tickets and history o
 
 For example, a client has a customer service portal and an employee benefits portal. If the people who run the first one must not see benefits data, the benefits portal gets its own factory. A separate factory only helps on [its own machine or account](ops.md#trust-and-installation), run by its own people.
 
-Needing to do more work at once is no reason for another factory. Raise the slots of the one you have first. [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything.
+Needing to do more work at once is no reason for another factory. Raise the slots of the one you have first. With more than one slot, [that many tickets are worked on at once](execution.md#several-tickets-at-once). [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything.
 
 Decide before you add a project, because adding it copies its Git history to the factory. The [enrollment preview](#enroll-a-workload) helps with this question.
 

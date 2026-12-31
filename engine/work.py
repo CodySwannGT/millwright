@@ -327,7 +327,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("paused")
     if t["state"] not in CLAIMABLE:
         reasons.append(t["state"])
-    if t.get("tries", 0) >= t.get("max_attempts", 4):
+    if t.get("tries", 0) - t.get("moved", 0) >= t.get("max_attempts", 4):
         reasons.append("attempt_limit")
     w = c.need("worker", worker)
     active = reads.active
@@ -592,7 +592,7 @@ def finish(c, slot, state, why, **fields):
         delivery_checks.remove(x["container"])
     interrupt_check(c, t, x, why)
     usage = x.get("usage", {})
-    route = economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"], outcome=state))
+    route = economy.settle(c, t, x["id"], dict(usage, seconds=now() - x["started"] - x.get("waited", 0), outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
 
@@ -697,13 +697,24 @@ def run(c, a):
                 return t
         elif t["state"] == "planning":
             ws = c.call("git.prepare", params)
+            drafted = bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
+            finished = False
             if t.get("checkpoint"):
-                agents.restore(c, t, ws)
-            t = transition(c, t, "implementing", "workspace anchored")
+                try:
+                    agents.restore(c, t, ws)
+                    finished = drafted and c.need("checkpoint", t["checkpoint"])["intent"] == slot["intent"]
+                except Error as e:
+                    # Both changed the same file. The work starts again from what landed, as an ordinary attempt.
+                    if not drafted or e.code != "rebase_required":
+                        raise
+                    t = dict(t, moved=t["moved"] - 1)
+            t = transition(c, t, "implementing", "draft moved to the new base" if finished else "workspace anchored",
+                           **({"drafted": None, "moved": t["moved"]} if drafted else {}))
             c.commit()
             if a.get("until") == "planning":
                 return t
-            agents.launch(c, t, ws, slot)
+            if not finished:
+                agents.launch(c, t, ws, slot)
         if t["state"] == "implementing":
             current(c, tid)
             candidate = c.call("git.commit", params)
@@ -716,6 +727,9 @@ def run(c, a):
         args = {"candidate": t["candidate"]}
         if t["state"] == "verifying":
             economy.replay_pending(c, t)
+            turn(c, t, slot, ("integrating", "staging"), checks=True)
+            if slot["automatic"]:
+                follow(c, t)
             proof = c.call("check.run", args)
             if not proof["passed"]:
                 return finish(
@@ -742,6 +756,8 @@ def run(c, a):
                 active = c.need("attempt", slot["id"])
                 c.put("attempt", slot["id"], dict(active, automatic=False))
                 return dict(t, code_review=review)
+            # A release needs the project to stay where its own ticket left it.
+            turn(c, t, slot, ("staging",))
             if c.need("proof", t["candidate"]).get("pending_prd"):
                 c.call("git.land", dict(args, defer_release=True))
                 return c.need("ticket", tid)
@@ -768,7 +784,8 @@ def run(c, a):
             raise
         c.event("interrupted", tid, dict(code=e.code, message=str(e)[:450]))
         latest = c.need("ticket", tid)
-        if e.code == "stale_intent" and latest["state"] == "integrating":
+        if (e.code == "stale_intent" and latest["state"] == "integrating"
+                or e.code in MOVED and latest["state"] in ("verifying", "integrating")):
             try:
                 cp = agents.snapshot(c, latest, slot)
             except (Error, OSError):
@@ -802,6 +819,99 @@ def alive(pid):
     return True
 
 
+TURN = 5  # Seconds between two looks at whether it is this ticket's turn.
+WAIT = 600
+MOVED = ("stale_base", "nonlinear_release")
+
+
+def _ahead(c, t, slot, states, checks):
+    """Whether another ticket has to finish something first."""
+    if checks and c.get("proof", t["candidate"], {}).get("state") == "running":
+        return False  # Its own check. Only check.run knows what to do about that.
+    if checks and any(now() - updated < 600 for updated in _QueueReads(c).running):
+        return True
+    for x in c.all("attempt"):
+        if x["state"] == "active" and x["id"] != slot["id"] and x.get("automatic") and alive(x["driver"]):
+            other = c.need("ticket", x["ticket"])
+            if other["project"] == t["project"] and other["state"] in states:
+                return True
+    return False
+
+
+def _credit(c, slot, seconds):
+    """Waiting for others uses none of a ticket's time. An expiring login still ends the lease."""
+    x, r = c.need("attempt", slot["id"]), c.need("reservation", slot["id"])
+    if not seconds or x["state"] != "active" or r["status"] != "reserved":
+        return
+    until = x["reserved_until"] + seconds
+    expires = min(until, x["profile_expires"]) if x.get("profile_expires") is not None else until
+    waited = x.get("waited", 0) + seconds
+    c.put("attempt", x["id"], dict(x, reserved_until=until, expires=expires, waited=waited))
+    c.put("reservation", r["id"], dict(r, waited=waited))
+
+
+def turn(c, t, slot, states, checks=False):
+    """Wait for this ticket's turn instead of giving up finished work."""
+    start = until = now()
+    try:
+        while slot.get("automatic") and _ahead(c, t, slot, states, checks):
+            if now() + 2 * TURN >= until:
+                # Ahead of the wait, so nothing takes the lease for expired. In steps, to keep the journal short.
+                _credit(c, slot, WAIT)
+                until += WAIT
+            c.unlock()
+            try:
+                time.sleep(TURN)
+            finally:
+                c.lock()
+            current(c, t["id"])
+    finally:
+        _credit(c, slot, min(now(), until) - until if until > start else 0)
+
+
+def follow(c, t):
+    """Stop before checking a candidate that can no longer land, because something else landed first."""
+    import delivery
+
+    candidate = c.need("candidate", t["candidate"])
+    heads = delivery.heads(c.need("project", t["project"]))
+    for name, base in candidate["bases"].items():
+        require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
+
+
+def dispatch(c):
+    """Start one more ticket beside those at work. `tick` takes the first one and does everything else."""
+    import agents
+    import ops_health
+
+    s = c.need("system", "instance")
+    lanes = min(s["slots"], c.need("worker", "local")["slots"]) - 1
+    if not s["autonomous"] or s["paused"] or lanes < 1:
+        return dict(state="idle", lanes=0)
+    idle = dict(state="idle", lanes=lanes)
+    active = [x for x in c.all("attempt") if x["state"] == "active"]
+    if not active or ops_health.admission_held(c):
+        return idle
+    if any(x.get("automatic") and not alive(x["driver"]) for x in active):
+        # `tick` can be busy with its own ticket for a long time.
+        return dict(state="recovered", lanes=lanes, tickets=[t["id"] for t in recover(c)])
+    try:
+        agents.qualified(c, "local")
+    except Error:
+        return idle  # `tick` reports this.
+    reads = _QueueReads(c)
+    for t in order(c):
+        if t["state"] in ("completed", "cancelled", "rejected") or blockers(c, t, reads=reads):
+            continue
+        try:
+            result = run(c, dict(ticket=t["id"]))
+        except Error as e:
+            c.event("dispatch.error", t["id"], dict(code=e.code))
+            return dict(state="stopped", lanes=lanes, ticket=t["id"], reason=e.code)
+        return dict(state="worked", lanes=lanes, ticket=t["id"], outcome=result["state"])
+    return idle
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -810,7 +920,13 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
-    return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
+    # Something else landed first. The draft is still good and moves to the new base without another session.
+    moved = (code in MOVED and checkpoint and t["state"] in ("verifying", "integrating") and slot.get("automatic")
+             and not t.get("review_submission") and not t.get("review_target")
+             and not c.get("pr", t["candidate"]) and not slot.get("launching")
+             and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
+    return finish(c, slot, "ready" if retry or moved else "suspended", code, checkpoint=checkpoint,
+                  **({"drafted": checkpoint, "moved": t.get("moved", 0) + 1} if moved else {}))
 
 
 def recover_checks(c):
@@ -983,7 +1099,7 @@ def handle(c, op, a):
                 t.update(prd_revision=prd["rev"], exclusions=prd.get("exclusions", []), authorized=False)
         require(set(changes) <= set(allowed), "protected")
         if "max_attempts" in changes:
-            check_attempt_limit(changes["max_attempts"], t["tries"])
+            check_attempt_limit(changes["max_attempts"], t["tries"] - t.get("moved", 0))
         if "authorized" in changes:
             require(type(changes["authorized"]) is bool, "invalid_authority")
         ticket_refinement.amend(c, t, changes)
@@ -1037,12 +1153,18 @@ def handle(c, op, a):
     if op in ("pause", "resume", "configure"):
         s = c.need("system", "instance")
         if op == "configure":
-            require(set(a) <= set("expected autonomous slots incident_reserve routing".split()), "protected")
+            require(set(a) <= set("expected autonomous slots local_slots incident_reserve routing".split()), "protected")
             worker_policy.validate(a)
             if "routing" in a and a["routing"] != s.get("routing"):
                 require(not any(x["state"] == "active" for x in c.all("attempt")), "active_assignments")
-            s.update({k: v for k, v in a.items() if k != "expected"})
+            s.update({k: v for k, v in a.items() if k not in ("expected", "local_slots")})
             require(1 <= s["slots"] <= 128 and 0 <= s.get("incident_reserve", 0) < s["slots"], "capacity")
+            # This machine takes the whole number unless other machines are meant to take some of it.
+            w = c.need("worker", "local")
+            own = a.get("local_slots", a.get("slots", w["slots"]))
+            require(type(own) is int and 1 <= own <= max(s["slots"], w["slots"]), "capacity")
+            if own != w["slots"]:
+                c.put("worker", "local", dict(w, slots=own))
             if s["autonomous"]:
                 import agents
 
@@ -1106,6 +1228,9 @@ def handle(c, op, a):
         )
     if op == "commission":
         return agents.commission(c, a)
+    if op == "dispatch":
+        require(not a and c.role == "owner", "denied")
+        return dispatch(c)
     if op == "tick":
         import ops_health
 

@@ -154,6 +154,30 @@ fn serve() -> Result<()> {
             thread::sleep(Duration::from_secs(5))
         }
     });
+    // `tick` stays with one ticket until it is released. With more slots, others start beside it.
+    thread::spawn(|| {
+        let busy = Arc::new(AtomicUsize::new(0));
+        let lanes = Arc::new(AtomicUsize::new(1));
+        loop {
+            if busy.load(Ordering::SeqCst) < lanes.load(Ordering::SeqCst).max(1) {
+                let (busy, lanes) = (busy.clone(), lanes.clone());
+                busy.fetch_add(1, Ordering::SeqCst);
+                thread::spawn(move || {
+                    match local(&json!({"schema":1,"op":"dispatch","args":{}}), true) {
+                        Ok(r) if r["ok"] == true => lanes.store(
+                            r["result"]["lanes"].as_u64().unwrap_or(0) as usize,
+                            Ordering::SeqCst,
+                        ),
+                        Ok(r) => eprintln!("dispatch: {}", r["reason"]),
+                        Err(e) => eprintln!("{e}"),
+                    }
+                    busy.fetch_sub(1, Ordering::SeqCst);
+                });
+            }
+            let quiet = lanes.load(Ordering::SeqCst) == 0;
+            thread::sleep(Duration::from_secs(if quiet { 60 } else { 5 }))
+        }
+    });
     let active = Arc::new(AtomicUsize::new(0));
     for conn in listener.incoming() {
         let mut s = conn?;

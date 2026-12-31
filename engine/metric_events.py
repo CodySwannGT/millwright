@@ -287,7 +287,7 @@ class _Event:
             yield self.fact("ticket.completed", **labels)
             yield self.fact("ticket.lead_seconds", _elapsed(t.get("created"), self.at), **labels)
             if t.get("tries"):
-                yield self.fact("ticket.first_pass", int(t["tries"] == 1), **labels)
+                yield self.fact("ticket.first_pass", int(t["tries"] - t.get("moved", 0) == 1), **labels)
             if t.get("release"):
                 yield from self.verified(t)
 
