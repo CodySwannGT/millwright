@@ -140,13 +140,22 @@ def api(c, app, method, path, permissions, body=None):
     require(method in ("GET", "POST", "PUT", "PATCH") and
             (path == "" or path.startswith("/") and not path.startswith("//"))
             and ".." not in path and "#" not in path and "\\" not in path, "github_path")
-    auth = token(c, app, permissions)
+    return _send(token(c, app, permissions), method, "/repos/" + app["repository"] + path, body)
+
+
+def graphql(c, app, query, variables, permissions):
+    """Read what would take hundreds of REST requests. The credential is read only and issued for this repository."""
+    require(query.startswith("query(") and permissions and set(permissions.values()) == {"read"}, "github_read_only")
+    return _send(token(c, app, permissions), "POST", "/graphql", dict(query=query, variables=variables))
+
+
+def _send(auth, method, path, body=None):
     conn = http.client.HTTPSConnection("api.github.com", timeout=20)
     try:
         headers = {"Authorization": "Bearer " + auth, "Accept": "application/vnd.github+json",
                    "User-Agent": "Millwright", "Content-Type": "application/json"}
         data = canonical(body).encode() if body is not None else None
-        conn.request(method, "/repos/" + app["repository"] + path, body=data, headers=headers)
+        conn.request(method, path, body=data, headers=headers)
         response = conn.getresponse()
         require(200 <= response.status < 300, "http_" + str(response.status))
         raw = response.read((4 << 20) + 1)

@@ -39,6 +39,30 @@ To change the approval, send it again with `expected` set to the current revisio
 
 `examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
+**How the project's own checks really ran.** The source shows which checks exist. It does not show that one takes hours, or that one has failed for weeks while changes kept merging. Two questions ask about that: whether the checks finish quickly enough to keep up with the work, and whether somebody acts when one fails. Without a result to go by, both stay `unknown`.
+
+When the project's [GitHub App](operator.md) may already read checks, the factory reads the last eight weeks by itself before an examination, at most once a day. `guardrail.history` does it now. Otherwise use your own GitHub login. The command shows the summary first and keeps it only with `--record`:
+
+```sh
+millwright guardrail.history '{"project":"portal"}'
+millwright ci history --project portal
+millwright ci history --project portal --record
+```
+
+`check_history` in the report says for each repository when it was read, how long a change waited for its checks and what stood out under `noticed`:
+
+| `noticed` | It means |
+| --- | --- |
+| `slower` | A check, or the whole wait, takes at least half as long again as it did in the first weeks. A check has to be a large part of the wait to be listed. |
+| `waiting_for_machines` | A large part of the wait is for a free machine. |
+| `not_waiting_for_machines` | Something got slower and machines were free, so more of them would not help. |
+| `merged_while_failing` | Changes were merged while this check failed on them. |
+| `keeps_failing` | The check has failed for days, on the main branch or on a schedule, without passing once. |
+
+An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere.
+
+The reader looks at up to ten merged changes and ten commits on the main branch from each week, so it says little about rare events. It sees the last result of a check on each commit, so a failure that was started again until it passed counts as passed. `enough` is false when there is too little to see a trend. `not_read` names what is missing, such as scheduled runs and the wait for a machine when access to Actions is missing. A history that cannot be read, or was read more than 30 days ago, is `unreadable` and says why. The summary keeps names of checks and leaves out names of branches and people and numbers of changes. Reading never starts a check or changes anything on GitHub.
+
 To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh

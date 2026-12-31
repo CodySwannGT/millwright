@@ -56,6 +56,12 @@ AREAS = {
         "gate": ("Are the checks enforced somewhere nobody can skip?", ["required checks", "protected branches"]),
         "undo": ("Can a bad release be undone, and has anyone tried?", ["rollback", "gradual rollout"]),
         "data": ("Can stored data change shape without losing any?", ["rehearsed migrations"]),
+        "keeps-up": ("Do the checks finish quickly enough to keep up with the work?",
+                     ["splitting a long run", "running a check only when a change can affect it",
+                      "not testing the same commit twice", "moving a slow check to after the merge"]),
+        "acted-on": ("Does somebody act when a check fails?",
+                     ["a failure that stops the work", "one place that shows what is failing",
+                      "repairing or removing a check nobody reads"]),
     }),
     "running": ("Would we know if it broke, and could we recover?", {
         "alarms": ("Would we know if it broke in production?", ["monitoring", "alerting"]),
@@ -81,6 +87,9 @@ AREAS = {
 }
 QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
              for area, (_, items) in AREAS.items() for key, (ask, examples) in items.items()}
+
+# The source says which checks exist. Only their results can answer these.
+RESULTS = {"shipping.keeps-up", "shipping.acted-on"}
 
 # When a safeguard can run, earliest first. The report says when one does. An agent judges whether that is in time.
 MOMENTS = {

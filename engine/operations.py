@@ -293,6 +293,8 @@ GUARDRAILS = {
     "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
                       "{project,output,all?}",
     "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.history": "Read how the project's own checks really ran, with the access its GitHub App has, or record "
+                         "what millwright ci history found {project,repositories?}",
     "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
                        "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"

@@ -12,7 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
-from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
+from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
 import quality_inventory
 
 KIND = "guardrail_answer"
@@ -624,6 +624,10 @@ def assess(c, p, a, context):
     pins = _pins(p)
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
+    if starting and name in RESULTS and state != "not_needed" and not any(
+            i["kind"] in ("run", "statement") for i in evidence):
+        # Without a result nobody can tell. That is not the same as a gap.
+        state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
         _options(a["options"])

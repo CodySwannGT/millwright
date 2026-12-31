@@ -61,6 +61,23 @@ class AppBinding(unittest.TestCase):
         self.provider.assert_called_once_with("api.github.com", timeout=20)
         return self.c.need("github_app", "source")
 
+    def test_a_query_only_reads_with_the_access_of_its_own_repository(self):
+        app = self.authorize()
+        self.response.read.return_value = b'{"data":{}}'
+        reads = dict(checks="read", contents="read")
+        self.assertEqual(github_app.graphql(self.c, app, "query($a:Int){x}", dict(a=1), reads), dict(data={}))
+        sent = self.provider.return_value.request.call_args
+        self.assertEqual((sent.args, json.loads(sent.kwargs["body"])),
+                         (("POST", "/graphql"), dict(query="query($a:Int){x}", variables=dict(a=1))))
+        self.assertEqual(self.grant.call_args.args[1]["permissions"], reads)
+        for query, wanted in (("mutation($a:Int){x}", reads), ("query($a:Int){x}", dict(contents="write")),
+                              ("query($a:Int){x}", {})):
+            with self.assertRaisesRegex(Error, "github_read_only"):
+                github_app.graphql(self.c, app, query, {}, wanted)
+        # The binding did not grant this, whatever the query needs.
+        with self.assertRaisesRegex(Error, "github_permissions"):
+            github_app.graphql(self.c, app, "query($a:Int){x}", {}, dict(actions="read"))
+
     def test_positive_results_are_an_explicit_binding_change(self):
         self.cfg["required_success"] = {"✅ Reviewed": 32}
         saved = self.authorize()
