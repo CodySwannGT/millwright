@@ -43,7 +43,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 | `ticket_seconds` | 3600 | The most work one ticket may ask for |
 | `ticket_cash` | 0 | The most money one ticket may ask for |
 | `day_tickets` | 20 | Tickets started in any 24 hours |
-| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them. Time in which a ticket [waits for others](execution.md#several-tickets-at-once) is no work and does not count |
 | `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
 | `chain` | 3 | How many tickets may come out of one another |
 

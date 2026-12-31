@@ -41,14 +41,15 @@ monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december""".split())
 # Everyday words that may well be a password themselves. Near its name they stay only where they are a place or a time:
 # "on paper", "in the drawer", "every Monday". So "the token window" loses its last word, unless the project often speaks of windows elsewhere.
-_EVERYDAY = frozenset("""april arms august autumn bag bank basement bin board body bridge broker cabinet camera canary card cards cart cash chain children clients clock cloud
-colleague colleagues companion contractor contractors counter cupboard customers december desk doctor door dots drawer driver employee employees
-envelope evening family february fence fight flag flags fleet flight forge friday friend friends garage green guard guest guests half hallway hand
-harness heads heartbeat hello home hook hooks interns january journey judge july june keyboard kiosk kitchen laptop laptops lawyer leaf ledger letter
-light lobby march midnight million mirror mission monday money morning mount neighbors neighbours night noon notebook november nurse october orchard
-orphan paper papers parent parents patient patients phone phones photo photos picture pilot pocket pool poster pupils race reception relatives room
-rooms roots saturday scratch seat seed september shadow shelf shell ship shop silicon spring sticker stock stranger strangers street student students
-summer sunday table tables teacher teachers thursday track traffic trainees trash tree trees truth tuesday tunnel vault visitor visitors volunteer
+_EVERYDAY = frozenset("""april arms august autumn bag bank basement bin board body bridge broker button cabinet camera canary card cards cart cash chain children clients clock
+cloud colleague colleagues companion contractor contractors counter cupboard customers december desk disk doctor door dots drawer driver employee
+employees engine envelope evening family february fence fight flag flags fleet flight folder folders forge friday friend friends garage gate green
+guard guest guests half hallway hand harness heads heartbeat hello home hook hooks interns invoice invoices january journal journey judge july june
+keyboard kiosk kitchen laptop laptops lawyer leaf ledger lesson lessons letter light lobby machine machines march midnight million mirror mission
+monday money morning mount neighbors neighbours night noon notebook november nurse october orchard orphan paper papers parent parents patient patients
+phone phones photo photos picture pilot pocket pool poster printer pupils race reception recipe relatives room rooms roots sandbox saturday scratch
+screen seat seed september shadow shelf shell ship shop silicon spring sticker stock stranger strangers street student students summer sunday table
+tables teacher teachers thursday ticket tickets track traffic trainees trash tree trees truth tuesday tunnel vault visitor visitors volunteer
 volunteers wall wallet warehouse wednesday weight welcome whiteboard window windows winner winter witness yesterday""".split())
 _WHERE = frozenset("""across after around at before behind beside between by during each every in inside near on outside over since under until""".split())
 _LEADS = frozenset("as for from into of to with".split())
@@ -138,7 +139,7 @@ class Ordinary:
         back = [_small(part).strip("()*_`\"'") for part in parts[max(0, at - 10):at:2] if part]
         if not back or not parts[at - 1].isspace() or not parts[at - 2] or back[-1][-1:] in ".,!?":  # Something ends right before it.
             return False
-        if at + 2 < len(parts) and parts[at + 1].isspace() and low == _small(parts[at]) and named(_small(parts[at + 2]).strip(".,!?")):
+        if at + 2 < len(parts) and parts[at + 1].isspace() and low == _small(parts[at]) and named(f"{low} " + _small(parts[at + 2]).strip(".,!?")):
             return not named(back[-1])  # "The door PIN" says whose it is.
         if back[-1] in ("and", "or", "nor"):
             return kept
@@ -158,7 +159,7 @@ class Ordinary:
     def _value(self, part, weak=True, short=0):
         """Whether a part right after "password:" may be the password. More is asked of a word there."""
         found = [word for word in words(part) if len(word) >= short or not word.isalpha()]
-        return any(weak and word in _WEAK or word not in USUAL and self.used[word] < 5 and not (word.isdecimal() and len(word) < 3) for word in found)
+        return any(weak and word in _WEAK or not short and word in _EVERYDAY or word not in USUAL and not (word.isdecimal() and len(word) < 3) for word in found)
 
     def hide(self, text, also=(), only_value=False, title=False):
         """The text without what may be a credential. Nothing when too much of it would be missing to understand it.
