@@ -1242,6 +1242,41 @@ class Corrections(Case):
             found = self.question("security.attack")
         self.assertEqual((found["state"], found["said"]["note"]), ("unknown", self.WORD))
 
+    def test_an_update_keeps_the_last_word_when_the_clock_stepped_back(self):
+        """Everything here was recorded by 1.40.48. Nothing was rolled back."""
+        at = core.now() - 100
+
+        def record(moment, step):
+            with patch("time.time", lambda: moment), patch.object(corrections, "recall", lambda c, record: record):
+                step()
+                kept = self.c.need("guardrail_answer", answers.key("p", "security.attack"))
+                if kept.pop("recalled", None):
+                    self.c.put("guardrail_answer", kept["id"], kept, kept["rev"])
+
+        ahead = [self.said(at=at + 20, note="Nobody does that")]
+        for name, first, second, expected in (
+                ("another answer", self.correct, lambda: self.correct("missing", said="We stopped"), "We stopped"),
+                ("taken back", self.correct, lambda: self.correct("unknown"), None),
+                ("after a statement dated ahead", lambda: self.answer(evidence=ahead, respondent_kind="agent"),
+                 lambda: self.correct("missing", said="We stopped"), "We stopped")):
+            with self.subTest(name):
+                self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+                self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+                record(at, first)
+                record(at + 5 if "ahead" in name else at - 1, second)
+                self.assertEqual(self.question("security.attack").get("said", {}).get("note"), expected)
+
+    def test_a_newer_statement_a_stand_in_passed_on_still_counts_there(self):
+        ask = dict(ask="Has anyone attacked the site?", replaces="security.attack", respondent_kind="agent")
+        self.correct()
+        self.answer("security.pentest", "missing", **ask)
+        with patch("time.time", lambda at=core.now() + 60: at):
+            self.rolled_back("security.pentest", "missing", **ask)
+            newer = self.said(at=core.now() - 5, note="We stopped")
+            self.forgetful("security.pentest", "missing", evidence=[newer], **ask)
+            kept = answers.stored(self.c, self.c.need("project", "p"), "security.pentest")
+        self.assertEqual((kept["said"]["state"], kept["said"]["note"]), ("missing", "We stopped"))
+
     def test_a_damaged_event_does_not_take_the_report_down(self):
         self.correct()
         self.rolled_back(state="missing", respondent_kind="agent")

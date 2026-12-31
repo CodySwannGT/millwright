@@ -158,10 +158,14 @@ def _taken_in(held, before, later, replaced):
     said, last = later.get("said"), _held(held)
     quoted = {(i["note"], i["at"]) for i in (*_statements(before), *_statements(later))}
     told = said and _which(said) != _which(before.get("said")) and (said.get("note"), said["at"]) not in quoted
+    # A word recorded at its own time was said then, whatever the clock showed before.
+    told = told and (not last or said["at"] >= min(last["at"], later["updated"] - 1))
     # Its author either knew the person's last word or wrote down a new one.
-    if said and _which(said) == _which(last) or told and (not last or said["at"] >= last["at"]):
+    if told or said and _which(said) == _which(last):
         return dict(later, said=_kept(held, said), checks=sorted(cited(held, later)),
                     heard=sorted(_heard(held) | _heard(later))[-HEARD:])
+    if said and replaced and _which(said) == _which(_held(replaced)):
+        replaced = None  # The other question has these words from this answer. They are not older than themselves.
     taken = carry(held, later, replaced)[0]
     if later["state"] in ("covered", "partial"):
         return taken
