@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from helper import BIN, Factory
-from test_control import git
+from test_control import commit_index_files, git
 
 
 class EmbeddedContext(unittest.TestCase):
@@ -114,6 +114,17 @@ class EmbeddedContext(unittest.TestCase):
         self.assertEqual(len(records), 3)
         self.assertTrue(all("allotment" in x["text"] for x in records))
         self.assertEqual(self.ask("skills")["sources"][0]["text"], "name: survey")
+
+    def test_opaque_lesson_cannot_replace_a_real_text_name(self):
+        name = "docs/millwright/caf\ufffd.md"
+        rev = commit_index_files(self.root, {
+            b"docs/millwright/caf\xe9.md": b"protocol old\n",
+            name.encode(): b"protocol current\n",
+        })
+        seen = self.ask("protocol")
+        self.assertEqual((seen["skipped"], seen["truncated"]), (1, True))
+        self.assertEqual([(s["path"], s["text"], s["revision"]) for s in seen["sources"]],
+                         [(name, "protocol current", rev)])
 
     def test_tree_listing_limit(self):
         # A large directory of identical objects need not occupy the checkout.

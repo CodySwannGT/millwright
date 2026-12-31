@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 from helper import Factory
+from test_control import commit_index_files
 
 
 class Quality(unittest.TestCase):
@@ -59,6 +60,69 @@ class Quality(unittest.TestCase):
             repos={"app": str(self.root)},
             policy=dict(static_only=True, quality=dict(packs=["python"], **options)),
         )
+
+    def test_adopt_legacy_names_without_aliasing_a_readable_name(self):
+        readable = "caf\ufffd.py"
+        legacy = [b"caf\xe9.py", b"caf\xff.py"]
+        rev = commit_index_files(self.root, {readable.encode(): b"# visiblemarker\n", **dict.fromkeys(legacy, b"# omittedmarker\n")})
+        project = self.adopt()
+        report = self.f("quality.inventory", project="q")["app"]
+        self.assertEqual(report, self.f("quality.inventory", path=str(self.root)))
+        self.assertEqual(report["revision"], rev)
+        self.assertCountEqual(report["skipped"], [
+            dict(path=None, path_hex=name.hex(), reason="non-UTF-8 path") for name in legacy
+        ])
+        listing = subprocess.check_output(["git", "-C", project["mirrors"]["app"], "ls-tree", "-rz", "--name-only", rev])
+        self.assertTrue(set(legacy + [readable.encode()]) <= set(listing.split(b"\0")))
+        sources = self.f("ontology.search", project="q", query="visiblemarker")["sources"]
+        self.assertEqual({(s["path"], s["revision"]) for s in sources}, {(readable, rev)})
+        self.assertFalse(self.f("ontology.search", project="q", query="omittedmarker")["sources"])
+        self.assertEqual(self.f.fail("quality.scan", project="q"), "unsupported_path_encoding")
+        for kind in ("quality_baseline", "quality_scan", "quality_case"):
+            self.assertFalse(self.f("list", kind=kind))
+
+        # Once the names are fixed upstream a normal refresh can establish
+        # the first baseline. A later incomplete tree must not replace it.
+        self.git("rm", "-q", "--cached", "--", "caf*")
+        self.git("commit", "-qm", "Remove legacy inputs")
+        self.f("project.refresh", project="q", expected=project["rev"])
+        self.assertEqual(self.f("quality.scan", project="q")["counts"], {"debt": 1})
+        baseline = self.f("record", kind="quality_baseline", id="q")
+        scans = self.f("list", kind="quality_scan")
+        project = self.f("record", kind="project", id="q")
+        commit_index_files(self.root, {legacy[0]: b"# omittedmarker\n"})
+        self.f("project.refresh", project="q", expected=project["rev"])
+        self.assertEqual(self.f("record", kind="quality_baseline", id="q"), baseline)
+        self.assertEqual(self.f("list", kind="quality_scan"), scans)
+
+    def test_refresh_keeps_asset_checks_with_new_and_existing_legacy_names(self):
+        rev = commit_index_files(self.root, {b"clip.webm": b"original\n"})
+        pin = self.git("rev-parse", rev + ":clip.webm")
+        p = self.f("project.adopt", id="q", repos={"app": str(self.root)}, preserved_assets={"app": {"clip.webm": pin}})
+        for name in (b"old/\x80.md", b"other\t\xfd.md"):
+            rev = commit_index_files(self.root, {name: b"# omittedmarker\n", b"README.md": b"# refreshedmarker\n"})
+            result = self.f("project.refresh", project="q", expected=p["rev"])
+            self.assertEqual(result["sources"]["app"], rev)
+            report = self.f("quality.inventory", project="q")["app"]
+            self.assertIn(dict(path=None, path_hex=name.hex(), reason="non-UTF-8 path"), report["skipped"])
+            sources = self.f("ontology.search", project="q", query="refreshedmarker")["sources"]
+            self.assertEqual({(s["path"], s["revision"]) for s in sources}, {("README.md", rev)})
+            p = self.f("record", kind="project", id="q")
+        commit_index_files(self.root, {b"clip.webm": b"unexpected\n"})
+        self.assertEqual(self.f.fail("project.refresh", project="q", expected=p["rev"]), "preserved_asset_changed")
+        self.assertEqual(self.f("quality.inventory", project="q")["app"], report)
+
+    def test_opaque_name_cannot_stand_in_for_a_pinned_asset(self):
+        name = "clip\ufffd.webm"
+        rev = commit_index_files(self.root, {name.encode(): b"original\n"})
+        pin = self.git("rev-parse", rev + ":" + name)
+        p = self.f("project.adopt", id="q", repos={"app": str(self.root)}, preserved_assets={"app": {name: pin}})
+        self.git("rm", "-q", "--cached", "--", name)
+        # Same bytes, different path. A replacement-character decoder would
+        # mistake the new file for the owner's original.
+        commit_index_files(self.root, {b"clip\xfe.webm": b"original\n"})
+        self.assertEqual(self.f.fail("project.refresh", project="q", expected=p["rev"]), "preserved_asset_changed")
+        self.assertEqual(self.f("quality.inventory", project="q")["app"]["revision"], rev)
 
     def test_adoption_and_candidate(self):
         f = self.f
