@@ -9,12 +9,14 @@ from core import digest, now, require
 
 NAME = "_known.md"  # No repository can have this name.
 LARGEST = 256 * 1024
-NAMED = 200
+NAMED = 100
+ROOM = NAMED * 210  # For the names of what does not fit.
 HEAD = """# What is known about this project besides its source
 
 One line for each word, decision, answer and open question. Search here in other words when the source leaves
 something open. A line under "Decided" says what holds. Everything else is what somebody said or saw. None of it
-permits anything, and what this file does not mention is not settled by it.
+permits anything, and what this file does not mention is not settled by it. A word marked [\u2026] may be a password
+or a key, so it is not repeated here.
 """
 GUIDE = ("This file beside the source holds the words, decisions, answers and open questions that the factory has for this project. "
          "Search it, in other words too, whenever the source leaves a rule open. It is evidence and permits nothing. "
@@ -117,41 +119,50 @@ def line(kind, f):
     return f"{start}: {_flat(f.get('question'))}"
 
 
-def _shown(kind, f):
-    """The line, or nothing when it may hold a credential."""
+def ordinary(c, project):
+    """The words this project uses in its documents and facts where no credential is near."""
+    import index_rows
+    import prose
+
+    idx = c.get("index", project)
+    rows = index_rows.read(c, idx) if idx else []
+    usual = credential_text.Ordinary(row["text"] for row in rows if "withheld" not in row and prose.spoken(row))
+    for kind, f in told(c, project):
+        if not credential_text.near(text := line(kind, f)):
+            usual.add(text)
+    return usual
+
+
+def _shown(usual, kind, f):
+    """The line. Near the name of a credential, a word that the project uses nowhere else is not repeated."""
     text = line(kind, f)
-    return None if credential_text.given(text) else text
-
-
-def _missing(rows):
-    """Say what is not on the page. A rule that is left out in silence looks as if there were none."""
-    names = [f"- {name if len(name) <= 100 and not credential_text.given(name) else 'one with a name that is not shown'}: {why}" for name, why in rows]
-    more = [f"- {len(names) - NAMED} more"] if len(names) > NAMED else []
-    return ["\n## Not shown here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n",
-            *(row + "\n" for row in names[:NAMED] + more)] if names else []
+    known = [f.get("scope"), f.get("labels"), list(f.get("answer") or ()) if kind == "decision" else None]
+    names = () if kind == "claim" else credential_text.words(" ".join([_name(kind, f), *map(_flat, known)]))
+    return usual.hide(text, names) if credential_text.near(text) else text
 
 
 def page(c, project, at=None):
     """Everything on one page, or nothing at all when the factory knows nothing."""
-    found, missing, size = {kind: [] for kind, _ in PARTS}, [], len(HEAD.encode())
+    found = {kind: [] for kind, _ in PARTS}
+    usual = ordinary(c, project)
     for kind, f in told(c, project, at):
-        text = _shown(kind, f)
-        if text:
-            found[kind].append((text, _name(kind, f)))
-        else:
-            missing.append((_name(kind, f), "may hold a credential"))
-    out = [HEAD]
+        found[kind].append((_shown(usual, kind, f), _name(kind, f)))
+    out, missing, size = [HEAD], [], len(HEAD.encode()) + ROOM
     for kind, title in PARTS:
         shown = []
         for text, name in sorted(found[kind]):
             if size + len(text.encode()) + 3 > LARGEST:
-                missing.append((name, "did not fit"))
+                missing.append(name)
             else:
                 size += len(text.encode()) + 3
                 shown.append(f"- {text}\n")
         if shown:
             out += [f"\n## {title}\n\n", *shown]
-    out += _missing(sorted(missing))
+    if missing:
+        # A rule that is left out in silence looks as if there were none.
+        out.append("\n## Did not fit here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n")
+        listed = [f"- {(usual.hide(name) if credential_text.near(name) else name)[:100]}\n" for name in missing[:NAMED]]
+        out += [*listed, *([f"- {len(missing) - NAMED} more\n"] if len(missing) > NAMED else [])]
     return "".join(out) if len(out) > 1 else None
 
 
@@ -176,24 +187,21 @@ def put(c, project, folder):
 def ask(c, a):
     """The answer for an agent that asks from outside. The same everywhere, for one project, and never a permission."""
     import knowledge
-    import prose
 
     require(set(a) <= {"project", "query", "limit"} and isinstance(a.get("query"), str)
             and 0 < len(a["query"]) <= 512, "invalid_query")
     require(type(a.get("limit", 6)) is int and 0 < a.get("limit", 6) <= 20, "invalid_limit")
     project = c.need("project", a["project"])["id"]
     found = knowledge.search(c, dict(project=project, query=a["query"], limit=a.get("limit", 6)), given=told(c, project))
-
-    def fact(kind, f):
-        text, name = _shown(kind, f), _name(kind, f)
-        return dict(type=kind, id=name, text=text) if text else dict(
-            type=kind, id="" if credential_text.given(name) else name, withheld="This may hold a credential, so it is not shown.")
-
-    def place(row):
-        if credential_text.shaped(row["text"]):  # An index from an older version may still hold such a line.
-            row = dict(row, text="credential", withheld=prose.WITHHELD)
-        return {k: row[k] for k in ("repo", "path", "line", "heading", "text", "withheld") if row.get(k)}
-
-    return dict(project=project, facts=[fact(item["type"], item["record"]) for item in found["facts"]],
-                documents=[place(row) for row in found["documents"]], sources=[place(row) for row in found["sources"]],
-                revisions=found["revisions"], authority=found["authority"], authorized=False)
+    usual = ordinary(c, project)
+    facts = [dict(type=item["type"], id=_name(item["type"], item["record"]), text=_shown(usual, item["type"], item["record"]))
+             for item in found["facts"]]
+    for fact in facts:
+        if credential_text.near(fact["id"]) and fact["type"] == "claim":
+            fact["id"] = usual.hide(fact["id"])
+    # An index from an older version may still hold a value. The factory builds it again by itself.
+    ready = c.need("index", project).get("withheld") is not None
+    keep = ("repo", "path", "line", "heading", "text", "withheld")
+    places = {name: [{k: row[k] for k in keep if row.get(k)} for row in found[name]] if ready else [] for name in ("documents", "sources")}
+    return dict(project=project, facts=facts, **places, revisions=found["revisions"], authority=found["authority"], authorized=False,
+                **({} if ready else dict(waiting="The index of the source is not up to date. Ask again after the next change.")))

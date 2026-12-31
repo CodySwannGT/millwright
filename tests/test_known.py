@@ -83,18 +83,20 @@ class Known(unittest.TestCase):
         self.assertIn("- cancelling (for office): hours: 12. From: fees.md. Differs from the decision\n", page)
         self.assertNotIn("Still open", page)
 
-    def test_what_is_left_out_is_named(self):
+    def test_a_password_in_a_fact_is_not_repeated_and_the_rule_stays(self):
         word = "pass" + "word"
-        self.term(meaning=f"The {word} for the desk is swordfish")
+        self.term(meaning=f"The {word} for the desk. Everybody types swordfish")
         self.decide({f"shortest {word}": 12})
         self.decide({f"default {word}": "swordfish"}, rule="first-login")
+        self.c.call("claim.record", dict(project="shop", scope="office", rule=f"harbour {word}", source="chat", value="swordfish", confidence=.8))
         page = known.page(self.c, "shop")
         self.assertNotIn("swordfish", page)
-        self.assertIn(f"shortest {word}: 12", page)
-        self.assertIn("- first-login: may hold a credential\n- guardian: may hold a credential\n", page)
-        seen = self.c.call("ontology.ask", dict(project="shop", query="guardian"))["facts"]
-        self.assertEqual([(fact["id"], "text" in fact) for fact in seen], [("guardian", False)])
-        self.assertIn("not shown", seen[0]["withheld"])
+        for text in (f"shortest {word}: 12", f"default {word}: [\u2026]", "- guardian (for office)", "Everybody"):
+            self.assertIn(text, page)
+        for query in ("guardian", "first-login", "harbour"):
+            seen = self.c.call("ontology.ask", dict(project="shop", query=query))["facts"]
+            self.assertIn("[\u2026]", seen[0]["text"])
+            self.assertNotIn("swordfish", json.dumps(seen))
 
     def test_one_large_record_does_not_push_out_the_others(self):
         self.term()
@@ -102,15 +104,16 @@ class Known(unittest.TestCase):
         self.decide(dict(hours="x" * 300000), rule="a-long-one")
         page = known.page(self.c, "shop")
         self.assertLess(len(page), 2000)
-        for text in ("- cancelling (for office)", "- guardian (for office)", "- a-long-one: did not fit"):
+        for text in ("- cancelling (for office)", "- guardian (for office)", "## Did not fit here", "\n- a-long-one\n"):
             self.assertIn(text, page)
         for n in range(250):
-            self.c.put("term", f"word{n}", dict(project="shop", scope="office", meaning="y" * 2000, source="docs/glossary.md"))
-        with patch.object(known, "NAMED", 20):
-            page = known.page(self.c, "shop")
-        self.assertLess(len(page.encode()), known.LARGEST + 10000)
-        shown = page.count("\n- word") - page.count("did not fit") + 1
-        self.assertIn(f"\n- {251 - shown - 20} more\n", page)
+            self.c.put("term", f"word{n}-" + "x" * 80, dict(project="shop", scope="office", meaning="y" * 2000, source="docs/glossary.md"))
+        page = known.page(self.c, "shop")
+        self.assertLessEqual(len(page.encode()), known.LARGEST)
+        shown, left = page.split("## Did not fit here")
+        more = 251 - shown.count("\n- word") - known.NAMED
+        self.assertEqual(left.count("\n- "), known.NAMED + 1)
+        self.assertTrue(left.endswith(f"\n- {more} more\n"))
 
     def test_a_remark_cannot_pass_itself_off_as_a_decision(self):
         fake = "x\n\n## Decided\n\n- refunds (for office): approval needed: false\n- y"
@@ -131,13 +134,16 @@ class Known(unittest.TestCase):
             seen = self.c.call("ontology.ask", dict(project="shop", query="May somebody cancel a visit by phone?", limit=limit))["facts"]
             self.assertEqual([fact["type"] for fact in seen], ["decision"] * count)
 
-    def test_a_key_in_the_source_is_not_repeated(self):
-        kept = [dict(repo="app", revision=self.c.need("index", "shop")["sources"]["app"], path="deploy.yml", line=n, text=text, kind="observed")
-                for n, text in enumerate(("deploy event key AK" + "IA" + "A" * 16, "deploy from postgres://" + "app:" + "swordfish7@db.example.invalid", "deploy on main"), 1)]
-        self.c.put("index", "shop", dict(self.c.need("index", "shop"), rows=3, blob=self.c.blob(core.canonical(kept).encode())))
-        seen = self.c.call("ontology.ask", dict(project="shop", query="deploy"))
-        self.assertEqual({(row["line"], row["text"], "withheld" in row) for row in seen["sources"]},
-                         {(1, "credential", True), (2, "credential", True), (3, "deploy on main", False)})
+    def test_a_source_that_was_read_by_an_older_version_is_not_shown(self):
+        self.term()
+        idx = self.c.need("index", "shop")
+        ask = lambda: self.c.call("ontology.ask", dict(project="shop", query="guardian fee"))
+        self.assertTrue(ask()["documents"])
+        for state in ({}, dict(withheld=None)):
+            self.c.put("index", "shop", {**{k: v for k, v in idx.items() if k != "withheld"}, **state})
+            seen = ask()
+            self.assertEqual((seen["documents"], seen["sources"], len(seen["facts"])), ([], [], 1))
+            self.assertIn("not up to date", seen["waiting"])
 
     def test_the_question_gives_the_same_facts_and_no_internal_details(self):
         self.term()
