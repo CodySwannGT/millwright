@@ -1,11 +1,18 @@
 """One agent examines a whole project and hands back one report. Offline, synthetic projects."""
 import json
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 
 import test_guardrail_answers as shared
-from test_guardrail_answers import WORKFLOW, core
+from test_guardrail_answers import ROOT, WORKFLOW, core
+
+sys.path.insert(0, str(ROOT / "engine"))
+try:
+    import guardrail_look
+finally:
+    sys.path.pop(0)
 
 
 class Look(shared.Case):
@@ -42,7 +49,11 @@ class Look(shared.Case):
         self.assertEqual((source / "scan.yml").read_text(), WORKFLOW)
         self.assertFalse((source / ".env").exists() or (source / ".git").exists())
         self.assertEqual(asked["left_out"]["src"]["names"], [".env"])
-        self.assertIn("report.json", (self.folder / "README.md").read_text())
+        guide = (self.folder / "README.md").read_text()
+        self.assertIn(self.project()["mirrors"]["src"], guide)
+        # An instruction must not promise a state or a field that the report cannot use.
+        self.assertTrue(all(f"- `{state}`:" in guide for state in shared.answers.STATES))
+        self.assertTrue(all(f"`{name}`" in guide or f'"{name}"' in guide for name in guardrail_look.FIELDS))
         self.assertEqual(self.c.all("guardrail_answer"), [])
 
     def test_one_report_answers_many_questions(self):
