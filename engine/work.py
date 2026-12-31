@@ -546,7 +546,9 @@ def explain(c, t, preview=False, *, reads=None):
         eligible=not reasons,
         reasons=reasons,
         at=now(),
-        route=route, next="claim" if not reasons else ", ".join(dict.fromkeys(wake)),
+        route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
+        # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
+        next_reason="finished_draft" if drafted(t) and not reasons else None,
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
     )
@@ -565,6 +567,9 @@ def claim(c, a, *, comparison=False, moves=False):
     require(t["rev"] == a.get("expected", t["rev"]), "stale_revision")
     require(worker == "local" or ticket_start.portable(c, c.need("project", t["project"]), t), "denied")
     reasons = blockers(c, t, worker=worker, comparison=comparison, moves=moves)
+    if reasons == ["attempt_limit"] and drafted(t):
+        raise Error("ineligible", canonical(reasons), next="run" if c.role != "worker" else
+                    "Take another ticket. This one is finished and the factory moves it by itself.")
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
     # The route of a worker on another machine is the offline one: it was checked above.

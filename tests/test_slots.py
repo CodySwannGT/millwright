@@ -210,6 +210,33 @@ class Slots(unittest.TestCase):
         with mock("agents.launch", side_effect=AssertionError("paid for a session beyond the limit")):
             self.assertEqual(self.c.call("run", dict(ticket="T1"))["state"], "completed")
 
+    def test_the_next_step_leads_to_the_end(self):
+        """An agent that does what `explain`, `status` and a refusal say finishes the ticket, and pays for no session."""
+        self.moved(max_attempts=1)
+        self.ticket(3)
+        self.c.commit()
+        self.c.unlock()
+        import controller
+        self.enterContext(mock.dict(os.environ, MW_HOME=str(self.c.home)))
+        ask = lambda op, **args: controller.invoke(dict(schema=1, op=op, args=args))
+        told = ask("explain", ticket="T1")["result"]
+        self.assertEqual((told["eligible"], told["next"], told["next_reason"]), (True, "run", "finished_draft"))
+        listed = {x["ticket"]: (x["next"], x["next_reason"]) for x in ask("status")["result"]["queue"]}
+        self.assertEqual((listed["T1"], listed["T3"]), (("run", "finished_draft"), ("claim", None)))
+        refused = ask("claim", ticket="T1")
+        self.assertEqual((refused["ok"], refused["reason"], refused["message"], refused["next"]),
+                         (False, "ineligible", '["attempt_limit"]', "run"))
+        with mock("agents.launch", side_effect=AssertionError("paid for a session beyond the limit")):
+            reply = ask(refused["next"], ticket="T1")
+        self.assertEqual((reply["ok"], reply["result"]["state"]), (True, "completed"))
+
+    def test_a_worker_elsewhere_is_told_to_take_another_ticket(self):
+        self.moved(max_attempts=1)
+        self.takers()
+        with mock.multiple(self.c, role="worker", actor="far"), self.assertRaises(Error) as raised:
+            self.c.call("worker.pull", dict(ticket="T1", expected=self.at(1)["rev"]))
+        self.assertIn("another ticket", raised.exception.next)
+
     def test_a_claim_without_a_ticket_passes_over_a_draft_at_its_limit(self):
         self.moved(max_attempts=1)
         self.ticket(3)
