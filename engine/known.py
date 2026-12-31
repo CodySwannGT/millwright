@@ -10,7 +10,7 @@ from core import digest, now, require
 NAME = "_known.md"  # No repository can have this name.
 LARGEST = 256 * 1024
 NAMED = 100
-ROOM = NAMED * 210  # For the names of what does not fit.
+ROOM = NAMED * 210 + 1000  # For the headings, and for the names of what does not fit.
 HEAD = """# What is known about this project besides its source
 
 One line for each word, decision, answer and open question. Search here in other words when the source leaves
@@ -142,28 +142,43 @@ def _shown(usual, kind, f):
     return usual.hide(text, only_value=True) if credential_text.near(text) else text
 
 
+def _fitting(found, room):
+    """What has room and what has not, by kind. Decisions come first. Then the smallest parts, so that no large one takes the room of the others."""
+    size = {kind: sum(len(text.encode()) + 3 for _, text, _ in rows) for kind, rows in found.items()}
+    if sum(size.values()) <= room:
+        return found, {}
+    kept, left, order = {}, {}, sorted(found, key=lambda kind: (kind != "decision", size[kind]))
+    for n, kind in enumerate(order):
+        share, kept[kind], left[kind] = room if kind == "decision" else room // (len(order) - n), [], []
+        for row in found[kind]:
+            cost = len(row[1].encode()) + 3
+            fits = cost <= share
+            (kept if fits else left)[kind].append(row)
+            share, room = share - cost * fits, room - cost * fits
+    return kept, left
+
+
 def page(c, project, at=None):
     """Everything on one page, or nothing at all when the factory knows nothing."""
     found = {kind: [] for kind, _ in PARTS}
     usual = ordinary(c, project)
     for kind, f in told(c, project, at):
-        found[kind].append((_shown(usual, kind, f), _name(kind, f)))
-    out, missing, size = [HEAD], [], len(HEAD.encode()) + ROOM
+        # An observation that differs from a decision says more than one that agrees with it.
+        found[kind].append((("disputed", "unresolved", "agrees").index(f["standing"]) if kind == "claim" else 0, _shown(usual, kind, f), _name(kind, f)))
+    found = {kind: sorted(rows) for kind, rows in found.items()}
+    kept, left = _fitting(found, LARGEST - len(HEAD.encode()) - ROOM)
+    out = [HEAD]
     for kind, title in PARTS:
-        shown = []
-        for text, name in sorted(found[kind]):
-            if size + len(text.encode()) + 3 > LARGEST:
-                missing.append(name)
-            else:
-                size += len(text.encode()) + 3
-                shown.append(f"- {text}\n")
-        if shown:
-            out += [f"\n## {title}\n\n", *shown]
+        if kept[kind]:
+            out += [f"\n## {title}\n\n", *(f"- {text}\n" for text in sorted(text for _, text, _ in kept[kind]))]
+    missing = sorted(((title, left[kind], len(found[kind])) for kind, title in PARTS if left.get(kind)), key=lambda part: len(part[1]))
     if missing:
         # A rule that is left out in silence looks as if there were none.
+        names = [name for _, rows, _ in missing for _, _, name in rows]
         out.append("\n## Did not fit here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n")
-        listed = ["- " + usual.hide(name, only_value=True).encode()[:200].decode(errors="ignore") + "\n" for name in missing[:NAMED]]
-        out += [*listed, *([f"- {len(missing) - NAMED} more\n"] if len(missing) > NAMED else [])]
+        out += [f"{title}: {len(rows)} of {total} left out\n" for title, rows, total in missing]
+        listed = ["- " + usual.hide(name, only_value=True).encode()[:200].decode(errors="ignore") + "\n" for name in names[:NAMED]]
+        out += ["\n", *listed, *([f"- {len(names) - NAMED} more\n"] if len(names) > NAMED else [])]
     return "".join(out) if len(out) > 1 else None
 
 
@@ -202,7 +217,7 @@ def ask(c, a):
             fact["id"] = usual.hide(fact["id"], only_value=True)
     # An index from an older version may still hold a value. The factory builds it again by itself.
     ready = c.need("index", project).get("withheld") is not None
-    keep = ("repo", "path", "line", "heading", "text", "withheld")
+    keep = ("repo", "path", "line", "heading", "text", "missing", "withheld")
     places = {name: [{k: row[k] for k in keep if row.get(k)} for row in found[name]] if ready else [] for name in ("documents", "sources")}
     return dict(project=project, facts=facts, **places, revisions=found["revisions"], authority=found["authority"], authorized=False,
                 **({} if ready else dict(waiting="The index of the source is not up to date. Ask again after the next change.")))
