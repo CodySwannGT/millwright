@@ -133,6 +133,23 @@ class Answers(Case):
             self.answer(name, "covered", evidence=[self.ran()])
             self.assertEqual(self.question(name)["state"], "covered")
 
+    def test_shared_screen_parts_take_any_answer_and_blocking_fixed_colors_is_only_a_start(self):
+        self.start()
+        asked = self.question("code.parts")
+        self.assertEqual((asked["state"], asked["next"], asked["leads"]), ("unknown", "look", []))
+        row = dict(rule="ui.raw-color", tool="react", control="paired", authority="blocking", repositories=["src"])
+        found = answers._factory(self.c, self.project(), [("style", row)])
+        self.assertEqual([item["id"] for item in found["code.parts"]], ["react"])
+        self.assertNotIn("code.consistent", found)
+        for change in (dict(authority="advisory"), dict(control="unknown"), dict(repositories=[])):
+            self.assertNotIn("code.parts", answers._factory(self.c, self.project(), [("style", {**row, **change})]))
+        with patch.object(answers, "_factory", return_value=found):
+            self.assertEqual(self.question("code.parts")["state"], "partial")
+        self.answer("code.parts", "not_needed", why="This project has no screens")
+        self.assertEqual(self.question("code.parts")["state"], "not_needed")
+        self.answer("code.parts", "covered", expected=1, evidence=[self.ran()])
+        self.assertEqual(self.question("code.parts")["state"], "covered")
+
     def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
         self.start()
         with patch.dict(QUESTIONS):
