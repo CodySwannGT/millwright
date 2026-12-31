@@ -112,17 +112,18 @@ class Usage:
 
     @cached_property
     def projects(self):
-        found = {}
+        found, since = {}, now() - DAY
         for a in self.c.all("attempt"):
-            if not a.get("start") or a["started"] <= now() - DAY:
+            if not a.get("start"):
                 continue
             row = found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))
-            row["tickets"].add(a["ticket"])
-            if a["state"] == "active":
-                row["seconds"] += max(0, a["expires"] - a["started"])
-            else:
-                row["seconds"] += max(0, a.get("ended", a["expires"]) - a["started"])
-            row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
+            if a["started"] > since:
+                row["tickets"].add(a["ticket"])
+            end = a["expires"] if a["state"] == "active" else a.get("ended", a["expires"])
+            if end > since:
+                # Of work that began earlier, only the part within these 24 hours counts. When it cost what is not known.
+                row["seconds"] += max(0, end - max(a["started"], since))
+                row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
         return found
 
     def of(self, project):

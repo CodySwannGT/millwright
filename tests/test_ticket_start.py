@@ -132,6 +132,29 @@ class Local(Start):
         self.offset += 90000
         self.assertEqual(self.why(child), [])
 
+    def test_work_that_reaches_into_the_last_24_hours_counts_with_that_part(self):
+        self.set(limits=dict(ticket_seconds=60, day_seconds=60, day_tickets=2))
+        first = self.c.call("claim", dict(ticket=self.ticket(budget=dict(cash=0, seconds=60))["id"]))
+        self.offset += 60
+        work.finish(self.c, first, "superseded", "done")
+        used = lambda: {k: len(v) if k == "tickets" else v for k, v in ticket_start.Usage(self.c).of("shop").items()}
+        small = [self.ticket(budget=dict(cash=0, seconds=30), scope=[f"app/{name}.html"]) for name in ("one", "two")]
+        ended = self.c.need("attempt", first["id"])["ended"]
+        self.offset += ended + ticket_start.DAY - 59 - core.now()
+        # It began more than a day ago, but 59 of its 60 seconds lie within the last 24 hours.
+        money = self.c.need("reservation", first["id"])
+        self.c.put("reservation", first["id"], dict(money, debit=dict(money.get("debit", {}), cash=2)))
+        self.assertEqual(used(), dict(tickets=0, seconds=59, cash=2))
+        self.c.put("reservation", first["id"], {k: v for k, v in money.items() if k != "rev"})
+        self.assertEqual([self.why(t) for t in small], [["authorization", "start_day"]] * 2)
+        self.offset += 29
+        self.assertEqual([self.why(t) for t in small], [[], []])
+        self.c.call("claim", dict(ticket=small[0]["id"]))
+        # Both together would make 90 seconds within one day.
+        self.assertEqual(self.why(small[1]), ["authorization", "start_day"])
+        self.offset += 30
+        self.assertEqual((used(), self.why(small[1])), (dict(tickets=1, seconds=30, cash=0), []))
+
     def test_an_owner_can_keep_one_ticket_back(self):
         self.set()
         t = self.ticket(authorized=False)
