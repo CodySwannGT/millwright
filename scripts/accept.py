@@ -26,6 +26,7 @@ MODES = {
         "test_ops_controls",
         "test_lisa",
         "test_ops_retirement",
+        "test_restore_readback",
         "test_ops_boundary",
         "test_transfer",
         "test_worker_constraints.WorkerConstraints.test_lost_launch",
