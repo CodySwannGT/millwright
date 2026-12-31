@@ -401,9 +401,11 @@ def assess(c, p, need):
     if kind == "integration":
         return integration(c, p, need["id"], need.get("action"))
     if kind == "intake":
+        import ticket_start
+        start = ticket_start.brief(c, p["id"])
         if p.get("tracker"):
-            return integration(c, p, p["tracker"], "sync")
-        return [result("ready", "local_intake", "none", "Submit local work with ticket.submit.")]
+            return [dict(row, ticket_start=start) for row in integration(c, p, p["tracker"], "sync")]
+        return [result("ready", "local_intake", "none", "Submit local work with ticket.submit.", ticket_start=start)]
     if kind == "worker":
         return [worker(c, p, need["id"])]
     if kind == "automation":
