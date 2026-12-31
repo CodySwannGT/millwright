@@ -199,6 +199,24 @@ class Watch(shared.Case):
         self.commit(**{"new.yml": "steps:\n  - run: something else\n"})
         self.assertEqual(len(self.tick()), 1)
 
+    def test_a_failed_look_between_two_bad_reports_is_no_fresh_start(self):
+        self.autonomous()
+        self.grant(limit=20)
+        self.tick()
+        self.finish([self.row("load.speed")])
+        task, = self.tick(DAY)
+
+        def launch(c, t, workspace, slot):
+            raise core.Error("agent_timeout")
+
+        with patch.object(agents, "launch", launch), self.assertRaises(core.Error):
+            guardrail_look.examine(self.c, task, dict(id="slot"))
+        work.transition(self.c, self.c.need("ticket", task["id"]), "suspended", "agent_timeout")
+        self.assertEqual(len(self.tick(DAY)), 1)
+        self.finish([self.row("load.speed")])
+        self.assertEqual([self.tick(DAY), self.tick(9 * DAY)], [[], []])
+        self.assertEqual(self.view()["examination"]["approved"]["left"], 17)
+
     def test_sending_a_corrected_report_again_is_still_the_same_look(self):
         with tempfile.TemporaryDirectory() as folder:
             hand = Path(folder).resolve() / "look"

@@ -156,6 +156,8 @@ def look(c, p, a, state, view, alone=False):
     if not alone:
         _step_aside(c, p)
     pins, before = answers._pins(p), c.get(KIND, p["id"], {})
+    # A look that was never handed in passes on what it started with, so a failure in between is no fresh start.
+    tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
         left_out, unread = {}, {}
         for repo in sorted(p["mirrors"]):
@@ -184,7 +186,7 @@ def look(c, p, a, state, view, alone=False):
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
-                                         tried=before.get("open", {}) if before.get("pins") == pins else {},
+                                         tried=tried,
                                          asked=[q["id"] for q in asked],
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
