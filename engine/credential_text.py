@@ -21,7 +21,7 @@ _ONLY = re.compile(_NAMES)
 # The first line only skips quickly over letters that no name begins with.
 NAME = re.compile(
     r"(?=[_abcdehklmprstw\u043f\u5bc6\u30d1\ube44])(?:" + _NAMES +
-    r"|secret(?!ar)|(?<!design )(?<!design-)token|_pass\b|\bpass\b(?=\s*[:=|])|(?:\b|_)pwd?\b|\bpins?\b(?=\s*[:=|]|\s+(?:is|code|\d))"
+    r"|secret(?!ar)|(?<!design )(?<!design-)token|_pass\b|\bpass\b(?=\s*[:=|])|(?:\b|_)pwd?\b|\bpins?\b(?=\s*[:=|?]|\s+(?:is|for|code|\d))"
     r"|\blog-?ins?\b\s*[:=|]|\blog(?:ged)? ?in (?:as|with)\b|\bauthorization[\"']?\s*[:=]|\bwi-?fi\b\s*[:=|]"
     r"|\b(?:mysql\w*|psql|sshpass|redis-cli|mongo\w*|docker login)\b.{0,200}\s-\w?[pa]\s*\S|\bcurl\b.{0,200}\s(?:-u|--user)\s*\S)")
 _SHAPE = re.compile(r"\bwhsec_\w{10}|\bSG\.[\w-]{10}|\bnpm_\w{20}")
@@ -42,6 +42,8 @@ _STILL = frozenset("a always called currently just now simply still the".split()
 _LINKS = frozenset("a all an and at each every for in of on our that the this to your".split())
 _UNITS = frozenset("""attempts bytes calls characters days digits hours items kb kib letters mb mib milliseconds minutes months ms requests retries rows
 seconds times tokens tries users weeks years""".split())
+# These also describe a token: "the token is server side".
+_DESCRIBE = frozenset("private public security server service system".split())
 # "Longest password: 128" is a rule and no password.
 _MEASURES = frozenset("budget cost length lifetime limit limits longest max maximum min minimum per price shortest size".split())
 # The answer to such a question is the credential itself.
@@ -64,9 +66,14 @@ def places(text):
     yield from (found.start() for found in SECRET.finditer(text.encode("latin-1", errors="replace")))
 
 
+def joined(text):
+    """The text with the lines of each command in one, and every character where it was."""
+    return text.replace("\\\r\n", "   ").replace("\\\n", "  ")
+
+
 def near(text):
     """Whether a text speaks of a credential or seems to hold one, also when a line ends in the middle of its name."""
-    return next(places(text.replace("\\\n", "  ").replace("\n", " ")), None) is not None
+    return next(places(joined(text).replace("\n", " ")), None) is not None
 
 
 def names(text):
@@ -115,7 +122,7 @@ class Ordinary:
         """
         parts = _PARTS.split(text)
         out, named, told, linked, before, shown, hidden = [], False, False, False, "", 0, 0
-        measured = answer = gone = listed = False
+        measured = gauge = answer = gone = listed = False
         said = ""
         for at, part in enumerate(parts):
             if at % 2:
@@ -134,9 +141,8 @@ class Ordinary:
             colon = at + 1 < len(parts) and parts[at + 1].startswith(":")
             answer = answer and not (colon and low in ("why", "from"))
             slash = gone and low == "/"
-            # In a fact, "the token is server side" goes on after a word that would otherwise be a well-known password.
-            ends = not only_value or not words(after) or part[-1] in ".,;!?" or not parts[at + 1].isspace()
-            value = not counted and (told and self._value(part, ends) or (listed or answer and not colon) and self._value(part, ends, 4))
+            ends = not only_value or low not in _DESCRIBE or not words(after) or part[-1] in ".,;!?" or not parts[at + 1].isspace()
+            value = not counted and (told and self._value(part, ends) or (listed or answer) and not colon and self._value(part, ends, 4))
             if verb or slash or told and low in _STILL:
                 keep = True
             elif only_value:
@@ -148,7 +154,6 @@ class Ordinary:
             told = verb or slash or told and low in _STILL
             gone, listed = not keep, False
             said = f"{said} {_small(part)}"[-300:]
-            measured = (measured or not _MEASURES.isdisjoint(words(part))) and not part.endswith((".", "!", "?"))
             if part.endswith("?"):
                 answer = bool(_ASKED.search(said))
             if part.endswith((".", "!", "?")):
@@ -156,6 +161,9 @@ class Ordinary:
             both = _small(f"{before} {part}=")  # A "token lifetime" is no token, so the name has to come last.
             is_name = any(found.end() > len(before) + 1 and not _WORD.search(both, found.end()) for found in NAME.finditer(both))
             linked = not is_name and named and (linked or low in _LINKS or part[0] == "(")
+            # Only a measure right before the name says that a number after it is a limit.
+            measured = gauge if is_name else measured and part[-1] not in ".;!?"
+            gauge = not _MEASURES.isdisjoint(words(part)) or gauge and low in _LINKS
             named = is_name or linked and keep and not part.endswith((".", "!", "?"))
             before = part
         if hidden * 3 > shown + hidden and not only_value:
