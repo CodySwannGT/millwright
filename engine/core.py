@@ -14,8 +14,9 @@ from pathlib import Path
 
 
 class Error(Exception):
-    def __init__(self, code, message=""):
+    def __init__(self, code, message="", next=None):
         super().__init__(message or code)
+        self.next = next  # What to do instead, where that is known.
         self.code = self.reason = code
         self.message = message or code
 
