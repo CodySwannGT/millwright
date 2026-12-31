@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from helper import ROOT
 from test_control import patch as diff, repo
+from test_runtime import IMAGE
 
 sys.path.insert(0, str(ROOT / "engine"))
 import agents
@@ -30,6 +31,9 @@ class Start(unittest.TestCase):
         self.count = 0
         for kind, key in (("system", "instance"), ("worker", "local")):
             self.c.put(kind, key, dict(self.c.need(kind, key), slots=4))
+        # Somebody who can do the work. Without one, no ticket starts by itself.
+        self.c.call("profile.put", dict(id="anybody", provider="external", image=IMAGE, authorized=True, argv=["true"],
+                                        expires=core.now() + 10**7))
 
     def ticket(self, **fields):
         self.count += 1
