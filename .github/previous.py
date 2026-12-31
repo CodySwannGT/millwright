@@ -1,0 +1,309 @@
+"""Open durable work across a real upgrade and rollback, using only the two installed CLIs."""
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import re
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path.cwd().resolve()
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    from factory_common import SIGNER
+    import update_host
+finally:
+    sys.path.pop(0)
+
+
+def require(test, context):
+    if not test:
+        raise AssertionError(context)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def selected():
+    tag = update_host.latest_tag()
+    require(tag, "no public default release")
+    base = update_host.RELEASES + "download/" + tag + "/"
+    key = update_host.fetch(base + "trust.pem", 4096)[1]
+    require(digest(key) == SIGNER, "unexpected release key")
+    asset = {"Linux": "linux-x86_64-stable", "Darwin": "stable"}[platform.system()]
+    body = update_host.fetch(base + asset + ".json", 16384)[1]
+    signature = update_host.fetch(base + asset + ".sig", 256)[1]
+    manifest = update_host.verify(dict(keys={SIGNER: key.decode()}, revoked=[]), body, signature)
+    require(manifest["version"] == "millwright " + tag[1:] and manifest["dirty"] is False, tag)
+    require(re.fullmatch("[0-9a-f]{40}", manifest["revision"]), "missing source commit")
+    return base, manifest, {"trust.pem": key, "stable.json": body, "stable.sig": signature}
+
+
+def run(*args, **kwargs):
+    return subprocess.run(args, stdout=subprocess.PIPE, check=True, text=True, timeout=120, **kwargs).stdout.strip()
+
+
+def installed(path):
+    root = path.resolve(strict=True)
+    install = json.loads((root.parent.parent / "install.json").read_bytes())
+    active = install["active"]
+    manifest = install["versions"][active]
+    require(root.name == install["healthy"] == active == manifest["sha256"], "wrong active installation")
+    require(manifest["dirty"] is False and manifest["expires"] > time.time(), "unusable installation")
+    require(update_host.inventory(root) == manifest["files"], "installed files changed")
+    binary = root / "bin/millwright"
+    require(run(binary, "--version") == manifest["version"], "wrong binary")
+    return binary, manifest
+
+
+def previous(root, selection):
+    base, manifest, files = selection
+    tar = manifest["sha256"] + ".tar.gz"
+    package = update_host.fetch(base + tar, update_host.LIMIT)[1]
+    require(digest(package) == manifest["sha256"], "package changed")
+    feed = root / "feed"
+    feed.mkdir()
+    for name, body in {**files, tar: package}.items():
+        (feed / name).write_bytes(body)
+    prefix = root / "previous"
+    run(sys.executable, "-IB", ROOT / "scripts/release.py", "install", "--prefix", prefix, "--feed", feed,
+        "--trust", feed / "trust.pem")
+    binary, active = installed(prefix / "current")
+    require(active == manifest, "installation differs from signed release")
+    return binary
+
+
+def client(binary, home):
+    def call(op, **args):
+        request = json.dumps(dict(schema=1, op=op, args=args))
+        result = subprocess.run([binary, "rpc"], input=request, text=True, cwd=home.parent,
+                                env=dict(PATH=os.environ["PATH"], HOME=str(home.parent), MW_HOME=str(home)),
+                                capture_output=True, timeout=90)
+        try:
+            reply = json.loads(result.stdout)
+        except ValueError:
+            raise AssertionError((home.name, op, "invalid reply", result.returncode)) from None
+        require(result.returncode == 0 and reply["ok"] is True, (home.name, op, reply.get("reason"), result.returncode))
+        return reply["result"]
+
+    return call
+
+
+def git(path, *args):
+    return run("git", "-C", path, "-c", "user.name=Checks", "-c", "user.email=test@example.invalid",
+               "-c", "commit.gpgsign=false", *args)
+
+
+def repository(path):
+    path.mkdir()
+    git(path, "init", "-q", "-b", "main")
+    commits = []
+    for name, text in [("text.md", "old"), ("one.md", "Monday"), ("two.md", "Friday")]:
+        (path / name).write_text(text + "\n")
+        git(path, "add", name)
+        git(path, "commit", "-qm", "Add " + name)
+        commits.append(git(path, "rev-parse", "HEAD"))
+    return commits[1:]
+
+
+def pair(home, binaries, source):
+    old, new = [client(binary, home) for binary in binaries]
+    old("setup")
+    old("project.adopt", id="guide", repos={"app": str(source)}, policy={"static_only": True})
+    return old, new
+
+
+STATES = ("submitted", "refined", "planning", "implementing", "verifying", "integrating", "staging",
+          "integrated", "observing", "waiting", "ready", "suspended", "repair")
+
+
+def prepare(old, state):
+    goal = "Update the guide"
+    rule = dict(path="app/text.md", equals="other\n" if state == "repair" else "new\n")
+    patch = "--- a/text.md\n+++ b/text.md\n@@ -1 +1 @@\n-old\n+new\n"
+    ticket = old("ticket.submit", project="guide", title=goal, scope=["app/**"], authorized=True,
+                 acceptance=[goal], verification={goal: rule}, canary=state == "observing", edits=[{"app": patch}])
+    key = ticket["id"]
+    if state == "refined":
+        old("ticket.revise", ticket=key, expected=ticket["rev"], changes={"priority": 3})
+    elif state == "planning":
+        old("claim", ticket=key)
+    elif state in ("waiting", "ready", "suspended"):
+        attempt = old("run", ticket=key, until="commit")["attempt"]
+        path = old("record", kind="workspace", id=attempt)["paths"]["app"]
+        wait = dict(project="guide", repo="app", commit=git(path, "rev-parse", "HEAD"), run="7", number=1, check="test")
+        fence = old("record", kind="attempt", id=attempt)["fence"]
+        old("suspend", attempt=attempt, fence=fence, wait=wait)
+        if state != "waiting":
+            old("callback", **wait, result="success" if state == "ready" else "failure")
+    elif state == "integrated":
+        candidate = old("run", ticket=key, until="verify")["candidate"]
+        old("git.land", candidate=candidate, defer_release=True)
+    elif state in ("repair", "observing"):
+        old("run", ticket=key)
+    elif state != "submitted":
+        stop = dict(implementing="planning", verifying="commit", integrating="verify", staging="land")
+        old("run", ticket=key, until=stop[state])
+    before = old("status", ticket=key)
+    require(before["state"] == state and before["hold"] is False, (state, before.get("state"), before.get("cause")))
+    return before
+
+
+def same(before, after, context):
+    # Permit new fields but no losses or type changes in the existing record.
+    require(json.dumps({k: after[k] for k in before}, sort_keys=True) == json.dumps(before, sort_keys=True), context)
+
+
+def ticket(old, new, state):
+    saved = prepare(old, state)
+    key = saved["id"]
+
+    def history(read):
+        page = read("ticket.timeline", ticket=key)
+        require(page["ticket"] == key and page["next"] is None, ("incomplete history", state))
+        return page["entries"]
+
+    previous = history(old)
+    require(previous and previous[-1]["rev"] == saved["rev"], ("stale history", state))
+    same(saved, new("status", ticket=key), ("upgrade", state))
+    changed = new("ticket.hold", ticket=key, expected=saved["rev"], hold=True)
+    expected = dict(saved, rev=saved["rev"] + 1, hold=True, updated=changed["updated"])
+    same(expected, changed, ("hold", state))
+    for which, read in [("new", new), ("rollback", old)]:
+        same(expected, read("status", ticket=key), (which, state))
+        events = history(read)
+        require(len(events) == len(previous) + 1, (which, state, "event count"))
+        for earlier, current in zip(previous, events[:-1], strict=True):
+            same(earlier, current, (which, state, "history"))
+        same(dict(hold=True, state=state, rev=expected["rev"]), events[-1], (which, state, "last change"))
+    print("Ticket held and read back on both versions", state, flush=True)
+
+
+def project(old, new):
+    before = old("record", kind="project", id="guide")
+    same(before, new("record", kind="project", id="guide"), "project upgrade")
+    policy = dict(before["policy"], timeout=71)
+    changed = new("project.policy", project="guide", expected=before["rev"], policy=policy)
+    require(changed["rev"] == before["rev"] + 1 and changed["policy"]["timeout"] == 71, "project policy")
+    for read in (new, old):
+        same(changed, read("record", kind="project", id="guide"), "project policy readback")
+
+
+def readiness(old, new):
+    def question(read):
+        view = read("quality.guardrails", project="guide")
+        return next(item for item in view["areas"]["security"]["questions"] if item["id"] == "security.attack")
+
+    old("ontology.index", project="guide")
+    first = old("guardrail.assess", project="guide", question="security.attack", why="No test in this source.",
+                state="missing")
+    previous = old("guardrail.correct", project="guide", question="security.attack", expected=first["rev"],
+                   state="covered", said="The exercise runs externally.", look_for=["exercise"])
+    same(previous, new("record", kind="guardrail_answer", id=previous["id"]), "stored correction")
+    for read in (old, new):
+        q = question(read)
+        require(q["revision"] == previous["rev"] and q["recorded"] == "missing", "assessment")
+        require(q["said"]["state"] == "covered" and q["said"]["note"] == "The exercise runs externally.", "correction")
+    revised = new("guardrail.correct", project="guide", question="security.attack", expected=previous["rev"],
+                  state="missing", said="The external run stopped.")
+    require(revised["rev"] == previous["rev"] + 1 and revised["said"]["private"] == ["exercise"],
+            "correction revision and search hints")
+    for read in (new, old):
+        q = question(read)
+        require(q["revision"] == revised["rev"] and q["said"]["state"] == "missing", "correction readback")
+        require(q["said"]["note"] == "The external run stopped.", "changed statement")
+        same(revised, read("record", kind="guardrail_answer", id=previous["id"]), "revised correction")
+    withdrawn = new("guardrail.correct", project="guide", question="security.attack", expected=revised["rev"],
+                    state="unknown", said="Withdraw that statement.")
+    require(withdrawn["rev"] == revised["rev"] + 1, "withdrawal revision")
+    for read in (new, old):
+        q = question(read)
+        require(q["revision"] == withdrawn["rev"] and not q.get("said"), "withdrawal readback")
+        same(withdrawn, read("record", kind="guardrail_answer", id=previous["id"]), "stored withdrawal")
+
+
+def intake(old, new, commits, folder):
+    tasks = [dict(id=f"change{i}", repo="app", done=ref, ask=f"Write note {i}.") for i, ref in enumerate(commits)]
+    old("intake.tasks", project="guide", session="picker", tasks=tasks, expected=0)
+
+    def attempt(read, question, note):
+        return read("intake.attempt", round=question["id"], expected=question["rev"],
+                    task=question["task"], summary=note, guesses=[])
+
+    one = old("intake.begin", project="guide", session="writer", output=str(folder / "one"))
+    saved = attempt(old, one, "First note written.")
+    require(saved["tasks_left"] == 1, "incomplete round")
+    before = old("record", kind="intake_round", id=one["id"])
+    same(before, new("record", kind="intake_round", id=one["id"]), "round in progress")
+    two = new("intake.begin", project="guide", session="writer", output=str(folder / "two"))
+    same({k: v for k, v in saved.items() if k != "tasks_left"}, two, "continue previous round")
+    require({one["task"], two["task"]} == {row["id"] for row in tasks}, "next assignment")
+    done = attempt(new, two, "Second note written.")
+    require(done["tasks_left"] == 0 and done["state"] == "tried", "complete round")
+    row = new("record", kind="intake_round", id=one["id"])
+    require([v["summary"] for v in row["attempts"]] == ["First note written.", "Second note written."], "attempts")
+    same(row, old("record", kind="intake_round", id=one["id"]), "round on rollback")
+    results = [dict(task=q["task"], result="done", wrong=[]) for q in (one, two)]
+    grade = old("intake.grade", round=done["id"], expected=done["rev"], session="grader", results=results)
+    checked = new("record", kind="intake_round", id=one["id"])
+    require(checked["rev"] == grade["rev"] and checked["grade"]["clean"] is True, "rollback grade")
+
+
+def exercise(root, old, new):
+    repo = root / "guide"
+    commits = repository(repo)
+    for state in STATES:
+        ticket(*pair(root / state, (old, new), repo), state)
+    a, b = pair(root / "project", (old, new), repo)
+    project(a, b)
+    readiness(a, b)
+    intake(a, b, commits, root)
+
+    # A candidate misreading an in-flight ticket as ready must fail the same comparison.
+    a, b = pair(root / "control", (old, new), repo)
+
+    def broken(op, **args):
+        result = b(op, **args)
+        return dict(result, state="ready") if op == "status" else result
+
+    try:
+        ticket(a, broken, "verifying")
+    except AssertionError as error:
+        if error.args != (("upgrade", "verifying"),):
+            raise
+    else:
+        raise AssertionError("a misread ticket passed the upgrade check")
+    print("Rejected a candidate that read verifying as ready", flush=True)
+
+
+def main():
+    started = time.monotonic()
+    candidate, current = installed(ROOT)
+    if "GITHUB_SHA" in os.environ:
+        require(current["revision"] == os.environ["GITHUB_SHA"], "wrong candidate commit")
+    selection = selected()
+    prior = selection[1]
+    require(prior["revision"] != current["revision"] and prior["sha256"] != current["sha256"], "same build twice")
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        old = previous(root, selection)
+        print("Published writer", prior["version"], prior["revision"], prior["sha256"], flush=True)
+        print("Candidate", current["version"], current["revision"], current["sha256"], flush=True)
+        prepared = time.monotonic()
+        exercise(root, old, candidate)
+        finished = time.monotonic()
+        require(installed(old.parents[1]) == (old, prior), "previous installation changed")
+        require(installed(ROOT) == (candidate, current), "candidate installation changed")
+        require(selected() == selection, "published release changed during checks")
+        print("Both versions read the project, readiness answer, intake round and", len(STATES), "unfinished states")
+        print("Setup %.2fs, scenarios %.2fs, confirmation %.2fs" %
+              (prepared - started, finished - prepared, time.monotonic() - finished))
+
+
+if __name__ == "__main__":
+    main()
