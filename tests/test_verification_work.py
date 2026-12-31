@@ -1,4 +1,5 @@
 """Compare pinned Git evidence and exercise cleanup checks without a Docker daemon."""
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -10,6 +11,7 @@ from test_control import git, repo
 
 sys.path.insert(0, str(ROOT / "engine"))
 try:
+    import backup_snapshot
     import delivery
     import delivery_checks as checks
     import delivery_inputs
@@ -29,6 +31,26 @@ class VerificationWork(unittest.TestCase):
         with self.assertRaises(Error) as failure:
             operation(*args)
         self.assertEqual(failure.exception.code, reason)
+
+    def test_workspace_validation_preserves_backup_generations(self):
+        repo(self.src, {"text": "clean"})
+        path = self.root / "linked"
+        git(self.src, "worktree", "add", "-b", "review", str(path))
+        w = dict(branch="review", paths=dict(app=str(path)), metadata=dict(app=digest((path / ".git").read_bytes())))
+        head = git(path, "rev-parse", "HEAD")
+        for pins in (None, dict(app=head)):
+            with self.subTest(pins=pins):
+                # Same content, different stat cache. A normal git status
+                # may replace the index under source/.git/worktrees here.
+                stamp = 1_000_000_000 + int(pins is not None)
+                os.utime(path / "text", (stamp, stamp))
+                roots = (self.src.name, path.name)
+                before = backup_snapshot.inventory(self.root, roots)
+                delivery.validate(w, pins)
+                after = backup_snapshot.inventory(self.root, roots)
+                changed = sorted(str(f.relative_to(self.root)) for f in before.keys() | after.keys()
+                                 if before.get(f) != after.get(f))
+                self.assertEqual(changed, [])
 
     def test_live_preflight(self):
         repo(self.src, {"text": "clean"})

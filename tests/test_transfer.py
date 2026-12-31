@@ -287,18 +287,20 @@ class Transfer(unittest.TestCase):
         from test_control import stage_index_files
 
         with tempfile.TemporaryDirectory() as tmp:
-            src = Path(tmp) / "start"
-            repo(src, {"count.txt": "1\n"})
+            src, data = Path(tmp) / "start", Path(tmp) / "data"
+            for path in (src, data):
+                repo(path, {"count.txt": "1\n"})
             f = Factory(Path(tmp) / "factory")
-            _, ticket = self.count_ticket(f, dict(app=str(src)))
+            _, ticket = self.count_ticket(f, dict(app=str(src), data=str(data)))
             lease = f("claim", ticket=ticket["id"], expected=ticket["rev"])
             args = dict(ticket=ticket["id"], attempt=lease["id"])
-            work = Path(f("git.prepare", **args)["paths"]["app"])
-            (work / "count.txt").write_text("2\n")
-            stage_index_files(work, {b"menu\xe9.txt": b"menu\n"})
-            before = git(work, "write-tree")
+            paths = f("git.prepare", **args)["paths"]
+            (Path(paths["app"]) / "count.txt").write_text("2\n")
+            stage_index_files(paths["data"], {b"menu\xe9.txt": b"menu\n"})
+            # Neither drop the second entry nor stage the first component.
+            before = {name: git(path, "write-tree") for name, path in paths.items()}
             self.assertEqual(f.fail("git.commit", **args), "unsupported_path_encoding")
-            self.assertEqual(git(work, "write-tree"), before)
+            self.assertEqual({name: git(path, "write-tree") for name, path in paths.items()}, before)
             self.assertFalse(f("list", kind="candidate"))
 
     def test_legacy_path_in_intermediate_history_cannot_disappear_on_return(self):

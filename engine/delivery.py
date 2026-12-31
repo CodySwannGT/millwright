@@ -238,15 +238,15 @@ def validate(w, pins=None):
             and digest(gitfile.read_bytes()) == w["metadata"][n],
             "workspace_changed",
         )
-        # Inspect the branch and the index together. Automatic staging
-        # would otherwise erase an index-only path absent from the disk.
-        raw = git(path, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
-                  "-z", "--untracked-files=" + ("no" if pins is None else "normal"), binary=True)
+        # Backup also validates workspaces. A status refresh can write the
+        # linked index after backup has recorded its file generations.
+        if pins is None:
+            require(git(path, "branch", "--show-current") == w["branch"], "branch_changed")
+            continue
+        raw = git(path, "--no-optional-locks", "status", "--porcelain=v2", "--branch",
+                  "--no-ahead-behind", "-z", "--untracked-files=normal", binary=True)
         rows = raw.split(b"\0")
         require(b"# branch.head " + w["branch"].encode() in rows[:2], "branch_changed")
-        if pins is None:
-            delivery_inputs.path_text(raw)
-            continue
         require(rows[-1] == b"" and b"# branch.oid " + pins[n].encode() in rows
                 and all(row.startswith(b"# ") for row in rows[:-1]), "uncommitted_changes", n)
 
@@ -260,6 +260,11 @@ def commit(c, a):
     require(w["ticket"] == a["ticket"], "wrong_workspace")
     t = guard(c, w["ticket"], w["id"])
     validate(w)
+    # Check every component before staging any of them. Automatic staging
+    # can erase an index-only path that the filesystem cannot represent.
+    for path in w["paths"].values():
+        names = git(path, "ls-files", "-z", "--cached", "--others", "--exclude-standard", binary=True)
+        delivery_inputs.path_text(names)
     changed, pins, trees = {}, dict(w["bases"]), {}
     assets = c.need("project", t["project"]).get("preserved_assets", {})
     for n, path in w["paths"].items():
