@@ -2496,12 +2496,14 @@ fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
         && c.all("grant")?.is_empty()
         && c.all("restore")?.is_empty();
     require(fresh, "FRESH_INSTANCE_REQUIRED", "")?;
+    // Only the owner reaches this handler, so the controller keyed its request row like this.
+    let ledger = format!("{}/{}/{}", c.role, c.actor, c.request);
     let identity = pathlib(&text(&pypath(py::item(a, "identity")?)?));
     private(&identity)?;
     let home = python_home(c);
     let mut tmp = TempDir::new(&c.home)?;
     let p = tmp.path().to_path_buf();
-    let result = restore_from(c, a, &expected, &identity, &home, &p);
+    let result = restore_from(c, a, checked, &ledger, &expected, &identity, &home, &p);
     let cleanup = tmp.close();
     let value = result?;
     cleanup?;
@@ -2509,9 +2511,12 @@ fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
 }
 
 /// The body of `restore` inside its temporary directory.
+#[allow(clippy::too_many_arguments)]
 fn restore_from(
     c: &mut Store,
     a: &Value,
+    checked: bool,
+    ledger: &str,
     expected: &Value,
     identity: &Path,
     home: &Path,
@@ -2626,7 +2631,7 @@ fn restore_from(
     super::ops_writer::exclusive(&owner)?;
     let archive = string(py::item(a, "sha256")?)?.to_string();
     let actual = super::ops_writer::verify_transfer(&owner, &auth, &meta, &archive)?;
-    let version = import_database(c, p, &meta)?;
+    let version = import_database(c, p, &meta, ledger)?;
     // `c.instance = meta["instance"]`; Store keeps the instance as text.
     let instance = py::item(&meta, "instance")?;
     let Some(instance) = instance.as_str() else {
@@ -2760,9 +2765,11 @@ fn restore_from(
                 uncertain.push(py::item(&e, "id")?.clone());
             }
         }
+        let token = hash(py::item(&new, "token")?)?;
+        // The authority holds exactly this value once this request has transferred it.
         let mut body = json!({
             "source": archive, "snapshot_audit": boundary, "instance": c.instance,
-            "detached": detached,
+            "fence": token, "detached": detached,
         });
         if !conflicts.is_empty() {
             body["reference_conflicts"] = json!(conflicts);
@@ -2773,8 +2780,29 @@ fn restore_from(
             "reconnect repositories, investigate pending effects, re-enroll and recommission"
         );
         let record = c.put("restore", &uid(), &object(body), None)?;
+        // Keep this request's reply in the restored ledger, keyed and fingerprinted as a retry
+        // will find it: the restored instance replaces the fresh one. Only a context that holds
+        // the new fence can read it, so a stop before the transfer below gets no credit.
+        let target = if checked {
+            "restore.checked"
+        } else {
+            "restore"
+        };
+        let reply = json!({
+            "schema": 1, "request": c.request, "target": target, "ok": true, "reason": "ok",
+            "next": null, "evidence": record.get("evidence").cloned().unwrap_or(json!([])),
+            "revision": record.get("rev").cloned().unwrap_or(json!(0)), "instance": c.instance,
+            "result": record.clone(),
+        });
+        let fingerprint = hash(&json!([target, a, c.instance, c.role]))?;
+        let text = canonical(&reply).map_err(|_| Error::raised("ValueError"))?;
+        c.db()
+            .execute(
+                "insert into requests values(?,?,?)",
+                rusqlite::params![ledger, fingerprint, text],
+            )
+            .map_err(py::sql_error)?;
         c.checkpoint()?;
-        let token = hash(py::item(&new, "token")?)?;
         super::ops_writer::transfer(&owner, &auth, &actual, &token, &archive, None, || {
             if py::truthy(py::get(&meta, "retirement", &Value::Null)?) {
                 super::ops_retirement::custody(&auth, &meta, &json!(archive), &new)?;
@@ -2786,7 +2814,7 @@ fn restore_from(
 }
 
 /// Replace this home's records, events and requests with the archive's, in one transaction.
-fn import_database(c: &mut Store, p: &Path, meta: &Value) -> Result<i64, Error> {
+fn import_database(c: &mut Store, p: &Path, meta: &Value, ledger: &str) -> Result<i64, Error> {
     let sql = |e: rusqlite::Error| py::sql_error(e);
     let src = rusqlite::Connection::open(p.join("state.db")).map_err(sql)?;
     let check: String = src
@@ -2810,6 +2838,17 @@ fn import_database(c: &mut Store, p: &Path, meta: &Value) -> Result<i64, Error> 
             .execute_batch(&format!("pragma user_version={version}"))
             .map_err(sql)?;
     }
+    // The archive's ledger replaces this one, and this request's row must survive it
+    // for readback. Never overwrite an archived request under the same key.
+    let archived = src
+        .prepare("select 1 from requests where id=?")
+        .and_then(|mut s| s.exists([ledger]))
+        .map_err(sql)?;
+    require(
+        !archived,
+        "REQUEST_ID_IN_ARCHIVE",
+        "The archive already holds this request ID. Use a new one.",
+    )?;
     for (tbl, n) in [("records", 3), ("events", 8), ("requests", 3)] {
         c.db()
             .execute_batch(&format!("delete from {tbl}"))
@@ -2845,6 +2884,50 @@ fn import_database(c: &mut Store, p: &Path, meta: &Value) -> Result<i64, Error> 
             }
             insert
                 .execute(rusqlite::params_from_iter(values))
+                .map_err(sql)?;
+        }
+    }
+    // An archived restore reply describes the writer that request produced, not this
+    // one. Keep it readable, naming that archive and fence, but never as a success here.
+    let rows: Vec<(String, String)> = {
+        let mut stmt = c
+            .db()
+            .prepare("select id,response from requests where response like ? order by rowid")
+            .map_err(sql)?;
+        stmt.query_map(["%\"target\":\"restore%"], |r| Ok((r.get(0)?, r.get(1)?)))
+            .map_err(sql)?
+            .collect::<Result<_, _>>()
+            .map_err(sql)?
+    };
+    for (key, text) in rows {
+        let reply = match py::json::loads_str(&text) {
+            Ok(v) => v,
+            Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
+            Err(py::json::Loads::Unrepresentable) => {
+                return Err(Error::new(
+                    FALLBACK,
+                    "stored reply outside Rust's exact range",
+                ));
+            }
+        };
+        let restored = matches!(
+            reply.get("target").and_then(Value::as_str),
+            Some("restore" | "restore.checked")
+        ) && reply.get("ok") == Some(&Value::Bool(true));
+        if reply.is_object() && restored {
+            let mut reply = reply;
+            reply["ok"] = json!(false);
+            reply["reason"] = json!("RESTORED_ELSEWHERE");
+            reply["next"] = json!("Inspect this home's restore records.");
+            reply["message"] = json!(
+                "This request restored an earlier writer. Its result names that archive and fence."
+            );
+            let text = canonical(&reply).map_err(|_| Error::raised("ValueError"))?;
+            c.db()
+                .execute(
+                    "update requests set response=? where id=?",
+                    rusqlite::params![text, key],
+                )
                 .map_err(sql)?;
         }
     }

@@ -12,10 +12,19 @@
 //! - Round trips: each archive (Python's and Rust's) is restored by Python and by Rust into the same
 //!   fresh home; the replies, the records, events and requests, every file and the writer fence
 //!   must be identical, and Python's and Rust's archives must restore to the same state.
+//! - Readback (#265): after Python restores, each side answers the same request (also with the
+//!   archive offline) with the original reply, a changed archive or operation under that request
+//!   with a conflict, a new request with a refusal, and an archived request with its own reply;
+//!   none of them changes the home or the fence. After a stop
+//!   between the database commit and the writer transfer both refuse without credit; after a stop
+//!   just past the transfer both read the reply back. A request first sent with an explicit target
+//!   is refused under that stale target and reads back under the restored instance. A later
+//!   archive of the replacement, restored into a second home, refuses the earlier request ID and
+//!   answers that request with what it actually produced, never as a success of the new writer.
 //! - Refusals: wrong identity, tampered archive, wrong checksum, crafted manifests, writer authority
-//!   held by another process, fenced or offline authority, a home that is not fresh, a checked
-//!   restore with the wrong audit boundary, replay with the same request and a conflicting replay:
-//!   the same reply and the same remaining state from both.
+//!   held by another process, fenced or offline authority, a home that is not fresh, a request ID
+//!   the archive already holds, a checked restore with the wrong audit boundary: the same reply and
+//!   the same remaining state from both.
 //! - Offboard: both retire the same home and leave the same records, fence, keys and manifests.
 //!
 //! One test function, so this process sets MW_SHADOW_CLOCK and the controller's umask (077) once
@@ -386,9 +395,10 @@ fn source(inst: &Path, claim: bool) -> PathBuf {
     fs::set_permissions(inst, fs::Permissions::from_mode(0o700)).unwrap();
     let home = inst.join("home");
     controller(&home, json!({"op": "setup", "args": {}}));
+    // A known request ID travels in every archive of this home.
     controller(
         &home,
-        json!({"op": "project.create", "args": {"id": "portal"}}),
+        json!({"op": "project.create", "request": "prior-1", "args": {"id": "portal"}}),
     );
     let t = controller(
         &home,
@@ -1019,20 +1029,31 @@ fn backup_and_restore_match_python() {
         .expect("restored draft");
     assert_eq!(draft["mode"], json!("700"));
 
-    // Replays after a successful restore: same request, then a conflicting one.
-    let replay = |label: &str, q: Value| {
+    // Readback after a successful restore (#265). Python restores first; then, from that same
+    // state, each side answers the follow-up request and must leave the same state.
+    let replay_after = |label: &str, first: &Value, q: Value, offline: bool| {
         twins.reset();
-        let first = python(
-            &twins.target_home(),
-            &restore(&out.join("py.age"), &py_sha),
-            label,
-        );
+        let first = python(&twins.target_home(), first, label);
         assert_eq!(first["ok"], json!(true));
         let after = twins.state();
         let saved_target = scratch.join("restored.saved");
         let saved_fences = scratch.join("fences.saved");
         copy(&twins.target_live, &saved_target);
         copy(&live.join(".mw-fences"), &saved_fences);
+        // The archive and its identity can be gone: readback needs neither.
+        let away = [
+            (out.join("py.age"), scratch.join("py.age.away")),
+            (k.identity[0].clone(), scratch.join("key0.away")),
+        ];
+        let hide = |on: bool| {
+            if offline {
+                for (here, there) in &away {
+                    let (from, to) = if on { (here, there) } else { (there, here) };
+                    fs::rename(from, to).unwrap();
+                }
+            }
+        };
+        hide(true);
         let py = python(&twins.target_home(), &q, label);
         let py_state = twins.state();
         copy(&saved_target, &twins.target_live);
@@ -1040,26 +1061,254 @@ fn backup_and_restore_match_python() {
         assert_eq!(twins.state(), after);
         let rs = rust(&twins.target_home(), &q, label);
         let rs_state = twins.state();
+        hide(false);
         same(&rs, &py, &format!("{label}: reply"));
         same(&rs_state, &py_state, &format!("{label}: state"));
+        // No follow-up request changes the restored home or moves the writer again.
+        same(&py_state, &after, &format!("{label}: unchanged"));
         eprintln!(
             "restore {label}: {} {}",
             py["reason"],
             py.get("message").cloned().unwrap_or(Value::Null)
         );
-        py
+        (first, py)
     };
-    // A restore replaces the requests table with the archive's, so its own request row is gone:
-    // the same request again, a conflicting one and a new one all meet a home that is no longer
-    // fresh, in Python as in Rust.
-    let replayed = replay("replay", restore(&out.join("py.age"), &py_sha));
-    assert_eq!(replayed["reason"], json!("FRESH_INSTANCE_REQUIRED"));
-    let conflict = replay("conflict", restore(&out.join("rs.age"), &rs_sha));
-    assert_eq!(conflict["reason"], json!("FRESH_INSTANCE_REQUIRED"));
+    let replay = |label: &str, q: Value, offline: bool| {
+        replay_after(label, &restore(&out.join("py.age"), &py_sha), q, offline)
+    };
+    // The same request reads back the original reply, even with the archive offline, and names
+    // the archive digest, the snapshot audit, the restored instance and the transferred fence.
+    for (label, offline) in [("replay", false), ("offline", true)] {
+        let (first, replayed) = replay(label, restore(&out.join("py.age"), &py_sha), offline);
+        assert_eq!(replayed, first, "{label}");
+        let result = &replayed["result"];
+        assert_eq!(result["source"], json!(py_sha));
+        assert_eq!(
+            result["snapshot_audit"],
+            py_backup["result"]["snapshot_audit"]
+        );
+        assert_eq!(result["instance"], replayed["instance"]);
+        let auth: Value =
+            serde_json::from_slice(&fs::read(twins.target_home().join("writer.json")).unwrap())
+                .unwrap();
+        let held = fs::read_to_string(auth["path"].as_str().unwrap()).unwrap();
+        assert_eq!(result["fence"], json!(held));
+    }
+    // A changed archive digest or operation under the same request conflicts; a new request
+    // meets a home that is no longer fresh.
+    let (_, conflict) = replay("conflict", restore(&out.join("rs.age"), &rs_sha), false);
+    assert_eq!(conflict["reason"], json!("request_conflict"));
+    let mut checked_again = restore(&out.join("py.age"), &py_sha);
+    checked_again["op"] = json!("restore.checked");
+    checked_again["args"]["snapshot_audit"] = py_backup["result"]["snapshot_audit"].clone();
+    let (_, conflict) = replay("checked-conflict", checked_again, false);
+    assert_eq!(conflict["reason"], json!("request_conflict"));
     let mut again = restore(&out.join("py.age"), &py_sha);
     again["request"] = json!("restore-2");
-    let refused = replay("not-fresh", again);
+    let (_, refused) = replay("not-fresh", again, false);
     assert_eq!(refused["reason"], json!("FRESH_INSTANCE_REQUIRED"));
+    // An archived request keeps its own reply in the restored ledger.
+    let (_, archived) = replay(
+        "archived-request",
+        json!({"op": "project.create", "schema": 1, "request": "prior-1", "args": {"id": "portal"}}),
+        false,
+    );
+    assert_eq!(archived["ok"], json!(true), "{archived}");
+    // Restricted callers (worker tokens) are still served by Python alone; its suite checks that
+    // they never read the owner's restore reply (tests/test_restore_readback.py).
+
+    // A request first sent with an explicit target: the restore adopts the archive's instance, so
+    // that stale target stays refused, and the owner naming the current instance reads back.
+    let instance_of = |home: &Path| {
+        dump(&home.join("state.db"))["records"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r[0] == "system" && r[1] == "instance")
+            .map(|r| serde_json::from_str::<Value>(r[2].as_str().unwrap()).unwrap()["uuid"].clone())
+            .unwrap()
+    };
+    let mut targeted = restore(&out.join("py.age"), &py_sha);
+    targeted["target"] = instance_of(&twins.target_saved.join("home"));
+    let (_, stale) = replay_after("targeted-stale", &targeted, targeted.clone(), false);
+    assert_eq!(stale["reason"], json!("wrong_instance"));
+    assert!(stale.get("result").is_none());
+    let mut current = targeted.clone();
+    current["target"] = instance_of(&saved.join("home"));
+    let (first, readback) = replay_after("targeted-current", &targeted, current, false);
+    assert_eq!(first["ok"], json!(true), "{first}");
+    assert_eq!(readback, first);
+
+    // A later archive of the replacement carries the earlier restore's request row. Restored
+    // into a second fresh home, that request never claims this home's writer.
+    twins.reset();
+    let earlier = python(
+        &twins.target_home(),
+        &restore(&out.join("py.age"), &py_sha),
+        "chain",
+    );
+    assert_eq!(earlier["ok"], json!(true), "{earlier}");
+    let later = python(
+        &twins.target_home(),
+        &json!({"op": "backup", "schema": 1, "request": "backup-2", "args": {
+            "output": out.join("later.age"), "recipient": k.recipient[0]}}),
+        "chain-backup",
+    );
+    assert_eq!(later["ok"], json!(true), "{later}");
+    let later_sha = later["result"]["sha256"].as_str().unwrap().to_string();
+    let chain_fences = scratch.join("chain-fences.saved");
+    copy(&live.join(".mw-fences"), &chain_fences);
+    let second_live = scratch.join("second");
+    fs::create_dir_all(&second_live).unwrap();
+    fs::set_permissions(&second_live, fs::Permissions::from_mode(0o700)).unwrap();
+    let r = python(
+        &second_live.join("home"),
+        &json!({"op": "setup", "schema": 1, "args": {}}),
+        "second",
+    );
+    assert_eq!(r["ok"], json!(true), "{r}");
+    let second_saved = scratch.join("second.saved");
+    copy(&second_live, &second_saved);
+    let chain = |label: &str, first: Option<&Value>, q: &Value| {
+        let state =
+            || json!({"target": tree(&second_live), "fences": tree(&live.join(".mw-fences"))});
+        copy(&second_saved, &second_live);
+        copy(&chain_fences, &live.join(".mw-fences"));
+        if let Some(first) = first {
+            let r = python(&second_live.join("home"), first, label);
+            assert_eq!(r["ok"], json!(true), "{label}: {r}");
+        }
+        let before = state();
+        let (held_target, held_fences) = (
+            scratch.join("held.saved"),
+            scratch.join("held-fences.saved"),
+        );
+        copy(&second_live, &held_target);
+        copy(&live.join(".mw-fences"), &held_fences);
+        let py = python(&second_live.join("home"), q, label);
+        let py_state = state();
+        copy(&held_target, &second_live);
+        copy(&held_fences, &live.join(".mw-fences"));
+        let rs = rust(&second_live.join("home"), q, label);
+        let rs_state = state();
+        same(&rs, &py, &format!("{label}: reply"));
+        same(&rs_state, &py_state, &format!("{label}: state"));
+        eprintln!("restore {label}: {} ok={}", py["reason"], py["ok"]);
+        (py, py_state == before)
+    };
+    let later_restore = |request: &str| {
+        let mut q = restore(&out.join("later.age"), &later_sha);
+        q["request"] = json!(request);
+        q
+    };
+    let (r, unchanged) = chain("chain-collision", None, &later_restore("restore-1"));
+    assert_eq!(r["reason"], json!("REQUEST_ID_IN_ARCHIVE"));
+    assert!(unchanged);
+    let (current, _) = chain("chain-restore", None, &later_restore("restore-3"));
+    assert_eq!(current["ok"], json!(true), "{current}");
+    assert_eq!(current["result"]["source"], json!(later_sha));
+    assert_ne!(current["result"]["fence"], earlier["result"]["fence"]);
+    let (old, unchanged) = chain(
+        "chain-earlier",
+        Some(&later_restore("restore-3")),
+        &restore(&out.join("py.age"), &py_sha),
+    );
+    assert_eq!(old["ok"], json!(false), "{old}");
+    assert_eq!(old["reason"], json!("RESTORED_ELSEWHERE"));
+    assert_eq!(old["result"], earlier["result"]);
+    assert!(unchanged);
+    let (r, unchanged) = chain(
+        "chain-conflict",
+        Some(&later_restore("restore-3")),
+        &later_restore("restore-1"),
+    );
+    assert_eq!(r["reason"], json!("request_conflict"));
+    assert!(unchanged);
+
+    // Python stops between the database commit and the writer transfer, or just after
+    // publishing it; then each side answers the same request from that state.
+    let authority = {
+        let auth: Value =
+            serde_json::from_slice(&fs::read(saved.join("home/writer.json")).unwrap()).unwrap();
+        PathBuf::from(auth["path"].as_str().unwrap())
+    };
+    let stop = |label: &str, when: &str| {
+        twins.reset();
+        let program = r#"
+import os, runpy, signal, sys
+engine, authority, when, script = sys.argv[1:]
+sys.path.insert(0, engine)
+import ops_writer
+replace = os.replace
+def stop(*a, **kw):
+    os.kill(os.getpid(), signal.SIGKILL)
+def interrupted(src, dst, *a, **kw):
+    if os.fspath(dst) != authority:
+        return replace(src, dst, *a, **kw)
+    if when == "published":
+        replace(src, dst, *a, **kw)
+    stop()
+if when == "committed":
+    ops_writer.transfer = stop
+else:
+    os.replace = interrupted
+runpy.run_path(script, run_name="__main__")
+"#;
+        let q = restore(&out.join("py.age"), &py_sha);
+        let mut child = Command::new("python3")
+            .args(["-I", "-B", "-c", program])
+            .arg(root().join("engine"))
+            .arg(&authority)
+            .arg(when)
+            .arg(root().join("engine/controller.py"))
+            .env("MW_HOME", twins.target_home())
+            .current_dir(root())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(q.to_string().as_bytes())
+            .unwrap();
+        let out = child.wait_with_output().unwrap();
+        use std::os::unix::process::ExitStatusExt;
+        assert_eq!(out.status.signal(), Some(libc::SIGKILL), "{label}");
+        assert!(out.stdout.is_empty(), "{label}");
+        let after = twins.state();
+        let saved_target = scratch.join("stopped.saved");
+        let saved_fences = scratch.join("stopped-fences.saved");
+        copy(&twins.target_live, &saved_target);
+        copy(&live.join(".mw-fences"), &saved_fences);
+        let py = python(&twins.target_home(), &q, label);
+        let py_state = twins.state();
+        copy(&saved_target, &twins.target_live);
+        copy(&saved_fences, &live.join(".mw-fences"));
+        let rs = rust(&twins.target_home(), &q, label);
+        let rs_state = twins.state();
+        same(&rs, &py, &format!("{label}: reply"));
+        same(&rs_state, &py_state, &format!("{label}: state"));
+        same(&py_state, &after, &format!("{label}: unchanged"));
+        eprintln!("restore {label}: {} ok={}", py["reason"], py["ok"]);
+        py
+    };
+    // A stop before the transfer never earns credit for it: the home cannot open without the
+    // fence it was to receive.
+    for (label, when) in [
+        ("stopped-committed", "committed"),
+        ("stopped-marked", "marked"),
+    ] {
+        let r = stop(label, when);
+        assert_eq!(r["ok"], json!(false), "{label}: {r}");
+        assert_eq!(r["reason"], json!("WRITER_FENCED"), "{label}");
+        assert!(r.get("result").is_none(), "{label}");
+    }
+    let r = stop("stopped-published", "published");
+    assert_eq!(r["ok"], json!(true), "{r}");
+    assert_eq!(r["result"]["source"], json!(py_sha));
 
     // ---- Refusals, each from the same starting point.
     let refuse = |label: &str, q: Value, before: &dyn Fn(), reason: &str| {
@@ -1161,6 +1410,16 @@ fn backup_and_restore_match_python() {
         }
         q
     };
+    refuse(
+        "archived-request-id",
+        {
+            let mut q = restore(&out.join("py.age"), &py_sha);
+            q["request"] = json!("prior-1");
+            q
+        },
+        &|| {},
+        "REQUEST_ID_IN_ARCHIVE",
+    );
     refuse(
         "checked-missing",
         checked(Value::Null),
