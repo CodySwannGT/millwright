@@ -20,6 +20,7 @@ STATES = ("covered", "partial", "missing", "unknown", "not_needed")
 IMPORTANCE = ("high", "medium", "low")
 # Seen by the factory, seen and reported by someone, written in the source, or only said.
 GRADES = ("verified", "observed", "declared", "stated")
+ITEMS = 8
 STEPS = ("refresh", "recheck", "approve", "choose", "offer", "ask", "look", "wait")
 OWNERS = dict(approve="human", choose="human", ask="human", wait="none")
 PEOPLE = ("human", "agent", "unknown")
@@ -194,9 +195,20 @@ def _private(path):
     return delivery_checks.PRIVATE.search(path) or quality_inventory._PRIVATE.search(path)
 
 
+def _citable(p, item):
+    """Refuse a place that can never be evidence, before anything is read from it."""
+    path = _text(item.get("path"), 400, "invalid_evidence")
+    require(isinstance(item.get("repo"), str) and item["repo"] in p["mirrors"]
+            and type(item.get("line")) is int and item["line"] > 0
+            and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
+            "invalid_evidence")
+    require(not _private(path)
+            and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
+
+
 def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
-    require(isinstance(items, list) and len(items) <= 8, "invalid_evidence")
+    require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     fields = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                   run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
     for item in items:
@@ -204,24 +216,20 @@ def _evidence(c, p, pins, items):
                 and set(item) == fields[item["kind"]] | {"kind"}, "invalid_evidence")
         kind = item["kind"]
         if kind == "source":
-            path = _text(item["path"], 400, "invalid_evidence")
-            require(isinstance(item["repo"], str) and item["repo"] in p["mirrors"]
-                    and type(item["line"]) is int and item["line"] > 0
-                    and not path.startswith("/") and not set(path.split("/")) & {"", ".", "..", ".git"},
-                    "invalid_evidence")
-            require(not _private(path)
-                    and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
+            _citable(p, item)
             require(item["revision"] == pins.get(item["repo"]), "stale_source", item["repo"])
         elif kind == "check":
             _text(item["id"], 200, "invalid_evidence")
         else:
             require(all(type(item[k]) is int for k in ("at", "until"))
                     and 0 < item["at"] <= now() + 30 and now() < item["until"] <= item["at"] + YEAR,
-                    "invalid_evidence_dates")
+                    "invalid_evidence_dates",
+                    "at is when it happened. until is still ahead and at most 400 days after at.")
             if kind == "run":
                 ref = _text(item["ref"], 300, "invalid_evidence")
                 require(not re.search(r"[\s@?#]", ref) and item["caught"] in ("planted", "real", "nothing"),
-                        "invalid_evidence")
+                        "invalid_evidence",
+                        "ref has no spaces, @, ? or #. caught is planted, real or nothing.")
             else:
                 _text(item["note"], 300, "invalid_evidence")
                 require(item["from"] in ("client", "vendor"), "invalid_evidence")
@@ -576,7 +584,7 @@ def assess(c, p, a, context):
         require(ask.endswith("?"), "question_text_required")
         starter = a["replaces"] if "replaces" in a else (prior or {}).get("replaces")
         require(starter is None or isinstance(starter, str) and QUESTIONS.get(starter, {}).get("area") == area,
-                "invalid_replacement")
+                "invalid_replacement", "Only a starting question in the same area can be replaced.")
         require(starter is None or not _replacing(c, p, starter, name), "question_replaced")
         require(prior or sum(r["project"] == p["id"] and r["question"] not in QUESTIONS for r in c.all(KIND)) < CUSTOM,
                 "question_limit")
