@@ -246,6 +246,22 @@ def steps(standing, checked, todo):
     return todo if checked else ["look", *waiting]
 
 
+def starting(name, record):
+    """Whether this answer is about the starting question of that name.
+
+    A project may have asked something of its own under a name that a later version gave to a starting question.
+    That stays the project's question. What somebody said about it is no answer to the other one.
+    """
+    return name in QUESTIONS and (not record or bool(record.get("starting")) or not record.get("replaces")
+                                  and record.get("ask") in (None, QUESTIONS[name]["ask"]))
+
+
+def subject(name, record):
+    """The question an answer speaks to: the one it replaces, or its own."""
+    replaces = (record or {}).get("replaces")
+    return replaces or (name if name not in QUESTIONS or starting(name, record) else "own " + name)
+
+
 def terms(rows, project):
     """Names to look for, by question. Another project's names appear only when marked as fit to share."""
     found = {}
@@ -253,7 +269,7 @@ def terms(rows, project):
         said = word(row) or {}
         names = {*said.get("shared", ()), *(said.get("private", ()) if row["project"] == project else ())}
         if names:
-            found.setdefault(row.get("replaces") or row["question"], set()).update(names)
+            found.setdefault(subject(row["question"], row), set()).update(names)
     return {question: sorted(names) for question, names in found.items()}
 
 
@@ -302,7 +318,8 @@ def correct(c, p, a, risks):
         record = prior
     else:
         record = prior or dict(
-            project=p["id"], area=name.partition(".")[0], question=name, state="unknown", why="No agent has looked yet",
+            project=p["id"], area=name.partition(".")[0], question=name, ask=QUESTIONS[name]["ask"],
+            starting=True, state="unknown", why="No agent has looked yet",
             importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown", recalled=True,
             risks=sorted(risks or ()), signals=[])
         was = before.get("was") if before else record["state"]
