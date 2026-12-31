@@ -77,14 +77,19 @@ def rows(ref, body):
     return kept, len(found) - len(kept)
 
 
-def rank(found, query, words, limit):
-    """The paragraphs that fit best. A rare word says more than a common one, in any language (BM25)."""
-    terms = set(words(query).split())
+def rank(found, query, words, limit, also=()):
+    """The paragraphs that fit best. A rare word says more than a common one, in any language (BM25).
+
+    `also` holds other names for what was asked. They count half, so the words somebody used come first.
+    """
+    asked = set(words(query).split())
+    terms = asked | set(also)
     pages = [(row, Counter(words(" ".join((row["text"], row["path"], row.get("heading", "")))).split())) for row in found]
     if not pages or not terms:
         return []
     used = {term: sum(term in page for _, page in pages) for term in terms}
-    weight = {term: math.log(1 + (len(pages) - n + .5) / (n + .5)) for term, n in used.items() if n}
+    weight = {term: math.log(1 + (len(pages) - n + .5) / (n + .5)) * (1 if term in asked else .5)
+              for term, n in used.items() if n}
     usual = sum(page.total() for _, page in pages) / len(pages)
     phrase, scored = " " + words(query) + " ", []
     for row, page in pages:

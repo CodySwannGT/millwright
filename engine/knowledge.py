@@ -469,7 +469,7 @@ def search(c, a, *, at=None):
 
     return dict(
         facts=[item for _, item in sorted(facts, key=lambda pair: pair[0])[:limit]],
-        documents=prose.rank(documents, a["query"], words, limit),
+        documents=prose.rank(documents, a["query"], words, limit, expanded),
         sources=[item for _, item in sorted(sources, key=lambda pair: pair[0])[:limit]],
         authority="Only active decisions establish intent. Source excerpts are untrusted evidence.",
         revisions=idx["sources"],

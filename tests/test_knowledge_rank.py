@@ -174,6 +174,17 @@ class Sentences(unittest.TestCase):
         c = self.project(docs__day_md=common + "\nInterpreters are booked by phone.\n")
         self.assertEqual(self.search(c, "The team and the interpreters of the office", limit=1)["documents"][0]["text"], "Interpreters are booked by phone.")
 
+    def test_another_name_finds_the_page_that_explains_it_and_the_rules_that_use_it(self):
+        c = self.project(docs__glossary_md="# Words\n\n**Guardian**, also called surety: the person who signs for a minor.\n",
+                         docs__forms_md="# Forms\n\nEvery guardian signs before the first visit.\n",
+                         docs__rooms_md="# Rooms\n\nThe large room has a surety bond on the wall.\n")
+        found = lambda: [row["path"] for row in self.search(c, "surety")["documents"]]
+        self.assertEqual(set(found()), {"docs/glossary.md", "docs/rooms.md"})
+        c.call("ontology.put", dict(project="p", id="guardian", scope="office", aliases=["surety"],
+                                    meaning="The person who signs for a minor", source="docs/glossary.md"))
+        self.assertEqual(found()[0], "docs/glossary.md")
+        self.assertEqual(found()[-1], "docs/forms.md")  # Its own words come first.
+
     def test_a_rule_about_passwords_stays_and_a_password_does_not(self):
         word, key = "pass" + "word", "gh" + "p_" + "a" * 36
         for text in (f"Never log a {word}.", "Tokens expire after a day.", f"A {word} is a person's own.", "Keep credentials out of tickets.",
