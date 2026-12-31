@@ -8,7 +8,9 @@ fails, whatever the shards print.
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
+import math
 import os
+import stat
 from pathlib import Path
 import subprocess
 import sys
@@ -19,6 +21,8 @@ import unittest
 import warnings
 
 JOBS = "MW_ACCEPT_JOBS"
+AFTER = "MW_ACCEPT_EXCLUSIVE_AFTER"  # a path written when concurrent host work has finished
+PATIENCE = "MW_ACCEPT_EXCLUSIVE_PATIENCE"  # seconds to wait for it; if it never appears the exclusive modules fail as not run
 
 
 def inventory(test):
@@ -32,6 +36,35 @@ def inventory(test):
 def ceiling():
     """The 1-minute load above which no further module starts while another is still running."""
     return float(os.environ.get("MW_ACCEPT_MAX_LOAD", os.cpu_count() or 1))  # same default as accept.py
+
+
+def marker(path, deadline):
+    """The marker's stat once it is a regular file, observed before the monotonic deadline; None if it never was."""
+    while time.monotonic() < deadline:
+        try:
+            # The path itself must be a regular file: a symlink to one does not count.
+            seen = os.stat(path, follow_symlinks=False)
+        except FileNotFoundError:
+            seen = None
+        # Read the clock after the stat: a stat that ends past the deadline does not count either.
+        left = deadline - time.monotonic()
+        if left <= 0:
+            break
+        if seen is not None and stat.S_ISREG(seen.st_mode):
+            return seen
+        time.sleep(min(2.0, left))
+    return None  # A marker first seen after the deadline does not count.
+
+
+def exclusive_patience(env):
+    value = env.get(PATIENCE, "1800")
+    try:
+        seconds = float(value)
+    except ValueError:
+        seconds = math.nan
+    if not math.isfinite(seconds) or not 0 < seconds <= 86400:
+        raise ValueError(PATIENCE + " must be a number of seconds above 0 and at most 86400")
+    return seconds
 
 
 def jobs():
@@ -74,10 +107,12 @@ class Placeholder:
 class Shards(unittest.TestSuite):
     """The selected cases, run as one child process per module."""
 
-    def __init__(self, cases, groups, jobs, limit, env):
+    def __init__(self, cases, groups, jobs, limit, env, after=None, patience=None):
         super().__init__(cases)
         self.groups, self.jobs, self.env = groups, jobs, env
+        self.after, self.patience = after, patience
         self.limit, self.peak = limit, 0
+        self.exclusive = None
         self.timings = [None] * len(groups)
 
     def run(self, result, debug=False):
@@ -120,6 +155,9 @@ class Shards(unittest.TestSuite):
                 report = Path(tmp) / f"{index}.json"
                 env = dict(self.env, PYTHONPATH=os.pathsep.join(
                     p for p in (path, self.env.get("PYTHONPATH")) if p))
+                # The release's marker belongs to the release; no test module may read or write it.
+                env.pop(AFTER, None)
+                env.pop(PATIENCE, None)
                 if trace:
                     env["MW_TRACE"] = str(Path(tmp) / f"{index}.trace")
                 ready = time.monotonic_ns() - origin
@@ -142,17 +180,38 @@ class Shards(unittest.TestSuite):
 
             # A shared executor can be busy even on a quiet host. Keep module fixtures
             # intact and use the same child, deadlines and result checks in both phases.
-            parallel = []
+            parallel, alone = [], []
             for index, group in enumerate(self.groups):
-                module, _, _ = group
-                if module in exclusive:
-                    collect(shard((index, group), time.monotonic_ns() - origin))
-                else:
-                    parallel.append((index, group))
+                (alone if group[0] in exclusive else parallel).append((index, group))
+            # A release may start acceptance while other host work (the Linux check) is still running.
+            # Then the exclusive modules run last, alone, once that work has written its marker.
+            after = self.after
+            if not after:
+                for item in alone:
+                    collect(shard(item, time.monotonic_ns() - origin))
             with ThreadPoolExecutor(max_workers=self.jobs) as pool:
                 tasks = [pool.submit(shard, item, time.monotonic_ns() - origin) for item in parallel]
                 for job in as_completed(tasks):
                     collect(job.result())
+            if after and alone:
+                patience = self.patience
+                begun = time.monotonic()
+                seen = marker(after, begun + patience)
+                arrived = seen is not None
+                # Wall-clock times let the release check the order independently: the marker, then
+                # the end of its host work (its own logs), then the first exclusive module.
+                self.exclusive = dict(after=after, arrived=arrived, waited_s=round(time.monotonic() - begun, 1),
+                                      modules=sorted(group[0] for _, group in alone),
+                                      marker_mtime=seen.st_mtime if arrived else None,
+                                      started_at=time.time() if arrived else None)
+                if not arrived:
+                    # Fail closed: without the marker the host may still be busy, so these modules do not run.
+                    for index, (module, _, _) in alone:
+                        result.errors.append((Placeholder(f"module {module}"),
+                                              f"Not run: {after} did not appear within {patience:g} s"))
+                else:
+                    for item in alone:
+                        collect(shard(item, time.monotonic_ns() - origin))
             if trace:
                 # One trace in the parent's module order, whatever order the shards finished in.
                 with open(trace, "ab") as out:
@@ -242,6 +301,7 @@ def groups(selected, selectors):
 class Runner(unittest.TextTestRunner):
     resultclass = Result
     selectors = ()
+    after = patience = None
 
     def run(self, test):
         # A suite normally discards each child after use. Capture the exact selection first.
@@ -255,12 +315,17 @@ class Runner(unittest.TextTestRunner):
         count, limit = self.limits
         plan = groups(selected, list(self.selectors)) if count > 1 else None
         sharded = bool(plan and len(plan) > 1)
+        if self.after and not sharded:
+            # Only the sharded runner can hold the exclusive modules back until the marker appears.
+            raise ValueError(AFTER + " needs a sharded run with more than one module")
         if sharded:
-            test = Shards(selected, plan, count, limit, dict(os.environ))
+            test = Shards(selected, plan, count, limit, dict(os.environ), self.after, self.patience)
         result = super().run(test)
         result.execution = dict(jobs=count, ceiling=limit, sharded=sharded, peak=test.peak if sharded else 1)
         if sharded:
             result.execution["modules"] = test.timings
+            if test.exclusive is not None:
+                result.execution["exclusive"] = test.exclusive
         if result.wasSuccessful():
             passed = sorted(names[id(case)] for case in result.passed)
             skipped = sorted(names[id(case)] for case, _ in result.skipped)
@@ -323,6 +388,13 @@ def main(output, policy, selectors):
         execution, selectors = Path(selectors[1]), selectors[2:]
     Runner.limits = jobs(), ceiling()
     Runner.selectors = tuple(selectors)
+    # The release's marker settings never reach a test module: take them out before discovery imports any.
+    after, patience = os.environ.pop(AFTER, None), os.environ.pop(PATIENCE, None)
+    Runner.after = Runner.patience = None  # One-shot: a later call without the setting runs in the old order.
+    if after:
+        if not os.path.isabs(after):
+            raise ValueError(AFTER + " must be an absolute path")
+        Runner.after, Runner.patience = after, exclusive_patience({PATIENCE: patience} if patience else {})
     program = unittest.main(module=None, argv=["unittest", *selectors], testRunner=Runner, exit=False)
     if execution:
         with execution.open("x") as f:
