@@ -1,0 +1,18 @@
+{"op": "intake.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "intake.propose", "schema": 1, "args": {"project": "demo", "output": "<<OUT:p1>>"}}
+{"op": "intake.repair", "schema": 1, "args": {"round": "r-c", "output": "<<OUT:rep>>"}}
+{"op": "intake.compare", "schema": 1, "args": {"round": "r-c", "output": "<<OUT:cmp>>"}}
+{"op": "intake.settle", "schema": 1, "args": {"project": "demo", "files": ["app/docs/draft.md"], "why": "x"}}
+{"op": "intake.settle", "schema": 1, "args": {"project": "demo", "files": ["app/docs/theirs.md", "app/docs/nope.md"], "why": "x"}}
+{"op": "intake.settle", "schema": 1, "args": {"project": "demo", "files": ["app/docs/theirs.md"], "why": "Theirs is right."}}
+{"op": "intake.settle", "schema": 1, "args": {"project": "demo", "files": ["app/docs/theirs.md"], "why": "Theirs is right.", "checked": true}}
+{"op": "intake.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "intake.finish", "schema": 1, "args": {"round": "r-c", "expected": 2, "ready": true, "files": [{"repo": "app", "path": "docs/draft.md", "text": "# Draft\nOnly in the factory, still.\n", "why": "Reworded.", "sources": [{"kind": "link", "ref": "https://x.example/b"}]}, {"repo": "app", "path": "docs/guide.md", "text": null, "why": "Folded in."}, {"repo": "app", "path": "docs/new.md", "text": null, "why": "Nothing to remove."}]}}
+{"op": "intake.finish", "schema": 1, "args": {"round": "r-c", "expected": 2, "ready": false, "files": [{"repo": "app", "path": "docs/draft.md", "text": "# Draft\nOnly in the factory, still.\n", "why": "Reworded.", "sources": [{"kind": "link", "ref": "https://x.example/b"}]}, {"repo": "app", "path": "docs/landed.md", "text": null, "why": "Superseded."}, {"repo": "app", "path": "docs/theirs.md", "text": "# Theirs\nMerged words.\n", "why": "Both.", "sources": [{"kind": "answer", "id": "owner"}, {"kind": "source", "repo": "app", "path": "README.md", "line": 2}]}], "questions": [{"id": "night", "withdraw": "Covered by the runbook."}, {"id": "owner", "ask": "Who owns billing now?", "matters": "Refunds.", "importance": "high", "reopen": "A reorg."}, {"id": "pager", "ask": "Who gets paged?", "matters": "Outages.", "importance": "high"}, {"id": "rated", "withdraw": "Not needed."}, {"id": "vendor", "withdraw": "In the code."}, {"id": "font", "withdraw": "The template says.", "sources": [{"kind": "link", "ref": "https://x.example/fonts"}]}, {"id": "vendor-2", "withdraw": "x"}]}}
+{"op": "intake.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "intake.sheet", "schema": 1, "args": {"project": "demo"}}
+{"op": "intake.begin", "schema": 1, "args": {"project": "demo", "session": "s-new", "output": "<<OUT:b1>>"}}
+{"op": "intake.note", "schema": 1, "args": {"project": "demo", "ticket": "t-done", "result": "nothing", "why": "Nothing written changes."}}
+{"op": "intake.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "intake.propose", "schema": 1, "args": {"project": "demo", "output": "<<OUT:p2>>"}}
+{"op": "record", "schema": 1, "args": {"kind": "intake", "id": "demo"}}

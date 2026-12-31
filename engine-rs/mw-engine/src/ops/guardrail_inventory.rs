@@ -64,6 +64,11 @@ pub const TOOLS: &[(&str, &str)] = &[
         "static-analysis semgrep sonar sonarscanner sonarcloud bandit brakeman checkov shellcheck actionlint",
     ),
     ("traceability", "commitlint commitizen"),
+    // A comment linter shows that a comment exists, never that it is true or useful.
+    (
+        "comments",
+        "jsdoc eslint-plugin-jsdoc interrogate pydocstyle yard rubocop-yard",
+    ),
     ("journeys", "playwright cypress maestro webdriverio"),
     ("accessibility", "axe axe-core pa11y jsx-a11y"),
     ("performance", "lighthouse k6 locust artillery autocannon"),

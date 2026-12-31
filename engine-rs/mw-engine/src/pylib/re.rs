@@ -78,6 +78,8 @@ fn build(pattern: &str) -> fancy_regex::Regex {
     fancy_regex::RegexBuilder::new(pattern)
         // Python has no backtracking limit.
         .backtrack_limit(usize::MAX)
+        // Nor a size limit: Python's `\w` is a large class, and counted repeats of it are large.
+        .delegate_size_limit(1 << 30)
         .build()
         .unwrap_or_else(|e| panic!("pattern {pattern:?}: {e}"))
 }

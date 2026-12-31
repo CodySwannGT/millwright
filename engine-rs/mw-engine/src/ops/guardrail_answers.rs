@@ -60,7 +60,7 @@ fn is_int(v: &Value) -> bool {
 }
 
 /// `UNREADABLE`: `(Error, OSError, ValueError, subprocess.TimeoutExpired)`, never a fallback.
-fn unreadable(e: &Error) -> bool {
+pub fn unreadable(e: &Error) -> bool {
     py::is_error(e)
         || ["OSError", "ValueError", "TimeoutExpired"]
             .iter()
@@ -99,9 +99,10 @@ pub fn key(project: &Value, question: &Value) -> Result<String, Error> {
     hash(&json!([project, question]))
 }
 
-/// `delivery.git(repo, *args, binary=False, data=None)`: `delivery` is not in Rust yet.
-fn delivery_git(_repo: &Value, _args: &[String], _data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("delivery.git"))
+/// `delivery.git(repo, *args, binary=True, data=None)`.
+fn delivery_git(repo: &Value, args: &[String], data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+    let args: Vec<Value> = args.iter().map(|a| json!(a)).collect();
+    super::delivery::git_fn(repo, &args, data)
 }
 
 /// `_pins(p)`: each mirror's branch head, skipping one that cannot be read.
@@ -133,13 +134,13 @@ pub fn pins(p: &Value) -> Result<Map<String, Value>, Error> {
     Ok(pins)
 }
 
-type Cited = (String, String);
-type Rows = Vec<(Vec<u8>, String)>;
+pub type Cited = (String, String);
+pub type Rows = Vec<(Vec<u8>, String)>;
 
 /// `_lines(p, pins, cited)`: read only the cited blobs at the pinned commit. A link or private file
 /// is never evidence. A damaged file makes its own citations unavailable and leaves the rest of the
 /// report readable.
-fn lines(
+pub fn lines(
     p: &Value,
     pins: &Map<String, Value>,
     cited: &BTreeSet<Cited>,
@@ -516,7 +517,7 @@ fn survivors(c: &Store, p: &Value) -> Result<Vec<String>, Error> {
 }
 
 /// `_private(path)`.
-fn private(path: &str) -> bool {
+pub fn private(path: &str) -> bool {
     delivery_checks::PRIVATE.is_match(path) || quality_inventory::PRIVATE.is_match(path)
 }
 
@@ -537,7 +538,7 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
 
 /// `_evidence(c, p, pins, items)`: validate new evidence. Keep a digest of a cited line, never its
 /// text.
-fn evidence(
+pub fn evidence(
     c: &Store,
     p: &Value,
     pins: &Map<String, Value>,
@@ -654,7 +655,11 @@ fn evidence(
             require(no as usize <= rows.len(), "evidence_missing", &path)?;
             let (line, mark) = &rows[no as usize - 1];
             require(
-                line.iter().filter(|b| word_byte(b)).count() >= 3,
+                String::from_utf8_lossy(line)
+                    .chars()
+                    .filter(|ch| text::is_word(*ch))
+                    .count()
+                    >= 3,
                 "weak_evidence",
                 &path,
             )?;
@@ -675,13 +680,13 @@ fn evidence(
 }
 
 /// `lines` as `view` keeps them: line numbers by mark, and the citations that could not be read.
-struct Places {
-    found: HashMap<Cited, HashMap<String, Vec<i64>>>,
-    unreadable: HashSet<Cited>,
+pub struct Places {
+    pub found: HashMap<Cited, HashMap<String, Vec<i64>>>,
+    pub unreadable: HashSet<Cited>,
 }
 
 /// `_observe(item, pins, lines, registered, controls, missed)`: what the same citation supports now.
-fn observe(
+pub fn observe(
     item: &Value,
     pins: &Map<String, Value>,
     places: &Places,
@@ -907,6 +912,21 @@ fn factory(c: &Store, p: &Value, verified: &[(String, Value)]) -> Result<Found, 
                 json!({"at": latest}),
             );
         }
+    }
+    let tried = match super::intake::ready(c, p) {
+        Ok(tried) => tried,
+        Err(e) if unreadable(&e) => None,
+        Err(e) => return Err(e),
+    };
+    if let Some(tried) = tried.filter(py::truthy) {
+        add(
+            &mut found,
+            "context.newcomer",
+            "fresh_sessions",
+            "verified",
+            "New sessions redid finished work without a wrong guess",
+            json!({"round": py::at(&tried, "number")?, "at": py::at(&tried, "began")?}),
+        );
     }
     let mut groups: BTreeMap<(String, String), Vec<Value>> = BTreeMap::new();
     for (prop, row) in verified {
