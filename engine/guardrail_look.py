@@ -67,8 +67,9 @@ Write `report.json` in this folder, one row for each question:
 - `evidence` is required for `covered` and `partial` and welcome on any other row. Give at most eight items, each the
   line that does the work, not a heading or a brace. `path` starts inside the repository.
   When `checks` lists a check that does the work, cite `{"kind": "check", "id": "..."}`.
-- For a result or a settings page you read yourself, cite `{"kind": "run", "ref": "ADDRESS", "at": SECONDS,
-  "until": SECONDS, "caught": "nothing"}`. Say `real` or `planted` only if you saw it catch a real or planted fault.
+- For a result, a settings page or a commit you read yourself, cite `{"kind": "run", "ref": "ADDRESS or COMMIT",
+  "at": SECONDS, "until": SECONDS, "caught": "nothing"}`. `at` is when it happened and `until` is when somebody
+  should look again, at most 400 days later. Say `real` or `planted` only if you saw it catch a real or planted fault.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take that question's place.
