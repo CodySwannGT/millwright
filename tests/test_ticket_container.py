@@ -16,6 +16,21 @@ assert "Saturday is missing" in given["text"], given
 (here / "report.json").write_text(json.dumps(dict(ticket=given["ticket"], fill=json.loads(sys.argv[1]))))
 print(json.dumps(dict(outcome="edited", model="local", usage=dict(input=0, output=0))))"""
 
+# It does what its ticket says, and the first time it also notices something else.
+NOTICER = """import json, pathlib, sys
+given = json.load(sys.stdin)
+work, found = given["work"], []
+if work["title"] == "Saturday hours":
+    page, line = pathlib.Path("site/hours.html"), "Saturday 9-13"
+    assert "does not belong to this ticket" in given["notice"]
+    found = [dict(title="Phone number is missing", problem="Saturday is missing here as well: no phone number.", where="site/about.html")]
+else:
+    page, line = pathlib.Path("site/about.html"), "Phone 555 0100"
+page.write_text(page.read_text() + line + "\\n")
+print(json.dumps(dict(outcome="edited", noticed=found)))"""
+PHONE = dict(value="Customers can call", scope=["site/about.html"], acceptance=["The page shows a phone number"],
+             verification={"The page shows a phone number": dict(path="site/about.html", contains="555 0100")}, instructions="Add one line.")
+
 
 class Container(shared.Case):
     def contain(self):
@@ -61,6 +76,25 @@ class Prepared(prepare.Case):
         jobs = {t["kind"] if t.get("kind") else "work": self.c.need("attempt", t["last_attempt"])["route"]["profile"]
                 for t in self.c.all("ticket") if t.get("last_attempt")}
         self.assertEqual(jobs, dict(prepare="reader", work="writer"))
+
+    def test_what_an_agent_notices_is_done_too_and_nobody_was_asked(self):
+        self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL))
+        self.agent("writer", "implementation", NOTICER)
+        self.turn_on(agent=dict(profile="reader", revision=2, until=shared.core.now() + 10**5, seconds=600))
+        self.new()
+        self.turn()
+        first = self.c.call("run", dict(ticket=self.of("1")["id"]))
+        self.assertEqual(first["state"], "completed", first)
+        new, = [t for t in self.c.all("ticket") if t.get("noticed_in") == first["id"]]
+        self.assertEqual((new["title"], new["state"], new["authorized"]), ("Phone number is missing", "submitted", False))
+        self.agent("reader", "foreman", PREPARER, json.dumps(PHONE))
+        self.turn_on(agent=dict(profile="reader", revision=3, until=shared.core.now() + 10**5, seconds=600))
+        self.turn()
+        self.assertEqual(self.c.get("ticket_fill", new["id"], {}).get("state"), "filled",
+                         (getattr(self, "error", None), self.c.get("ticket_fill", new["id"]), self.c.need("ticket", new["id"])["source"]))
+        done = self.c.call("run", dict(ticket=new["id"]))
+        self.assertEqual((done["state"], done["authorized"], done["scope"]), ("completed", False, ["site/about.html"]), done)
+        self.assertEqual([q for q in self.c.all("question") if q["state"] == "pending"], [])
 
 
 TESTS = (Container, Prepared)
