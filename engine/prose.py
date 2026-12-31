@@ -1,5 +1,6 @@
 """What a project's own documents say, in whole paragraphs with the headings above them."""
 
+import json
 import math
 import re
 from collections import Counter
@@ -10,6 +11,7 @@ import credential_text
 FILES = (".md", ".mdx", ".rst", ".adoc")
 KIND = "prose"
 LONGEST, TITLE, TRAIL = 1000, 200, 300
+_WORD = re.compile(r"[^\W_]+")
 _ITEM = re.compile(r"(?:[-*+]|\d{1,9}[.)])\s+")
 _TITLE = re.compile(r"(#{1,6}|={1,6})\s+(\S.*)")
 _FENCE = re.compile(r"(`{3,}|~{3,})(.*)")
@@ -25,15 +27,29 @@ au aux avec ce ces cette dans de des du elle est et il ils je la le les leur leu
 al como cu\u00e1l cu\u00e1ndo d\u00f3nde el en es esta este hay las lo los nos para por qu\u00e9 qui\u00e9n se su sus un una y""".split())
 
 
-def telling(asked):
-    """The words of a question that say what it is about. All of them when it has no others."""
-    asked = set(asked)
-    return asked - _FILLER or asked
+def telling(query, words):
+    """The words of a question that say what it is about. All of them when it has no others.
+
+    US, IT and WHO in capitals are names and no filler. They keep their capitals and match only the same.
+    """
+    asked, names = set(words(query).split()), set()
+    if isinstance(query, str) and (query.upper() != query or len(asked) == 1):  # Not when somebody writes everything in capitals.
+        names = {word for word in _WORD.findall(query) if len(word) > 1 and word.isupper() and word.casefold() in _FILLER}
+    return asked - _FILLER | names or asked
+
+
+def named(values, asked):
+    """The names in capitals among the asked words that stand in one of the values in the same form."""
+    names = {word for word in asked if word != word.casefold()}
+    if not names:
+        return names
+    flat = (value if isinstance(value, str) else json.dumps(value, ensure_ascii=False).replace("\\n", " ") for value in values)
+    return names.intersection(word for text in flat for word in _WORD.findall(text))
 
 
 def missing(asked, page):
-    """The telling words of a question that a page does not have, so that a reader sees how far the page answers it."""
-    return sorted(word for word in telling(asked) if not {word, word + "s", word.removesuffix("s"), word.removesuffix("es")} & set(page))
+    """The words of a question that a page does not have, so that a reader sees how far the page answers it."""
+    return sorted(word for word in asked if not {word, word + "s", word.removesuffix("s"), word.removesuffix("es")} & set(page))
 
 
 class Piece(NamedTuple):
@@ -227,9 +243,12 @@ def rank(found, query, words, limit, also=()):
 
     `also` holds other names for what was asked. They count half, so the words somebody used come first.
     """
-    asked = telling(words(query).split())
+    asked = telling(query, words)
     terms = asked | set(also)
-    pages = [(row, Counter(words(" ".join((row["text"], row["path"], row.get("heading", "")))).split())) for row in found]
+    pages = []
+    for row in found:
+        text = " ".join((row["text"], row["path"], row.get("heading", "")))
+        pages.append((row, Counter([*words(text).split(), *named([text], asked)])))
     if not pages or not terms:
         return []
     used = {term: sum(term in page for _, page in pages) for term in terms}

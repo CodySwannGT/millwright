@@ -16,6 +16,7 @@ NOTE = ("A word marked [\u2026] may be a credential, so it is not repeated here.
 # For text in small letters.
 _NAMES = (r"pass(?:wor[dt]|wd|phrase|code|key)s?|creds?\b|credentials?|secrets?(?![a-z])|(?<!design )(?<!design-)tokens?(?![a-z])|bearer"
           r"|(?:private|api|access|signing|encryption|deploy|ssh|master|licen[cs]e|account|shared|recovery|backup)[ _-]?(?:keys?|codes?)"
+          r"|(?:door|gate|lock|padlock|safe|alarm|entry|entrance|garage)[ _-](?:codes?|combinations?)"
           r"|kennwort|wachtwoord|contrase\u00f1a|mot de passe|\bmdp\b|\bsenha|has\u0142o|l\u00f6senord|\u043f\u0430\u0440\u043e\u043b\w*"
           r"|\u5bc6\u7801|\u5bc6\u78bc|\u30d1\u30b9\u30ef\u30fc\u30c9|\ube44\ubc00\ubc88\ud638")
 _ONLY = re.compile(_NAMES)
@@ -23,7 +24,7 @@ _ONLY = re.compile(_NAMES)
 NAME = re.compile(
     r"(?=[_abcdehklmprstw\u043f\u5bc6\u30d1\ube44])(?:" + _NAMES +
     r"|secret(?!ar)|(?<!design )(?<!design-)token|_pass\b|\bpass\b(?=\s*[:=|])|(?:\b|_)pwd?\b|\bpins?\b(?=\s*[:=|?]|\s+(?:is|for|code|\d))"
-    r"|\blog-?ins?\b\s*[:=|]|\blog(?:ged)? ?in (?:as|with)\b|\bauthorization[\"']?\s*[:=]|\bwi-?fi\b\s*[:=|]"
+    r"|\bcombination\b(?=\s*[:=]|\s+(?:is|for)\b)|\blog-?ins?\b\s*[:=|]|\blog(?:ged)? ?in (?:as|with)\b|\bauthorization[\"']?\s*[:=]|\bwi-?fi\b\s*[:=|]"
     r"|\b(?:mysql\w*|psql|sshpass|redis-cli|mongo\w*|docker login)\b.{0,200}\s-\w?[pa]\s*\S|\bcurl\b.{0,200}\s(?:-u|--user)\s*\S)")
 _SHAPE = re.compile(r"\bwhsec_\w{10}|\bSG\.[\w-]{10}|\bnpm_\w{20}")
 _WORD = re.compile(r"[^\W_]+")
@@ -38,6 +39,14 @@ _WEAK = frozenset("""access admin administrator autumn backup computer default d
 office operator pass password private public root secret security server service shadow spring summer support system test trust user welcome winter
 monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december""".split())
+# Of these, the ones that hardly ever describe a password. Where a value may stand they are not shown: "use shadow", "with summer".
+_LONE = _WEAK - frozenset("""access admin administrator backup computer default demo internet login manager master network office operator pass password
+private public root secret security server service support system test trust user""".split())
+# Everyday things. They are a value only where one is given: "the password is window", but "the token window is an hour".
+_NOUNS = frozenset("""bank body bridge broker camera canary card cards cart cash chain clock cloud companion desk door dots evening fence fight flag flags fleet
+flight forge hand home hook hooks journey keyboard laptop laptops leaf ledger letter light midnight million mirror mission morning mount night noon orchard
+orphan paper papers phone phones pilot pool race room rooms seat seed shell ship silicon stock street table tables track traffic tree trees truth tunnel
+vault wall window windows winner witness yesterday""".split())
 _VERBS = frozenset("is are was were".split())
 _STILL = frozenset("a always called currently just now simply still the".split())
 _LINKS = frozenset("a all an and at each every for in of on our that the this to your".split())
@@ -47,18 +56,24 @@ seconds times tokens tries users weeks years""".split())
 _DESCRIBE = frozenset("private public security server service system".split())
 # "Longest password: 128" is a rule and no password.
 _MEASURES = frozenset("budget cost length lifetime limit limits longest max maximum min minimum per price shortest size".split())
-# What follows these names a thing or a place: "never on paper". After "with" and "to" that is so in a ban: "never give it to visitors".
-_THING = frozenset("""a above across after against along an another any around at before behind below beside beyond by during each every for from in inside into its my near no of on onto
-other our outside over same that the their these this those through under without your""".split())
-_BANNED = frozenset("to with".split())
+# What follows these is a place or a thing: "on paper", "in the drawer", "for every scoreboard". A lone "the" says nothing: "it's the swordfish".
+_PLACE = frozenset("""about above across after against along around at before behind below beside between by during each every for from in inside into near
+of on onto outside over through under without""".split())
+_DET = frozenset("a an another any each every her his its my our same that the their these this those your".split())
 _NOT = re.compile(r"never|not|nobody|neither|nor|cannot|without|no|\w+n['\u2019]t")
 # What follows is something that nobody may do: "never shout", "do not tape". After "not" alone it may be a value.
-_BAN = re.compile(r"(?:\S+ )?(?:never|cannot|\w+n['\u2019]t)|(?:do|does|must|should|may|can|will|shall|could|would) not")
+_BAN = re.compile(r"(?:(?!is |are |was |were |be |\S+['\u2019]s )\S+ )?(?:never|cannot|\w+n['\u2019]t)|(?:do|does|must|should|may|can|will|shall|could|would) not")
 _PLAIN = re.compile(r"[a-z]{2,20}(?:-[a-z]{2,20})?[.,;!?)]*")
-# These say what the value is, whatever word stands before it: "it is called the swordfish", "use the swordfish as the password".
-_TELLS = re.compile(r"\b(?:called|named|spell(?:s|ed|t)|reads|equals?|means)\b|\bas\b.{0,60}?(?:" + _NAMES + ")")
-# "Never change it to swordfish" and "never log in with swordfish" are bans that still tell a value.
-_SETS = re.compile(r"\b(?:sets?|setting|chang\w+|resets?|log(?:ged)?|sign(?:ed)?|defaults?)\b")
+_MANY = re.compile(r"[a-z-]*[a-rtv-z]s[.,;!?)]*")
+# These may say what the value is, whatever word stands before it: "it is called the swordfish", "use the swordfish for the password".
+_TELLS = re.compile(r"\b(?:called|named|spell(?:s|ed|t)|reads|equals?|means|make(?!\s+sure)|pick|choose|select|swap|exchange|trade)\b|\bas\b.{0,60}?(?:" + _NAMES
+                    + r")|\b(?:us(?:e|es|ing)|try|take)\b.*?\bfor\b.{0,60}?(?:" + _NAMES
+                    + r")|\b(?:is|was|are|were)\s+(?:(?:our|my|your|the|their|his|her|its|a|an)\s+(?:\S+\s+)?(?:" + _NAMES + r")|never\b|not\b)")
+# After these, "to" and "with" bring the value, in a ban too: "never change it to the swordfish", "never log in with it".
+_SETS = re.compile(r"\b(?:sets?|setting|chang\w+|resets?|replac\w+|switch\w*|updat\w+|turn\w*|log(?:ged)?|sign(?:ed)?|defaults?)\b")
+_BRINGS = frozenset("to with into by".split())
+# A value may come right after these.
+_GIVES = frozenset("is are was were it's that's be became become becomes use uses using try say says type types enter enters with like".split())
 # The answer to such a question is the credential itself.
 _ASKED = re.compile(r"\b(?:what|which)\b[^.?!]{0,200}?(?:" + _NAMES + r"|\bpins?)\s*(?:\?|\b(?:is|are|do|does|did|should|will|can|must|for|on|in|at|to|of)\b)")
 
@@ -123,6 +138,21 @@ class Ordinary:
                 return False
         return True
 
+    @staticmethod
+    def _lone(low, parts, at, lost, said):
+        """Whether a word such as "summer" or "window" stands where the value may be: right after the name or a word that gives it."""
+        if low not in _LONE and low not in _NOUNS:
+            return False
+        back = [_small(part).strip(".,!?()*_`\"'") for part in parts[max(0, at - 12):at:2] if words(part)]
+        while back and back[-1] in _DET | _STILL:
+            back.pop()
+        last = back[-1] if back else ""
+        named = low in _LONE and bool(back) and any(not _WORD.search(text, found.end()) for text in [_small(" ".join(back[-3:]) + "=")] for found in NAME.finditer(text))
+        to = last in ("to", "into") and (_SETS.search(said) or _NOT.search(said)) and (len(back) < 2 or back[-2] not in _LONE)
+        just = re.sub(r"(?:\s+(?:an?|the|my|our|your))?\s*$", "", _small("".join(parts[max(0, at - 6):at])))
+        mark = just.endswith((":", "=", "|", "-", "?")) and NAME.search(f"{said} {just}=")
+        return bool(lost or named or to or mark or last in _GIVES)
+
     def _value(self, part, weak=True, short=0):
         """Whether a part right after "password:" may be the password. More is asked of a word there."""
         found = [word for word in words(part) if len(word) >= short or not word.isalpha()]
@@ -130,22 +160,29 @@ class Ordinary:
 
     @staticmethod
     def _things(parts):
-        """Where a sentence names a thing or a place in plain small letters, so that a rule about passwords keeps its meaning."""
-        found, start = set(), 0
+        """Where a sentence names a thing or a place in plain small letters, and where it may say what the value is."""
+        found, telling, start = set(), set(), 0
         for end in range(0, len(parts), 2):
             if end + 2 < len(parts) and not parts[end].endswith((".", "!", "?")):
                 continue
             sentence = _small("".join(parts[start:end + 1]))
-            banned, prior, before, sets = False, "", "", _SETS.search(sentence)
-            for at in range(start, end + 1 if not _TELLS.search(sentence) else start, 2):
-                names_it = (before in _THING or banned and before in _BANNED or before in ("and", "or", "nor") and at - 4 in found
+            banned = shut = False
+            prior, before, sets = "", "", _SETS.search(sentence)
+            if _TELLS.search(sentence):
+                telling.update(range(start, end + 1, 2))
+            for at in range(start, end + 1 if start not in telling else start, 2):
+                lead = prior if before in _DET and prior else before
+                many = _MANY.fullmatch(parts[at])
+                names_it = (lead in _PLACE or before in _PLACE or banned and many and lead in ("to", "with")
+                            or before in ("and", "or", "nor") and at - 4 in found and (many or not banned)
                             or (prior or at == start + 2) and bool(_BAN.fullmatch(f"{prior} {before}".strip())))
-                if names_it and parts[at - 1].isspace() and _PLAIN.fullmatch(parts[at]):
+                if names_it and not shut and parts[at - 1].isspace() and _PLAIN.fullmatch(parts[at]):
                     found.add(at)
                 prior, before = before, _small(parts[at])
-                banned = banned or not sets and bool(_NOT.fullmatch(before))
+                shut = shut or bool(sets) and before in _BRINGS
+                banned = banned or bool(_NOT.fullmatch(before))
             start = end + 2
-        return found
+        return found, telling
 
     def hide(self, text, also=(), only_value=False):
         """The text without what may be a credential. Nothing when too much of it would be missing to understand it.
@@ -154,8 +191,8 @@ class Ordinary:
         """
         parts = _PARTS.split(text)
         out, named, told, linked, before, shown, hidden = [], False, False, False, "", 0, 0
-        measured = gauge = answer = gone = listed = False
-        said, things, lost = "", self._things(parts), False
+        measured = gauge = answer = gone = fresh = listed = False
+        said, (things, telling), lost = "", self._things(parts), False
         for at, part in enumerate(parts):
             if at % 2:
                 told, listed = told or named and not part.isspace(), listed or gone and "," in part
@@ -180,11 +217,13 @@ class Ordinary:
             elif only_value:
                 keep = not (value or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
             else:
-                keep = counted or not (value or number) and (self._plain(part, after, also) or at in things and not lost)
+                keep = counted or not (value or number or self._lone(low, parts, at, (fresh if low in _NOUNS else lost) or at in telling, said)) and (
+                    self._plain(part, after, also) or at in things and not lost)
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)
             told = verb or slash or told and low in _STILL
             gone, listed = not keep, False
+            fresh = gone or fresh and low in _DET
             lost = (lost or gone) and not part.endswith((".", "!", "?"))  # After a value the rest of it may follow.
             said = f"{said} {_small(part)}"[-300:]
             if part.endswith("?"):
