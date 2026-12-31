@@ -81,3 +81,17 @@ JSON
 ```
 
 Check the issue link, target, original proof, scope, risk and required checks. Supply the returned `approve` with the same arguments to move that obligation onto the issue. The original follow-up is cancelled with a link to its successor. The issue keeps its tracker identity. The obligation remains pending and the issue still needs its own `lanes.grant`, including the explicit production decision where applicable. After a lost reply, call `lanes.status` with the original follow-up ID. The `successor` field identifies the bound ticket. Check its state and the root's remaining obligations before proceeding.
+
+### When an earlier issue reopens
+
+Closing a tracked issue stops further ports of its change. If it reopens after landing, sync the primary queue and check the original issue, title and body against the approved change. If the requirements differ, keep the ports pending and review the change separately. For an unchanged issue in `sync_pending`, the owner can preview using the landing as a source again.
+
+```sh
+millwright lanes confirm - <<'JSON'
+{"project":"dev","lane":"qa","ticket":"MW-synced","expected":9,"production":false,"reason":"The issue reopened with the same requirements. Carry the verified fix to live."}
+JSON
+```
+
+Use the landed ticket's current revision and its lane's production setting. Check the issue revision, body hash, candidate, verification run and remaining ports. Include any attempt already under way in that review. Confirm by passing the returned `approve` with the same arguments. Read `last_confirmation` from `lanes.status` for this ticket if the reply is lost.
+
+Confirmation leaves the landed ticket unauthorized for new work. It allows an existing attempt to continue under its own checks. For work that has yet to start, preview and approve each remaining grant, binding or waiver again. A new close or requirements change stops the ports again. Holds, withdrawals and stale queues still block delivery.

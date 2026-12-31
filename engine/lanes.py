@@ -134,10 +134,50 @@ def change(p, cand):
                    for n in cand["changed"]})
 
 
+def issue_terms(c, p, t):
+    """Pin what was approved. A tracker revision may also change on an identical reopen."""
+    key = digest([p["id"], t["external"]])
+    link = c.need("source", key)
+    require(link["ticket"] == t["id"] and link["route"] == p["tracker"]
+            and link["external"] == t["external"] and link["revision"] == t["tracker_revision"]
+            and link.get("body_hash") and link["body_hash"] == t.get("tracker_body_hash"),
+            "tracker_incomplete")
+    return dict(queue=p["tracker"], external=t["external"], title=t["title"], body_hash=link["body_hash"])
+
+
+def landed_source(c, p, t, receipt):
+    import work
+    require(not any(t.get(k) for k in ("hold", "external_closed", "signal_hold", "dispute"))
+            and not policy.drift(c, p), "lane_source_closed")
+    require(work.tracker_ready(c, p, t, internal=bool(t.get("release_request"))),
+            "tracker_incomplete", "Refresh the original issue queue and confirm the source ticket")
+    if rid := t.get("release"):
+        release = c.need("release", rid)
+        require(release["state"] in ("active", "retired") and not release.get("restoring"),
+                "lane_source_closed")
+    candidate = c.need("candidate", receipt["candidate"])
+    landed = c.need("pr", candidate["id"])
+    require(candidate["ticket"] == t["id"] and landed["state"] == "landed"
+            and landed["verified_run"] == receipt["run"], "lane_source_changed")
+    for n, pin in candidate["pins"].items():
+        git(p["mirrors"][n], "merge-base", "--is-ancestor", pin, "refs/heads/" + p["branch"])
+    return candidate
+
+
+def confirmed(c, p, t):
+    decision = t.get("lane_confirmation")
+    return (decision and t["state"] in ("sync_pending", "completed") and not t["authorized"]
+            and t.get("source_changed") and not any(t.get(k) for k in ("external_closed", "signal_hold", "dispute"))
+            and decision["version"] == t["version"] and decision["policy"] == p["rev"]
+            and decision["candidate"] == t["candidate"]
+            and decision["grant"] == t["lane_grant"]["approval"]
+            and t["lane_grant"]["issue"] == issue_terms(c, p, t))
+
+
 def source(c, t):
     """A port also carries the state of every earlier leg, including the original release."""
-    import work
     first, seen = None, set()
+    confirmations = []
     while src := t.get("lane_source"):
         require(t["id"] not in seen, "lane_source_changed")
         seen.add(t["id"])
@@ -146,41 +186,32 @@ def source(c, t):
         parent = c.need("project", prior["project"])
         grant = prior.get("lane_grant", {})
         require(link["source"] == src and link["state"] in ("pending", "landed")
-                and prior["state"] in ("sync_pending", "completed", "integrated")
-                and not prior.get("hold") and prior["authorized"] and not prior.get("external_closed")
-                and not prior.get("signal_hold") and not prior.get("dispute")
-                and grant.get("version") == prior.get("version", 0)
-                and not policy.drift(c, parent), "lane_source_closed")
-        require(work.tracker_ready(c, parent, prior, internal=bool(prior.get("release_request"))),
-                "tracker_incomplete", "Refresh the original issue queue and confirm the source ticket")
-        if rid := prior.get("release"):
-            release = c.need("release", rid)
-            require(release["state"] in ("active", "retired") and not release.get("restoring"),
-                    "lane_source_closed")
-        candidate = c.need("candidate", src["candidate"])
-        landed = c.need("pr", candidate["id"])
-        require(candidate["ticket"] == prior["id"] and landed["state"] == "landed"
-                and landed["verified_run"] == src["run"], "lane_source_changed")
-        for n, pin in candidate["pins"].items():
-            git(parent["mirrors"][n], "merge-base", "--is-ancestor", pin, "refs/heads/" + parent["branch"])
+                and prior["state"] in ("sync_pending", "completed", "integrated"), "lane_source_closed")
+        if prior["authorized"]:
+            require(grant.get("version") == prior.get("version", 0), "lane_source_closed")
+        else:
+            require(confirmed(c, parent, prior), "lane_source_closed")
+            confirmations.append(prior["lane_confirmation"]["approval"])
+        candidate = landed_source(c, parent, prior, src)
         first = first or (parent, candidate)
         t = prior
-    return first
+    require(first, "lane_source_changed")
+    return (*first, confirmations)
 
 
 def compare_base(c, t, p, bases):
-    parent, cand = source(c, t)
+    parent, cand, confirmations = source(c, t)
     for n, paths in cand["changed"].items():
         refs = [":(literal)" + path for path in paths]
         def entries(project, revision):
             return git(project["mirrors"][n], "ls-tree", "-rz", revision, "--", *refs, binary=True)
         require(entries(parent, cand["bases"][n]) == entries(p, bases[n]), "lane_conflict",
                 "Review overlapping edits before deciding whether to waive the port")
+    return parent, cand, confirmations
 
 
 def patches(c, t, workspace):
-    parent, cand = source(c, t)
-    compare_base(c, t, c.need("project", t["project"]), workspace["bases"])
+    parent, cand, _ = compare_base(c, t, c.need("project", t["project"]), workspace["bases"])
     return {n: git(parent["mirrors"][n], "diff", "--no-ext-diff", "--no-textconv", "--binary",
                    "--no-renames", cand["bases"][n], cand["pins"][n], "--", binary=True).decode()
             for n in cand["changed"]}
@@ -213,7 +244,7 @@ def bind(c, a):
     require(not any(port["id"] in other.get("dependencies", []) or port["id"] == other.get("parent")
                     for other in c.all("ticket")), "lane_in_use")
     require(work.tracker_ready(c, target, issue), "tracker_incomplete")
-    source(c, port)
+    _, _, confirmations = source(c, port)
     link = c.need("lane_link", port["id"])
     landing = c.need("lane_landing", link["source"]["ticket"])
     require(link["state"] == "pending" and link["lane"] == name and link["project"] == target["id"]
@@ -225,7 +256,7 @@ def bind(c, a):
                     issue_expected=issue["rev"], external=issue["external"], tracker_revision=issue["tracker_revision"],
                     title=issue["title"], queue=target["tracker"], body_hash=issue.get("tracker_body_hash"),
                     inputs=digest([landing, port, issue, c.need("route", target["tracker"])]),
-                    changes=changes, authorized=False)
+                    changes=changes, authorized=False, confirmations=confirmations)
     if result := policy.preview(c, a, "bind", **snapshot):
         return result
 
@@ -249,6 +280,53 @@ def bind(c, a):
         c.db.execute("RELEASE bind_port")
 
 
+def outstanding(c, landing):
+    """Show the owner which ports, including any work already started, still need the source."""
+    for key in landing["children"]:
+        link = c.need("lane_link", key)
+        if link["state"] == "landed":
+            yield from outstanding(c, c.need("lane_landing", key))
+        elif link["state"] == "pending":
+            ticket = c.need("ticket", key)
+            yield dict(ticket=key, lane=link["lane"], expected=ticket["rev"], state=ticket["state"],
+                       attempt=ticket["attempt"], grant=ticket.get("lane_grant", {}).get("approval"))
+
+
+def confirm(c, a):
+    """Accept a landed change as a source again, without granting work or waiving any port."""
+    require(set(a) <= {"project", "lane", "ticket", "expected", "production", "reason", "approve"},
+            "invalid_lane_confirmation")
+    group, p, spec = selected(c, a)
+    t = c.need("ticket", a["ticket"])
+    policy.expected(a, t)
+    require(a.get("production") is spec["production"], "production_grant_required")
+    reason = a.get("reason")
+    require(isinstance(reason, str) and 0 < len(reason.strip()) <= 1000, "confirmation_reason")
+    grant = t.get("lane_grant", {})
+    require(t["project"] == p["id"] and t["state"] == "sync_pending" and not t["attempt"]
+            and not t["authorized"] and t.get("source_changed") and not t.get("external_closed")
+            and grant.get("issue") and p.get("tracker") and t.get("external")
+            and t["version"] > grant["version"] and not confirmed(c, p, t), "invalid_lane_confirmation")
+    landing = c.need("lane_landing", t["id"])
+    require(landing["project"] == p["id"] and landing["group"] == group["id"] == grant["project"]
+            and landing["lane"] == a["lane"] == grant["lane"] and landing["candidate"] == t["candidate"]
+            and grant["ticket"] == t["id"] and grant["source"] == t.get("lane_source"), "lane_source_changed")
+    landed_source(c, p, t, landing)
+    require(issue_terms(c, p, t) == grant["issue"], "lane_issue_changed")
+    ancestors = source(c, t)[2] if t.get("lane_source") else []
+    ports = list(outstanding(c, landing))
+    require(ports, "invalid_lane_confirmation")
+    scope = dict(project=group["id"], lane=a["lane"], revision=group["rev"], target=spec, policy=p["rev"],
+                 ticket=t["id"], expected=t["rev"], version=t["version"], decision=digest(t),
+                 issue=grant["issue"], tracker_revision=t["tracker_revision"], grant=grant["approval"],
+                 landing=landing, confirmations=ancestors, ports=ports, reason=reason, authorized=False)
+    if result := policy.preview(c, a, "confirm", **scope):
+        return result
+    record = dict(approval=a["approve"], actor=c.actor, reason=reason, version=t["version"], candidate=t["candidate"],
+                  policy=p["rev"], grant=grant["approval"], tracker_revision=t["tracker_revision"])
+    return c.put("ticket", t["id"], dict(t, lane_confirmation=record), t["rev"])
+
+
 def grant(c, a):
     import delivery
     import work
@@ -266,11 +344,13 @@ def grant(c, a):
     require(work.tracker_ready(c, p, t, internal=bool(t.get("release_request"))), "tracker_incomplete",
             "Refresh the primary queue. For a new follow-up, bind a synced issue before granting it")
     bases = delivery.heads(p)
-    if "lane_source" in t:
-        compare_base(c, t, p, bases)
     scope = dict(project=group["id"], lane=a["lane"], target=spec, revision=group["rev"],
                  policy=p["rev"], ticket=t["id"], expected=t["rev"], version=t.get("version", 0),
                  decision=digest(t), bases=bases, source=t.get("lane_source"))
+    if p.get("tracker") and t.get("external"):
+        scope["issue"] = issue_terms(c, p, t)
+    if "lane_source" in t:
+        _, _, scope["confirmations"] = compare_base(c, t, p, bases)
     if result := policy.preview(c, a, "grant", **scope):
         return result
     return c.put("ticket", t["id"], dict(t, authorized=True, lane_grant=dict(scope, approval=a["approve"])), t["rev"])
@@ -296,7 +376,9 @@ def blockers(c, p, t, admit):
         import delivery
         try:
             if admit:
-                compare_base(c, t, p, delivery.heads(p))
+                _, _, actual = compare_base(c, t, p, delivery.heads(p))
+                if approval and approval.get("confirmations", []) != actual and "lane_grant_required" not in reasons:
+                    reasons.append("lane_grant_required")
             else:
                 source(c, t)
         except Error as error:
@@ -403,7 +485,8 @@ def settle(c, ticket):
         t = c.need("ticket", ticket)
         if pending(c, ticket):
             return
-        if t["state"] == "sync_pending" and not t["hold"] and t["authorized"]:
+        if (t["state"] == "sync_pending" and not t["hold"]
+                and (t["authorized"] or confirmed(c, c.need("project", t["project"]), t))):
             work.transition(c, t, "completed", "all required ports landed or waived")
         ticket = t.get("lane_source", {}).get("ticket")
 
@@ -421,9 +504,9 @@ def waive(c, a):
     require(a["project"] == group["id"] and link["state"] == "pending" and not t["attempt"] and not t["hold"]
             and t["state"] in (*work.CLAIMABLE, "rejected", "cancelled", "suspended")
             and not c.get("pr", t.get("candidate", "")) and not c.get("lane_landing", t["id"]), "invalid_waiver")
-    source(c, t)
+    _, _, confirmations = source(c, t)
     if result := policy.preview(c, a, "waive", project=a["project"], lane=name, policy=group["rev"], obligation=link,
-                                ticket=t["id"], expected=t["rev"], reason=reason):
+                                ticket=t["id"], expected=t["rev"], reason=reason, confirmations=confirmations):
         return result
     work.transition(c, t, "cancelled", "waived port", authorized=False)
     reply = c.put("lane_link", t["id"], dict(link, state="waived", reason=reason,
@@ -469,11 +552,18 @@ def obligation(c, row):
     if not work.tracker_ready(c, target, t):
         return dict(row, review=dict(reason="tracker_incomplete", action="Refresh the issue queue and verify its link"))
     try:
-        compare_base(c, t, target, delivery.heads(target))
+        _, _, actual = compare_base(c, t, target, delivery.heads(target))
+        if t.get("lane_grant") and t["lane_grant"].get("confirmations", []) != actual:
+            return dict(row, review=dict(reason="lane_grant_required",
+                                         action="Preview lanes.grant again for the confirmed source"))
     except Error as exc:
-        note = ("Review the overlapping edits. Keep this port pending until the bases agree or the owner "
-                "explicitly waives it." if exc.code == "lane_conflict"
-                else "Resolve the source or branch condition before reviewing this port.")
+        note = "Resolve the source or branch condition before reviewing this port."
+        if exc.code == "lane_conflict":
+            note = ("Review the overlapping edits. Keep this port pending until the bases agree or the owner "
+                    "explicitly waives it.")
+        elif exc.code == "lane_source_closed":
+            note = ("Check each earlier landing, release and hold. If an issue reopened unchanged, "
+                    "review its pending ports with lanes.confirm.")
         return dict(row, review=dict(reason=exc.code, action=note))
     return row
 
@@ -497,6 +587,8 @@ def status(c, a):
             report["successor"] = t["successor"]
             t = c.need("ticket", t["successor"])
         root = t.get("lane_source", {}).get("root", t["id"])
+        if t.get("lane_confirmation"):
+            report["last_confirmation"] = t["lane_confirmation"]
         report.update(root=root, state=c.need("ticket", root)["state"], pending=pending(c, root),
                       obligations=[obligation(c, x) for x in c.all("lane_link") if x["source"]["root"] == root])
     return report
@@ -508,5 +600,6 @@ def handle(c, op, a):
         require(set(a) <= {"project", "rules"}, "invalid_lane_assessment")
         return lane_inventory.assess(c.need("project", a["project"]), a.get("rules"))
     handlers = {"lanes.adopt": policy.adopt, "lanes.submit": submit, "lanes.grant": grant, "lanes.configure": policy.configure,
-                "lanes.bind": bind, "lanes.status": status, "lanes.readiness": readiness, "lanes.waive": waive}
+                "lanes.bind": bind, "lanes.confirm": confirm, "lanes.status": status,
+                "lanes.readiness": readiness, "lanes.waive": waive}
     return handlers[op](c, a)
