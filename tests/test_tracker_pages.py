@@ -67,6 +67,21 @@ class Pages(unittest.TestCase):
         self.assertTrue(self.sync(linear([dict(row, title=row["title"] + " again", updatedAt="2026-01-02") for row in rows]))["complete"])
         self.assertTrue(all(t["source_changed"] for t in self.c.all("ticket")))
 
+    def test_real_keys_are_caught_and_common_words_are_not(self):
+        s = "s" + "k-"
+        keys = [s + "a1B2" * 8, s + "proj-" + "a1B2" * 8, s + "ant-api03-" + "a1B2" * 8, s.upper() + "A1B2" * 8, s + "short"]
+        for key in keys:
+            for text in (key, "Use " + key, "key=" + key, "key:" + key, '"' + key + '"', "(" + key + ")", "`" + key + "`", "a/" + key,
+                         "a_" + key, "a-" + key, "a\n" + key, "a," + key):
+                with self.subTest(text=text), self.assertRaisesRegex(core.Error, "sensitive"):
+                    signals.clean(text)
+        for key in keys[1:3]:
+            with self.subTest(glued=key), self.assertRaisesRegex(core.Error, "sensitive"):
+                signals.clean("KEY" + key)
+        for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me"):
+            with self.subTest(text=text):
+                self.assertEqual(signals.clean("A " + text), "A " + text)
+
     def test_missing_or_repeated_cursor_drops_the_entire_snapshot(self):
         self.register("linear")
         first = linear([self.issue], True, "A")

@@ -301,7 +301,7 @@ def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
-        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)", text),
+        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|sk-(?:ant|proj)-|@everyone|<!)", text),
         "sensitive",
     )
     return " ".join(text.split())[:limit]
