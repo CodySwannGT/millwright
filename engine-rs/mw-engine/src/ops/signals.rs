@@ -1,10 +1,7 @@
 //! Port of `engine/signals.py`: narrow provider transports, tracker reconciliation and durable
 //! signal disposition.
 //!
-//! Calls into code that is not in Rust yet are `pending`: `work.submit`'s own pending calls
-//! (`work::submit_ported`: a new incident ticket), and `delivery.preflight` (inside
-//! `publication.check_pull_request`) and `delivery.guard` (pull requests through a GitHub App)
-//! where `publication` still has them. Operations reached through `c.call`
+//! Every function it calls in another module is in Rust. Operations reached through `c.call`
 //! (`ticket.submit`, `decision.answer`, `ontology.search`, `release.rollback`) run through
 //! `crate::call`, which hands the request to Python while their owners are not ported. Where such a
 //! call could follow a network request (`sync`, `relay`, `chat.receive`, `signals.accept`), the path
@@ -336,10 +333,6 @@ fn needs(ops: &[&str]) -> Result<(), Error> {
     for op in ops {
         if !super::served(op) {
             return Err(crate::pending(op));
-        }
-        // `work.submit` is served, but parts of it are still pending.
-        if *op == "ticket.submit" {
-            super::work::submit_ported()?;
         }
     }
     Ok(())
@@ -3113,11 +3106,6 @@ pub fn relay(c: &mut Store, r: &Value) -> Result<Value, Error> {
     let mut cursor = py::get(&previous, "cursor", &json!(0))?.clone();
     let chatting = py::within(at(r, "actions")?, &json!("chat"))?;
     needs(if chatting { CHAT_CALLS } else { INGEST_CALLS })?;
-    if !chatting {
-        // One event's incident ticket comes from `work.submit`, after an earlier event of the same
-        // page may have rolled a release back.
-        super::work::submit_ported()?;
-    }
     let mut quarantined: Vec<Value> = Vec::new();
     let outcome = relay_events(c, r, &rid, chatting, &mut cursor, &mut quarantined);
     match outcome {

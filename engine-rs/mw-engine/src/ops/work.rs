@@ -388,13 +388,6 @@ fn run_ported() -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether `submit` runs entirely in Rust. Callers that would reach it after an effect outside the
-/// database (such as a provider request) check this first. Every function `submit` reaches is in
-/// Rust now.
-pub fn submit_ported() -> Result<(), Error> {
-    Ok(())
-}
-
 // ---- The queue ------------------------------------------------------------------------------------
 
 /// `transition(c, t, state, why, **fields)`.

@@ -1,10 +1,8 @@
 //! Port of `engine/assurance.py`: the client quality policy (which checks block a release), the
 //! debt ledger of deferred checks, and periodic verification against deployed releases.
 //!
-//! Calls that are not in Rust yet are `pending(...)` where they occur; requests that would reach
-//! one after a measurement or a check go to Python before their first write.
-//! `check.periodic` commits between steps, so a request whose traces would run a check goes to
-//! Python before its first write (`measures`), never after a commit.
+//! Every function it calls in another module is in Rust, so `check.periodic`, which commits
+//! between steps, runs its checks here too.
 
 use super::Owner;
 use crate::py::{self, fnmatch, value};
@@ -2090,15 +2088,6 @@ pub fn leased(trace: &Value, holder: &str) -> Result<bool, Error> {
     Ok(py::cmp(&expires, &json!(now())).ok_or_else(|| raised("TypeError"))? == Ordering::Greater)
 }
 
-/// The holder a trace's lease names, with `default` when it names none.
-fn lease_holder(trace: &Value, default: &str) -> Result<Value, Error> {
-    get_or(
-        &or_empty(&get_none(trace, "lease")?),
-        "holder",
-        json!(default),
-    )
-}
-
 /// `take(c, trace, holder, p)`.
 pub fn take(c: &Store, trace: &Value, holder: &str, p: &Value) -> Result<Value, Error> {
     require(
@@ -2270,16 +2259,6 @@ pub fn current_trace(c: &Store, trace: &Value) -> Result<bool, Error> {
         &get_none(&deployment, "active")?,
         at(trace, "active")?,
     ))
-}
-
-/// Whether `step` would run a check for this trace, read without writing: it is current and its
-/// check is still registered.
-pub fn would_measure(c: &Store, trace: &Value) -> Result<bool, Error> {
-    if !current_trace(c, trace)? {
-        return Ok(false);
-    }
-    let p = c.need_value("project", at(trace, "project")?)?;
-    has_key(&local_checks(at(&p, "policy")?)?, at(trace, "check")?)
 }
 
 /// `audit_order(c, trace, cursor)`: visit outstanding releases before open incidents. Rotate past
@@ -2907,7 +2886,6 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
             sorted_strings(&both)?
         }
     };
-    measures(c, &pid, &holder, &selected)?;
     let mut results = Vec::new();
     for current in unfinished(c, Some(&pid))? {
         require(
@@ -2929,34 +2907,6 @@ fn periodic(c: &mut Store, a: &Value) -> Result<Value, Error> {
         .map(with_revision)
         .collect::<Result<_, _>>()?;
     Ok(json!({"project": pid, "release": active, "results": results}))
-}
-
-/// `delivery_baseline.run_at` is called in Rust (`run_at`), but its own chain (`delivery_baseline`'s
-/// calls into `delivery`) and the incident `work.submit` may open still hold `pending` calls. Until
-/// they are gone, a request in which `periodic` would run a check goes to Python before its first
-/// write: `complete` commits after every step, and a request must never reach Python after a
-/// commit. This follows `periodic`, `complete` and `step` up to the measurement.
-fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<(), Error> {
-    let mut selected = selected.to_vec();
-    for current in unfinished(c, Some(pid))? {
-        if leased(&current, holder)? {
-            return Ok(()); // `periodic` stops here with busy, after the earlier traces.
-        }
-        let stepped = py::eq(&lease_holder(&current, holder)?, &json!(holder));
-        if stepped && would_measure(c, &current)? {
-            // A measurement may open an incident through `work.submit` after a commit.
-            super::work::submit_ported()?;
-            return Err(crate::pending("delivery_baseline.run_at"));
-        }
-        let check = at(&current, "check")?.clone();
-        selected.retain(|x| !py::eq(x, &check));
-    }
-    if !selected.is_empty() {
-        // A new trace is current and its check registered, so its first step measures.
-        super::work::submit_ported()?;
-        return Err(crate::pending("delivery_baseline.run_at"));
-    }
-    Ok(())
 }
 
 /// `complete(c, trace_id, holder)`: step until finished or another holder owns the lease.
@@ -3126,13 +3076,7 @@ pub fn schedule(c: &mut Store) -> Result<(), Error> {
     let Some((_, project, trace_id)) = chosen else {
         return Ok(());
     };
-    // Running a check releases the writer, so the lease is committed first. Until
-    // delivery_baseline.run_at's chain holds no `pending` (see `measures`), a step that would run
-    // one goes to Python before that.
-    let trace = c.need_value("assurance_trace", &trace_id)?;
-    if at(&trace, "state")? == "running" && !leased(&trace, &holder)? && would_measure(c, &trace)? {
-        return Err(crate::pending("delivery_baseline.run_at"));
-    }
+    // Running a check releases the writer, so the lease is committed first.
     c.checkpoint()?;
     let stepped = (|| -> Result<(), Error> {
         let trace = step(c, &trace_id, &holder)?;

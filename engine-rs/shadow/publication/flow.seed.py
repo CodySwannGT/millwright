@@ -1,8 +1,5 @@
-"""Waiting for `work.current` in Rust (`work.rs` still hands `ticket_refinement.plan` to Python, so
-`git.publish` goes to Python at its preflight) and for `ontology.index` to agree with Python on the
-readiness digest (the knowledge suite's `fresh` and `rebuild` differ the same way). A verified
-candidate and a local bare remote for engine-rs/shadow/publication/waiting/flow.jsonl: `git.fetch`
-of an unchanged remote and `git.publish` of the candidate succeed without network.
+"""A verified candidate and a local bare remote for engine-rs/shadow/publication/flow.jsonl:
+`git.fetch` of an unchanged remote and `git.publish` of the candidate succeed without network.
 
 The mirror, the remote and the candidate's checkout live beside the twins and are prepared here
 through Python's own `git.prepare` and `git.commit`. The twins share them: `git.fetch` finds the
