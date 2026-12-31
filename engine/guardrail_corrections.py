@@ -27,6 +27,13 @@ def _statements(record):
     return [i for i in record["evidence"] if i["kind"] == "statement" and i["from"] == "client"]
 
 
+def _heard(record):
+    """The client's words that already gave this question an answer. Words behind an open question have yet to."""
+    if not record:
+        return set()
+    return {*record.get("heard", ()), *(map(identity, _statements(record)) if record["state"] != "unknown" else ())}
+
+
 def _which(said):
     """Tell one answer from another. Every new answer has other words, another state or another time."""
     return said and digest([said[k] for k in _WORDS])
@@ -89,13 +96,12 @@ def carry(prior, data, replaced=None):
     Return the record, and the new answer if a person gave one.
     """
     last = max(filter(None, (_held(replaced), _held(prior))), key=lambda said: said["at"], default=None)
-    heard = {i for r in (prior, replaced) if r for i in (*r.get("heard", ()), *map(identity, _statements(r)))}
-    spoken, before = _spoken(data, heard, last), latest(prior, replaced)[0]
+    spoken, before = _spoken(data, _heard(prior) | _heard(replaced), last), latest(prior, replaced)[0]
     # Citing something the client said before their last answer does not make it their latest.
     if spoken and data["respondent_kind"] != "human" and last and spoken["at"] <= last["at"]:
         spoken = None
     data = dict(data, checks=sorted(cited(prior, data)),
-                heard=sorted({*(prior or {}).get("heard", ()), *map(identity, _statements(data))})[-HEARD:])
+                heard=sorted(_heard(prior) | _heard(data))[-HEARD:])
     if spoken:
         was = before.get("was") if before else (prior or {}).get("state")
         spoken.update(risks=data["risks"], known=sorted(map(identity, data["evidence"])),
@@ -103,7 +109,10 @@ def carry(prior, data, replaced=None):
         data.update(said=_kept(prior, spoken), own=_which(spoken))
     else:
         data.update(said=_held(prior))
-    return dict(data, seen=_which(latest(data, replaced)[0])), spoken
+    seen = _which(latest(data, replaced)[0])
+    # Without a scan at the time, an answer covers the risks the first look after it found, not later ones.
+    same = prior and seen and prior.get("seen") == seen and "seen_risks" in prior
+    return dict(data, seen=seen, seen_risks=prior["seen_risks"] if same else data["risks"]), spoken
 
 
 def _kept(record, said):
@@ -133,8 +142,10 @@ def weigh(record, replaced, items, state, factory, missed, exposed):
     if before:
         public["before"] = {k: before[k] for k in _WORDS}
     # A person can overrule what an agent concluded, never what the factory does or has seen fail.
-    mine, others = (set((word(r) or {}).get("unrelated", ())) for r in (record, replaced))
-    failed = sorted(((cited(record) - mine) | (cited(replaced) - mine - others)) & set(missed))
+    # A check is ruled out for one question at a time. An answer given to both is recorded on both.
+    mine = set((word(record) or {}).get("unrelated", ()))
+    others = set((word(replaced) or {"unrelated": mine}).get("unrelated", ()))
+    failed = sorted(((cited(record) - mine) | (cited(replaced) - others)) & set(missed))
     if told == "covered" and failed:
         told, public["limited_by"] = "partial", failed
     elif told == "missing" and factory:
@@ -147,8 +158,7 @@ def weigh(record, replaced, items, state, factory, missed, exposed):
         return state, "unsupported", public, checked
     if now() >= said["until"]:
         return state, "expired", public, checked
-    # Without a scan at the time, the risks are the ones the next look found.
-    risks = record["risks"] if said["risks"] is None and checked else said["risks"]
+    risks = record.get("seen_risks") if said["risks"] is None and checked else said["risks"]
     if told == "not_needed" and risks is not None and exposed(risks):
         return state, "new_risk", public, checked
     fresh = any(row["status"] == "holds" and identity(raw) not in said["known"]

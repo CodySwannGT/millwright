@@ -140,23 +140,29 @@ def _survivors(c, p, names):
     """
     import assurance
 
-    specs = assurance.local_checks(p["policy"])
-    query = """SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
-               AND (data LIKE '%"survived"%' OR data LIKE '%"detected"%') AND instr(data, ?)
-               ORDER BY rowid DESC LIMIT 24"""
-    recent = [row[0] for row in c.db.execute(query, (p["id"], "{"))] if names else []
-    loaded, missed = {}, set()
-    for name in sorted(names):
-        required, known = set(specs.get(name, {}).get("cases", [])), {}
-        if not _measured(c, recent, name, required, known, loaded):
-            # Recent runs may not have included it, so its last results can be further back.
-            older = [row[0] for row in c.db.execute(query, (p["id"], json.dumps(name)))]
-            _measured(c, [i for i in older if i not in recent], name, required, known, loaded)
-        # A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
-        if "survived" in ([known.get(case) for case in required] if required and required <= known.keys()
-                          else known.values()):
-            missed.add(name)
-    return missed
+    specs, scope = assurance.local_checks(p["policy"]), (p["id"],)
+    kept = "FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?"
+    result = """(instr(data,'"survived"') OR instr(data,'"detected"'))"""
+    recent = [row[0] for row in c.db.execute(f"SELECT id {kept} AND {result} ORDER BY rowid DESC LIMIT 24",
+                                             scope)] if names else []
+    loaded, results = {}, {name: {} for name in names}
+    required = {name: set(specs.get(name, {}).get("cases", [])) for name in names}
+    open_ = {name for name in sorted(names)
+             if not _measured(c, recent, name, required[name], results[name], loaded)}
+    # Recent runs may not have measured a check, so its last results can be further back. Only a miss matters there.
+    owed = set()
+    for row in c.db.execute(f"""SELECT data {kept} AND instr(data,'"survived"')""", scope) if open_ else ():
+        owed |= {name for name in open_ - owed if json.dumps(name) in row[0]}
+        if owed == open_:
+            break
+    for name in sorted(owed):
+        older = [row[0] for row in c.db.execute(f"""SELECT id {kept} AND instr(data,?) ORDER BY rowid DESC LIMIT 200""",
+                                                (*scope, json.dumps(name)))]
+        _measured(c, [i for i in older if i not in recent], name, required[name], results[name], loaded)
+    # A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
+    return {name for name, known in results.items() if "survived" in (
+        [known.get(case) for case in required[name]] if required[name] and required[name] <= known.keys()
+        else known.values())}
 
 
 def _measured(c, baselines, name, required, known, loaded):

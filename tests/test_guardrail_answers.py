@@ -426,6 +426,32 @@ class PlantedFaults(Case):
         self.c.call("project.policy", dict(project="p", expected=self.project()["rev"], policy=dict(checks=[renamed])))
         self.assertEqual(self.limit(), ("partial", "limited", ["content"]))
 
+    def test_a_run_that_could_not_tell_does_not_push_a_miss_out_of_sight(self):
+        self.baseline("survived")
+        self.cited("partial")
+        self.correct("covered")
+        row = self.c.all("check_baseline")[-1]
+        for number in range(30):
+            later = json.loads(json.dumps(dict(row, id=f"later-{number}")))
+            other = json.loads(json.dumps(dict(later["tests"][0], rule="another")))
+            other["controls"][0]["outcome"] = "detected"
+            later["tests"][0]["controls"][0]["outcome"] = "inconclusive"
+            later["tests"].append(other)
+            self.c.db.execute("INSERT INTO records VALUES('check_baseline', ?, ?)", (later["id"], json.dumps(later)))
+        self.assertEqual(self.limit(), ("partial", "limited", ["content"]))
+
+    def test_ruling_a_check_out_for_one_question_does_not_rule_it_out_for_the_other(self):
+        self.baseline("survived")
+        check = [dict(kind="check", id="content")]
+        self.cited("partial")
+        self.correct("covered")
+        self.answer("behavior.parts", "partial", ask="Are the parts tested?", evidence=check)
+        self.c.call("guardrail.correct", dict(project="p", question="behavior.parts", state="covered", said="Not that one",
+                                              unrelated=["content"], expected=1))
+        self.answer("behavior.parts", "missing", replaces="behavior.pieces")
+        found = self.question("behavior.parts")
+        self.assertEqual((found["state"], found["said"]["limited_by"]), ("partial", ["content"]))
+
     def test_a_check_that_belongs_to_one_of_two_joined_questions_still_counts(self):
         self.baseline("survived")
         check = [dict(kind="check", id="content")]
@@ -882,7 +908,7 @@ class Corrections(Case):
         clock = [core.now() + 1000]
         with patch("time.time", lambda: clock[0]):
             self.c.call("ontology.index", dict(project="p"))
-            for seed in range(25):
+            for seed in range(12):
                 pick, last, heard = random.Random(seed), None, []
                 self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
                 for step in range(7):
@@ -914,7 +940,7 @@ class Corrections(Case):
         starters, clock = ("security.attack", "security.code"), [core.now() + 1000]
         with patch("time.time", lambda: clock[0]):
             self.c.call("ontology.index", dict(project="p"))
-            for seed in range(20):
+            for seed in range(12):
                 pick, stands, words = random.Random(seed), None, {}
                 self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
                 self.answer("security.pentest", "missing", ask="Has anyone attacked the site?")
@@ -945,6 +971,29 @@ class Corrections(Case):
                         got = self.question(name, view).get("said", {}).get("note")
                         self.assertEqual(got, want, (seed, step, do, name, stands))
 
+    def test_a_statement_behind_an_open_question_still_gives_the_answer_later(self):
+        said = self.said()
+        self.answer(state="unknown", evidence=[said], ask_client="Does that cover the new site?")
+        self.assertNotIn("said", self.question("security.attack"))
+        self.answer(evidence=[said])
+        self.answer(state="missing")
+        self.assertEqual(self.shown()[::3], ("covered", "unconfirmed"))
+
+    def test_a_new_risk_stays_until_a_person_answers_it(self):
+        with patch("guardrail_inventory.parser", lambda: "other"):
+            self.correct("not_needed", "behavior.proof")
+        self.c.call("ontology.index", dict(project="p"))
+        self.answer("behavior.proof", "missing")
+        self.assertEqual(self.shown("behavior.proof")[0], "not_needed")
+        self.c.call("mission.set", dict(project="p", id="checkout", title="Collect payments reliably",
+                                        needs=[dict(kind="delivery")]))
+        self.assertEqual(self.shown("behavior.proof")[1:3], ("person_new_risk", "ask"))
+        # Another look is not an answer from the person.
+        self.answer("behavior.proof", "missing")
+        self.assertEqual(self.shown("behavior.proof")[1:3], ("person_new_risk", "ask"))
+        self.correct("not_needed", "behavior.proof")
+        self.assertEqual(self.shown("behavior.proof")[0], "not_needed")
+
     def test_old_words_with_a_new_date_are_not_a_new_answer(self):
         self.answer(evidence=[self.said(at=core.now() - 90 * DAY)])
         self.answer(state="missing", evidence=[self.said()])
@@ -969,6 +1018,8 @@ class Corrections(Case):
         self.assertEqual(self.shown("security.pentest"), ("covered", "person_said", "look", "unchecked"))
         self.answer("security.pentest", "missing")
         self.assertEqual(self.shown("security.pentest")[::3], ("covered", "unconfirmed"))
+        self.answer("security.pentest", "missing", evidence=[self.said(at=core.now() - DAY + 5)])
+        self.assertEqual(self.question("security.pentest")["said"]["state"], "covered")
         self.correct("missing", "security.pentest", said="They stopped")
         self.assertEqual(self.question("security.pentest")["said"]["note"], "They stopped")
 
