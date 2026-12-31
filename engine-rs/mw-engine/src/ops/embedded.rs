@@ -11,6 +11,7 @@
 use crate::py;
 use mw_core::{canonical, digest};
 use mw_store::{Error, require};
+use serde::de::{DeserializeSeed, Deserializer, Error as _, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::fs;
@@ -169,7 +170,76 @@ pub(crate) fn loads(raw: &[u8]) -> Result<Value, Error> {
         String::from_utf8(raw.to_vec()).map_err(|_| invalid())?
     };
     // A BOM left after decoding is an error in Python's json.loads too.
-    serde_json::from_str(&text).map_err(|_| Error::raised("JSONDecodeError"))
+    let mut d = serde_json::Deserializer::from_str(&text);
+    let parsed = Unique.deserialize(&mut d).and_then(|v| d.end().map(|()| v));
+    parsed.map_err(|e| {
+        if e.classify() == serde_json::error::Category::Data && e.to_string().starts_with(DUPLICATE)
+        {
+            Error::new("invalid_receipt", "")
+        } else {
+            Error::raised("JSONDecodeError")
+        }
+    })
+}
+
+const DUPLICATE: &str = "duplicate key";
+
+/// `object_pairs_hook=unique`: a repeated key is refused once its object is complete, so a syntax
+/// error inside that object is reported first, as in Python.
+struct Unique;
+
+impl<'de> DeserializeSeed<'de> for Unique {
+    type Value = Value;
+    fn deserialize<D: Deserializer<'de>>(self, d: D) -> Result<Value, D::Error> {
+        d.deserialize_any(Unique)
+    }
+}
+
+impl<'de> Visitor<'de> for Unique {
+    type Value = Value;
+    fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("JSON")
+    }
+    fn visit_bool<E>(self, v: bool) -> Result<Value, E> {
+        Ok(Value::Bool(v))
+    }
+    fn visit_i64<E>(self, v: i64) -> Result<Value, E> {
+        Ok(json!(v))
+    }
+    fn visit_u64<E>(self, v: u64) -> Result<Value, E> {
+        Ok(json!(v))
+    }
+    fn visit_f64<E>(self, v: f64) -> Result<Value, E> {
+        Ok(json!(v))
+    }
+    fn visit_str<E>(self, v: &str) -> Result<Value, E> {
+        Ok(Value::String(v.to_string()))
+    }
+    fn visit_string<E>(self, v: String) -> Result<Value, E> {
+        Ok(Value::String(v))
+    }
+    fn visit_unit<E>(self) -> Result<Value, E> {
+        Ok(Value::Null)
+    }
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Value, A::Error> {
+        let mut items = Vec::new();
+        while let Some(v) = seq.next_element_seed(Unique)? {
+            items.push(v);
+        }
+        Ok(Value::Array(items))
+    }
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Value, A::Error> {
+        let mut m = Map::new();
+        let mut repeated = false;
+        while let Some(k) = map.next_key::<String>()? {
+            let v = map.next_value_seed(Unique)?;
+            repeated |= m.insert(k, v).is_some();
+        }
+        if repeated {
+            return Err(A::Error::custom(DUPLICATE));
+        }
+        Ok(Value::Object(m))
+    }
 }
 
 pub fn owned(files: &Files) -> Result<Map<String, Value>, Error> {
@@ -177,24 +247,28 @@ pub fn owned(files: &Files) -> Result<Map<String, Value>, Error> {
         return Ok(Map::new());
     };
     let receipt = loads(raw)?;
+    // `type(receipt["schema"]) is int and receipt["schema"] == 1`.
     let ok = receipt.as_object().is_some_and(|m| {
         m.len() == 2
             && m.contains_key("schema")
             && m.contains_key("managed")
-            && py::eq(&m["schema"], &json!(1))
+            && m["schema"].as_i64() == Some(1)
             && m["managed"].is_object()
     });
     require(ok, "invalid_receipt", "")?;
     let managed = receipt["managed"].as_object().expect("dict").clone();
     // Nothing from a checkout may select new destinations.
     let ok = managed.keys().all(|k| PATHS[..6].contains(&k.as_str()))
-        && managed.values().all(|v| {
+        && managed.iter().all(|(path, v)| {
             v.as_object().is_some_and(|e| {
                 e.len() == 2
                     && e.contains_key("mode")
                     && e.contains_key("sha256")
-                    && (e["mode"] == json!("file") || e["mode"] == json!("block"))
-                    && e["sha256"].is_string()
+                    && (e["mode"] == json!("file")
+                        || (e["mode"] == json!("block") && GUIDES.contains(&path.as_str())))
+                    && e["sha256"].as_str().is_some_and(|h| {
+                        h.len() == 64 && h.bytes().all(|c| b"0123456789abcdef".contains(&c))
+                    })
             })
         });
     require(ok, "invalid_receipt", "")?;
@@ -335,7 +409,7 @@ pub fn project_files(files: &Files, root: &Path, remove: bool) -> Result<Changes
                 let (body, end, right) = partition(rest, END.as_bytes());
                 let block = [start, body, end].concat();
                 require(
-                    json!(hex(&block)) == entry["sha256"],
+                    !end.is_empty() && json!(hex(&block)) == entry["sha256"],
                     "modified_managed_block",
                     name,
                 )?;
@@ -396,42 +470,98 @@ pub fn project_files(files: &Files, root: &Path, remove: bool) -> Result<Changes
             json!({"mode": "block", "sha256": hex(&fragment)}),
         );
     }
-    let receipt = if managed.is_empty() {
-        None
-    } else {
-        let options = py::Dumps {
-            indent: Some(2),
-            sort_keys: true,
-            ..py::Dumps::default()
+    // Reformatting a receipt leaves the managed bytes unchanged.
+    if managed != previous || remove {
+        let receipt = if managed.is_empty() {
+            None
+        } else {
+            let options = py::Dumps {
+                indent: Some(2),
+                sort_keys: true,
+                ..py::Dumps::default()
+            };
+            let text = py::dumps(&json!({"schema": 1, "managed": managed}), &options);
+            Some(format!("{text}\n").into_bytes())
         };
-        let text = py::dumps(&json!({"schema": 1, "managed": managed}), &options);
-        Some(format!("{text}\n").into_bytes())
-    };
-    output.push((RECEIPT.into(), receipt));
+        output.push((RECEIPT.into(), receipt));
+    }
     Ok(output
         .into_iter()
         .filter(|(k, v)| files.get(k) != v.as_ref())
         .collect())
 }
 
-/// Advisory result for the existing scoped guidance audit on pinned Git blobs.
+/// Compare the committed integration with the same preview used in a checkout.
 pub fn inspect(files: &Files, root: &Path) -> Result<Value, Error> {
-    match project_files(files, root, false) {
-        Ok(edits) => {
+    let exc = match project_files(files, root, false).and_then(|e| Ok((e, owned(files)?))) {
+        Ok((edits, managed)) => {
             let paths: Vec<&str> = edits.iter().map(|(k, _)| k.as_str()).collect();
             let state = if edits.is_empty() {
                 "current"
             } else {
                 "update"
             };
-            Ok(json!({"state": state, "paths": paths}))
+            // An initial installation is also a nonempty plan. It is not an upgrade.
+            let drift = match (managed.is_empty(), edits.is_empty()) {
+                (true, _) => "unmanaged",
+                (false, true) => "current",
+                (false, false) => "behind",
+            };
+            let mut after = Map::new();
+            for (name, data) in &edits {
+                after.insert(
+                    name.clone(),
+                    data.as_deref().map_or(Value::Null, |d| json!(hex(d))),
+                );
+            }
+            let mut result =
+                json!({"state": state, "paths": paths, "drift": drift, "after": after});
+            if managed.contains_key("AGENTS.md") && files.contains_key("AGENTS.md") {
+                let behind = edits.iter().any(|(k, _)| k == "AGENTS.md");
+                result["mandate"] = json!(if behind { "behind" } else { "current" });
+            }
+            if managed.keys().any(|k| !files.contains_key(k)) {
+                result["drift"] = json!("unknown");
+                result["reason"] = json!("missing_managed_path");
+            } else if !managed.is_empty()
+                && edits
+                    .iter()
+                    .any(|(k, _)| !managed.contains_key(k) && k != RECEIPT)
+            {
+                result["drift"] = json!("unknown");
+                result["reason"] = json!("new_integration_path");
+            }
+            return Ok(result);
         }
-        Err(exc) if py::is_error(&exc) => Ok(json!({"state": "conflict", "reason": exc.code})),
-        Err(exc) if py::raised(&exc, "ValueError") || py::raised(&exc, "RecursionError") => {
-            Ok(json!({"state": "conflict", "reason": "invalid_receipt"}))
+        Err(exc) => exc,
+    };
+    let reason = if py::is_error(&exc) {
+        exc.code.clone()
+    } else if py::raised(&exc, "ValueError") || py::raised(&exc, "RecursionError") {
+        "invalid_receipt".into()
+    } else {
+        return Err(exc);
+    };
+    let mut result = json!({"state": "conflict", "reason": reason, "drift": "unknown"});
+    if reason == "modified_managed_block" || reason == "modified_managed_file" {
+        let before = files
+            .get(&exc.message)
+            .ok_or_else(|| Error::raised("KeyError"))?;
+        let find = |sub: &[u8]| before.windows(sub.len()).position(|w| w == sub);
+        if reason == "modified_managed_block"
+            && (count(before, START.as_bytes()) != 1
+                || count(before, END.as_bytes()) != 1
+                || find(END.as_bytes()) < find(START.as_bytes()))
+        {
+            return Ok(result);
         }
-        Err(exc) => Err(exc),
+        result["drift"] = json!("customized");
+        result["path"] = json!(exc.message.clone());
+        if exc.message == "AGENTS.md" {
+            result["mandate"] = json!("customized");
+        }
     }
+    Ok(result)
 }
 
 pub fn read(root: &Path, name: &str) -> Result<Option<Vec<u8>>, Error> {
@@ -868,6 +998,34 @@ mod tests {
         out
     }
 
+    fn without(files: &Files, name: &str) -> Files {
+        let mut out = files.clone();
+        out.remove(name);
+        out
+    }
+
+    /// A receipt changed through `edit`, written as `json.dumps(..., indent=2, sort_keys=True)`.
+    fn receipt_with(receipt: &[u8], edit: impl Fn(&mut Value)) -> Vec<u8> {
+        let mut r: Value = serde_json::from_slice(receipt).expect("receipt");
+        edit(&mut r);
+        let options = py::Dumps {
+            indent: Some(2),
+            sort_keys: true,
+            ..py::Dumps::default()
+        };
+        format!("{}\n", py::dumps(&r, &options)).into_bytes()
+    }
+
+    /// The managed block's markers in reverse order.
+    fn swap_markers(data: &[u8]) -> Vec<u8> {
+        String::from_utf8(data.to_vec())
+            .expect("utf-8")
+            .replace(START, "<!-- tmp -->")
+            .replace(END, START)
+            .replace("<!-- tmp -->", END)
+            .into_bytes()
+    }
+
     fn with(files: &Files, name: &str, data: &[u8]) -> Files {
         let mut out = files.clone();
         out.insert(name.into(), data.to_vec());
@@ -934,6 +1092,32 @@ mod tests {
             (with(&seeded, RECEIPT, &[b"\xef\xbb\xbf", &receipt[..]].concat()), false),
             (with(&seeded, RECEIPT, &utf16), false),
             (with(&seeded, RECEIPT, b"\x00{"), false),
+            // #249: repeated keys, exact integer schema, hex digests, block mode only for guides.
+            (with(&seeded, RECEIPT, br#"{"schema": 1, "schema": 1, "managed": {}}"#), false),
+            (with(&seeded, RECEIPT, br#"{"schema": 1, "managed": {"AGENTS.md": {"mode": "file", "mode": "file", "sha256": "x"}}}"#), false),
+            (with(&seeded, RECEIPT, br#"{"schema": 1, "schema": 1, "managed": {}"#), false),
+            (with(&seeded, RECEIPT, br#"{"schema": 1, "schema": 1} x"#), false),
+            (with(&seeded, RECEIPT, br#"{"x": {"a": 1, "a": 2}, "y": }"#), false),
+            (with(&seeded, RECEIPT, br#"[{"a": 1, "a": 2}, {"b": 1, "b": 2}"#), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"]["CLAUDE.md"]["sha256"] = json!(r["managed"]["CLAUDE.md"]["sha256"].as_str().unwrap().to_uppercase()))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"]["CLAUDE.md"]["sha256"] = json!("ab"))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"]["CLAUDE.md"]["sha256"] = json!("g".repeat(64)))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"]["CLAUDE.md"]["sha256"] = json!(7))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"][SKILLS[1]]["mode"] = json!("block"))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["managed"]["CLAUDE.md"]["mode"] = json!("block"))), false),
+            (with(&seeded, RECEIPT, &receipt_with(&receipt, |r| r["schema"] = json!(1.0))), false),
+            (with(&seeded, RECEIPT, &serde_json::to_vec(&serde_json::from_slice::<Value>(&receipt).unwrap()).unwrap()), false),
+            (with(&seeded, RECEIPT, &serde_json::to_vec(&serde_json::from_slice::<Value>(&receipt).unwrap()).unwrap()), true),
+            (without(&seeded, "AGENTS.md"), false),
+            (without(&seeded, "CLAUDE.md"), false),
+            (with(&seeded, "AGENTS.override.md", b"Unmanaged override"), false),
+            (with(&blocked, RECEIPT, &serde_json::to_vec(&serde_json::from_slice::<Value>(&blocked[RECEIPT]).unwrap()).unwrap()), false),
+            (with(&blocked, "AGENTS.md", &swap_markers(&blocked["AGENTS.md"])), false),
+            (with(&blocked, "AGENTS.md", &[&blocked["AGENTS.md"][..], b"\n<!-- millwright:end -->"].concat()), false),
+            (with(&blocked, "AGENTS.md", &String::from_utf8(blocked["AGENTS.md"].clone()).unwrap().replace("<!-- millwright:end -->", "").into_bytes()), false),
+            (with(&blocked, "AGENTS.md", &[&blocked["AGENTS.md"][..], b"\nLocal addition.\n"].concat()), false),
+            (with(&seeded, "CLAUDE.md", b"@AGENTS.md\n\nmore\n"), false),
+            (with(&seeded, SKILLS[0], b"---\nname: millwright\nchanged\n"), false),
         ];
         let input = json!(
             cases

@@ -10,7 +10,10 @@
 //! raises TypeError when two neighbouring keys cannot be ordered, which is where Python's sort
 //! raises for every mix of scalar types.
 
-use super::{economy_trials, embedded, friction, guidance_facts, guidance_patterns, quality_git};
+use super::{
+    economy_trials, embedded, friction, guidance_facts, guidance_patterns, quality_git,
+    readiness_inventory,
+};
 use crate::py;
 use crate::pylib::text;
 use mw_core::{digest, sha256_hex};
@@ -346,14 +349,6 @@ fn quality_portfolio(c: &mut Store, project: &Value) -> Result<Value, Error> {
     super::quality::portfolio(c, project)
 }
 
-/// `bytes.strip()`.
-fn strip_bytes(b: &[u8]) -> &[u8] {
-    let space = |c: &u8| matches!(c, b' ' | b'\t' | b'\n' | b'\r' | b'\x0b' | b'\x0c');
-    let start = b.iter().position(|c| !space(c)).unwrap_or(b.len());
-    let end = b.iter().rposition(|c| !space(c)).map_or(start, |i| i + 1);
-    &b[start..end]
-}
-
 fn engine_digest(c: &Store, name: &str) -> Result<String, Error> {
     let bytes =
         std::fs::read(c.root.join("engine").join(name)).map_err(|e| py::value::os_error(&e))?;
@@ -389,32 +384,29 @@ pub fn audit(c: &mut Store, args: &Value) -> Result<Value, Error> {
             _ => return Err(Error::new(FALLBACK, "preserved assets of another type")),
         };
         let (_, files, skipped) = quality_git::snapshot(mirror, revision, None, preserved)?;
+        let tree: embedded::Files = files.iter().cloned().collect();
+        let preview = readiness_inventory::preview(&c.root, mirror, revision, &tree)?;
         let mut report = match inspect(&files)? {
             Value::Object(m) => m,
             _ => Map::new(),
         };
         report.insert("skipped".into(), json!(skipped.len()));
-        let tree: embedded::Files = files.iter().cloned().collect();
-        report.insert("embedded".into(), embedded::inspect(&tree, &c.root)?);
-        if py::truthy(at(&project, "managed")?) {
-            // Compare the bootstrap file only for projects created by this factory.
-            // A deliberate local customization can be correct.
-            let agents = files
-                .iter()
-                .find(|(p, _)| p == "AGENTS.md")
-                .map_or(&[][..], |(_, b)| b.as_slice());
+        report.insert("embedded".into(), preview.clone());
+        if let Some(mandate) = preview.get("mandate") {
             report.insert(
                 "matches_current_mandate".into(),
-                json!(strip_bytes(agents) == charter.as_slice()),
+                json!(mandate == "current"),
             );
         }
         repos.insert(name.clone(), Value::Object(report));
     }
-    let analyzers = vec![
+    let mut analyzers = vec![
         json!(engine_digest(c, "guidance.py")?),
         json!(engine_digest(c, "guidance_facts.py")?),
         json!(engine_digest(c, "guidance_patterns.py")?),
     ];
+    let platform = readiness_inventory::platform_digest(&c.root)?;
+    analyzers.push(json!(platform));
     let id = at(&project, "id")?.clone();
     let mut out = Map::new();
     out.insert("schema".into(), json!(1));
@@ -425,6 +417,7 @@ pub fn audit(c: &mut Store, args: &Value) -> Result<Value, Error> {
     out.insert("gaps".into(), get(&project, "gaps", json!({}))?);
     out.insert("repositories".into(), Value::Object(repos));
     out.insert("analyzer".into(), json!(dig(&Value::Array(analyzers))?));
+    out.insert("embedded_platform".into(), json!(platform));
     out.insert("mandate_sha256".into(), json!(sha256_hex(&charter)));
     out.insert("observed".into(), observations(c, &id)?);
     out.insert("mandate_bytes".into(), json!(charter.len()));

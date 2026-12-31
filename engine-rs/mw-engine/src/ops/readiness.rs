@@ -105,7 +105,11 @@ fn delivery_heads(_p: &Value) -> Result<Value, Error> {
     Err(crate::pending("delivery.heads"))
 }
 
-fn work_submit(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
+fn work_submit(
+    _c: &mut Store,
+    _a: &Value,
+    _embedded_refresh: Option<Value>,
+) -> Result<Value, Error> {
     Err(crate::pending("work.submit"))
 }
 
@@ -976,6 +980,11 @@ pub fn report(
                 if !py::truthy(&scope) {
                     scope = py::get(&check, "action", &Value::Null)?.clone();
                 }
+                if is(&kind, "embedded") && py::within(&evidence, &json!("proposal"))? {
+                    // Retain a single episode per repository and reason, including
+                    // across unrelated commits, holds and declined proposals.
+                    scope = py::at(py::at(&evidence, "proposal")?, "repository")?.clone();
+                }
                 if is(&kind, "instrumentation") {
                     scope = json!([py::at(need, "route")?, py::at(need, "metric")?]);
                 }
@@ -1106,8 +1115,27 @@ pub fn reconcile(
         return Ok(None);
     }
     let mut report = report(c, p, None, observations, only)?;
+    // A stale or incomplete mirror is neither recovery nor a new proposal.
+    // Preserve prior tickets (including holds and dismissals) until a complete
+    // comparison or an explicit mission change resolves the episode.
+    let mut uncertain = false;
+    for (key, action) in &report.actions {
+        if is(py::at(action, "kind")?, "embedded") {
+            let first = *report
+                .references(key)
+                .first()
+                .ok_or_else(|| Error::raised("IndexError"))?;
+            let evidence = py::at(&report.checks[first], "evidence")?;
+            if !py::within(evidence, &json!("proposal"))? {
+                uncertain = true;
+                break;
+            }
+        }
+    }
     for (key, gap) in &active {
-        if report.action(key).is_some() {
+        if report.action(key).is_some()
+            || (uncertain && is(py::at(py::at(gap, "action")?, "kind")?, "embedded"))
+        {
             continue;
         }
         let ticket = c.get_value("ticket", py::get(gap, "ticket", &Value::Null)?)?;
@@ -1146,6 +1174,9 @@ pub fn reconcile(
     let keys: Vec<String> = report.actions.iter().map(|(k, _)| k.clone()).collect();
     for key in keys {
         let action = report.action(&key).cloned().unwrap_or_default();
+        if uncertain && is(py::at(&action, "kind")?, "embedded") {
+            continue;
+        }
         let Value::Object(fields) = &action else {
             return Err(Error::raised("TypeError"));
         };
@@ -1234,19 +1265,31 @@ pub fn reconcile(
                     _ => return Err(Error::raised("TypeError")),
                 }
             }
-            let task = work_submit(
-                c,
-                &json!({
-                    "project": project, "kind": "readiness", "source": "mission.scan",
-                    "dedup": uid(), "title": title,
-                    "value": format!("Unblock {}", missions.join(", ")),
-                    "instructions": py::at(&action, "next")?, "scope": [], "authorized": false,
-                    "acceptance": [
-                        format!("Verify {subject} through mission.status"),
-                        "Confirm the original evidence gap is closed",
-                    ],
-                }),
-            )?;
+            let mut request = json!({
+                "project": project, "kind": "readiness", "source": "mission.scan",
+                "dedup": uid(), "title": title,
+                "value": format!("Unblock {}", missions.join(", ")),
+                "instructions": py::at(&action, "next")?, "scope": [], "authorized": false,
+                "acceptance": [
+                    format!("Verify {subject} through mission.status"),
+                    "Confirm the original evidence gap is closed",
+                ],
+            });
+            if is(py::at(&action, "kind")?, "embedded")
+                && py::within(
+                    py::at(&report.checks[check], "evidence")?,
+                    &json!("proposal"),
+                )?
+            {
+                let fields = super::readiness_inventory::upgrade_request(&report.checks[check])?;
+                for (k, v) in fields {
+                    request[k] = v;
+                }
+            }
+            let refresh = request
+                .as_object_mut()
+                .and_then(|m| m.shift_remove("embedded_refresh"));
+            let task = work_submit(c, &request, refresh)?;
             ticket = py::at(&task, "id")?.clone();
             if let Some(action) = report.action(&key) {
                 action["ticket"] = ticket.clone();
