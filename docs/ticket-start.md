@@ -60,6 +60,31 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody to say what fixing it means.
 
+## Let an agent fill in what is missing
+
+A ticket from a tracker often has only a title and a few words. Work cannot start before it says which files may change and how to tell that it worked. Name an agent for that in `start.set`:
+
+```json
+{"agent": {"profile": "reader", "revision": 1, "until": 1830000000, "seconds": 900}}
+```
+
+The profile must be authorized for this project, have the `foreman` role and cost nothing extra for each run. `null` takes the agent away again. Without one, such a ticket waits for somebody to add the details.
+
+For each ticket that may start and only lacks details, one at a time for a project:
+
+1. The factory reads the ticket and its comments from the tracker again. If the text is not the one it knows, it waits for the next read.
+2. The agent gets a folder with that text and the current source. It has no network and can only write a report.
+3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
+
+- **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
+- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
+- **What it assumed is written down.** Whoever does the work sees it under `filled_in_by_agent`.
+- **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
+- **A changed text is read again.** Only what an agent wrote is replaced.
+- **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. `start.show` lists those under `filling`.
+
+The text of the ticket and its comments is not stored. A ticket that seems to hold a credential is not given to an agent.
+
 ## Turn it off
 
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. The same happens when a ticket gets a `hold` status and later leaves it.
@@ -68,7 +93,7 @@ When the owner changes who may start (`tickets`, `ready` or `authors`), work tha
 
 ## For maintainers
 
-One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 

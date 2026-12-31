@@ -15,7 +15,7 @@ SAMPLES = 64
 CATEGORIES = {
     "authorization": {"authorization", "scope_denied", "profile_denied", "controller_advice_only",
                       "start_waiting", "start_outside", "start_not_chosen", "start_ready_is_default", "start_budget",
-                      "start_risk", "start_chain"},
+                      "start_risk", "start_chain", "prepare_not_approved"},
     "hold": {"held", "on_hold"},
     "inventory": {"incomplete_inventory"},
     "tracker": {"tracker_incomplete", "reconciliation", "start_unread"},

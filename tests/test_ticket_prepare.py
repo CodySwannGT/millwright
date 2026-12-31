@@ -1,0 +1,276 @@
+"""An agent fills in what a ticket leaves out, overwrites nobody and asks only for the rest."""
+import json
+from pathlib import Path
+import unittest
+from unittest.mock import patch
+
+from test_control import repo
+from test_runtime import IMAGE
+import test_ticket_start as shared
+from test_ticket_start import core, signals, ticket_start, work
+
+import sys
+sys.path.insert(0, str(shared.ROOT / "engine"))
+import agents
+import ticket_prepare
+
+BODY = "Saturday is missing on the hours page. We open 9 to 13."
+DONE = "The hours page shows Saturday"
+FILL = dict(value="Customers see the Saturday hours", scope=["site/hours.html"], acceptance=[DONE],
+            verification={DONE: dict(path="site/hours.html", contains="Saturday 9-13")}, instructions="Add one row.")
+
+
+class Case(shared.Tracker):
+    def setUp(self):
+        super().setUp()
+        root = self.c.home / "source"
+        repo(root, {"hours.html": "Friday 9-17\n", "about.html": "About us\n"})
+        self.c.call("project.adopt", dict(id="shop2", branch="main", repos={"site": str(root)}, policy=dict(static_only=True)))
+        self.c.call("profile.put", dict(id="reader", provider="external", roles=["foreman"], projects=["shop2"], image=IMAGE,
+                                        authorized=True, argv=["true"], expires=core.now() + 10**6))
+        s = self.c.need("system", "instance")
+        self.c.put("system", "instance", dict(s, autonomous=True, paused=False))
+        self.packets, self.answers, self.meanwhile = [], [], None
+        self.enterContext(patch.object(agents, "launch", self.launch))
+        self.turn_on()
+        self.connect("github")
+        self.comments = []
+        self.sync()
+
+    def connect(self, provider):
+        self.provider = provider
+        self.c.call("integrations.configure", dict(
+            project="shop2", id="tracker", provider=provider, origin="https://example.invalid", consent=True, hosted=True,
+            target="team/project" if provider == "github" else "team", actions=["sync"]))
+
+    def turn_on(self, tickets="everything", **fields):
+        a = dict(project="shop2", tickets=tickets, expected=self.c.get("ticket_start", "shop2", {}).get("rev", 0), **{
+            "agent": dict(profile="reader", revision=1, until=core.now() + 10**5, seconds=600), **fields})
+        plan = self.c.call("start.set", a)
+        self.c.call("start.set", dict(a, approve=plan["approve"]))
+        self.offset += 5
+        return plan
+
+    def reply(self, c, r, path, body=None, *_):
+        if path.endswith("/comments?per_page=100"):
+            return self.comments
+        if "/issues/" in path:
+            v = self.rows[path.rsplit("/", 1)[1]]
+            return dict(title=v["title"], body=v["body"])
+        return super().reply(c, r, path, body)
+
+    def launch(self, c, t, workspace, slot):
+        root = Path(workspace["paths"]["prepare"])
+        self.packets.append(dict(json.loads((root / "ticket.json").read_text()), guide=(root / "README.md").read_text(),
+                                 source=sorted(p.relative_to(root).as_posix() for p in (root / "source").rglob("*") if p.is_file())))
+        answer = self.answers.pop(0) if self.answers else dict(fill=FILL)
+        if self.meanwhile:
+            self.meanwhile()
+        (root / "report.json").write_text(answer if isinstance(answer, str) else
+                                          json.dumps(dict(dict(ticket=self.packets[-1]["ticket"]), **answer)))
+
+    def jobs(self):
+        return [t for t in self.c.all("ticket") if t.get("kind") == "prepare" and t["state"] in work.CLAIMABLE]
+
+    def turn(self):
+        """One pass: plan, then run what was planned."""
+        self.offset += 5
+        ticket_prepare.schedule(self.c)
+        with patch.object(signals, "http", side_effect=self.reply):
+            for t in self.jobs():
+                try:
+                    self.c.call("run", dict(ticket=t["id"]))
+                except core.Error as e:
+                    self.c.lock()
+                    self.error = e.code
+        ticket_prepare.schedule(self.c)
+        return len(self.packets)
+
+    def new(self, key="1", **fields):
+        self.issue(key, **{"title": "Saturday hours", "body": BODY, **fields})
+        self.sync()
+
+    def row(self, key="1"):
+        return self.c.get("ticket_fill", self.of(key)["id"], {})
+
+    def gaps(self, key="1"):
+        return work.blockers(self.c, self.of(key), False)
+
+
+class Prepare(Case):
+    def test_a_title_and_a_few_words_become_a_ticket_that_can_start(self):
+        self.comments = [dict(created_at="2026-01-01T00:00:00Z", body="On Sunday we stay closed", author_association="NONE")]
+        self.answers = [dict(fill=FILL, assumptions=["Sunday stays as it is"])]
+        self.new()
+        self.assertIn("missing_scope", self.gaps())
+        self.assertEqual(self.turn(), 1)
+        t, packet = self.of("1"), self.packets[0]
+        self.assertEqual(self.gaps(), [])
+        self.assertEqual({k: t[k] for k in FILL}, FILL)
+        self.assertFalse(t["authorized"])
+        self.assertEqual((packet["text"], packet["comments"][0]["outside"]), (BODY, True))
+        self.assertEqual(packet["source"], ["source/site/about.html", "source/site/hours.html"])
+        self.assertEqual(self.row()["state"], "filled")
+        import knowledge
+        self.assertEqual(knowledge.brief(self.c, t, "implementation")["filled_in_by_agent"]["assumptions"], ["Sunday stays as it is"])
+        self.assertEqual(self.turn(), 1)
+
+    def test_the_text_of_the_ticket_is_not_kept(self):
+        self.new()
+        self.turn()
+        for table in ("records", "events"):
+            for (data,) in self.c.db.execute(f"select data from {table}"):
+                self.assertNotIn("We open 9 to 13", data)
+
+    def test_only_with_the_owners_agent_and_only_for_tickets_that_may_start(self):
+        self.new("1")
+        self.new("2", status="Later")
+        self.new("3", who="NONE", login="stranger")
+        self.turn_on(agent=None, hold=["Later"])
+        self.sync()
+        self.assertEqual(self.turn(), 0)
+        self.turn_on(hold=["Later"])
+        self.assertEqual(self.turn(), 1)
+        self.assertEqual(self.turn(), 1)
+        self.assertEqual(self.packets[0]["ticket"], self.of("1")["id"])
+
+    def test_what_a_person_wrote_stays(self):
+        self.new()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["site/about.html"])))
+        self.answers = [dict(fill=FILL)]
+        self.turn()
+        self.assertNotIn("scope", self.packets[0]["fill_in"])
+        self.assertEqual(self.packets[0]["known"]["scope"], ["site/about.html"])
+        self.assertEqual(self.of("1")["scope"], ["site/about.html"])
+        self.assertEqual((self.row()["state"], self.row()["why"]), ("failed", "written_by_a_person"))
+
+    def test_a_report_that_does_not_hold_up_changes_nothing(self):
+        many = [dict(question=f"Q{n}?", recommendation="Yes") for n in range(4)]
+        token = "gh" + "p_" + "a" * 36
+        for n, (code, answer) in enumerate((
+                ("scope_too_wide", dict(fill=dict(FILL, scope=["site/*"]))), ("scope_too_wide", dict(fill=dict(FILL, scope=["other/a"]))),
+                ("still_incomplete", dict(fill=dict(FILL, verification=None))), ("invalid_report", "not json"),
+                ("invalid_report", dict(fill={}, authorized=True)), ("written_by_a_person", dict(fill=dict(FILL, budget=dict(cash=9)))),
+                ("invalid_risk", dict(fill=dict(FILL, risk="none"))), ("too_many_questions", dict(fill={}, ask=many)),
+                ("report_holds_credential", dict(fill=dict(FILL, instructions=token)))), 1):
+            self.new(str(n), title=f"Saturday hours {n}")
+            self.answers = [answer]
+            self.turn()
+            self.assertEqual((self.row(str(n))["state"], self.row(str(n)).get("why")), ("failed", code))
+            self.assertEqual(self.of(str(n))["scope"], [])
+        self.assertEqual(self.c.all("question"), [])
+        shown = self.c.call("start.show", dict(project="shop2"))["filling"]
+        self.assertEqual((shown["counts"], len(shown["need_a_person"])), (dict(failed=9), 9))
+
+    def test_an_open_decision_is_asked_once_and_the_answer_finishes_the_ticket(self):
+        ask = dict(question="Do we open on public holidays?", recommendation="No", options=["No", "Yes"], why="A wrong page loses customers.")
+        self.answers = [dict(fill={}, ask=[ask]), dict(fill=FILL)]
+        self.new()
+        self.assertEqual(self.turn(), 1)
+        q, = self.c.all("question")
+        self.assertIn("question:" + q["id"], self.gaps())
+        self.assertEqual((q["recommendation"], q["options"]), ("No", ["No", "Yes"]))
+        self.assertEqual(self.turn(), 1)
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="Yes, 10 to 12")))
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.packets[1]["decisions"][0]["answer"], dict(answer="Yes, 10 to 12"))
+        self.assertIn("public holidays", self.packets[1]["decisions"][0]["question"])
+        self.assertEqual(self.gaps(), [])
+
+    def test_a_changed_text_is_read_again_and_replaces_only_what_the_agent_wrote(self):
+        self.new()
+        self.turn()
+        self.new(body=BODY + " Until 14 in summer.")
+        self.assertIn("source_changed", self.gaps())
+        summer = "The hours page shows summer"
+        self.answers = [dict(fill=dict(FILL, acceptance=[summer], verification={summer: dict(path="site/hours.html", contains="summer 9-14")}))]
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.packets[1]["filled_in_before"]["acceptance"], [DONE])
+        self.assertEqual((self.of("1")["acceptance"], self.gaps()), ([summer], []))
+
+    def test_the_setting_or_the_ticket_changes_while_the_agent_works(self):
+        self.new()
+        self.meanwhile = lambda: self.turn_on(agent=None)
+        self.turn()
+        self.assertEqual(self.of("1")["scope"], [])
+        self.assertEqual(self.error, "prepare_not_approved")
+        self.meanwhile = None
+        self.turn_on()
+        self.assertEqual((self.row()["state"], self.row()["runs"]), ("waiting", 0))
+        self.assertEqual(self.turn(), 1)
+        self.offset += 300
+        self.sync()  # Without a recent read of the tracker nothing starts.
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.gaps(), [])
+
+    def test_a_text_the_factory_has_not_read_yet_waits_for_the_next_read(self):
+        self.new()
+        self.issue("1", body="Something else")
+        self.assertEqual(self.turn(), 0)
+        self.assertEqual(self.error, "ticket_changed")
+        self.sync()
+        self.assertEqual(self.turn(), 1)
+        self.assertEqual(self.packets[0]["text"], "Something else")
+
+    def test_tries_and_time_have_an_end(self):
+        self.new()
+        self.answers = ["broken"] * 9
+        for _ in range(5):
+            self.turn()
+        self.assertEqual(len(self.packets), 1)
+        self.new("2", title="Another")
+        self.turn_on(limits=dict(ticket_seconds=900, day_seconds=900))
+        before = len(self.packets)
+        with patch.object(ticket_start.Usage, "of", return_value=dict(tickets=set(), seconds=400, cash=0)):
+            self.turn()
+        self.assertEqual(len(self.packets), before)
+
+    def test_a_tracker_that_does_not_answer_is_tried_again_and_then_left_to_a_person(self):
+        self.new()
+        working, calls = self.reply, []
+
+        def down(*_):
+            calls.append(1)
+            raise core.Error("unavailable")
+
+        for _ in range(6):
+            self.reply = down
+            self.turn()
+            self.offset += 3600
+            self.reply = working  # The list still works.
+            self.sync()
+        self.assertEqual((len(calls), self.packets), (ticket_prepare.RUNS, []))
+        self.assertEqual(self.c.call("start.show", dict(project="shop2"))["filling"]["need_a_person"],
+                         [dict(ticket=self.of("1")["id"], why="unavailable", tries=3)])
+        self.new("2", title="Another")
+        self.assertEqual(self.turn(), 1)
+
+    def test_reading_takes_time_from_the_day_and_is_not_a_ticket(self):
+        self.new()
+        self.turn()
+        used = ticket_start.Usage(self.c).of("shop2")
+        self.assertEqual(len(used["tickets"]), 0)
+        self.assertIn("shop2", ticket_start.Usage(self.c).projects)
+
+    def test_only_an_unmetered_agent_for_this_project(self):
+        for extra in (dict(roles=["implementation"]), dict(projects=["shop"])):
+            self.c.call("profile.put", dict(dict(id="bad" + str(len(extra)) + next(iter(extra)), provider="external", roles=["foreman"],
+                                                 projects=["shop2"], image=IMAGE, authorized=True, argv=["true"],
+                                                 expires=core.now() + 10**6), **extra))
+        for profile in ("bad1roles", "bad1projects", "nobody"):
+            with self.assertRaises(core.Error):
+                self.turn_on(agent=dict(profile=profile, revision=1, until=core.now() + 999, seconds=60))
+
+
+# The inherited cases already run in their own module.
+for name in [n for n in dir(Case) if n.startswith("test_")]:
+    setattr(Case, name, None)
+
+
+def load_tests(loader, *_):
+    return loader.loadTestsFromTestCase(Prepare)
+
+
+if __name__ == "__main__":
+    unittest.main()
