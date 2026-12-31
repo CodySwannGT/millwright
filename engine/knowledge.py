@@ -12,6 +12,7 @@ from pathlib import Path
 
 import index_rows
 import intent
+import known
 import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
@@ -393,10 +394,8 @@ def words(value):
 
 
 def search(c, a, *, at=None):
-    import intake
     project = a["project"]
     idx = c.need("index", project)
-    at = now() if at is None else at
     phrase = words(a["query"])
     terms = set(phrase.split())
     limit = a.get("limit", 12)
@@ -408,36 +407,18 @@ def search(c, a, *, at=None):
               "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind in ("term", "decision", "claim", "question", "prd", "intake_question"):
-        for f in c.all(kind):
-            if f.get("project") != project:
-                continue
-            if kind == "intake_question" and not intake.told(f):
-                continue
-            if kind == "decision":
-                f = governing(c, f["id"], project, at)
-                if f is None:
-                    continue
-            if f.get("withdrawn") or (a.get("scope") and f.get("scope") != a["scope"]):
-                continue
-            if kind == "claim":
-                answer = governing(c, f["rule"], project, at)
-                if answer and answer["scope"] != f["scope"]:
-                    answer = None
-                state = ("unresolved" if not answer
-                         else "agrees" if answer["answer"] == f.get("value") else "disputed")
-                f = dict(f, standing=state, governing_revision=answer["rev"] if answer else None)
-            scope = canonical(f.get("scope"))
-            parts = []
-            for k in fields:
-                if k in f:
-                    parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
-            candidates.append((kind, f, scope, parts))
-            # Only direct matches expand. Do not cascade through terms in record order.
-            if kind == "term" and f.get("aliases"):
-                names = set(words([f["id"], f["aliases"]]).split())
-                if terms & names or terms.intersection(words(f.get("meaning", "")).split()):
-                    aliases.setdefault(scope, set()).update(names)
+    for kind, f in known.facts(c, project, a.get("scope"), at):
+        scope = canonical(f.get("scope"))
+        parts = []
+        for k in fields:
+            if k in f:
+                parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
+        candidates.append((kind, f, scope, parts))
+        # Only direct matches expand. Do not cascade through terms in record order.
+        if kind == "term" and f.get("aliases"):
+            names = set(words([f["id"], f["aliases"]]).split())
+            if terms & names or terms.intersection(words(f.get("meaning", "")).split()):
+                aliases.setdefault(scope, set()).update(names)
 
     def score(parts, expanded, decision=False):
         tokens = set(" ".join(parts).split())
@@ -813,6 +794,8 @@ def handle(c, op, a):
                     gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
+    if op == "ontology.ask":
+        return known.ask(c, a)
     if op == "ontology.search":
         return search(c, a)
     if op == "context":

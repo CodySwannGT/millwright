@@ -197,6 +197,7 @@ KNOWLEDGE = {
     "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
     "ontology.index": "Rebuild revision index {project}",
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
+    "ontology.ask": "Ask what is known, without internal details, for an agent anywhere {project,query,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
     "ontology.validate": "Check references and competing claims {project}",
     "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",

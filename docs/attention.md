@@ -8,6 +8,16 @@ A worker should see the applicable decision even if the search term never appear
 
 `documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. A paragraph that speaks of passwords or keys is kept. One that may hold such a value is left out, and `withheld` in the reply of `ontology index` counts these. An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 
+## Ask again during the work
+
+The assignment holds what matches the words of the ticket. A rule often turns up only halfway, under another name. So an agent can look it up while it works.
+
+- **An agent of the factory** finds `_known.md` beside the source: one line for each decision in force, word with its other names, answer from a person, goal, observation and open question of its project. It searches the file with the tools it already has. The file needs no connection and is thrown away with the container. It is missing when nothing is known, and for profiles that work without files.
+- **An agent outside**, connected to the [read-only MCP server](agent-first.md), calls `project_knowledge` with a question. It gets the same facts, with paragraphs and code from the source.
+- **On the command line** it is `ontology ask --project NAME --query TEXT`.
+
+All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. A line that may hold a credential is left out.
+
 ## Compare before limiting
 
 The default is `{"mode":"shadow","bytes":8192}` under the project's `policy.guidance`. All active lessons for the routed profile and applicable project and area still go to the local launch in their existing order. Millwright computes a bounded alternative on the same inputs. Inspect it on real tasks before opting in.
