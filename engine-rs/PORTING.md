@@ -90,6 +90,8 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   the affected operations out of `OWNER.ops` before the binary ships. Since 1.40.49,
   `guardrail.look` and `guardrail.record` (engine/guardrail_look.py) are served by Python this way;
   `guardrail.correct` and the kept-corrections logic (engine/guardrail_corrections.py) are ported.
+- `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
+  so paths stored through a linked home name the real folder in both engines.
 
 ## What stays Python
 
