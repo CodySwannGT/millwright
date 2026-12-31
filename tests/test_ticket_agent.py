@@ -7,7 +7,7 @@ from unittest.mock import patch
 from test_control import patch as diff, repo
 from test_runtime import IMAGE
 import test_ticket_start as shared
-from test_ticket_start import agents, core, ticket_start, work
+from test_ticket_start import agents, core, signals, ticket_start, work
 
 AGENT = """import json, pathlib, sys
 given = json.load(sys.stdin)
@@ -68,7 +68,7 @@ class Case(shared.Tracker):
         """What a real start would reserve. Nothing of it stays."""
         self.c.db.execute("SAVEPOINT who")
         try:
-            return work.economy.reserve(self.c, self.of(key), core.uid())
+            return work.economy.reserve(self.c, ticket_start.staffed(self.c, self.of(key)), core.uid())
         finally:
             self.c.db.execute("ROLLBACK TO who")
             self.c.db.execute("RELEASE who")
@@ -81,7 +81,7 @@ class Agents(Case):
         t = self.complete()
         self.assertEqual((t["authorized"], t["profile"], t.get("profiles")), (False, "offline", None))
         # Without an agent it waits and says so. It does not start and change nothing.
-        self.assertEqual(self.who(), ["no_agent"])
+        self.assertEqual(work.blockers(self.c, self.of("1")), ["no_agent"])
         with self.assertRaises(core.Error):
             self.c.call("run", dict(ticket=t["id"], until="commit"))
         self.assertEqual((self.of("1")["state"], self.of("1")["tries"], self.started.exists()), ("refined", 0, False))
@@ -159,20 +159,57 @@ class Agents(Case):
             if left:
                 self.assertEqual(self.reserved()["profile"], left)
 
+    def test_an_agent_that_expires_during_the_start_leaves_the_ticket_alone(self):
+        self.set()
+        self.sync()
+        self.agent(expires=core.now() + 30)
+        t = self.complete()
+        self.assertEqual(self.who(), ["writer"])
+        self.offset += 60
+        # The check before it still said yes.
+        with patch.object(work, "blockers", return_value=[]):
+            self.refused("no_agent", "claim", ticket=t["id"])
+            self.assertEqual(work.explain(self.c, self.of("1"), True)["reasons"], ["no_agent"])
+        self.assertEqual((self.of("1")["rev"], self.c.all("attempt"), self.c.all("reservation")), (t["rev"], [], []))
+
+    def far(self):
+        """A qualified worker on another machine that this project may use."""
+        p = self.c.need("project", "docs")
+        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(p["policy"], workers=["far"])))
+        self.c.put("worker", "far", dict(self.c.need("worker", "local"), id="far", roles=["implementation"], qualified=True))
+
+    def as_far(self):
+        self.c.role, self.c.actor = "worker", "far"
+        self.addCleanup(setattr, self.c, "role", "owner")
+        return patch.object(agents, "qualified")
+
+    def test_the_local_queue_leaves_it_to_a_worker_on_another_machine(self):
+        self.set()
+        self.sync()
+        t = self.complete()
+        self.far()
+        s = self.c.need("system", "instance")
+        self.c.put("system", "instance", dict(s, autonomous=True, paused=False))
+        with patch.object(agents, "qualified"), patch.object(signals, "http", side_effect=self.reply):
+            for _ in range(2):
+                self.c.call("tick", {})
+        self.assertEqual((self.of("1")["state"], self.of("1")["tries"], self.c.all("attempt")), ("refined", 0, []))
+        self.assertEqual(self.who(), ["no_agent"])
+        with self.as_far():
+            self.c.call("worker.pull", dict(ticket=t["id"], expected=self.of("1")["rev"]))
+        attempt, = self.c.all("attempt")
+        self.assertEqual((attempt["worker"], attempt["route"]["profile"], attempt["start"]["origin"]), ("far", "offline", "team"))
+        self.assertEqual(self.of("1")["state"], "implementing")
+
     def test_a_worker_on_another_machine_takes_none_that_an_agent_does(self):
         self.set()
         self.sync()
         t = self.complete()
-        p = self.c.need("project", "docs")
-        self.c.call("project.policy", dict(project="docs", expected=p["rev"], policy=dict(p["policy"], workers=["far"])))
-        self.assertEqual(self.who(), ["offline"])
+        self.far()
         self.agent()
         self.assertEqual(self.who(), ["writer"])
-        self.c.put("worker", "far", dict(self.c.need("worker", "local"), id="far", roles=["implementation"]))
-        self.c.role, self.c.actor = "worker", "far"
-        self.addCleanup(setattr, self.c, "role", "owner")
         import worker_chunks
-        with patch.object(agents, "qualified"):
+        with self.as_far():
             self.refused("denied", "worker.pull", ticket=t["id"], expected=t["rev"])
             with self.assertRaises(core.Error) as caught:
                 worker_chunks.permitted(self.c, self.of("1"))
