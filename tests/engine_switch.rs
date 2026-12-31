@@ -451,6 +451,52 @@ fn inexact_state_falls_back_to_python_and_is_recorded() {
     same_modes(&base, &python, &rust);
 }
 
+/// A reader 5 home has delivery lanes (engine/lanes.py), which Rust does not serve yet: every
+/// request falls back before any effect, is recorded as such, and Python's answer stands.
+#[test]
+fn reader_5_homes_are_served_by_python() {
+    let dir = Scratch::new("reader5");
+    let base = base(&dir.0, None);
+    let r = root();
+    seed_python(
+        &base,
+        &[
+            "-c",
+            "import os, sys; from pathlib import Path; sys.path.insert(0, sys.argv[1]); \
+             from core import Context; \
+             c = Context(Path(os.environ['MW_HOME']).resolve(), 'seed'); \
+             c.db.execute('pragma user_version=5'); c.unlock(); c.close()",
+            r.join("engine").to_str().unwrap(),
+        ],
+    );
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
+    for q in [
+        json!({"op": "status", "schema": 1, "args": {}, "request": "r5-1"}),
+        json!({"op": "list", "schema": 1, "args": {"kind": "project"}, "request": "r5-2"}),
+        json!({"op": "project.create", "schema": 1, "args": {"id": "demo"}, "request": "r5-3"}),
+        json!({"op": "lanes.status", "schema": 1, "args": {"project": "demo"}, "request": "r5-4"}),
+    ] {
+        let (p, out) = (rpc(&python, &q, true), rpc(&rust, &q, false));
+        let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
+        assert_eq!(mask(&p), mask(&out), "{q}");
+    }
+    let reasons: Vec<Value> = fallbacks(&rust)
+        .iter()
+        .map(|l| l["reason"].clone())
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            json!("store_reader_5_delivery_lanes"),
+            json!("store_reader_5_delivery_lanes"),
+            json!("store_reader_5_delivery_lanes"),
+            json!("unported"),
+        ]
+    );
+    assert_eq!(state(&python), state(&rust));
+}
+
 /// What a Rust-served request creates gets Python's modes: the controller's umask 077 applies
 /// in-process too, also to the Git commands it runs, when the operator's shell has umask 022.
 /// `project.adopt` makes Git mirrors and the intelligence repository in the home.
@@ -793,8 +839,10 @@ fn socket_controller_serves_in_process() {
             }
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
+        // Stopped also when an assertion below fails, so no controller outlives the test.
+        let server = Server(child);
         assert!(home.join("mw.sock").exists());
-        child
+        server
     };
     let mut servers = [start(&python, true), start(&rust, false)];
     let text = fs::read_to_string(root().join("engine-rs/shadow/core/basics.jsonl")).unwrap();
@@ -814,7 +862,7 @@ fn socket_controller_serves_in_process() {
     // At least two polls.
     std::thread::sleep(std::time::Duration::from_secs(7));
     for s in &mut servers {
-        terminate(s);
+        terminate(&mut s.0);
     }
     let lines = fallbacks(&rust);
     assert_eq!(
@@ -826,6 +874,17 @@ fn socket_controller_serves_in_process() {
         "requests served in Rust, one record for the poll"
     );
     assert!(fallbacks(&python).is_empty());
+}
+
+/// A controller under test, stopped when dropped.
+struct Server(std::process::Child);
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        if matches!(self.0.try_wait(), Ok(None)) {
+            terminate(&mut self.0);
+        }
+    }
 }
 
 /// Stop a controller with SIGTERM, as an operator's service manager does.

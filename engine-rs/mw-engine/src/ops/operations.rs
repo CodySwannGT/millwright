@@ -580,7 +580,7 @@ pub const KNOWLEDGE: &[(&str, &str)] = &[
     ),
     (
         "project.refresh",
-        "Fetch explicitly authorized source advances {project,expected}",
+        "Fetch explicitly authorized source advances {project,expected,branch_rules?}",
     ),
     ("discover", "List local repository metadata {paths:[]}"),
     (
@@ -1335,8 +1335,53 @@ pub const CODE_REVIEW: &[(&str, &str)] = &[
     ),
 ];
 
+/// `LANES` in operations.py: delivery lanes (engine/lanes.py), served by Python.
+pub const LANES: &[(&str, &str)] = &[
+    (
+        "lanes.adopt",
+        "Preview or adopt with a branch assessment {project,expected:0,settings,rules?,approve?}",
+    ),
+    (
+        "lanes.configure",
+        "Preview or approve a delivery policy {project,expected,lanes,rules?,approve?}",
+    ),
+    (
+        "lanes.submit",
+        "Open an unapproved ticket on a chosen target {project,expected,lane,ticket}",
+    ),
+    (
+        "lanes.grant",
+        "Preview or authorize this exact ticket on its branch {project,lane,ticket,expected,production,approve?}",
+    ),
+    (
+        "lanes.bind",
+        "Preview or assign a port to a synced issue {project,ticket,expected,issue,issue_expected,approve?}",
+    ),
+    (
+        "lanes.confirm",
+        "Review a reopened source for pending ports {project,lane,ticket,expected,production,reason,approve?}",
+    ),
+    (
+        "lanes.waive",
+        "Preview or waive an unlanded obligation {project,ticket,expected,reason,approve?}",
+    ),
+    (
+        "lanes.readiness",
+        "Read one project’s policy drift and outstanding ports {project}",
+    ),
+    (
+        "lanes.status",
+        "Read delivery targets and unresolved ports {project,ticket?}",
+    ),
+    (
+        "lanes.assess",
+        "Inspect adoption evidence without choosing a target {project,rules?}",
+    ),
+];
+
 /// `HANDLERS`: owning module, then its operations and descriptions.
 pub const HANDLERS: &[(&str, &[(&str, &str)])] = &[
+    ("lanes", LANES),
     ("assurance", ASSURANCE),
     ("code_review", CODE_REVIEW),
     ("execution", EXECUTION),

@@ -84,6 +84,24 @@ pub fn safe(v: &Value) -> Result<String, Error> {
     }
 }
 
+/// `lane_inventory.branch_name(value)`: a Git branch may contain a slash. Project, ticket and
+/// repository IDs may not.
+pub fn branch_name(v: &Value) -> Result<String, Error> {
+    let text = v.as_str().filter(|s| s.chars().count() <= 200);
+    let Some(text) = text else {
+        return Err(Error::new("invalid_branch", ""));
+    };
+    for part in text.split('/') {
+        mw_store::safe(part)?;
+        require(
+            !(part.ends_with('.') || part.ends_with(".lock")),
+            "invalid_branch",
+            "",
+        )?;
+    }
+    Ok(text.to_string())
+}
+
 /// `c.get(kind, id)` for an ID of any type.
 fn get_record(c: &Store, kind: &str, id: &Value) -> Result<Option<Value>, Error> {
     c.get_value(kind, id)
@@ -856,7 +874,7 @@ pub fn adopt(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         "",
     )?;
     let main = json!("main");
-    let branch = safe(get(a, "branch", &main)?)?;
+    let branch = branch_name(get(a, "branch", &main)?)?;
     let empty = json!({});
     let policy = get(a, "policy", &empty)?.clone();
     let mut policy = delivery_readiness_enroll(&policy, None)?;
@@ -2104,7 +2122,14 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 fn refresh(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    // Branch rules and delivery lanes go through `lane_policy.refreshed`: still Python's.
+    if py::within(a, &json!("branch_rules"))? {
+        return Err(Error::new(FALLBACK, "branch rules"));
+    }
     let mut p = need(c, "project", item(a, "project")?)?;
+    if py::within(&p, &json!("delivery_lane"))? || py::within(&p, &json!("lane_review"))? {
+        return Err(Error::new(FALLBACK, "delivery lanes"));
+    }
     require(
         py::eq(item(&p, "rev")?, item(a, "expected")?),
         "stale_revision",

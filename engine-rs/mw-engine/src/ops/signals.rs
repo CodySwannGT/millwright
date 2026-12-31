@@ -85,8 +85,9 @@ pub const ACTIONS: &[&str] = &[
 ];
 
 static NONE: Value = Value::Null;
-static SENSITIVE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(bearer |password[=:]|secret://|ghp_|sk-|@everyone|<!)"));
+static SENSITIVE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|@everyone|<!)")
+});
 static REPOSITORY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.-]+/[\w.-]+"));
 static MARKER: LazyLock<Regex> = LazyLock::new(|| Regex::new("mw-([a-f0-9]{64})"));
 static ADVISORY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"CVE-[0-9]{4}-[0-9]{4,91}"));
@@ -994,12 +995,62 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
 
 pub fn clean(text: &Value, limit: usize) -> Result<String, Error> {
     let ok = match text {
-        Value::String(s) => py::len(s) < 5000 && !SENSITIVE.is_match(s),
+        Value::String(s) => {
+            py::len(s) < 5000
+                && !SENSITIVE.is_match(s)
+                && !super::delivery_checks::inside_a_word(s.as_bytes())
+        }
         _ => false,
     };
     require(ok, "sensitive", "")?;
     let joined = py::split(text.as_str().unwrap_or_default()).join(" ");
     Ok(py::slice(&joined, None, Some(limit as i64)))
+}
+
+const LEFT_OUT: &str = "[title left out, it seems to hold a credential ";
+const NO_TITLE: &str = "[no title]";
+
+/// `heading(title)`: the title of one ticket. One that is blank or seems to hold a credential gets
+/// a note, and stops no other ticket.
+fn heading(title: &Value) -> Result<String, Error> {
+    let Value::String(raw) = title else {
+        return Err(Error::new("invalid_page", ""));
+    };
+    match clean(title, 500) {
+        Ok(t) if t.is_empty() => Ok(NO_TITLE.to_string()),
+        Ok(t) => Ok(t),
+        // `except Error`: core errors only, never a fallback to Python.
+        Err(e) if e.exception.is_none() && e.code != mw_store::FALLBACK => {
+            Ok(format!("{LEFT_OUT}{}]", &dig(&json!(raw))?[..12]))
+        }
+        Err(e) => Err(e),
+    }
+}
+
+/// `stands_in(title)`: whether this is exactly such a note. A real title may begin with the same
+/// words.
+fn stands_in(title: &Value) -> bool {
+    let Some(t) = title.as_str() else {
+        return false;
+    };
+    t == NO_TITLE
+        || t.strip_prefix(LEFT_OUT)
+            .and_then(|rest| rest.strip_suffix(']'))
+            .is_some_and(|h| {
+                h.len() == 12
+                    && h.bytes()
+                        .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            })
+}
+
+/// `t["title"] or NO_TITLE`.
+fn titled(t: &Value) -> Result<Value, Error> {
+    let title = at(t, "title")?;
+    Ok(if py::truthy(title) {
+        title.clone()
+    } else {
+        json!(NO_TITLE)
+    })
 }
 
 /// Detect overlapping issue numbers, including a bridge to the same named repository.
@@ -1144,7 +1195,7 @@ pub fn handoff(c: &mut Store, r: &Value, a: &Value) -> Result<Value, Error> {
                 )
                 && py::eq(&row.revision, at(link, "revision")?)
                 && py::eq(at(link, "revision")?, at(&ticket, "tracker_revision")?)
-                && py::eq(&json!(clean(&row.title, 500)?), at(&ticket, "title")?)
+                && py::eq(&json!(heading(&row.title)?), &titled(&ticket)?)
                 && py::eq(&json!(row.closed), at(&ticket, "external_closed")?)
                 && py::eq(&row.priority, at(&ticket, "priority")?)
                 && py::eq(&json!(dig(&row.body)?), get(link, "body_hash")?))
@@ -1335,7 +1386,7 @@ fn sync_pages(
     }
     let mut seen: Vec<Value> = Vec::new();
     for row in &rows {
-        let title = clean(&row.title, 500)?;
+        let title = heading(&row.title)?;
         let rev = &row.revision;
         require(
             matches!(rev, Value::String(s) if !s.is_empty()),
@@ -1369,7 +1420,7 @@ fn sync_pages(
         };
         let body_hash = dig(&row.body)?;
         if old_truthy && py::eq(at(&old, "revision")?, rev) {
-            let same = py::eq(at(&t, "title")?, &json!(title))
+            let same = py::eq(&titled(&t)?, &json!(title))
                 && py::eq(
                     py::get(&old, "body_hash", &json!(body_hash))?,
                     &json!(body_hash),
@@ -1400,7 +1451,16 @@ fn sync_pages(
         ];
         let differs = current.iter().zip(&wanted).any(|(a, b)| !py::eq(a, b));
         if differs || body_changed {
-            let changed = !py::eq(at(&t, "title")?, &json!(title)) || row.closed || body_changed;
+            // Before 1.40.52 a blank title was kept as it was. Its note is no other title.
+            let changed = !py::eq(&titled(&t)?, &json!(title)) || row.closed || body_changed;
+            // A new ticket takes its purpose from its title. A note stands there only until there
+            // is a real one.
+            let follow = stands_in(at(&t, "title")?) && py::eq(get(&t, "value")?, at(&t, "title")?);
+            let value = if follow {
+                json!(title)
+            } else {
+                get(&t, "value")?.clone()
+            };
             let source_changed = py::truthy(get(&t, "source_changed")?) || (old_truthy && changed);
             let version = py::add(
                 py::get(&t, "version", &json!(0))?,
@@ -1419,7 +1479,8 @@ fn sync_pages(
                 &with(
                     &t,
                     json!({
-                        "title": title, "priority": row.priority, "external_closed": row.closed,
+                        "title": title, "value": value, "priority": row.priority,
+                        "external_closed": row.closed,
                         "tracker_revision": rev, "dispute": false, "tracker_body_hash": body_hash,
                         "source_changed": source_changed, "version": version,
                         "authorized": authorized,
@@ -4050,6 +4111,38 @@ mod tests {
             assert_eq!(urlsplit(url, false).expect_err("fallback").code, FALLBACK);
             assert!(urlsplit(url, true).is_ok());
         }
+    }
+
+    /// `clean` and `heading` on titles with keys, words that end in "sk-" and blanks.
+    #[test]
+    fn headings_match_python() {
+        compare(
+            json!([
+                "Update the task-list view",
+                "desk-setup for the new office",
+                "sk-live key sk-abc",
+                "risk-assessment-for-the-quarterly-planning-cycle",
+                "task-a1b2c3d4e5f6g7h8i9j0k1",
+                "task-ABCDEFGHIJKLMNOPQRSTUVWXYZ",
+                "Ask-ABCDEFGHIJKLMNOPQRSTUVWXYZ0",
+                "\u{17f}k-hidden",
+                "1sk-x",
+                "\u{e9}sk-x",
+                "",
+                "   ",
+                "y".repeat(5000),
+                "Bearer abc",
+                "[no title]",
+                "[title left out, it seems to hold a credential 0123456789ab]",
+                5,
+                null
+            ]),
+            "[signals.heading(x), signals.stands_in(signals.heading(x))]",
+            |x| {
+                let h = heading(x)?;
+                Ok(json!([h, stands_in(&json!(h))]))
+            },
+        );
     }
 
     #[test]

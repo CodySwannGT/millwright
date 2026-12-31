@@ -22,7 +22,7 @@ use crate::py;
 use mw_core::{canonical, digest, sha256_hex};
 use mw_store::{Error, current_uid, require, uid};
 use regex::Regex;
-use regex::bytes::{NoExpand, Regex as BytesRegex};
+use regex::bytes::Regex as BytesRegex;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::fs;
@@ -55,12 +55,119 @@ pub const RUNTIME: &[&str] = &[
     "--env=PYTHONDONTWRITEBYTECODE=1",
     "--env=PYTHONHASHSEED=0",
 ];
-pub static SECRET: LazyLock<BytesRegex> = LazyLock::new(|| {
+/// `_WORD`: "sk-" also ends the first half of task-list and desk-setup. Behind another letter it is
+/// no key when only ordinary words and numbers follow. The counts are bounds, so that a long row of
+/// such words costs little time.
+const WORD: &str = r"(?:[A-Z]?[a-z]{1,30}(?:[A-Z][a-z]{1,30}){0,6}[0-9]{0,8}|[A-Z]{1,30}[0-9]{0,8}|[0-9]{1,12}[a-z]{0,3})";
+
+/// `_WORDS` without its closing look-ahead `(?![a-zA-Z0-9_-])`.
+fn words() -> String {
+    format!(r"{WORD}(?:[-_]{{1,3}}{WORD}){{0,60}}[-_]{{0,3}}")
+}
+
+/// `_GLUED`, as Python spells it.
+fn glued() -> String {
+    format!(r"sk-(?!{}(?![a-zA-Z0-9_-]))[a-zA-Z0-9_-]", words())
+}
+
+/// The whole of one run of key characters is ordinary words.
+static ORDINARY: LazyLock<BytesRegex> = LazyLock::new(|| {
+    regex::bytes::RegexBuilder::new(&format!(r"\A(?:{})\z", words()))
+        .size_limit(1 << 28)
+        .dfa_size_limit(1 << 26)
+        .build()
+        .expect("pattern")
+});
+/// The alternatives of `SECRET` that begin with something other than "sk-".
+static PLAIN_SECRET: LazyLock<BytesRegex> = LazyLock::new(|| {
     BytesRegex::new(
-        r"-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|(?:AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{32,}|sk-(?:proj-)?[a-zA-Z0-9_-]{32,})",
+        r"-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|AKIA[A-Z0-9]{16}|ghp_[A-Za-z0-9]{32,}",
     )
     .expect("pattern")
 });
+static SK: LazyLock<BytesRegex> = LazyLock::new(|| BytesRegex::new("sk-").expect("pattern"));
+
+fn key_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'-'
+}
+
+/// At `at`, just after "sk-": how many key characters follow, and whether `(?!_WORDS)` holds.
+///
+/// `_WORDS` consumes only key characters and must end where none follows, so it matches exactly
+/// when the whole run is ordinary words.
+fn key_run(data: &[u8], at: usize) -> (usize, impl Fn() -> bool + '_) {
+    let run = data[at..].iter().take_while(|b| key_byte(**b)).count();
+    (run, move || !ORDINARY.is_match(&data[at..at + run]))
+}
+
+/// `SECRET` from engine/delivery_checks.py. Python's pattern looks behind and ahead, which the
+/// `regex` crate cannot. Each alternative begins with its own literal, so Python's leftmost match
+/// is the earliest of the plain alternatives' match and the first "sk-" that holds a key.
+pub struct Secret;
+
+pub static SECRET: Secret = Secret;
+
+impl Secret {
+    /// `SECRET.pattern.decode()`.
+    pub fn as_str(&self) -> String {
+        format!(
+            r"-----BEGIN (?:OPENSSH |RSA |EC )?PRIVATE KEY-----|AKIA[A-Z0-9]{{16}}|ghp_[A-Za-z0-9]{{32,}}|(?<![a-zA-Z0-9])sk-[a-zA-Z0-9_-]{{32,}}|{}{{32,}}",
+            glued()
+        )
+    }
+
+    /// `SECRET.search(data, from)` as a byte range.
+    fn find_at(&self, data: &[u8], from: usize) -> Option<(usize, usize)> {
+        let plain = PLAIN_SECRET
+            .find_at(data, from)
+            .map(|m| (m.start(), m.end()));
+        let limit = plain.map_or(data.len(), |p| p.0);
+        let mut at = from;
+        while let Some(m) = SK.find_at(data, at) {
+            let start = m.start();
+            if start >= limit {
+                break;
+            }
+            let (run, unusual) = key_run(data, m.end());
+            // `(?<![a-zA-Z0-9])sk-[a-zA-Z0-9_-]{32,}`, then `sk-(?!_WORDS)[a-zA-Z0-9_-]{32,}`:
+            // both take the same greedy run.
+            let behind = start
+                .checked_sub(1)
+                .is_some_and(|b| data[b].is_ascii_alphanumeric());
+            if run >= 32 && (!behind || unusual()) {
+                return Some((start, m.end() + run));
+            }
+            at = start + 1;
+        }
+        plain
+    }
+
+    /// `bool(SECRET.search(data))`.
+    pub fn is_match(&self, data: &[u8]) -> bool {
+        self.find_at(data, 0).is_some()
+    }
+
+    /// `SECRET.sub(b"[redacted]", data)`.
+    pub fn redact(&self, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(data.len());
+        let mut at = 0;
+        while let Some((start, end)) = self.find_at(data, at) {
+            out.extend_from_slice(&data[at..start]);
+            out.extend_from_slice(b"[redacted]");
+            at = end;
+        }
+        out.extend_from_slice(&data[at..]);
+        out
+    }
+}
+
+/// `bool(INSIDE_A_WORD.search(data))`: `sk-(?!_WORDS)[a-zA-Z0-9_-]{20}`.
+pub fn inside_a_word(data: &[u8]) -> bool {
+    SK.find_iter(data).any(|m| {
+        let (run, unusual) = key_run(data, m.end());
+        run >= 20 && unusual()
+    })
+}
 /// Python's `$` (end, or before a final newline) is spelled out for Rust's `regex`.
 pub static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -395,7 +502,7 @@ pub fn cmd(
     log.seek(SeekFrom::Start(0))
         .map_err(|e| os_error(&e, None))?;
     log.read_to_end(&mut data).map_err(|e| os_error(&e, None))?;
-    let data = SECRET.replace_all(&data, NoExpand(b"[redacted]"));
+    let data = SECRET.redact(&data);
     let data = String::from_utf8_lossy(&data).into_owned();
     if check {
         require(
@@ -2130,6 +2237,90 @@ mod tests {
 
     fn hex(b: &[u8]) -> String {
         b.iter().map(|x| format!("{x:02x}")).collect()
+    }
+
+    /// `SECRET.sub`, `SECRET.search` and `INSIDE_A_WORD.search` against Python's `re` on keys,
+    /// ordinary hyphenated words behind "sk-", and generated text around "sk-".
+    #[test]
+    fn secret_matches_python() {
+        let mut cases: Vec<Vec<u8>> = [
+            "sk-abcdefghijklmnopqrstuvwxyz0123456789",
+            "task-listing-and-more-words-than-you-can-count",
+            "desk-setupGuideForTheNewOfficeBuildingFloor2",
+            "task-Abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+            "task-abcdefghijklmnopqrstuvwxyzabcdefghijklmnop",
+            "xsk-proj-QWERTYUIOPasdfghjklZXCVBNM1234567890",
+            "risk-assessment-for-the-quarterly-planning-cycle-v2",
+            "ask-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789__--",
+            // Split so this source holds no key a secret check would refuse.
+            concat!(
+                "AKIA",
+                "ABCDEFGHIJKLMNOP and ghp_",
+                "abcdefghijklmnopqrstuvwxyz0123456789"
+            ),
+            "-----BEGIN PRIVATE KEY-----\nsk-",
+            "sk-sk-sk-abcdefghijklmnopqrstuvwxyz0123456789abc",
+            "task-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
+            "task-123456789012abc-123456789012abc-x",
+            "task-ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG-word",
+        ]
+        .iter()
+        .map(|s| s.as_bytes().to_vec())
+        .collect();
+        cases.push(b"bisk-\xff\xfeabcdefghijklmnopqrstuvwxyz0123456789".to_vec());
+        let long: String = (0..70).map(|i| format!("word{i}-")).collect();
+        cases.push(format!("task-{long}").into_bytes());
+        cases.push(format!("task-{long}{long}").into_bytes());
+        // Generated: a small alphabet around "sk-", so the edges of every rule come up.
+        let parts: [&[u8]; 14] = [
+            b"sk-",
+            b"a",
+            b"bc",
+            b"Word",
+            b"ABC",
+            b"12",
+            b"x9",
+            b"-",
+            b"_",
+            b"--",
+            b" ",
+            b"Q",
+            b"lowercaseletters",
+            b"\xe9",
+        ];
+        let mut seed: u64 = 0x5eed;
+        for _ in 0..3000 {
+            let mut text = Vec::new();
+            for _ in 0..(seed % 40 + 8) {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                text.extend_from_slice(parts[(seed >> 33) as usize % parts.len()]);
+            }
+            cases.push(text);
+        }
+        let script = "import json, sys\nsys.path.insert(0, sys.argv[1])\nimport delivery_checks as d\n\
+            out = []\nfor h in json.load(sys.stdin):\n    b = bytes.fromhex(h)\n    \
+            out.append([d.SECRET.sub(b'[redacted]', b).hex(), bool(d.SECRET.search(b)), \
+            bool(d.INSIDE_A_WORD.search(b))])\nprint(json.dumps(out))\n";
+        let engine = root().join("engine");
+        let scratch = Scratch::new("secret-twin");
+        let request = json!(cases.iter().map(|c| hex(c)).collect::<Vec<_>>());
+        let out = run_python(
+            &["-c", script, engine.to_str().expect("path")],
+            request.to_string().as_bytes(),
+            &scratch.0,
+        );
+        let want: Vec<Value> = serde_json::from_slice(&out).expect("python output");
+        assert_eq!(want.len(), cases.len());
+        for (case, want) in cases.iter().zip(&want) {
+            let got = json!([
+                hex(&SECRET.redact(case)),
+                SECRET.is_match(case),
+                inside_a_word(case)
+            ]);
+            assert_eq!(&got, want, "{}", String::from_utf8_lossy(case));
+        }
     }
 
     fn unhex(s: &str) -> Vec<u8> {

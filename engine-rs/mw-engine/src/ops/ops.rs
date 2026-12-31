@@ -2736,6 +2736,27 @@ fn restore_from(
         }
         require(ok, "INCOMPATIBLE", "")?;
     }
+    // `lanes.check_restore(c, version, projects)`: below reader 5 an archive holds no delivery lanes.
+    // Reader 5 archives were handed to Python in `import_database`.
+    let mut lanes = !c.all("lane")?.is_empty()
+        || !c.all("lane_link")?.is_empty()
+        || !c.all("lane_landing")?.is_empty();
+    for project in &projects {
+        lanes = lanes
+            || py::within(project, &json!("lane_review"))?
+            || py::within(project, &json!("delivery_lane"))?;
+    }
+    lanes = lanes
+        || c.db()
+            .prepare("select 1 from events where kind='lane' limit 1")
+            .and_then(|mut s| s.exists([]))
+            .map_err(py::sql_error)?;
+    for t in c.all("ticket")? {
+        lanes = lanes
+            || py::within(&t, &json!("lane_grant"))?
+            || py::within(&t, &json!("lane_source"))?;
+    }
+    require(!lanes, "INCOMPATIBLE", "")?;
     super::index_rows::check_restore(c, p, version)?;
     let old_home = string(py::item(&meta, "home")?)?.to_string();
     let from = format!("{old_home}/");
@@ -2882,7 +2903,9 @@ fn import_database(c: &mut Store, p: &Path, meta: &Value, ledger: &str) -> Resul
     let version: i64 = src
         .query_row("pragma user_version", [], |r| r.get(0))
         .map_err(sql)?;
-    let compatible = (1..=4).contains(&version) && {
+    // `type(meta["schema"]) is int`: a float, bool or text schema is no archive format.
+    let integer = matches!(py::item(meta, "schema")?, Value::Number(n) if n.is_i64() || n.is_u64());
+    let compatible = integer && (1..=5).contains(&version) && {
         let schema = py::item(meta, "schema")?;
         if version == 1 {
             py::eq(schema, &json!(1)) || py::eq(schema, &json!(2))
@@ -2891,6 +2914,11 @@ fn import_database(c: &mut Store, p: &Path, meta: &Value, ledger: &str) -> Resul
         }
     };
     require(compatible, "INCOMPATIBLE", "")?;
+    // A reader 5 archive carries delivery lanes, whose obligations `lanes.check_restore` verifies:
+    // still Python's. This transaction rolls back and nothing outside the database has changed.
+    if version == 5 {
+        return Err(Error::new(FALLBACK, "archive with delivery lanes"));
+    }
     if (2..=4).contains(&version) {
         c.db()
             .execute_batch(&format!("pragma user_version={version}"))

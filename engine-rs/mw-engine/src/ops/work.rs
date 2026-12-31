@@ -428,6 +428,17 @@ const SUBMIT_KEYS: &str = "priority dependencies rules acceptance verification s
 
 pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
     let project = need(c, "project", at(a, "project")?)?;
+    // `a.keys() & {"lane", "lane_grant", "lane_source"}`: lane tickets come from lanes.submit.
+    let Value::Object(keys) = a else {
+        return Err(Error::raised("AttributeError"));
+    };
+    require(
+        !["lane", "lane_grant", "lane_source"]
+            .iter()
+            .any(|k| keys.contains_key(*k)),
+        "use_lanes_submit",
+        "",
+    )?;
     worker_policy::validate(a)?;
     let has_execution = py::within(a, &s("execution"))?;
     if has_execution {

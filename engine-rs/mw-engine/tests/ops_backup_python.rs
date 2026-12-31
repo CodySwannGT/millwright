@@ -1486,7 +1486,7 @@ runpy.run_path(script, run_name="__main__")
             .display()
             .to_string()
     );
-    let cases: [(&str, &str, &str, &str); 13] = [
+    let cases: [(&str, &str, &str, &str); 16] = [
         (
             "instance",
             "meta['instance'] = '0' * 32",
@@ -1495,6 +1495,25 @@ runpy.run_path(script, run_name="__main__")
         ),
         ("schema", "meta['schema'] = 99", "", "INCOMPATIBLE"),
         ("schema-text", "meta['schema'] = '2'", "", "INCOMPATIBLE"),
+        // Archive format 6: the schema must be an int, not merely equal to one.
+        (
+            "schema-float",
+            "meta['schema'] = float(meta['schema'])",
+            "",
+            "INCOMPATIBLE",
+        ),
+        ("schema-bool", "meta['schema'] = True", "", "INCOMPATIBLE"),
+        // Below reader 5 an archive holds no delivery lanes (lanes.check_restore).
+        (
+            "lane-below-5",
+            "",
+            "if m.name.endswith('state.db'):\n    import os, sqlite3, tempfile\n    \
+             f = tempfile.NamedTemporaryFile(delete=False)\n    f.write(data)\n    f.close()\n    \
+             con = sqlite3.connect(f.name)\n    \
+             con.execute(\"insert into records values ('lane', 'x', '{}')\")\n    \
+             con.commit()\n    con.close()\n    data = open(f.name, 'rb').read()\n    os.unlink(f.name)",
+            "INCOMPATIBLE",
+        ),
         (
             "fence-length",
             "meta['fence'] = 'short'",
@@ -1549,6 +1568,33 @@ runpy.run_path(script, run_name="__main__")
     for (label, meta, member, reason) in cases {
         refuse(label, crafted(label, meta, member), &|| {}, reason);
     }
+    // A reader 5 archive (format 6) carries delivery lanes: Rust declines it before any effect,
+    // so Python answers. This one has no lane state, which Python refuses.
+    let reader5 = crafted(
+        "reader-5",
+        "meta['schema'] = 6",
+        "if m.name.endswith('state.db'):\n    import os, sqlite3, tempfile\n    \
+         f = tempfile.NamedTemporaryFile(delete=False)\n    f.write(data)\n    f.close()\n    \
+         con = sqlite3.connect(f.name)\n    con.execute('pragma user_version=5')\n    \
+         con.commit()\n    con.close()\n    data = open(f.name, 'rb').read()\n    os.unlink(f.name)",
+    );
+    twins.reset();
+    let untouched = twins.state();
+    assert!(
+        mw_engine::dispatch(&reader5, &root(), &twins.target_home(), false).is_err(),
+        "Rust declines a reader 5 archive"
+    );
+    same(
+        &twins.state(),
+        &untouched,
+        "reader-5: nothing changed before the fallback",
+    );
+    let restored = python(&twins.target_home(), &reader5, "restore");
+    assert_eq!(
+        restored["reason"],
+        json!("INCOMPATIBLE"),
+        "Python refuses it: {restored}"
+    );
 
     // ---- Offboard: the same idle home retired by each side.
     let idle_live = scratch.join("idle");

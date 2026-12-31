@@ -659,10 +659,7 @@ true,
 }
 ],
 "expect": {
-"error": [
-"INCOMPATIBLE",
-""
-]
+"ok": null
 },
 "after": []
 },
@@ -676,7 +673,10 @@ true,
 }
 ],
 "expect": {
-"ok": null
+"error": [
+"INCOMPATIBLE",
+""
+]
 },
 "after": []
 },
@@ -694,7 +694,10 @@ true,
 }
 ],
 "expect": {
-"ok": null
+"error": [
+"INCOMPATIBLE",
+""
+]
 },
 "after": []
 },
@@ -1853,7 +1856,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"baf8dbdac7244f7ffa06e38f62c9766dafa3842a9aede3a2382fdab47b6fdcd1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"3d005652ab5546f3fda2ad3f505eb450572c8dad5a8cff7333966d1dcab991bc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2039,7 +2042,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"19efc255b433611c716c294360006d5037b5aa5dca9093a2f55e6edf9cd93dfb\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"cf21f9fb488124b4cab0af3e788f918571cdce7467510a9d02fff0780298e4af\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2140,7 +2143,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"27a1cb08dd6fe4a708b6afe7ea47f5a115d075518f3419a594756282668622f6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"5995414552ebc6cb2e7682d96be9a46e1e8e89590228722f455c12d6e67f3a32\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2241,7 +2244,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"a747fefa8671e7fa85f6f304a1efc36bcc5f08a445bf3696551dc4b46aca76fc\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"e842d7005019aacafca7c6db0b5c57600ee8a03ac242f6a3f8ae70565a5b57a1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2339,7 +2342,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"433f0f678e8b617b2b2a5d283334c9e59b15e8961f2d367c26809144813ea2bd\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"eaa1451fb8ba9210e9f063024724b7edb04e8c515dfa593a10c725cae47225e9\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2399,7 +2402,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"b158576584e57c26c1958ed7597b2e9334b345ac4fab34fb141fb1064ac3580a\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"07af7edcf64d0be8ed626684c702f25df28a9d560a9a2c78d3b20ab9d7b0a6a6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2456,7 +2459,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"a6f0df99ee05f25d2dc6f16d958ab86d767fe92a0fa2d6c5f3034bb0ce8e2ced\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"c8a238321ec94ebbfc3425a9de26c5605bed4bde13b0278394d609cdccf42df5\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ]
 ],
 "expect": {
@@ -2513,7 +2516,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"1edbefed78e7b6643016d56ef7d6b5cc84627b82eac560327fb31f240f5fed35\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"b2e9374bac9dd8967f04c272330b535a6a65ae3d517dc2e7dab27c4a83a45777\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2576,7 +2579,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"dc5566cf7ec72c8d39bc70af437d40b5ef08ddb6ce638d0e47954d999f978816\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"cb6879a12a2ab30f165402a9a6c7409011c0d27879051e8251f355263a563803\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2638,7 +2641,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"919332a6d57226de92d7e6f5ac201bd31e614e9442b68fb9da0c777b1d5dd821\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"64ca9ac2e35b97b6a9cb0786c55987069ac7063e7928a957ac9df381e8d81200\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2696,7 +2699,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"701cef2cdecd957a90e3aef92babbe56894db96b1095bab7314788baf5189513\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"33090858a96806991b226bdd9da512754bda90a950d640e3ec9e8d201d65c0b1\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2758,7 +2761,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"c7be7bd4a4482431cb124109f4e803d33255f3299b75831b7e9e98bf017694f0\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"5e080b4c11dafb7e19ea9c75dcf9092b31fee367421b745a3bd4dc4c09b2b227\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2818,7 +2821,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"7e8adde7124275a3e8abd879476a2130d5b9a820ee45e80bbf748f2956290d43\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"645229c59ac59dbfec717d7aef23815f505bee31ac260051689372aa3798e590\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,
@@ -2874,7 +2877,7 @@ true,
 4,
 "writer",
 "primary",
-"{\"authority\":\"ef6b07dfc576f70270a966d095383d0f8a46c813e80320e5e7151cd90e6d6df6\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
+"{\"authority\":\"41d2506f6b563cca69bf8114864dbe98fc80325e5987bdbaec06f4ab31bfa426\",\"id\":\"primary\",\"rev\":1,\"updated\":1767000000}"
 ],
 [
 5,

@@ -279,7 +279,11 @@ impl Store {
             .db
             .query_row("pragma user_version", [], |r| r.get(0))
             .map_err(sql)?;
-        require((0..=4).contains(&version), "schema", "")?;
+        require((0..=5).contains(&version), "schema", "")?;
+        // Reader 5 marks a home with delivery lanes (engine/lanes.py, lane_policy.py): still Python's.
+        if version == 5 {
+            return Ok(Some("reader 5 delivery lanes"));
+        }
         self.snapshot = snapshot && self.get("writer", "primary")?.is_some();
         if self.snapshot {
             self.db.execute_batch("PRAGMA query_only=ON").map_err(sql)?;

@@ -222,6 +222,12 @@ pub fn mkdir_parents(path: &Path, mode: u32) -> Result<(), Error> {
 /// drafts.
 pub fn expand(directory: &Path, meta: &Value) -> Result<(), Error> {
     let schema = py::at(meta, "schema")?;
+    // `type(meta["schema"]) is int`
+    require(
+        matches!(schema, Value::Number(n) if n.is_i64() || n.is_u64()),
+        "INCOMPATIBLE",
+        "",
+    )?;
     if py::eq(schema, &serde_json::json!(1)) {
         require(
             !py::within(meta, &serde_json::json!("copies"))?,
@@ -230,7 +236,7 @@ pub fn expand(directory: &Path, meta: &Value) -> Result<(), Error> {
         )?;
         return Ok(());
     }
-    let known = [2, 3, 4, 5]
+    let known = [2, 3, 4, 5, 6]
         .iter()
         .any(|n| py::eq(schema, &serde_json::json!(n)));
     let copies = match py::get_opt(meta, "copies")? {
