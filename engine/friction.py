@@ -21,7 +21,7 @@ CATEGORIES = {
                      "unverified_acceptance", "source_changed", "invalid_scope", "missing_recovery", "missing_budget", "prd_revision", "prd_coverage"},
     "attempt_limit": {"attempt_limit"},
     "worker": {"revoked", "commission_required"},
-    "capacity": {"capacity", "worker_busy"},
+    "capacity": {"capacity", "worker_busy", "machine_busy"},
     "verification": {"ci_backpressure"},
 }
 STATIC = {r: category for category, reasons in CATEGORIES.items() for r in reasons}

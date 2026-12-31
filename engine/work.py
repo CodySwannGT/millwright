@@ -173,6 +173,11 @@ def dependency(c, t, key):
     return None
 
 
+SESSION = 1 << 30  # Memory that agents.native allows one session.
+SPARE = 512 << 20  # For the checks and the factory itself.
+SETTLES = 60
+
+
 class _QueueReads:
     """Share record reads only within one queue scan. Never retain an eligibility decision."""
 
@@ -186,6 +191,20 @@ class _QueueReads:
     @cached_property
     def active(self):
         return [a for a in self.c.all("attempt") if a["state"] == "active"]
+
+    @cached_property
+    def machine_busy(self):
+        """Whether this machine is too busy for one more session. It always takes the first one."""
+        import metric_events
+
+        here = [a for a in self.active if a["worker"] == "local"]
+        if not here:
+            return False
+        # What started a moment ago does not show in the measurements yet.
+        coming = 1 + sum(now() - a["started"] < SETTLES for a in here)
+        host = metric_events.host_sample(self.c.home)
+        return (host.get("host.load", 0) + coming > (os.cpu_count() or 1)
+                or host.get("host.available_bytes", float("inf")) < coming * SESSION + SPARE)
 
     @cached_property
     def running(self):
@@ -355,6 +374,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("capacity")
     if sum(now() - updated < 600 for updated in reads.running) >= s["slots"]:
         reasons.append("ci_backpressure")
+    if s["autonomous"] and worker == "local" and reads.machine_busy:
+        reasons.append("machine_busy")
     for x in active:
         o = c.need("ticket", x["ticket"])
         if o["project"] == t["project"] and (
@@ -473,6 +494,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("complete tracker or signal reconciliation")
         elif reason.startswith("conflict:") or reason in ("worker_busy", "capacity", "ci_backpressure"):
             wake.append("lease or check completion")
+        elif reason == "machine_busy":
+            wake.append("less load or more free memory on this machine")
         elif ":" in reason:
             wake.append("dependency or target branch change")
         elif reason in ("budget_exhausted", "storage_pressure", "storage_budget", "no_eligible_profile"):

@@ -24,7 +24,7 @@ from unittest.mock import patch
 sys.path.insert(0, sys.argv[2])
 import agents, core, work
 work.TURN = .05
-with patch.object(agents, "qualified"):
+with patch.object(agents, "qualified"), patch("metric_events.host_sample", return_value={}):
     for _ in range(400):
         c = core.Context(Path(sys.argv[1]), core.uid(), False)
         try:
@@ -57,6 +57,9 @@ class Slots(unittest.TestCase):
         self.addCleanup(c._writer_lock.close)
         self.enterContext(mock.object(work, "TURN", 0))
         self.enterContext(mock("agents.qualified"))
+        self.host = {"host.load": 0, "host.available_bytes": 64 << 30}
+        self.enterContext(mock("metric_events.host_sample", side_effect=lambda _: self.host))
+        self.enterContext(mock("os.cpu_count", return_value=8))
         repo(self.root / "src", FILES)
         c.call("project.adopt", dict(id="docs", repos={"site": str(self.root / "src")},
                                      policy=dict(static_only=True)))
@@ -223,6 +226,45 @@ class Slots(unittest.TestCase):
             with self.subTest(wrong), self.assertRaises(Error) as raised:
                 configure(local_slots=wrong)
             self.assertEqual(raised.exception.code, "capacity")
+
+    def test_a_busy_machine_takes_no_further_ticket(self):
+        slot = self.begin(1)
+        self.ticket(2)
+        self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), started=now() - 600))
+        for host in ({"host.load": 7.5}, {"host.load": 1, "host.available_bytes": (1536 << 20) - 1}):
+            with self.subTest(host):
+                self.host = host
+                self.assertEqual(self.c.call("dispatch", {})["state"], "idle")
+                seen = self.c.call("explain", dict(ticket="T2"))
+                self.assertEqual((seen["reasons"], seen["next"]),
+                                 (["machine_busy"], "less load or more free memory on this machine"))
+        self.host = {"host.load": 7, "host.available_bytes": 1536 << 20}
+        self.assertEqual(self.c.call("dispatch", {})["ticket"], "T2")
+
+    def test_a_session_that_just_started_counts_in_full(self):
+        slot = self.begin(1)
+        self.ticket(2)
+        for host in ({"host.load": 6.5}, {"host.load": 0, "host.available_bytes": 2 << 30}):
+            with self.subTest(host):
+                self.host = host
+                self.assertEqual(self.c.call("explain", dict(ticket="T2"))["reasons"], ["machine_busy"])
+        self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), started=now() - 60))
+        self.assertEqual(self.c.call("explain", dict(ticket="T2"))["reasons"], [])
+
+    def test_a_busy_machine_still_works_on_one_ticket_and_does_what_a_person_asks(self):
+        self.host = {"host.load": 99, "host.available_bytes": 0}
+        self.ticket(1)
+        self.assertEqual(self.c.call("tick", {})["state"], "completed")
+        self.begin(2)
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=False))
+        self.ticket(3)
+        self.assertEqual(self.c.call("run", dict(ticket="T3"))["state"], "completed")
+
+    def test_a_machine_that_reports_nothing_is_not_held_back(self):
+        self.begin(1)
+        self.ticket(2)
+        self.host = {}
+        self.assertEqual(self.c.call("dispatch", {})["ticket"], "T2")
 
     def test_one_slot_a_pause_or_manual_mode_change_nothing(self):
         self.begin(1)

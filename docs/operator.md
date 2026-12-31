@@ -85,7 +85,7 @@ Discovery uses the client's authorized AWS CLI v2 identity. It reads the caller,
 | publicIpv4 | Defaults to false for private egress. For a low-cost host, explicitly enable this on the foundation and host. Requires a direct internet gateway route. The instance gets a temporary public address with zero inbound rules. |
 | cpuCredits | `standard` (default) or `unlimited`, for T3 and T3a hosts only. Unlimited avoids throttling at the baseline and bills CPU use above it. The plan shows the monthly ceiling, and the stack adds an alarm for charged surplus credits. |
 | bucket | An existing private same-account and same-region bucket permitting the scoped bundle upload with SSE-S3. Keep public access blocked. |
-| slots | Maximum concurrent work capacity. The agent should check this against memory, CPU and expected workloads. |
+| slots | The most tickets the factory may work on at once. It starts fewer while the machine is busy or short of memory. |
 | agents | Zero or more of `claude` and `codex`. AWS setup installs the selected host clients. Readiness checks for authorized, probed worker profiles separately. |
 | projects, routes | Expected IDs for onboarding. These selections give no permission to copy repositories, enable routes or access providers. |
 | sshKey, tailscaleParameter, rex | Optional Ed25519 public key without a comment, a path to a one-use Tailscale auth key in an SSM SecureString under the default key, and a boolean for Rex. Rex requires the public key. The stack has zero inbound rules. Use Tailscale or a preauthorized private transport such as a Session Manager tunnel. |
