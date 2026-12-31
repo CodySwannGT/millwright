@@ -150,6 +150,8 @@ def recall(c, record):
         # What was said about the other question after this answer had no part in it.
         replaced = others[name] if said and said["at"] <= later["updated"] else None
         held, before = _taken_in(held, before, later, replaced) if held else later, later
+    if held and before["rev"] != record["rev"]:
+        held = _taken_in(held, before, record, None)  # The event of the current answer is the damaged one.
     return dict(held or record, recalled=True)
 
 

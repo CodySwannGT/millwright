@@ -1242,6 +1242,16 @@ class Corrections(Case):
             found = self.question("security.attack")
         self.assertEqual((found["state"], found["said"]["note"]), ("unknown", self.WORD))
 
+    def test_a_damaged_latest_event_leaves_the_current_answer_in_place(self):
+        self.correct()
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.rolled_back(state="missing", why="Looked twice", respondent_kind="agent")
+        self.c.db.execute("UPDATE events SET data='{not json' WHERE seq=(SELECT max(seq) FROM events "
+                          "WHERE kind='guardrail_answer')")
+        found = self.question("security.attack")
+        self.assertEqual((found["revision"], found["why"], found["said"]["note"]), (3, "Looked twice", self.WORD))
+        self.answer(state="missing", expected=found["revision"], respondent_kind="agent")
+
     def test_an_update_keeps_the_last_word_when_the_clock_stepped_back(self):
         """Everything here was recorded by 1.40.48. Nothing was rolled back."""
         at = core.now() - 100
