@@ -323,11 +323,11 @@ def record(c, p, a, context, alone=False):
     for q in {*held["asked"], *done} & set(rows):
         revision = rows[q]["revision"]
         if q in done:
-            # A row recorded by a version that kept no marks gets one now, if nobody has touched it since.
-            if q not in held["done"] or q not in seen and revision == done[q]:
+            # An earlier call, or a version that kept no marks, recorded the others. Leaving those costs one look.
+            if q not in held["done"]:
                 looked[q] = _mark(rows[q])
-        elif tried.get(q) == revision:
-            looked[q] = shown.get(q) or _mark(rows[q])
+        elif q in shown and tried.get(q) == revision:
+            looked[q] = shown[q]
         elif revision == held["expected"].get(q, 0):
             still_open[q] = revision
     c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},

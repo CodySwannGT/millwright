@@ -237,29 +237,43 @@ class Watch(shared.Case):
         def proof_ran_out():
             self.clock[0] += 40 * DAY
 
-        for change in (person, proof_ran_out):
-            for again in ("load.speed", "running.alarms"):
-                with self.subTest(change.__name__, again=again), tempfile.TemporaryDirectory() as folder:
-                    for kind in ("guardrail_answer", "guardrail_look"):
-                        self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
-                    proof = self.ran(until=self.clock[0] + 30 * DAY)
-                    rows = {"load.speed": self.row("load.speed", "covered", evidence=[proof]),
-                            "running.alarms": self.row("running.alarms")}
-                    hand = Path(folder).resolve() / "look"
-                    look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+        # The first part may have been recorded by 1.40.49, which kept no marks.
+        cases = [(change, again, legacy, between) for change in (person, proof_ran_out)
+                 for again in ("load.speed", "running.alarms") for legacy in (False, True) for between in (False, True)]
+        for change, again, legacy, between in cases:
+            with self.subTest(change.__name__, again=again, legacy=legacy, between=between), \
+                    tempfile.TemporaryDirectory() as folder:
+                for kind in ("guardrail_answer", "guardrail_look"):
+                    self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                proof = self.ran(until=self.clock[0] + 30 * DAY)
+                rows = {"load.speed": self.row("load.speed", "covered", evidence=[proof]),
+                        "running.alarms": self.row("running.alarms"), "security.code": self.row("security.code")}
+                hand = Path(folder).resolve() / "look"
+                look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
 
-                    def send(question):
-                        (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[rows[question]])))
-                        return self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
+                def send(question):
+                    (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[rows[question]])))
+                    return self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
 
-                    send("load.speed")
-                    before = self.view()["examination"]["due"]
-                    change()
-                    self.assertEqual(self.question("load.speed")["next"], "look" if change is person else "recheck")
-                    self.assertEqual(self.view()["examination"]["due"], before + 1)
-                    self.assertEqual(send(again)["already"], ["load.speed"] if again == "load.speed" else [])
-                    self.assertEqual(self.view()["examination"]["due"], before + (again == "load.speed"))
-                    self.assertIn("load.speed", self.due())
+                send("load.speed")
+                if legacy:
+                    self.recorded_by_149()
+                if between:
+                    send("security.code")
+                before = self.view()["examination"]["due"]
+                change()
+                self.assertEqual(self.question("load.speed")["next"], "look" if change is person else "recheck")
+                self.assertEqual(self.view()["examination"]["due"], before + 1)
+                self.assertEqual(send(again)["already"], ["load.speed"] if again == "load.speed" else [])
+                self.assertEqual(self.view()["examination"]["due"], before + (again == "load.speed"))
+                self.assertIn("load.speed", self.due())
+
+    def recorded_by_149(self):
+        """Leave the look as 1.40.49 keeps it: which source, what it asked and what it recorded."""
+        data = json.loads(self.c.db.execute("SELECT data FROM records WHERE kind='guardrail_look'").fetchone()[0])
+        for key in set(data) - {"project", "look", "pins", "done", "asked", "expected", "id", "rev", "updated"}:
+            self.c.db.execute("UPDATE records SET data=json_remove(data, ?) WHERE kind='guardrail_look'", ("$." + key,))
+        self.assertFalse({"seen", "tried", "shown", "last"} & set(self.c.need("guardrail_look", "p")))
 
     def due(self):
         project = self.c.need("project", "p")
