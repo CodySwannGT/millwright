@@ -64,6 +64,8 @@ Their answer counts at once and `next` asks an agent to look for proof. `said` h
 
 A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
 
+Version 1.40.46 and older do not know corrections. When an update is rolled back to one of them, only read answers until it is updated again. If somebody records an answer there anyway, this version finds the correction in the history, uses it again and shows both. Look through `people` and `said` after such a rollback before you record more.
+
 `limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
 
 `look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.

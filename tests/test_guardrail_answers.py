@@ -17,6 +17,7 @@ try:
     import delivery_baseline
     import execution
     import guardrail_answers as answers
+    import guardrail_corrections as corrections
     import guardrail_inventory
     from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
 finally:
@@ -1006,6 +1007,61 @@ class Corrections(Case):
         self.answer(evidence=[self.said()])
         self.assertGreater(self.question("security.attack")["said"]["at"], core.now() - 2 * DAY)
 
+    def rolled_back(self, *args, **extra):
+        """Answer with a version that knows no corrections. It writes only the fields it knows."""
+        with patch.object(corrections, "carry", lambda prior, data, replaced=None: (data, None)), \
+                patch.object(corrections, "recall", lambda c, record: record):
+            self.answer(*args, **extra)
+        self.assertNotIn("said", self.c.need("guardrail_answer", answers.key("p", (*args, "security.attack")[0])))
+
+    def test_a_correction_survives_a_rollback_to_a_version_that_does_not_know_it(self):
+        self.correct()
+        self.rolled_back(state="missing", why="Found nothing", respondent_kind="agent")
+        self.rolled_back(state="missing", why="Still nothing", respondent_kind="agent")
+        # Nobody told those agents what the person said, so an agent still has to look for it.
+        found = self.question("security.attack")
+        self.assertEqual(self.shown(), ("covered", "person_said", "look", "unchecked"))
+        self.assertEqual((found["said"]["note"], found["recorded"], found["why"], found["revision"]),
+                         (self.WORD, "missing", "Still nothing", 3))
+        self.answer(state="missing", why="Looked where they said", respondent_kind="agent")
+        self.assertEqual(self.shown(), ("covered", "person_said", None, "unconfirmed"))
+        kept = self.c.need("guardrail_answer", answers.key("p", "security.attack"))
+        self.assertEqual(kept["said"]["note"], self.WORD)
+
+    def test_evidence_found_during_a_rollback_is_shown_beside_the_correction(self):
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.correct("missing")
+        self.rolled_back(evidence=[self.cite()], respondent_kind="agent")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["standing"], found["recorded"]),
+                         ("unknown", "disagreement", "covered"))
+
+    def test_what_a_person_says_during_a_rollback_is_their_last_word(self):
+        self.correct()
+        with patch("time.time", lambda at=core.now() + 60: at):
+            self.rolled_back(state="missing", why="We stopped doing that", respondent_kind="human")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["note"]), ("missing", "We stopped doing that"))
+
+    def test_a_correction_taken_back_stays_taken_back_after_a_rollback(self):
+        self.correct()
+        self.correct("unknown")
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.assertNotIn("said", self.question("security.attack"))
+        # One that a rollback hid can be taken back too, or corrected again.
+        self.correct(question="running.alarms")
+        self.rolled_back("running.alarms", "missing", respondent_kind="agent")
+        self.correct("unknown", "running.alarms")
+        self.assertEqual(self.shown("running.alarms")[0], "missing")
+        self.assertNotIn("said", self.question("running.alarms"))
+
+    def test_a_correction_hidden_by_a_rollback_follows_its_question(self):
+        self.correct()
+        self.rolled_back(state="missing", respondent_kind="agent")
+        self.answer("security.pentest", "missing", ask="Has anyone attacked the site?", replaces="security.attack",
+                    respondent_kind="agent")
+        self.assertEqual(self.question("security.pentest")["said"]["note"], self.WORD)
+
     def test_an_answer_recorded_by_an_earlier_version_is_shown_and_kept(self):
         def released(name):
             record = self.c.need("guardrail_answer", answers.key("p", name))
@@ -1013,6 +1069,8 @@ class Corrections(Case):
                 record.pop(field, None)
             self.c.db.execute("UPDATE records SET data=? WHERE kind='guardrail_answer' AND id=?",
                               (json.dumps(record), record["id"]))
+            # Its history does not know corrections either.
+            self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer' AND id=?", (record["id"],))
 
         self.answer(evidence=[self.said()])
         self.answer("security.pentest", "missing", ask="Has anyone attacked the site?", replaces="security.attack")

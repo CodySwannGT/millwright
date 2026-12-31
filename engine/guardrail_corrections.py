@@ -4,6 +4,7 @@ An agent examines the project. A person only corrects it: "we use something else
 A later look that finds nothing is not evidence against them, so it never replaces what they said. New
 evidence that disagrees is shown beside it, and the person decides.
 """
+import json
 import re
 
 from core import digest, now, require
@@ -115,6 +116,33 @@ def carry(prior, data, replaced=None):
     return dict(data, seen=seen, seen_risks=same["seen_risks"] if same else data["risks"]), spoken
 
 
+def recall(c, record):
+    """Put back what a person said when a version that knows no corrections has written over it.
+
+    Such a version leaves out what it does not know. The history still has the last answer that kept it, so the
+    later ones are taken in again on top of that. Nobody told their authors what the person said. What they found
+    still counts, but finding nothing is no look at the correction.
+    """
+    if not record or "said" in record or record["rev"] < 2:
+        return record
+    history = "select seq, data from events where kind='guardrail_answer' and id=?"
+    last = c.db.execute(history + " and json_type(data, '$.body.said') is not null order by seq desc limit 1",
+                        (record["id"],)).fetchone()
+    if not last:
+        return record
+    held = json.loads(last["data"])["body"]
+    for row in c.db.execute(history + " and seq>? order by seq", (record["id"], last["seq"])).fetchall():
+        later = json.loads(row["data"])["body"]
+        if later.get("deleted"):
+            return record
+        taken = carry(held, later)[0]
+        if later["state"] not in ("covered", "partial"):
+            looked = {k: held[k] for k in ("seen", "seen_risks") if k in held}
+            taken = {k: v for k, v in taken.items() if k not in ("seen", "seen_risks")} | looked
+        held = taken
+    return held
+
+
 def _kept(record, said):
     """Names and exclusions outlive the answer they came with."""
     return dict({k: v for k, v in (word(record) or {}).items() if k in ("private", "shared", "unrelated")}, **said)
@@ -214,10 +242,10 @@ def correct(c, p, a, risks):
     name, expected = a["question"], a.get("expected", 0)
     require(isinstance(name, str) and type(expected) is int and a["state"] in answers.STATES
             and type(a.get("shared", False)) is bool, "invalid_correction")
-    prior = c.get(answers.KIND, answers.key(p["id"], name))
+    prior = answers.stored(c, p, name)
     require(prior or name in QUESTIONS, "invalid_question")
     require(not answers._replacing(c, p, name), "question_replaced")
-    replaced = c.get(answers.KIND, answers.key(p["id"], prior["replaces"])) if prior and prior.get("replaces") else None
+    replaced = answers.stored(c, p, prior["replaces"]) if prior and prior.get("replaces") else None
     names, until, unrelated = a.get("look_for", []), a.get("until", now() + DAYS), a.get("unrelated", [])
     require(isinstance(names, list) and len(names) <= 5
             and all(isinstance(n, str) and re.fullmatch(r"[a-z0-9][a-z0-9 .+-]{1,39}", n) for n in names),
