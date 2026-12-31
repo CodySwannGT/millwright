@@ -13,7 +13,7 @@ The first command returns a project report. The second adds that same report to 
 
 ## Look, report, offer
 
-There are nine fixed areas: behavior, code, review, secrets, security, load, access, shipping and running. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
+There are ten fixed areas: behavior, code, review, secrets, security, load, access, shipping, running and context. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
 
 **Look.** An agent reads the project and answers. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
@@ -42,7 +42,7 @@ The project needs a current index before an answer can be recorded. When `next` 
 
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record a dated `statement`.
 
-The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md) and controls that caught a planted fault. These cover only changes the factory delivers, so on their own they make an answer `partial`.
+The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.
 
 **Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
 

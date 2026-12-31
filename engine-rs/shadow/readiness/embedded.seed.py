@@ -1,8 +1,8 @@
 """Mirrors with embedded guidance in every state that #249 separates, adopted with an embedded mission.
 
 Python's own `project.adopt` makes the mirrors and the index, and `mission.scan` proposes one ticket
-per repository, so the requests in embedded.jsonl find tickets already open (creating one goes
-through `work.submit`, not in Rust yet). Ticket IDs are kept in the record `fixture/tickets`.
+per repository, so the requests in embedded.jsonl find tickets already open; refresh.jsonl scans
+first instead. Ticket IDs are kept in the record `fixture/tickets`.
 
 Projects:
 - factory: one mirror per drift: current, behind, customized, unmanaged and each kind of unknown
@@ -155,7 +155,8 @@ c.call("project.adopt", dict(id="upgrade", repos=dict(app=upgrade), missions=MIS
 c.call("project.adopt", dict(id="moved", repos=dict(app=moved), missions=MISSIONS))
 c.call("project.adopt", dict(id="gapped", repos=dict(app=moved, lost=str(fixture / "absent")),
                              missions=MISSIONS))
-for project in ("factory", "moved", "gapped"):
+# refresh.seed.py leaves the first scans to the comparison (SCAN=False), so Rust creates the tickets.
+for project in ("factory", "moved", "gapped") if globals().get("SCAN", True) else ():
     c.call("mission.scan", dict(project=project))
 # By project and the last word of the title: a repository, or the reason of an unknown index.
 tickets = {g["project"] + "/" + c.need("ticket", g["ticket"])["title"].rsplit(" ", 1)[-1]: g["ticket"]

@@ -84,6 +84,10 @@ See [how workers find evidence and compare optional advice](docs/attention.md). 
 
 [Review instructions and orchestration](docs/guidance.md) with `millwright guidance audit --project PROJECT`. Project intake checks committed guidance against the source it cites. Findings are advisory. At launch, workers receive [their effective limits and deadline](docs/budget-signal.md).
 
+## A project's own knowledge
+
+[Find out whether a newcomer could run a project](docs/intake.md). New sessions redo work the team already finished, and what they guess wrong shows what was never written down.
+
 ## Project quality
 
 [Inspect existing rules and adopt a baseline](docs/quality.md) or start with no inherited allowances. [Python, Ruby and React checks](docs/packs.md) are optional. Millwright checks its own source on self-builds. Use [measured rule reviews](docs/quality-learning.md) to challenge a rule while protecting independently verified outcomes.

@@ -1,0 +1,38 @@
+{"op": "mission.scan", "schema": 1, "args": {"project": "factory"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "moved"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "gapped"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.agent.1.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "changes": {"embedded_refresh": {"repository": "behind", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.4.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.13.ticket>>", "baseline": null}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "authorized": true}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "other", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": "x"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "extra": 1}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.4.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "customized", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "<<4:result.embedded_refresh.binding>>"}, "authorized": true}}, "request": "auth-1"}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "<<4:result.embedded_refresh.binding>>"}, "authorized": true}}, "request": "auth-1"}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 2, "changes": {"embedded_refresh": {"repository": "behind", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 3, "changes": {"embedded_refresh": {"repository": "behind", "binding": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}, "authorized": true}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 4, "changes": {"scope": ["behind/AGENTS.md"]}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "factory"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "factory", "id": "onboard"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.agent.1.ticket>>"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<3:result.agent.0.ticket>>"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 5, "changes": {"acceptance": ["Match the reviewed preview for behind/AGENTS.md", "Match the reviewed preview for behind/.agents/millwright.json"]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 6, "changes": {"embedded_refresh": {"repository": "behind", "binding": "<<4:result.embedded_refresh.binding>>"}, "scope": ["behind/AGENTS.md", "behind/.agents/millwright.json"]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 7, "changes": {"authorized": true}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>", "expected": 1, "changes": {"authorized": true, "scope": ["app/AGENTS.md", "app/.agents/millwright.json"], "acceptance": ["Match the reviewed preview for app/AGENTS.md", "Match the reviewed preview for app/.agents/millwright.json"]}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>", "changes": {"verification": {"Match the reviewed preview for app/AGENTS.md": {"path": "app/AGENTS.md", "contains": "Leading rules", "must_change": true}}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>", "expected": 2, "changes": {"verification": {"Match the reviewed preview for app/AGENTS.md": {"path": "app/AGENTS.md", "contains": "Leading rules", "must_change": true}}}}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<3:result.agent.0.ticket>>"}}

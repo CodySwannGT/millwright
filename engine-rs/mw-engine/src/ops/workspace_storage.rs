@@ -2,9 +2,6 @@
 //! checkouts. No branch or index updates. Helper-only: `agents` (`workspace.storage`) calls
 //! `change`, `ops` calls `archive`, `inspect` and `relocated`, and `delivery` calls `settled`.
 //!
-//! `delivery.git`, `delivery.source` and `agents.workspace_tree` go through the `workspace_recovery`
-//! wrappers to their Rust ports.
-//!
 //! File checks follow Python's: `os.stat_result ==` compares the ten tuple fields (whole-second
 //! times), `os.path.samestat` the device and inode, `shutil.disk_usage(...).free` is
 //! `f_bavail * f_frsize` of `statvfs`, and `os.walk(root, onerror=raise_io)` visits top-down in
@@ -984,8 +981,8 @@ mod tests {
         }
     }
 
-    /// Python's stand-ins for the calls Rust leaves to Python.
-    const PENDING: &str = "import json, os, stat, delivery, agents, workspace_storage as ws\ndef pend(*a, **k):\n    raise Error('pending_call')\ndelivery.git = pend\ndelivery.source = pend\nagents.workspace_tree = pend\n";
+    /// The modules each comparison script reads. Both sides make the same Git calls.
+    const PRELUDE: &str = "import json, os, stat, delivery, agents, workspace_storage as ws\n";
 
     fn norm(v: &Value) -> Value {
         match v.get("error").and_then(Value::as_str) {
@@ -1030,7 +1027,7 @@ mod tests {
         c.commit().unwrap();
     }
 
-    /// `settled` and `change`'s checks up to `committed`'s first pending call, against Python.
+    /// `settled` and `change`'s checks through `committed`'s Git reads, against Python.
     #[test]
     fn settled_and_change_refusals_match_python() {
         let twin = Twin::new();
@@ -1083,7 +1080,7 @@ mod tests {
             json!({"attempt": "A1", "mode": "expanded", "approve": "x"}),
         ];
         let code = format!(
-            "{PENDING}for w in json.loads({:?}):\n    show(ws.settled, Context(home, 'r'), w)\nfor a in json.loads({:?}):\n    show(ws.change, Context(home, 'r'), a)",
+            "{PRELUDE}for w in json.loads({:?}):\n    show(ws.settled, Context(home, 'r'), w)\nfor a in json.loads({:?}):\n    show(ws.change, Context(home, 'r'), a)",
             serde_json::to_string(&ws).unwrap(),
             serde_json::to_string(&args).unwrap()
         );
@@ -1295,7 +1292,7 @@ mod tests {
             }
             change(&root);
             let code = format!(
-                "{PENDING}{DATA}w, files, d = json.loads({:?})\nshow(lambda: seen(ws.inspect(Context(home, 'r'), w, files, data(d))))\nfor name in files:\n    show(lambda: (lambda st: [st.st_size, stat.S_IMODE(st.st_mode)])(ws.matches(ws.target(w, name), files[name], len(data(d)[name][1]))))",
+                "{PRELUDE}{DATA}w, files, d = json.loads({:?})\nshow(lambda: seen(ws.inspect(Context(home, 'r'), w, files, data(d))))\nfor name in files:\n    show(lambda: (lambda st: [st.st_size, stat.S_IMODE(st.st_mode)])(ws.matches(ws.target(w, name), files[name], len(data(d)[name][1]))))",
                 serde_json::to_string(&json!([w, files, data])).unwrap()
             );
             let python = twin.python(&code);
@@ -1328,7 +1325,7 @@ mod tests {
                 }
                 let result = if engine == "python" {
                     let code = format!(
-                        "{PENDING}{DATA}w, files, d = json.loads({:?})\nc = Context(home, 'r')\np, s = ws.inspect(c, w, files, data(d))\nshow(ws.apply, c, w, files, data(d), {mode:?}, p, 0, lambda: None)",
+                        "{PRELUDE}{DATA}w, files, d = json.loads({:?})\nc = Context(home, 'r')\np, s = ws.inspect(c, w, files, data(d))\nshow(ws.apply, c, w, files, data(d), {mode:?}, p, 0, lambda: None)",
                         serde_json::to_string(&json!([w, files, data])).unwrap()
                     );
                     twin.python(&code).remove(0)

@@ -1,10 +1,9 @@
 //! Port of `engine/improvement.py`: local, evidence-linked interventions. Observation never grants
 //! execution authority.
 //!
-//! Calls into `work`, not in Rust yet, are `pending`: `work.CLAIMABLE` with `work.blockers`
-//! (`improvement.run`, before a trial is launched). `improvement.run` reaches them after `_source`
-//! has refreshed the metric store (`observations.sqlite`, a cache derived from the journal that
-//! Python's run refreshes to the same state), and before any process is launched.
+//! `improvement.run` reaches `work.CLAIMABLE` with `work.blockers` after `_source` has refreshed
+//! the metric store (`observations.sqlite`, a cache derived from the journal that Python's run
+//! refreshes to the same state), and before any process is launched.
 //! `random.Random(p["id"]).shuffle` uses `pylib::random`, Python's Mersenne Twister and seeding.
 
 use super::Owner;

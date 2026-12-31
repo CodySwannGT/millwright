@@ -1,0 +1,34 @@
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}, "request": "scan-1"}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}, "request": "scan-1"}
+{"op": "mission.set", "schema": 1, "args": {"project": "demo", "id": "ship", "title": "Ship conversions", "needs": [{"kind": "instrumentation", "id": "conv", "route": "app", "metric": "signup"}, {"kind": "capability", "id": "deploy", "environment": "prod", "expect": "required"}]}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.retire", "schema": 1, "args": {"project": "demo", "id": "ship", "expected": 1}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "demo"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "tracked"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "quiet"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "nope"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "mission.scan", "schema": 1, "args": {}}
+{"op": "mission.portfolio", "schema": 1, "args": {"owner": "agent"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.0.ticket>>"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.0.ticket>>", "changes": {"scope": ["docs/a"], "acceptance": ["Check it"]}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.0.ticket>>", "changes": {"title": "x"}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.0.ticket>>", "project": "quiet"}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.0.ticket>>", "extra": 1}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "MW-none"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"scope": ["docs/x"], "acceptance": ["Check it"]}}, "request": "rev-1"}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"scope": ["docs/x"], "acceptance": ["Check it"]}}, "request": "rev-1"}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 1, "changes": {"scope": ["docs/y"]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 2, "changes": {"acceptance": [""]}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 2, "changes": {"scope": "docs/y"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 2, "changes": {"embedded_refresh": {"repository": "app", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 2, "changes": {"verification": {"Check it": {"path": "docs/x", "exists": true}}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 3, "changes": {"verification": {"Check it": {"path": "../x", "exists": true}}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 3, "changes": {"verification": {"Other": ["unit"]}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>", "expected": 3, "changes": {"acceptance": ["Check it", "More"], "authorized": true}}}
+{"op": "ticket.refine", "schema": 1, "args": {"ticket": "<<0:result.agent.1.ticket>>"}}
+{"op": "mission.scan", "schema": 1, "args": {"project": "demo"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.agent.1.ticket>>"}}

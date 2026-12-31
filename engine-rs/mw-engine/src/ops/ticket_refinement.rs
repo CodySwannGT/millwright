@@ -2,8 +2,7 @@
 //! ticket-supplied commands. Helper-only: `work`, `delivery`, `knowledge` and `delivery_rollout`
 //! call it.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery.heads`/`git`, `work.explain` and
-//! `publication.review_target`. `plan` rechecks an enrolled guidance refresh through
+//! Every function it calls in another module is in Rust. `plan` rechecks an enrolled guidance refresh through
 //! `readiness_inventory.refresh_problem`. A file map (`files`, `before`, `authored`) is the pinned
 //! `(path, mode, bytes)` list that `delivery_inputs.source` returns.
 
@@ -524,8 +523,8 @@ pub fn matches(files: &Files, spec: &Value) -> Result<bool, Error> {
             && py::eq(&json!(sha256_hex(data)), py::at(spec, "sha256")?)))
 }
 
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
 /// `change_blocker(c, project, ticket, rows)`: check the pinned base only after the ticket passes
@@ -583,10 +582,7 @@ pub fn change_blocker(
                     _ => return Err(Error::raised("TypeError")),
                 }
             }
-            let mut git =
-                |_repo: &Value, _args: &[Value], _data: Option<&[u8]>| -> Result<Vec<u8>, Error> {
-                    Err(crate::pending("delivery.git"))
-                };
+            let mut git = super::delivery::git_fn;
             let files = delivery_inputs::source(project, &pins, &mut git, Some(&include))?;
             for spec in &specs {
                 if matches(&files, spec)? {
@@ -950,8 +946,9 @@ pub fn feedback(c: &Store, t: &Value) -> Result<Value, Error> {
     }))
 }
 
-fn work_explain(_c: &mut Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.explain"))
+/// `work.explain(c, t, preview=True)`.
+fn work_explain(c: &mut Store, t: &Value) -> Result<Value, Error> {
+    super::work::explain(c, t, true, None)
 }
 
 /// `inspect(c, a)`: spend the lookup work only when an agent requests refinement.
@@ -1145,12 +1142,12 @@ pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
     Ok(Value::Object(out))
 }
 
-fn review_target(_c: &Store, _t: &Value, _target: &Value) -> Result<Value, Error> {
-    Err(crate::pending("publication.review_target"))
+fn review_target(c: &mut Store, t: &Value, target: &Value) -> Result<Value, Error> {
+    super::publication::review_target(c, t, target)
 }
 
 /// `amend(c, t, changes)`: apply proposed changes to `t` in place and validate the result.
-pub fn amend(c: &Store, t: &mut Value, changes: &Value) -> Result<(), Error> {
+pub fn amend(c: &mut Store, t: &mut Value, changes: &Value) -> Result<(), Error> {
     let Value::Object(changes_map) = changes else {
         return Err(Error::raised("TypeError"));
     };

@@ -1,0 +1,18 @@
+{"op": "check.plan", "schema": 1, "args": {"ticket": "T-R"}}
+{"op": "check.plan", "schema": 1, "args": {"ticket": "T-R", "candidate": "f55e3a229d64692a2c1f43c81ec1537e"}}
+{"op": "release.history", "schema": 1, "args": {"project": "flow", "baseline": "base-1"}}
+{"op": "release.history", "schema": 1, "args": {"project": "flow", "baseline": "base-stale"}}
+{"op": "release.history", "schema": 1, "args": {"project": "flow", "baseline": "nope"}}
+{"op": "release.history", "schema": 1, "args": {"project": "flow", "baseline": 7}}
+{"op": "release.history", "schema": 1, "args": {"project": "unchecked", "baseline": "base-1"}}
+{"op": "release.request", "schema": 1, "args": {"project": "flow", "expected": 1, "pins": {"app": "3b253c3fd0cdeb9101beec1c2dcd6ac7ba4e2523"}, "authorized": true, "history": {"baseline": "base-1", "approve": "0"}, "title": "Release again"}}
+{"op": "release.request", "schema": 1, "args": {"project": "flow", "expected": 1, "pins": {"app": "3b253c3fd0cdeb9101beec1c2dcd6ac7ba4e2523"}, "authorized": true, "history": {"baseline": "base-stale", "approve": "0"}, "title": "Release again"}}
+{"op": "release.request", "schema": 1, "args": {"project": "flow", "expected": 1, "pins": {"app": "3b253c3fd0cdeb9101beec1c2dcd6ac7ba4e2523"}, "authorized": true, "history": "base-1", "title": "Release again"}}
+{"op": "release.request", "schema": 1, "args": {"project": "flow", "expected": 1, "pins": {"app": "0"}, "authorized": true, "history": {"approve": "04c2efb2516be97ed241865861a7e0a672e680aa04939995cf7ad8667575011d", "baseline": "base-1"}, "title": "Release again"}}
+{"op": "release.request", "schema": 1, "args": {"project": "flow", "expected": 2, "pins": {"app": "3b253c3fd0cdeb9101beec1c2dcd6ac7ba4e2523"}, "authorized": true, "history": {"approve": "04c2efb2516be97ed241865861a7e0a672e680aa04939995cf7ad8667575011d", "baseline": "base-1"}, "title": "Release again"}}
+{"op": "check.baseline", "schema": 1, "args": {"project": "dirty"}}
+{"op": "check.baseline", "schema": 1, "args": {"project": "unchecked"}}
+{"op": "check.baseline", "schema": 1, "args": {"project": "nobody"}}
+{"op": "check.baseline", "schema": 1, "args": {"project": "dirty"}, "request": "measure-1"}
+{"op": "check.baseline", "schema": 1, "args": {"project": "dirty"}, "request": "measure-1"}
+{"op": "git.prepare", "schema": 1, "args": {"ticket": "T-R", "attempt": "att-other"}}
