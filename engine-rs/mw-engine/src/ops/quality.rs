@@ -3,8 +3,7 @@
 //!
 //! Not in Rust yet (`pending`): `guidance_delivery.inspect` and `.settings` (so `guidance.selection`
 //! and `validate`), `guidance.audit`, `guidance.inspect` (inside `quality_git.inspect`, so
-//! `quality.inventory {path}` and `ingest`) and `delivery.heads` / `delivery.source` (so
-//! `quality.scan` and `ingest`).
+//! `quality.inventory {path}` and `ingest`).
 //!
 //! `evaluator` binds every result to `sys.version` of the interpreter serving the engine. Rust asks
 //! the same `python3` that runs the Python pack (`quality_packs`) for it once per process; without
@@ -1558,8 +1557,37 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
     let p = c.need_value("project", py::item(a, "project")?)?;
     if op == "quality.scan" {
-        delivery_heads(&p)?;
-        return Err(crate::pending("delivery.source"));
+        let bases = delivery_heads(&p)?;
+        let pins = py::get_default(a, "pins", &bases)?.clone();
+        let mut valid = text_set(&pins)? == text_set(&bases)?;
+        if valid {
+            let Value::Object(values) = &pins else {
+                return Err(Error::raised("AttributeError"));
+            };
+            for sha in values.values() {
+                let Value::String(sha) = sha else {
+                    return Err(Error::raised("TypeError"));
+                };
+                if PIN.fullmatch(sha).is_none() {
+                    valid = false;
+                    break;
+                }
+            }
+        }
+        require(valid, "invalid_pins", "")?;
+        let files = delivery_source(&p, &pins)?;
+        let phase = py::get_default(a, "phase", &json!("history"))?.clone();
+        return scan(
+            c,
+            &p,
+            &files,
+            &pins,
+            &bases,
+            &phase,
+            &Value::Null,
+            false,
+            false,
+        );
     }
     let rule = py::item(a, "rule")?.clone();
     if op == "quality.restore" {
@@ -1586,11 +1614,34 @@ fn guidance_delivery_settings(_policy: &Value) -> Result<(), Error> {
 }
 
 /// `delivery.heads(p)`.
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
 /// `delivery.source(p, pins)`, reduced to `{path: bytes}`.
-fn delivery_source(_p: &Value, _pins: &Value) -> Result<Body, Error> {
-    Err(crate::pending("delivery.source"))
+fn delivery_source(p: &Value, pins: &Value) -> Result<Body, Error> {
+    Ok(super::delivery::source(p, pins)?
+        .into_iter()
+        .map(|(name, _, data)| (name, data))
+        .collect())
 }
+
+/// `set(x)` where only text members can equal a set of names: `None` when a member is not text.
+fn text_set(v: &Value) -> Result<Option<std::collections::BTreeSet<String>>, Error> {
+    let mut out = std::collections::BTreeSet::new();
+    let mut text_only = true;
+    for member in py::iterate(v)? {
+        py::hashable(&member)?;
+        match member {
+            Value::String(s) => {
+                out.insert(s);
+            }
+            _ => text_only = false,
+        }
+    }
+    Ok(text_only.then_some(out))
+}
+
+/// `r"[a-f0-9]{40}(?:[a-f0-9]{24})?"`.
+static PIN: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"[a-f0-9]{40}(?:[a-f0-9]{24})?"));

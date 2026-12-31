@@ -21,6 +21,7 @@ pub mod ci_timing;
 pub mod code_review;
 pub mod commission_history;
 pub mod core;
+pub mod delivery;
 pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
@@ -147,6 +148,7 @@ pub const OWNERS: &[Owner] = &[
     github_actions::OWNER,
     economy_learn::OWNER,
     improvement::OWNER,
+    delivery::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

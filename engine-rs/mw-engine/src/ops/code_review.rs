@@ -4,9 +4,10 @@
 //! github_actions, delivery_rollout and readiness_operations.
 //!
 //! Every operation first checks the candidate with `delivery.guard` and `delivery.validate_source`,
-//! and `material` reads pinned sources through `delivery_inputs.source` and `delivery.git`; none of
-//! those are in Rust yet (`pending`), so Rust answers only the argument and candidate checks before
-//! them. `policy`, `binding`, `gate` and `status` serve their callers wherever no material is read.
+//! and `material` reads pinned sources through `delivery_inputs.source` and `delivery.git`.
+//! `delivery.guard` reaches `work.current`, which is not in Rust yet (`pending`), so Rust answers
+//! only the argument and candidate checks before it. `policy`, `binding`, `gate` and `status` serve
+//! their callers wherever no material is read.
 
 use super::Owner;
 use super::capabilities;
@@ -189,23 +190,23 @@ fn delivery_inputs_source(
 }
 
 /// `delivery.git(root, *args, binary=True, data=data)`.
-fn delivery_git(_root: &Value, _args: &[Value], _data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    Err(crate::pending("delivery.git"))
+fn delivery_git(root: &Value, args: &[Value], data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
+    super::delivery::git_fn(root, args, data)
 }
 
 /// `delivery.guard(c, ticket, attempt)`.
-fn delivery_guard(_c: &mut Store, _ticket: &Value, _attempt: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.guard"))
+fn delivery_guard(c: &mut Store, ticket: &Value, attempt: &Value) -> Result<Value, Error> {
+    super::delivery::guard(c, ticket, attempt)
 }
 
 /// `delivery.validate_source(c, cand, t, project)`.
 fn delivery_validate_source(
-    _c: &mut Store,
-    _cand: &Value,
-    _t: &Value,
-    _project: &Value,
+    c: &mut Store,
+    cand: &Value,
+    t: &Value,
+    project: &Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery.validate_source"))
+    super::delivery::validate_source(c, cand, t, project)
 }
 
 fn lookup<'a>(files: &'a Files, key: &str) -> Option<&'a Vec<u8>> {

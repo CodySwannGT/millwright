@@ -4,7 +4,6 @@
 //!
 //! `START` is a payload that runs inside the pinned image with the project's protected command;
 //! it stays Python and is kept byte for byte (its digest is stored in every observation).
-//! `assess` reaches `knowledge.pins` and `delivery.heads`, which are not in Rust yet (`pending`).
 
 use super::delivery_checks as checks;
 use super::delivery_environment as environments;
@@ -944,6 +943,6 @@ fn knowledge_pins(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
 }
 
 /// `delivery.heads(project)`.
-fn delivery_heads(_project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(project: &Value) -> Result<Value, Error> {
+    super::delivery::heads(project)
 }

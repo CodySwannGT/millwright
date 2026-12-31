@@ -17,7 +17,7 @@ import delivery_environment as environments  # noqa: E402
 import delivery_readiness as dr  # noqa: E402
 from core import canonical, digest  # noqa: E402
 
-PENDING = ("delivery.heads",)
+PENDING = ()
 cases = Cases("delivery_readiness")
 
 
