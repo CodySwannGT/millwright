@@ -91,6 +91,15 @@ class Pages(unittest.TestCase):
         for text in ("Record two visits", " ", secret, "Record three visits"):
             self.assertEqual(title(text)["value"], "Record a visit")
 
+    def test_a_real_title_that_begins_like_a_note_is_a_title(self):
+        self.register("linear")
+        real = ("[no title] label in empty tabs", "[title left out, it seems to hold a credential 0123456789ab] is shown twice",
+                "[title left out, it seems to hold a credential ] is shown twice", "[No title]")
+        rows = [dict(self.issue, id=str(n), title=text) for n, text in enumerate(real)]
+        self.assertTrue(self.sync(linear(rows))["complete"])
+        self.assertTrue(self.sync(linear([dict(row, title="Renamed", updatedAt="2026-01-02") for row in rows]))["complete"])
+        self.assertEqual(sorted((t["title"], t["value"]) for t in self.c.all("ticket")), sorted(("Renamed", text) for text in real))
+
     def test_a_purpose_the_owner_wrote_outlives_the_note(self):
         self.register("linear")
         self.assertTrue(self.sync(linear([dict(self.issue, title=" ")]))["complete"])
