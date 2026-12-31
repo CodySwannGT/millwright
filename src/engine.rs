@@ -2,8 +2,13 @@
 //! controller only when Rust declines before any effect (issue #234).
 //!
 //! `MW_ENGINE=python` sends every request to Python as before, so an operator can revert a factory
-//! without a rollback. Each fallback appends one line to `MW_HOME/engine-fallbacks.jsonl` (0600):
-//! the time, the release, the operation name and a reason code, never arguments or stored values.
+//! without a rollback. Each fallback appends one line to `HOME_NAME.engine-fallbacks.jsonl` (0600)
+//! beside the home (`~/.millwright.engine-fallbacks.jsonl` for `~/.millwright`): the time, the
+//! release, the operation name and a reason code, never arguments or stored values.
+//!
+//! Not inside the home: the factory owns every file there. Retirement refuses a home holding a
+//! file it does not know (`UNOWNED_MATERIAL`, engine/ops_retirement.py), and callers other than the
+//! owner must not be able to change a byte of it.
 use serde_json::{Value, json};
 use std::{
     env, fs,
@@ -18,9 +23,10 @@ use std::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
-/// The private, append-only record of requests Rust handed to Python.
-pub const FALLBACKS: &str = "engine-fallbacks.jsonl";
-/// Past this size the record moves to `engine-fallbacks.1.jsonl` (one older copy is kept).
+/// The private, append-only record of requests Rust handed to Python: this suffix on the home's
+/// own name, in the home's parent folder.
+pub const FALLBACKS: &str = ".engine-fallbacks.jsonl";
+/// Past this size the record moves to `HOME_NAME.engine-fallbacks.1.jsonl` (one older copy).
 const ROTATE: u64 = 1 << 20;
 
 /// Operations that can reach a `pending(...)` call only after an effect outside the database
@@ -200,8 +206,18 @@ fn op_name(op: &str) -> &str {
     }
 }
 
-/// Append one fallback to the record. Recording never fails a request: a home that is missing,
-/// not private, or a record file that is not ours, is skipped.
+/// The record's path for `home`, beside it.
+pub fn record_path(home: &Path, suffix: &str) -> Option<PathBuf> {
+    let name = home.file_name()?.to_str()?;
+    let parent = match home.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    Some(parent.join(format!("{name}{suffix}")))
+}
+
+/// Append one fallback to the record. Recording never fails a request: a home that is missing or
+/// not private, a parent folder others can write, or a record file that is not ours, is skipped.
 pub fn record(home: &Path, op: &str, reason: &str) {
     let _ = try_record(home, op, reason);
 }
@@ -214,9 +230,14 @@ fn try_record(home: &Path, op: &str, reason: &str) -> Result<()> {
     if !meta.is_dir() || meta.uid() != uid || meta.mode() & 0o077 != 0 {
         return Err("home not private".into());
     }
-    let path = home.join(FALLBACKS);
+    let path = record_path(home, FALLBACKS).ok_or("home has no name")?;
+    let parent = fs::metadata(path.parent().ok_or("no parent")?)?;
+    if parent.uid() != uid || parent.mode() & 0o022 != 0 {
+        return Err("parent writable by others".into());
+    }
     if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() > ROTATE) {
-        fs::rename(&path, rotated(home))?;
+        let older = record_path(home, ".engine-fallbacks.1.jsonl").ok_or("home has no name")?;
+        fs::rename(&path, older)?;
     }
     let mut file = fs::OpenOptions::new()
         .append(true)
@@ -237,10 +258,6 @@ fn try_record(home: &Path, op: &str, reason: &str) -> Result<()> {
     // One write of one short line: appends from concurrent requests do not interleave.
     file.write_all(format!("{line}\n").as_bytes())?;
     Ok(())
-}
-
-fn rotated(home: &Path) -> PathBuf {
-    home.join("engine-fallbacks.1.jsonl")
 }
 
 #[cfg(test)]
@@ -274,16 +291,24 @@ mod tests {
         let home = base.join("home");
         fs::create_dir_all(&home).unwrap();
         use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
         fs::set_permissions(&home, fs::Permissions::from_mode(0o755)).unwrap();
-        record(&home, "status", "unported");
-        assert!(
-            !home.join(FALLBACKS).exists(),
-            "a shared home gets no record"
+        let path = base.join("home.engine-fallbacks.jsonl");
+        assert_eq!(record_path(&home, FALLBACKS), Some(path.clone()));
+        assert_eq!(
+            record_path(Path::new("rel"), FALLBACKS),
+            Some(PathBuf::from("./rel.engine-fallbacks.jsonl"))
         );
+        record(&home, "status", "unported");
+        assert!(!path.exists(), "a shared home gets no record");
         fs::set_permissions(&home, fs::Permissions::from_mode(0o700)).unwrap();
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o777)).unwrap();
+        record(&home, "status", "unported");
+        assert!(!path.exists(), "a parent others can write gets no record");
+        fs::set_permissions(&base, fs::Permissions::from_mode(0o700)).unwrap();
         record(&home, "status", "unported");
         record(&home, "bad op", "inexact");
-        let text = fs::read_to_string(home.join(FALLBACKS)).unwrap();
+        let text = fs::read_to_string(&path).unwrap();
         let lines: Vec<Value> = text
             .lines()
             .map(|l| serde_json::from_str(l).unwrap())
@@ -294,8 +319,12 @@ mod tests {
         assert_eq!(lines[1]["op"], "?");
         let keys: Vec<&String> = lines[1].as_object().unwrap().keys().collect();
         assert_eq!(keys, ["at", "op", "reason", "release"]);
-        let mode = fs::metadata(home.join(FALLBACKS)).unwrap().mode() & 0o777;
-        assert_eq!(mode, 0o600);
+        assert_eq!(fs::metadata(&path).unwrap().mode() & 0o777, 0o600);
+        assert_eq!(
+            fs::read_dir(&home).unwrap().count(),
+            0,
+            "nothing in the home"
+        );
         fs::remove_dir_all(&base).unwrap();
     }
 }

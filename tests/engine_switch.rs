@@ -15,7 +15,11 @@ use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 const BIN: &str = env!("CARGO_BIN_EXE_millwright");
-const FALLBACKS: &str = "engine-fallbacks.jsonl";
+/// The fallback record beside a home: `NAME.engine-fallbacks.jsonl` in its parent folder.
+fn record_of(home: &Path) -> PathBuf {
+    let name = home.file_name().unwrap().to_str().unwrap();
+    home.with_file_name(format!("{name}.engine-fallbacks.jsonl"))
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -203,8 +207,8 @@ fn clock_masked(text: &str) -> String {
     out
 }
 
-/// Every path under `home` with its permission bits, except the fallback record. Python's
-/// controller runs under umask 077; the binary must give in-process requests the same.
+/// Every path under `home` with its permission bits (the fallback record lives beside the home,
+/// never in it). Python's controller runs under umask 077; in-process requests get the same.
 fn modes(home: &Path) -> Vec<(String, u32)> {
     fn walk(base: &Path, dir: &Path, out: &mut Vec<(String, u32)>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -215,7 +219,7 @@ fn modes(home: &Path) -> Vec<(String, u32)> {
                 .unwrap()
                 .to_string_lossy()
                 .into_owned();
-            if rel == FALLBACKS || rel == "mw.sock" || rel == "controller.lock" {
+            if rel == "mw.sock" || rel == "controller.lock" {
                 continue;
             }
             out.push((rel, meta.permissions().mode() & 0o7777));
@@ -264,7 +268,7 @@ fn same_modes(base: &Path, python: &Path, rust: &Path) -> usize {
 }
 
 fn fallbacks(home: &Path) -> Vec<Value> {
-    fs::read_to_string(home.join(FALLBACKS))
+    fs::read_to_string(record_of(home))
         .unwrap_or_default()
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -436,16 +440,12 @@ fn inexact_state_falls_back_to_python_and_is_recorded() {
             .collect::<Vec<_>>(),
         [(json!("record"), json!("inexact"))]
     );
-    let text = fs::read_to_string(rust.join(FALLBACKS)).unwrap();
+    let text = fs::read_to_string(record_of(&rust)).unwrap();
     assert!(
         !text.contains("secret-title") && !text.contains("big"),
         "{text}"
     );
-    let mode = fs::metadata(rust.join(FALLBACKS))
-        .unwrap()
-        .permissions()
-        .mode()
-        & 0o777;
+    let mode = fs::metadata(record_of(&rust)).unwrap().permissions().mode() & 0o777;
     assert_eq!(mode, 0o600);
     assert_eq!(state(&python), state(&rust));
     same_modes(&base, &python, &rust);
@@ -534,7 +534,7 @@ fn worker_requests_fall_back_unrecorded() {
         let mask = |b: &[u8]| masked(&String::from_utf8_lossy(b));
         assert_eq!(mask(&p), mask(&r), "{q}");
     }
-    assert!(!rust.join(FALLBACKS).exists());
+    assert!(!record_of(&rust).exists());
     assert_eq!(state(&python), state(&rust));
 }
 

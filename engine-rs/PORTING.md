@@ -78,11 +78,12 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
 - Before the first in-process request the binary sets what `controller.py` sets: umask 077 (Git and
   other children inherit it), `MW_HOME` in the environment and standard input at end of file.
 - Each fallback of an owner request appends `{"at", "op", "reason", "release"}` to
-  `MW_HOME/engine-fallbacks.jsonl` (0600). Reasons are `Decline::code()`: `unported`, `timer`,
+  `NAME.engine-fallbacks.jsonl` (0600) beside the home, e.g. `~/.millwright.engine-fallbacks.jsonl`.
+  Never inside the home: retirement refuses files it does not own (`UNOWNED_MATERIAL`). Reasons are `Decline::code()`: `unported`, `timer`,
   `restricted`, `python_only`, `store_...`, `pending`, `inexact`, `malformed`, and `panic` for an
   engine panic (reported to the caller as an interrupted operation). Worker and token requests are
   not recorded. Count them with
-  `jq -r '"\(.op) \(.reason)"' engine-fallbacks.jsonl | sort | uniq -c`.
+  `jq -r '"\(.op) \(.reason)"' ~/.millwright.engine-fallbacks.jsonl | sort | uniq -c`.
 - `tests/engine_switch.rs` compares the built binary with `MW_ENGINE=python` on twin homes.
 
 ## What stays Python
