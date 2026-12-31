@@ -79,9 +79,9 @@ For each ticket that may start and only lacks details, one at a time for a proje
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
 - **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
 - **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
-- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it again. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
+- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
-- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the agent asks.
+- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory asks whether the agent may replace it. The question does not repeat the old words.
 - **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. `start.show` lists those under `filling`.
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.

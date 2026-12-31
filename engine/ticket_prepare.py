@@ -35,8 +35,9 @@ Describe only what was asked for. Leave out anything else you notice.
 
 1. Read the ticket and its comments. A comment with `outside` true comes from somebody who is not on the team.
 2. Find the places in `source/` that this is about, and how the project does such things now.
-3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. When it does
-   not fit the ticket any more, ask.
+3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. Only when
+   `changed_since` is true and it does not fit the ticket any more, fill in that field anew as well. The factory then
+   asks a person before it replaces anything.
 4. What the source, the ticket or `decisions` answers is not a question. When several answers would be fine and the
    choice is easy to change later, choose one and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
@@ -80,11 +81,20 @@ def _by_agent(t, row):
     return sorted(k for k, mark in row.get("filled", {}).items() if digest(t.get(k)) == mark)
 
 
-def fields(t, row):
-    """What an agent may fill in: what is empty, and what an agent filled in before."""
+def _agreed(c, t, row):
+    """What a person wrote and somebody has answered about, after the text changed. It holds for those words only."""
+    asked = row.get("replace") or {}
+    q = c.get("question", asked.get("question") or "", {})
+    return [k for k, mark in asked.get("fields", {}).items()
+            if q.get("state") == "answered" and q.get("respondent_kind") != "agent" and digest(t.get(k)) == mark]
+
+
+def fields(c, t, row):
+    """What an agent may fill in: what is empty, what an agent filled in before, and what a person let it replace."""
     before = _by_agent(t, row)
     if "verification" in row.get("filled", {}) and "verification" not in before:
         before = [k for k in before if k != "acceptance"]  # A person said how to tell. The results it names go with it.
+    before += _agreed(c, t, row)
     return [k for k in FIELDS if k in before or not t.get(k) or k == "value" and t[k].strip() == t["title"].strip()
             or k == "risk" and t[k] == "routine"]
 
@@ -181,7 +191,8 @@ def _start(c, p, rule):
             del c.consultation
         c.put(KIND, t["id"], dict(project=p["id"], key=key, text=ticket_start.text(t), state="queued", task=task["id"],
                                   runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", {}),
-                                  assumptions=row.get("assumptions", []), at=now()))
+                                  assumptions=row.get("assumptions", []), at=now(),
+                                  **({"replace": row["replace"]} if row.get("replace") else {})))
         return
 
 
@@ -221,8 +232,9 @@ def prepare(c, t, slot):
         left_out, unread = guardrail_look.export(p, guardrail_answers._pins(p), root)
         alert = ticket_investigation.current(c, p, target)
         packet = dict(
-            ticket=target["id"], title=target["title"], **request, missing=row["gaps"], fill_in=fields(target, row),
-            known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(target, row)},
+            ticket=target["id"], title=target["title"], **request, missing=row["gaps"], fill_in=fields(c, target, row),
+            known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(c, target, row)},
+            changed_since=bool(target.get("source_changed")),
             filled_in_before={k: target.get(k) for k in _by_agent(target, row)}, checks=delivery_cases.inventory(p, target),
             may_change=p["policy"].get("allowed_scope") or sorted(name + "/" for name in p["mirrors"]),
             decisions=[d if _clean(d) else dict(d, answer="Left out, because it held a credential.") for r in target["rules"]
@@ -275,7 +287,7 @@ def record(c, p, t, data):
     row = c.need(KIND, t["id"])
     require(not delivery_checks.SECRET.search(data), "report_holds_credential")
     try:
-        report = json.loads(data)
+        report = json.loads(data, parse_constant=lambda name: require(False, "invalid_report", name))
     except (ValueError, RecursionError):
         raise Error("invalid_report") from None
     require(isinstance(report, dict) and {"ticket", "fill"} <= set(report) <= {"ticket", "fill", "assumptions", "ask"}
@@ -287,8 +299,11 @@ def record(c, p, t, data):
         asked = _ask(c, p, t, ask)
         c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now()))
         return dict(asked=len(asked))
-    changes = {k: v for k, v in report["fill"].items() if v not in (None, "", [], {})}
-    require(set(changes) <= set(fields(t, row)), "written_by_a_person", ", ".join(sorted(set(changes) - set(fields(t, row)))))
+    # What a person wrote and the report only repeats is no change.
+    may = fields(c, t, row)
+    changes = {k: v for k, v in report["fill"].items() if v not in (None, "", [], {}) and (k in may or v != t.get(k))}
+    theirs = sorted(set(changes) - set(may))
+    require(not theirs or t.get("source_changed") and set(theirs) <= set(FIELDS) - {"risk"}, "written_by_a_person", ", ".join(theirs))
     require(changes.get("risk", "high") == "high", "invalid_risk")
     for name, most in (("value", 500), ("instructions", 4000)):
         require(name not in changes or isinstance(changes[name], str) and len(changes[name]) <= most, "invalid_" + name)
@@ -297,6 +312,12 @@ def record(c, p, t, data):
             changes[name] = _strings(changes[name], PATHS, 300, "invalid_" + name)
     if "scope" in changes:
         _narrow(p, changes["scope"])
+    if theirs:
+        asked = _ask(c, p, t, [_replace(t, theirs, changes)])
+        # This question comes from the factory's own rule. It uses up none of the agent's tries.
+        c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now(), runs=row["runs"] - 1,
+                                  replace=dict(question=asked[0], fields={k: digest(t.get(k)) for k in theirs})))
+        return dict(asked=1)
     # The text changed and a person's results still fit it, or the agent would have asked. They stay word for word.
     kept = {k: t[k] for k in ("acceptance", "verification") if t.get("source_changed") and t.get("acceptance")
             and "acceptance" not in changes and t.get(k)}
@@ -309,6 +330,16 @@ def record(c, p, t, data):
                               filled={**row["filled"], **{k: digest(saved.get(k)) for k in changes}},
                               revision=saved["rev"], at=now()))
     return dict(filled=sorted(changes), assumptions=len(assumptions))
+
+
+def _replace(t, names, changes):
+    """Ask about what a person wrote. The old words stay in the factory: the question may stand on a public ticket."""
+    what = dict(value="what this is for", scope="which files may change", acceptance="the result",
+                verification="how to check the result", instructions="how to do it")
+    new = " May the result be: \"" + "; ".join(changes["acceptance"])[:120] + "\"?" if "acceptance" in names else " May an agent set that anew?"
+    old = json.dumps({k: t.get(k) for k in names}, ensure_ascii=False)
+    return dict(question="The text of this ticket has changed. Before that, somebody had set " + ", ".join(what[k] for k in names) + "." + new,
+                recommendation="Yes", options=["Yes", "No, keep it"], why="Before: " + old[:280])
 
 
 def _ask(c, p, t, rows):

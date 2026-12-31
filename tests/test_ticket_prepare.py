@@ -156,6 +156,7 @@ class Prepare(Case):
         for n, (code, answer) in enumerate((
                 ("scope_too_wide", dict(fill=dict(FILL, scope=["site/*"]))), ("scope_too_wide", dict(fill=dict(FILL, scope=["other/a"]))),
                 ("still_incomplete", dict(fill=dict(FILL, verification=None))), ("invalid_report", "not json"),
+                ("invalid_report", dict(fill=dict(FILL, verification={DONE: float("nan")}))),
                 ("invalid_report", dict(fill={}, authorized=True)), ("written_by_a_person", dict(fill=dict(FILL, budget=dict(cash=9)))),
                 ("invalid_risk", dict(fill=dict(FILL, risk="none"))), ("too_many_questions", dict(fill={}, ask=many)),
                 ("report_holds_credential", dict(fill=dict(FILL, instructions=token)))), 1):
@@ -166,7 +167,7 @@ class Prepare(Case):
             self.assertEqual(self.of(str(n))["scope"], [])
         self.assertEqual(self.c.all("question"), [])
         shown = self.c.call("start.show", dict(project="shop2"))["filling"]
-        self.assertEqual((shown["counts"], len(shown["need_a_person"])), (dict(failed=9), 9))
+        self.assertEqual((shown["counts"], len(shown["need_a_person"])), (dict(failed=10), 10))
 
     def test_an_open_decision_is_asked_once_and_the_answer_finishes_the_ticket(self):
         ask = dict(question="Do we open on public holidays?", recommendation="No", options=["No", "Yes"], why="A wrong page loses customers.")
@@ -208,7 +209,12 @@ class Prepare(Case):
         self.answers = [dict(fill=FILL)]
         self.assertEqual(self.turn(), 2)
         self.assertEqual(self.packets[1]["known"], dict(scope=["site/about.html"], instructions="Use the footer."))
-        self.assertEqual(self.row()["why"], "written_by_a_person")
+        # The text changed since. So the factory asks before it replaces anything, and shows no old words.
+        q, = self.c.all("question")
+        self.assertEqual((self.row()["state"], q["state"], self.packets[1]["changed_since"]), ("asked", "pending", True))
+        self.assertIn("somebody had set how to do it, which files may change. May an agent set that anew?", q["question"])
+        self.assertNotIn("footer", q["question"])
+        self.assertIn("footer", str(q["evidence"]))
         self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
 
     def test_the_agent_is_still_there_when_the_setting_comes_back(self):
@@ -234,6 +240,52 @@ class Prepare(Case):
         self.assertEqual(self.packets[1]["known"], dict(acceptance=[DONE], verification=mine))
         t = self.of("1")
         self.assertEqual((t["verification"], t["instructions"], self.gaps()), (mine, "Add two rows.", []))
+
+    def replaced(self, answer, fill, **more):
+        """A person set the result, then the text of the ticket changed, and the agent thinks that they no longer fit."""
+        self.new()
+        self.turn()
+        t, mine = self.of("1"), "The hours page shows Saturday 9 to 14"
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(
+            acceptance=[mine], verification={mine: dict(path="site/hours.html", contains="Saturday 9-14")})))
+        self.new(body="Show Sunday instead of Saturday.")
+        self.answers = [dict(fill={}, ask=[dict(question="Sunday as well?", recommendation="Yes")]), dict(fill=self.SUNDAY), dict(fill=fill)]
+        self.turn()
+        q, = self.c.all("question")
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="Yes")))
+        self.turn()
+        self.assertEqual((self.row()["state"], self.of("1")["acceptance"]), ("asked", [mine]))
+        q, = (q for q in self.c.all("question") if q["state"] == "pending")
+        self.assertIn('May the result be: "The hours page shows Sunday"?', q["question"])
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer=answer), **more))
+        self.turn()
+        return mine
+
+    SUNDAY = dict(acceptance=["The hours page shows Sunday"], verification={"The hours page shows Sunday": dict(path="site/hours.html", contains="Sunday")})
+
+    def test_a_person_lets_the_agent_replace_what_they_wrote(self):
+        self.replaced("Yes, Sunday", self.SUNDAY)
+        t = self.of("1")
+        self.assertEqual((self.row()["state"], t["acceptance"], t["verification"], self.gaps()),
+                         ("filled", self.SUNDAY["acceptance"], self.SUNDAY["verification"], []))
+
+    def test_a_person_keeps_what_they_wrote(self):
+        mine = self.replaced("No, keep it", dict(instructions="Leave Saturday."))
+        t = self.of("1")
+        self.assertEqual((self.row()["state"], t["acceptance"], t["instructions"], self.gaps()), ("filled", [mine], "Leave Saturday.", []))
+
+    def test_an_agents_answer_replaces_nothing_of_a_person(self):
+        mine = self.replaced("Yes", self.SUNDAY, respondent_kind="agent")
+        self.assertEqual((self.of("1")["acceptance"], self.row()["state"]), ([mine], "asked"))
+
+    def test_repeating_what_a_person_wrote_is_no_change(self):
+        self.new()
+        t, wide = self.of("1"), ["site/about.html", "site/hours.html"]
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=wide)))
+        self.answers = [dict(fill=dict(FILL, scope=wide))]
+        self.turn()
+        self.assertEqual((self.row()["state"], self.gaps()), ("filled", []))
+        self.assertNotIn("scope", self.row()["filled"])
 
     def test_a_key_in_a_comment_or_an_answer_goes_to_no_agent(self):
         token = "AK" + "IA" + "A" * 16
