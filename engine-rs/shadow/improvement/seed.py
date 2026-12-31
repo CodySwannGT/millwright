@@ -31,6 +31,20 @@ c.put("profile", "plain", dict(provider="claude", enabled=True, model="m-plain")
 clock(500)
 c.event("worker_span", "a1", dict(project="demo", replay=False, seconds=3.25, assignment_bytes=2048))
 c.event("worker_span", "a2", dict(project="demo", replay=True, seconds=1, assignment_bytes=512))
+# Repeated checks of one tree, a known-outcome verification failure and a reserved attempt.
+c.put("candidate", "k1", dict(attempt="a1", source_tree="tree1"))
+c.put("candidate", "k2", dict(attempt="a2", source_tree="tree2"))
+for n, (cand, seconds, passed) in enumerate((("k1", 30, True), ("k1", 42.5, False), ("k2", 7, True),
+                                             ("k1", None, False))):
+    clock(510 + n)
+    c.put("verification", f"v{n}", dict(project="demo", ticket="t1", candidate=cand, seconds=seconds,
+                                        state="passed" if passed else "failed", passed=passed))
+c.put("objective", "o1", dict(project="demo", metric="purchase", min_sample=3, target=0.2))
+c.put("objective", "o2", dict(project="other", metric="purchase", min_sample=3))
+c.put("reservation", "r1", dict(project="demo", ticket="t1", status="reserved", at=T + 520,
+                                debit=dict(cash=1.5, seconds=120, experiments=1)))
+c.put("reservation", "r2", dict(project="other", ticket="t-other", status="reserved", at=T + 520,
+                                debit=dict(cash=0, seconds=60)))
 clock(600)
 c.unlock()  # the metric store reads committed journal rows
 c.lock()

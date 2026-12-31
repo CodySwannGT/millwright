@@ -1,12 +1,10 @@
 //! Port of `engine/improvement.py`: local, evidence-linked interventions. Observation never grants
 //! execution authority.
 //!
-//! Calls into modules not in Rust yet are `pending`: `feedback.coverage` (`improvement.next`) and
-//! `work.CLAIMABLE` with `work.blockers` (`improvement.run`, before a trial is launched). Because
-//! `improvement.next` refreshes the metric store before it reaches `feedback.coverage`, it checks
-//! for that port first and goes to Python before any effect. `improvement.run` reaches `work`
-//! after `_source` has refreshed the metric store (`observations.sqlite`, a cache derived from the
-//! journal that Python's run refreshes to the same state), and before any process is launched.
+//! Calls into `work`, not in Rust yet, are `pending`: `work.CLAIMABLE` with `work.blockers`
+//! (`improvement.run`, before a trial is launched). `improvement.run` reaches them after `_source`
+//! has refreshed the metric store (`observations.sqlite`, a cache derived from the journal that
+//! Python's run refreshes to the same state), and before any process is launched.
 //! `random.Random(p["id"]).shuffle` uses `pylib::random`, Python's Mersenne Twister and seeding.
 
 use super::Owner;
@@ -275,17 +273,6 @@ fn sql_value(v: rusqlite::types::ValueRef) -> Result<Value, Error> {
 
 // ---- Calls into modules that are not in Rust yet.
 
-/// `improvement.next` reaches `feedback.coverage` after it has refreshed the metric store: go to
-/// Python first while `feedback` is not ported. Remove with `feedback_coverage`'s stub.
-fn feedback_ready() -> Result<(), Error> {
-    Err(crate::pending("feedback.coverage"))
-}
-
-/// `feedback.coverage(c, project, n)`.
-fn feedback_coverage(_c: &Store, _project: &str, _n: i64) -> Result<Value, Error> {
-    Err(crate::pending("feedback.coverage"))
-}
-
 /// `work.CLAIMABLE`, `work.blockers`: `ready_work()` in `_slice`.
 fn ready_work(_c: &Store) -> Result<bool, Error> {
     Err(crate::pending("work.blockers"))
@@ -384,7 +371,6 @@ fn next(c: &mut Store, a: &Value) -> Result<Value, Error> {
         .as_i64()
         .ok_or_else(|| Error::new(FALLBACK, "integer outside 64 bits"))?;
     let system = c.need("system", "instance")?;
-    feedback_ready()?;
     let names: Vec<String> = SIGNALS.iter().map(|s| (*s).to_string()).collect();
     let (groups, truncated, complete) = metrics::recent_by_metric(c, &project, &names, since, 50)?;
     let catalog = metrics::catalog();
@@ -574,7 +560,7 @@ fn next(c: &mut Store, a: &Value) -> Result<Value, Error> {
         prospective.insert(k.into(), at(&effort, k)?.clone());
     }
     let as_of = now();
-    let recent = feedback_coverage(c, &project, 20)?;
+    let recent = super::feedback::coverage(c, &json!(project), &json!(20))?;
     let independent = super::outcome_evidence::summary(c, &project, since, None)?;
     let any_prepared = history.iter().any(|p| is(&p["state"], "prepared"));
     let next = if any_prepared {
