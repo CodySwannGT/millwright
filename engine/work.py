@@ -627,7 +627,7 @@ def finish(c, slot, state, why, **fields):
     interrupt_check(c, t, x, why)
     x = waited(c, x["id"])
     usage = x.get("usage", {})
-    seconds = max(0, now() - x["started"] - x.get("waited", 0))
+    seconds = max(0, worked(dict(x, ended=now())))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=now()))
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
@@ -897,17 +897,23 @@ def ends(x):
     return min(until, x["profile_expires"]) if x.get("profile_expires") is not None else until
 
 
+def worked(x, since=0):
+    """Seconds of work after `since`, without the waits for others. Work that runs counts with the time reserved for it."""
+    end = x["ended"] if x.get("ended") else ends(x)
+    waits = [*x.get("waits", []), *([[x["waiting"], now()]] if x.get("waiting") else [])]
+    return max(0, end - max(x["started"], since)) - sum(max(0, min(b, end) - max(a, since)) for a, b in waits)
+
+
 def waited(c, id):
-    """Close a wait, whoever finds it, and count what it really took."""
+    """Close a wait, whoever finds it, and keep when it was."""
     x = c.need("attempt", id)
     if x["state"] != "active" or not x.get("waiting"):
         return x
-    seconds = now() - x["waiting"]
-    total = x.get("waited", 0) + seconds
+    waits = [*x.get("waits", []), [x["waiting"], now()]]
     r = c.need("reservation", id)
-    c.put("reservation", id, dict(r, waited=total))
-    return c.put("attempt", id, dict(x, expires=ends(x), reserved_until=x["reserved_until"] + seconds,
-                                     waiting=None, waited=total))
+    c.put("reservation", id, dict(r, waited=sum(b - a for a, b in waits)))
+    return c.put("attempt", id, dict(x, expires=ends(x), reserved_until=x["reserved_until"] + now() - x["waiting"],
+                                     waiting=None, waits=waits))
 
 
 def turn(c, t, slot, states, checks=False):

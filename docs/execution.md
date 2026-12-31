@@ -68,7 +68,7 @@ Set the number with `configure '{"expected":REVISION,"slots":3}'`. When [other m
 
 The number is the most the factory may run, not what it always runs. One ticket always goes on. Before each further one it looks at this machine: a processor and 1 GiB of memory must be free for the new session, with 512 MiB left over. A session that started in the last minute counts in full, because its load does not show yet. A ticket that waits for this has the reason `machine_busy`. Work that runs already is never stopped for it. On a Mac only the processors are looked at.
 
-- **Checks and releases still go one at a time.** A ticket whose work is written waits for its turn. Waiting uses none of its time limit and none of its budget.
+- **Checks and releases still go one at a time.** A ticket whose work is written waits for its turn. Waiting uses none of its time limit and none of its budget. Both count only the time a ticket is worked on.
 - **When another ticket of the project lands first,** the finished draft moves to the new base and is checked there. No new model session is needed and no attempt is used up.
 - **When both changed the same file,** the ticket starts again from what landed. That is an ordinary attempt. When none is left, the ticket is suspended with the reason `attempt_limit` instead, and its draft stays in its history. The same goes for a ticket that was changed after its draft was finished. Tickets whose scopes overlap never run together, so this is rare.
 - **When one process dies,** the others go on. The ticket it worked on is recovered as usual.

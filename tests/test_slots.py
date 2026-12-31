@@ -233,10 +233,35 @@ class Slots(unittest.TestCase):
         start = now()
         x = self.wait(later)
         after = self.c.need("attempt", x["id"])
-        self.assertIn(after["waited"], (2100, 2800))
-        self.assertEqual(after["expires"] - x["expires"], after["waited"])
-        self.assertEqual(after["reserved_until"] - x["reserved_until"], after["waited"])
-        self.assertEqual(self.c.need("reservation", x["id"])["waited"], after["waited"])
+        [[a, b]] = after["waits"]
+        self.assertIn(b - a, (2100, 2800))
+        self.assertEqual(after["expires"] - x["expires"], b - a)
+        self.assertEqual(after["reserved_until"] - x["reserved_until"], b - a)
+        self.assertEqual(self.c.need("reservation", x["id"])["waited"], b - a)
+
+    def test_a_second_wait_adds_to_the_first(self):
+        slot, start = self.begin(1), now()
+        for a, b in ((start, start + 40), (start + 60, start + 70)):
+            self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), waiting=a))
+            with mock.object(work, "now", return_value=b):
+                after = work.waited(self.c, slot["id"])
+        self.assertEqual(after["waits"], [[start, start + 40], [start + 60, start + 70]])
+        self.assertEqual(after["expires"] - slot["expires"], 50)
+        self.assertEqual(self.c.need("reservation", slot["id"])["waited"], 50)
+
+    def test_only_work_after_the_edge_counts(self):
+        """Work 0-100, wait 100-300, work 300-400, wait 400-450, work 450-500."""
+        x = dict(state="completed", started=0, ended=500, waits=[[100, 300], [400, 450]])
+        for since, seconds in ((0, 250), (50, 200), (100, 150), (200, 150), (300, 150), (350, 100), (420, 50),
+                               (450, 50), (480, 20), (500, 0), (900, 0)):
+            with self.subTest(since):
+                self.assertEqual(work.worked(x, since), seconds)
+        # It runs: 100 seconds of work, a wait since 100, and 800 more seconds reserved.
+        x = dict(state="active", started=0, expires=900, reserved_until=900, waiting=100)
+        with mock.object(work, "now", return_value=5000):
+            self.assertEqual([work.worked(x, since) for since in (0, 60, 100, 3000)], [900, 840, 800, 800])
+            self.assertEqual(work.worked(dict(x, profile_expires=4000)), 100)
+        self.assertEqual(work.worked(dict(state="active", started=0, expires=900)), 900)
 
     def test_an_expiring_login_ends_the_wait(self):
         slot = self.begin(1)
@@ -290,7 +315,10 @@ class Slots(unittest.TestCase):
         self.c.put("reservation", slot["id"], dict(self.c.need("reservation", slot["id"]), at=start))
         self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), started=start, waiting=start + 300,
                                                reserved_until=start + 900, expires=start + 900))
-        self.assertEqual(self.c.call("dispatch", {})["tickets"], ["T1"])
+        still = []  # The wait is over before the work goes on. Otherwise that work would not count.
+        with mock.object(work, "_ahead", side_effect=lambda c, t, x, *_, **k: still.append(c.need("attempt", x["id"])["waiting"])):
+            self.assertEqual(self.c.call("dispatch", {})["tickets"], ["T1"])
+        self.assertEqual(set(still), {None})
         self.assertEqual(self.at(1)["state"], "completed")
         spent = self.c.need("reservation", slot["id"])
         self.assertIn(spent["waited"], range(5000, 5060))
