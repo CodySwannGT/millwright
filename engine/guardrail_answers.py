@@ -218,7 +218,7 @@ def _evidence(c, p, pins, items):
             require(item["line"] <= len(rows), "evidence_missing", item["path"])
             line, mark = rows[item["line"] - 1]
             # Braces and separators repeat everywhere and cannot show that a control is present.
-            require(len(re.findall(rb"\w", line)) >= 3, "weak_evidence", item["path"])
+            require(len(re.findall(r"\w", line.decode("utf-8", "replace"))) >= 3, "weak_evidence", item["path"])
             require(not delivery_checks.SECRET.search(line), "private_file")
             item = dict(item, mark=mark, copies=sum(row[1] == mark for row in rows))
         elif item["kind"] == "check":
@@ -291,6 +291,15 @@ def _factory(c, p, verified):
     if undone and now() - max(undone) < YEAR:
         add("shipping.undo", "restored_release", "verified", "A release the factory withdrew and replaced",
             at=max(undone))
+    import intake
+
+    try:
+        tried = intake.ready(c, p)
+    except UNREADABLE:
+        tried = None
+    if tried:
+        add("context.newcomer", "fresh_sessions", "verified",
+            "New sessions redid finished work without a wrong guess", round=tried["number"], at=tried["began"])
     groups = defaultdict(set)
     for prop, row in verified:
         question = RULES.get(row["rule"]) or CONTROLS.get(prop)

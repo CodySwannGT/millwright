@@ -1078,7 +1078,7 @@ fn tokens(s: &str) -> impl Iterator<Item = &str> {
     s.split(' ').filter(|t| !t.is_empty())
 }
 
-const FIELDS: [&str; 22] = [
+const FIELDS: [&str; 23] = [
     "id",
     "meaning",
     "aliases",
@@ -1101,6 +1101,7 @@ const FIELDS: [&str; 22] = [
     "acceptance",
     "recovery",
     "source",
+    "ask",
 ];
 
 pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
@@ -1121,9 +1122,19 @@ pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
     let mut candidates: Vec<(&str, Value, String, Vec<String>)> = Vec::new();
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
     let scope_arg = get(a, "scope", &Value::Null)?;
-    for kind in ["term", "decision", "claim", "question", "prd"] {
+    for kind in [
+        "term",
+        "decision",
+        "claim",
+        "question",
+        "prd",
+        "intake_question",
+    ] {
         for f in c.all(kind)? {
             if !py::eq(py::get_opt(&f, "project")?.unwrap_or(&Value::Null), project) {
+                continue;
+            }
+            if kind == "intake_question" && super::intake::told(&f)?.is_none() {
                 continue;
             }
             let mut f = f;
@@ -1407,6 +1418,7 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
         ctx["untrusted_review_findings"] = item(item(&record, "data")?, "findings")?.clone();
     }
     let current_pins = pins(c, t, Some(at))?;
+    let written = get_record(c, "intake", item(t, "project")?)?.is_some_and(|r| py::truthy(&r));
     let mut out = Map::new();
     out.insert("agent_mandate".into(), json!(mandate(c)?));
     out.insert("prior_failure".into(), ticket_refinement_feedback(c, t)?);
@@ -1447,7 +1459,9 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
     out.insert("pins".into(), current_pins.clone());
     if let Value::Object(extra) = checkpoint_context::external_wait(c, t, &current_pins)? {
         for (k, v) in extra {
-            if out.contains_key(&k) || ["knowledge", "quality", "constraints"].contains(&k.as_str())
+            if out.contains_key(&k)
+                || ["knowledge", "quality", "constraints"].contains(&k.as_str())
+                || (written && k == "written_context")
             {
                 // `dict(..., **extra)` with a repeated keyword.
                 return Err(Error::raised("TypeError"));
@@ -1464,6 +1478,9 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
         "constraints".into(),
         json!("Only edit permitted project files. No deployment, external requests or privilege changes."),
     );
+    if written {
+        out.insert("written_context".into(), json!(super::intake_words::WORKER));
+    }
     Ok(Value::Object(out))
 }
 

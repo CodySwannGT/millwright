@@ -67,6 +67,8 @@ pub mod guidance_facts;
 pub mod guidance_patterns;
 pub mod improvement;
 pub mod index_rows;
+pub mod intake;
+pub mod intake_words;
 pub mod intent;
 pub mod intent_sources;
 pub mod knowledge;
@@ -169,6 +171,7 @@ pub const OWNERS: &[Owner] = &[
     delivery::OWNER,
     guardrails::OWNER,
     readiness::OWNER,
+    intake::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
