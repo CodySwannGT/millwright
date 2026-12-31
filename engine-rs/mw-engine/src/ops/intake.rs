@@ -88,8 +88,7 @@ static UNKNOWN: LazyLock<Regex> = LazyLock::new(|| {
 /// important questions to be read. (`\u2019`, `\u2013` and `\u2014` are written as characters.)
 static NO_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
     let who = r"(?:(?:the|our) )?[\w'’]+(?: [\w'’]+)?";
-    Regex::icase(&format!(
-        "{}{}{}{}{}{}{}{}{}{}{}{}",
+    Regex::icase(&[
         r"(?!.*\bbut\b)(?:(?:i|we)(?:['’](?:m|re|ve)| am| are| have)?(?: got)? )?",
         r"(?:(?:really )?(?:do not|don.?t) (?:really )?know(?! of\b)|not sure|unsure|no idea|no clue|idk|dunno)\b",
         r"[^.,;]{0,40}(?:, (?:ask|try|check with) [\w ]{1,30})?[.!? ]*",
@@ -99,10 +98,13 @@ static NO_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
         r"|(?:nobody|no one|no-one) ",
         r"(?:.{1,60} knows|knows (?:but|except|besides|outside|other than|apart from) .{1,60})[.! ]*",
         r"|(?:please )?(?:ask|check with|talk to|speak to) ",
-        format!("{who}[.! ]*"),
+        who,
+        r"[.! ]*",
         r"|(?:only .{1,40} knows?|",
-        format!("{who} (?:knows|(?:would|might|may) know))[.! ]*"),
-    ))
+        who,
+        r" (?:knows|(?:would|might|may) know))[.! ]*",
+    ]
+    .concat())
 });
 
 /// `_HIDDEN`: control, bidirectional and tag characters. Surrogates cannot occur in Rust text.
@@ -318,10 +320,7 @@ fn items<'a>(
     let list = match value {
         Value::Array(a) if a.len() <= limit => a,
         _ => {
-            return Err(Error::new(
-                code,
-                format!("Send a list of at most {limit}."),
-            ));
+            return Err(Error::new(code, format!("Send a list of at most {limit}.")));
         }
     };
     for row in list {
@@ -501,7 +500,8 @@ fn heads(p: &Value, names: &[String], pins: &Map<String, Value>) -> Result<Heads
             .map(|n| partition(n).1.to_string())
             .collect();
         let root = mirror(p, repo)?;
-        let mut run = |root: &Value, args: &[Value], data: Option<&[u8]>| delivery::git_fn(root, args, data);
+        let mut run =
+            |root: &Value, args: &[Value], data: Option<&[u8]>| delivery::git_fn(root, args, data);
         let rows = match delivery_inputs::identities(root, &pins[repo], &paths, &mut run) {
             Ok(rows) => rows,
             Err(e) if evidence::unreadable(&e) => continue,
@@ -536,7 +536,12 @@ fn state_of<'a>(places: &'a Placed, name: &str) -> Option<&'a str> {
 /// `_placed(c, p, record, pins)`: compare each draft with the repository. Once a page has landed,
 /// what people do with it wins. Never guess whether a changed file is our page after a review.
 /// Somebody who can read both says so.
-fn placed(c: &Store, p: &Value, record: &Value, pins: &Map<String, Value>) -> Result<Placed, Error> {
+fn placed(
+    c: &Store,
+    p: &Value,
+    record: &Value,
+    pins: &Map<String, Value>,
+) -> Result<Placed, Error> {
     let files = files_of(record)?;
     let names: Vec<String> = files.keys().cloned().collect();
     let heads = heads(p, &names, pins)?;
@@ -594,7 +599,11 @@ fn placed(c: &Store, p: &Value, record: &Value, pins: &Map<String, Value>) -> Re
                 .map(|oid| order(oid).unwrap_or(distinct.len() + 20))
                 .max()
                 .unwrap_or(0);
-            if Some(max) == order(head) { "draft" } else { "conflict" }
+            if Some(max) == order(head) {
+                "draft"
+            } else {
+                "conflict"
+            }
         };
         slot.1 = Some(state);
     }
@@ -606,7 +615,11 @@ fn placed(c: &Store, p: &Value, record: &Value, pins: &Map<String, Value>) -> Re
 
 /// `_written_oids(c, row, like)`: the page as intake last wrote it, and the versions intake wrote
 /// before that. An older one may land first.
-fn written_oids(c: &Store, row: &Value, like: &Value) -> Result<(Option<String>, Vec<String>), Error> {
+fn written_oids(
+    c: &Store,
+    row: &Value,
+    like: &Value,
+) -> Result<(Option<String>, Vec<String>), Error> {
     let draft = match py::at(row, "text")? {
         t if py::truthy(t) => Some(oid(&c.read_artifact(text(t)?)?, like)?),
         _ => None,
@@ -633,7 +646,10 @@ fn past_versions(
     for name in names {
         let since = py::at(&files[name], "since")?.clone();
         let group = (partition(name).0.to_string(), since);
-        match groups.iter_mut().find(|(g, _)| g.0 == group.0 && g.1 == group.1) {
+        match groups
+            .iter_mut()
+            .find(|(g, _)| g.0 == group.0 && g.1 == group.1)
+        {
             Some((_, members)) => members.push(name.clone()),
             None => groups.push((group, vec![name.clone()])),
         }
@@ -736,10 +752,7 @@ fn ancestor(p: &Value, repo: &str, older: &Value, newer: &str) -> Result<bool, E
 /// `_until(p, repo, revision, at)`: the commit a repository was at by that time, or None.
 fn until(p: &Value, repo: &str, revision: &Value, at: i64) -> Result<Option<String>, Error> {
     let age = format!("--min-age={at}");
-    let found = git(
-        mirror(p, repo)?,
-        &["rev-list", "-1", &age, text(revision)?],
-    )?;
+    let found = git(mirror(p, repo)?, &["rev-list", "-1", &age, text(revision)?])?;
     Ok((!found.is_empty()).then_some(found))
 }
 
@@ -785,7 +798,10 @@ fn kept_up(
         if is(py::at(item, "kind")?, "answer") {
             let q = c.need("intake_question", &key(pid(p)?, py::at(item, "id")?)?)?;
             let later = json!(at + 1);
-            return Ok(Seen::Done(py::le(py::get(&q, "answered", &later)?, &json!(at))?));
+            return Ok(Seen::Done(py::le(
+                py::get(&q, "answered", &later)?,
+                &json!(at),
+            )?));
         }
         let repo = text(py::at(item, "repo")?)?.to_string();
         let then = if name.starts_with(&format!("{repo}/")) {
@@ -840,7 +856,12 @@ fn source_kind(kind: &str) -> Option<&'static [&'static str]> {
 const SOURCE_FIELDS: [&str; 6] = ["id", "line", "path", "ref", "repo", "revision"];
 
 /// `_sources(c, p, pins, items)`.
-fn sources(c: &Store, p: &Value, pins: &Map<String, Value>, list: &[Value]) -> Result<Vec<Value>, Error> {
+fn sources(
+    c: &Store,
+    p: &Value,
+    pins: &Map<String, Value>,
+    list: &[Value],
+) -> Result<Vec<Value>, Error> {
     require(
         !list.is_empty(),
         "source_required",
@@ -897,7 +918,12 @@ fn sources(c: &Store, p: &Value, pins: &Map<String, Value>, list: &[Value]) -> R
     }
     require(seen.len() == list.len(), "duplicate_source", "")?;
     for chunk in lines.chunks(8) {
-        result.extend(evidence::evidence(c, p, pins, &Value::Array(chunk.to_vec()))?);
+        result.extend(evidence::evidence(
+            c,
+            p,
+            pins,
+            &Value::Array(chunk.to_vec()),
+        )?);
     }
     Ok(result)
 }
@@ -931,7 +957,10 @@ fn lost(
     }
     let (found, unreadable) = evidence::lines(p, pins, &cited)?;
     let index = Places {
-        found: found.iter().map(|(k, rows)| (k.clone(), marks(rows))).collect(),
+        found: found
+            .iter()
+            .map(|(k, rows)| (k.clone(), marks(rows)))
+            .collect(),
         unreadable,
     };
     let mut result = Vec::new();
@@ -939,7 +968,9 @@ fn lost(
         let state = state_of(places, name).ok_or_else(|| Error::raised("KeyError"))?;
         let mut gone = Vec::new();
         if state == "unavailable" {
-            gone.push(json!({"kind": "repository", "repo": partition(name).0, "status": "unavailable"}));
+            gone.push(
+                json!({"kind": "repository", "repo": partition(name).0, "status": "unavailable"}),
+            );
         }
         for item in py::iterate(py::at(row, "sources")?)? {
             let kind = py::at(&item, "kind")?;
@@ -1061,7 +1092,10 @@ fn verdict(rows: &[Value], asked: &[Value]) -> Result<Verdict, Error> {
         let heard = obj(py::at(last, "heard")?)?;
         let k = py::at(q, "key")?;
         py::hashable(k)?;
-        let was = k.as_str().and_then(|k| heard.get(k)).unwrap_or(&Value::Null);
+        let was = k
+            .as_str()
+            .and_then(|k| heard.get(k))
+            .unwrap_or(&Value::Null);
         if !py::eq(was, &json!(hash(&json!(said))?)) {
             unheard.push(k.clone());
         }
@@ -1099,7 +1133,9 @@ pub fn ready(c: &Store, p: &Value) -> Result<Option<Value>, Error> {
     let record = record_of(c, pid(p)?)?;
     let pins = evidence::pins(p)?;
     let places = placed(c, p, &record, &pins)?;
-    if places.iter().any(|(_, s)| *s == "conflict") || !lost(c, p, &record, &pins, &places)?.is_empty() {
+    if places.iter().any(|(_, s)| *s == "conflict")
+        || !lost(c, p, &record, &pins, &places)?.is_empty()
+    {
         return Ok(None);
     }
     Ok(Some(last))
@@ -1134,7 +1170,9 @@ fn unchecked(c: &Store, p: &Value, since: &Value) -> Result<Vec<Value>, Error> {
         let mut written = false;
         for paths in obj(py::get(&candidate, "changed", &none)?)?.values() {
             for path in py::iterate(paths)? {
-                let path = path.as_str().ok_or_else(|| Error::raised("AttributeError"))?;
+                let path = path
+                    .as_str()
+                    .ok_or_else(|| Error::raised("AttributeError"))?;
                 let lower = text::lower(path);
                 if (lower.ends_with(".md") || lower.ends_with(".mdc")) && !LOG.is_match(path) {
                     written = true;
@@ -1166,7 +1204,11 @@ fn steps(
     if let Some(live) = live {
         let state = py::at(live, "state")?;
         let action = if is(state, "trying") {
-            if tried(live)?.is_empty() { "attempt" } else { "next" }
+            if tried(live)?.is_empty() {
+                "attempt"
+            } else {
+                "next"
+            }
         } else if is(state, "tried") {
             "grade"
         } else if is(state, "graded") {
@@ -1174,12 +1216,16 @@ fn steps(
         } else {
             return Err(Error::raised("KeyError"));
         };
-        out.push(json!({"do": action, "owner": "agent", "round": py::at(live, "id")?,
-                        "why": words::step(action)}));
+        out.push(
+            json!({"do": action, "owner": "agent", "round": py::at(live, "id")?,
+                        "why": words::step(action)}),
+        );
     }
     if !v.blocking.is_empty() {
-        out.push(json!({"do": "answer", "owner": "human", "questions": v.blocking,
-                        "why": words::step("answer")}));
+        out.push(
+            json!({"do": "answer", "owner": "human", "questions": v.blocking,
+                        "why": words::step("answer")}),
+        );
     }
     if !lost.is_empty() {
         let mut files: Vec<&String> = lost.iter().map(|(n, _)| n).collect();
@@ -1193,13 +1239,17 @@ fn steps(
         .collect();
     conflicts.sort();
     if !conflicts.is_empty() {
-        out.push(json!({"do": "reconcile", "owner": "agent", "files": conflicts,
-                        "why": words::step("reconcile")}));
+        out.push(
+            json!({"do": "reconcile", "owner": "agent", "files": conflicts,
+                        "why": words::step("reconcile")}),
+        );
     }
     let due = !v.done || old || !lost.is_empty() || !conflicts.is_empty();
     let short = (NEEDED - v.streak).max(1) * PER_ROUND as i64 - unseen as i64;
     if due && short > 0 {
-        out.push(json!({"do": "tasks", "owner": "agent", "count": short, "why": words::step("tasks")}));
+        out.push(
+            json!({"do": "tasks", "owner": "agent", "count": short, "why": words::step("tasks")}),
+        );
     }
     if due && unseen >= PER_ROUND && live.is_none() {
         let why = if !v.unheard.is_empty() {
@@ -1221,8 +1271,10 @@ fn steps(
         out.push(json!({"do": "propose", "owner": "agent", "files": drafts, "why": words::step("propose")}));
     }
     if !unchecked.is_empty() {
-        out.push(json!({"do": "check", "owner": "agent", "tickets": unchecked[..unchecked.len().min(20)],
-                        "count": unchecked.len(), "why": words::step("check")}));
+        out.push(
+            json!({"do": "check", "owner": "agent", "tickets": unchecked[..unchecked.len().min(20)],
+                        "count": unchecked.len(), "why": words::step("check")}),
+        );
     }
     Ok(out)
 }
@@ -1232,8 +1284,21 @@ fn public_question(q: &Value) -> Result<Value, Error> {
     let m = obj(q)?;
     let mut out = Map::new();
     for k in [
-        "key", "version", "ask", "matters", "importance", "guess", "looked", "state", "answer", "by",
-        "answered", "rated", "reopen", "why", "settled",
+        "key",
+        "version",
+        "ask",
+        "matters",
+        "importance",
+        "guess",
+        "looked",
+        "state",
+        "answer",
+        "by",
+        "answered",
+        "rated",
+        "reopen",
+        "why",
+        "settled",
     ] {
         if let Some(v) = m.get(k).filter(|v| !v.is_null()) {
             out.insert(k.into(), v.clone());
@@ -1260,7 +1325,10 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
     let mut started: Option<Value> = None;
     for r in &rows {
         let b = py::at(r, "began")?;
-        if started.as_ref().is_none_or(|s| py::lt(b, s).unwrap_or(false)) {
+        if started
+            .as_ref()
+            .is_none_or(|s| py::lt(b, s).unwrap_or(false))
+        {
             started = Some(b.clone());
         }
     }
@@ -1322,13 +1390,21 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
         let row = &files[name];
         let text = py::at(row, "text")?;
         let mut page = object(vec![
-            ("state", json!(state_of(&places, name).ok_or_else(|| Error::raised("KeyError"))?)),
+            (
+                "state",
+                json!(state_of(&places, name).ok_or_else(|| Error::raised("KeyError"))?),
+            ),
             ("why", py::at(row, "why")?.clone()),
             ("remove", json!(!py::truthy(text))),
             ("evidence", text.clone()),
             (
                 "changed_sources",
-                json!(lost.iter().find(|(n, _)| n == name).map(|(_, g)| g.clone()).unwrap_or_default()),
+                json!(
+                    lost.iter()
+                        .find(|(n, _)| n == name)
+                        .map(|(_, g)| g.clone())
+                        .unwrap_or_default()
+                ),
             ),
         ]);
         if let Some(settled) = row.get("settled") {
@@ -1345,7 +1421,15 @@ pub fn status(c: &Store, p: &Value) -> Result<Value, Error> {
         ("needed", json!(NEEDED)),
         (
             "next",
-            Value::Array(steps(live.as_ref(), &v, unseen.len(), &lost, &places, &unchecked, old)?),
+            Value::Array(steps(
+                live.as_ref(),
+                &v,
+                unseen.len(),
+                &lost,
+                &places,
+                &unchecked,
+                old,
+            )?),
         ),
         ("rounds", Value::Array(summaries)),
         (
@@ -1378,8 +1462,10 @@ fn summary(r: &Value) -> Result<Value, Error> {
     let none = json!([]);
     let mut results = Vec::new();
     for x in py::iterate(py::get(grade, "results", &none)?)? {
-        results.push(json!({"task": py::at(&x, "task")?, "result": py::at(&x, "result")?,
-                            "wrong": len_of(py::at(&x, "wrong")?)?}));
+        results.push(
+            json!({"task": py::at(&x, "task")?, "result": py::at(&x, "result")?,
+                            "wrong": len_of(py::at(&x, "wrong")?)?}),
+        );
     }
     Ok(object(vec![
         ("id", py::at(r, "id")?.clone()),
@@ -1389,7 +1475,10 @@ fn summary(r: &Value) -> Result<Value, Error> {
         ("began", py::at(r, "began")?.clone()),
         ("clean", py::get(grade, "clean", &Value::Null)?.clone()),
         ("new_work", json!(len_of(py::at(r, "new_work")?)?)),
-        ("claimed_ready", py::get(r, "claimed_ready", &Value::Null)?.clone()),
+        (
+            "claimed_ready",
+            py::get(r, "claimed_ready", &Value::Null)?.clone(),
+        ),
         ("files", json!(len_of(py::get(r, "files", &none)?)?)),
         ("results", Value::Array(results)),
     ]))
@@ -1417,12 +1506,18 @@ fn pretty(v: &Value) -> Vec<u8> {
 
 /// `mkdir(parents=True, exist_ok=True)` under the controller's umask (0o077).
 fn make_dirs(path: &Path) -> std::io::Result<()> {
-    fs::DirBuilder::new().recursive(true).mode(0o700).create(path)
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
 }
 
 /// `_place(folder, path, data, executable)`.
 fn place(folder: &Path, path: &str, data: &[u8], executable: bool) -> std::io::Result<()> {
-    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
+    let parts: Vec<&str> = path
+        .split('/')
+        .filter(|p| !p.is_empty() && *p != ".")
+        .collect();
     let target = folder.join(parts.join("/"));
     // An older snapshot can hold a file where a folder is needed now, or the reverse.
     for i in (1..parts.len()).rev() {
@@ -1550,7 +1645,14 @@ fn export(p: &Value, repo: &str, revision: &str, folder: &Path) -> Result<Vec<St
 /// it, because people may have added the answer. Other repositories are read as they were before
 /// the work began, for the same reason. A draft that people replaced or removed, or that is still
 /// in dispute, is never shown: nobody may end up working from it.
-fn add_pages(c: &Store, p: &Value, record: &Value, task: &Value, new: bool, folder: &Path) -> Result<(), Error> {
+fn add_pages(
+    c: &Store,
+    p: &Value,
+    record: &Value,
+    task: &Value,
+    new: bool,
+    folder: &Path,
+) -> Result<(), Error> {
     let rows = files_of(record)?;
     let pins = evidence::pins(p)?;
     let places = placed(c, p, record, &pins)?;
@@ -1561,12 +1663,19 @@ fn add_pages(c: &Store, p: &Value, record: &Value, task: &Value, new: bool, fold
     };
     let task_repo = text(py::at(task, "repo")?)?;
     let base = py::at(task, "base")?;
-    let began = int(&git(mirror(p, task_repo)?, &["log", "-1", "--format=%ct", text(base)?])?)?;
+    let began = int(&git(
+        mirror(p, task_repo)?,
+        &["log", "-1", "--format=%ct", text(base)?],
+    )?)?;
     let repos: BTreeSet<&str> = rows.keys().map(|n| partition(n).0).collect();
     let pages = folder.parent().unwrap_or(folder);
     for repo in repos {
         let prefix = format!("{repo}/");
-        let names: Vec<String> = rows.keys().filter(|n| n.starts_with(&prefix)).cloned().collect();
+        let names: Vec<String> = rows
+            .keys()
+            .filter(|n| n.starts_with(&prefix))
+            .cloned()
+            .collect();
         let own = repo == task_repo;
         let when: Option<String> = if own {
             Some(text(base)?.to_string())
@@ -1610,13 +1719,17 @@ fn add_pages(c: &Store, p: &Value, record: &Value, task: &Value, new: bool, fold
             let (oid, earlier) = written_oids(c, row, base)?;
             let row_base = opt_str(py::at(row, "base")?);
             let now_head = then.get(name).cloned().flatten();
-            let replaces = now_head == row_base || now_head.as_ref().is_some_and(|h| earlier.contains(h));
+            let replaces =
+                now_head == row_base || now_head.as_ref().is_some_and(|h| earlier.contains(h));
             let early = new || after.get(name).cloned().flatten() != now_head;
             let state = state_of(&places, name).ok_or_else(|| Error::raised("KeyError"))?;
             let dropped = has(row, "settled") || matches!(state, "conflict" | "removed");
             let changed = !replaces || (state == "edited" && now_head != row_base);
             let since = py::at(row, "since")?;
-            let is_newer = newer.iter().find(|(s, _)| s == since).is_some_and(|(_, v)| *v);
+            let is_newer = newer
+                .iter()
+                .find(|(s, _)| s == since)
+                .is_some_and(|(_, v)| *v);
             let shown_before = draft.is_some() && past.contains(&(name.clone(), oid.clone()));
             if shown_before || (early && dropped) || (is_newer && changed) {
                 if !own && let Some(h) = &now_head {
@@ -1646,6 +1759,9 @@ fn add_pages(c: &Store, p: &Value, record: &Value, task: &Value, new: bool, fold
     Ok(())
 }
 
+/// A repository path and its text today; None means removed.
+type Written = (String, Option<Vec<u8>>);
+
 /// `_written(c, p, record, pins)`: what is written down today, by repository path. None means
 /// removed.
 fn written(
@@ -1653,7 +1769,7 @@ fn written(
     p: &Value,
     record: &Value,
     pins: &Map<String, Value>,
-) -> Result<Vec<(String, Option<Vec<u8>>)>, Error> {
+) -> Result<Vec<Written>, Error> {
     let places = placed(c, p, record, pins)?;
     let files = files_of(record)?;
     let names: Vec<String> = files.keys().cloned().collect();
@@ -1668,7 +1784,11 @@ fn written(
             result.push((name.clone(), data));
         } else if let Some(head) = heads.get(name) {
             let data = match head {
-                Some(h) => Some(git_raw(mirror(p, partition(name).0)?, &["cat-file", "blob", h], None)?),
+                Some(h) => Some(git_raw(
+                    mirror(p, partition(name).0)?,
+                    &["cat-file", "blob", h],
+                    None,
+                )?),
                 None => None,
             };
             result.push((name.clone(), data));
@@ -1703,7 +1823,8 @@ fn pages(c: &Store, p: &Value, root: &Path, drafts: bool) -> Result<Vec<String>,
 
 /// `Path(s).parent` for a normalized absolute path.
 fn parent_of(path: &Path) -> PathBuf {
-    path.parent().map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
+    path.parent()
+        .map_or_else(|| PathBuf::from("/"), Path::to_path_buf)
 }
 
 /// `a.is_relative_to(b)` for resolved paths.
@@ -1832,7 +1953,9 @@ fn packet(
             Err(e) => return Err(e),
         };
         let id = py::at(&task, "id")?;
-        let new = py::iterate(py::at(r, "new_work")?)?.iter().any(|n| py::eq(n, id));
+        let new = py::iterate(py::at(r, "new_work")?)?
+            .iter()
+            .any(|n| py::eq(n, id));
         add_pages(c, p, record, &task, new, &project)?;
         let guide = words::packet(&task, asked, &skipped, root.join("pages").is_dir())?;
         placed_ok(root, "README.md", guide.as_bytes())?;
@@ -1869,7 +1992,10 @@ fn fresh_work(p: &Value, rows: &[Value], tasks: &[Value]) -> Result<Vec<Value>, 
             continue;
         }
         let head = format!("refs/heads/{}", text(py::at(p, "branch")?)?);
-        let since = read.get(repo).map(|v| Ok::<_, Error>(format!("^{}", text(v)?))).transpose()?;
+        let since = read
+            .get(repo)
+            .map(|v| Ok::<_, Error>(format!("^{}", text(v)?)))
+            .transpose()?;
         let mut args = vec!["log", "--format=%H %ct", head.as_str()];
         if let Some(since) = &since {
             args.push(since);
@@ -1897,7 +2023,10 @@ fn fresh_work(p: &Value, rows: &[Value], tasks: &[Value]) -> Result<Vec<Value>, 
             None => vec![py::at(t, "done")?.clone()],
         };
         let commits = &later[text(py::at(t, "repo")?)?];
-        if holds.iter().all(|h| h.as_str().is_some_and(|h| commits.contains(h))) {
+        if holds
+            .iter()
+            .all(|h| h.as_str().is_some_and(|h| commits.contains(h)))
+        {
             out.push(py::at(t, "id")?.clone());
         }
     }
@@ -1909,7 +2038,10 @@ fn fresh_work(p: &Value, rows: &[Value], tasks: &[Value]) -> Result<Vec<Value>, 
 fn oldest_first(p: &Value, tasks: Vec<Value>) -> Result<Vec<Value>, Error> {
     sorted(tasks, |t| {
         let repo = text(py::at(t, "repo")?)?;
-        let count = git(mirror(p, repo)?, &["rev-list", "--count", text(py::at(t, "done")?)?])?;
+        let count = git(
+            mirror(p, repo)?,
+            &["rev-list", "--count", text(py::at(t, "done")?)?],
+        )?;
         Ok(vec![json!(int(&count)?)])
     })
 }
@@ -1954,7 +2086,11 @@ fn begin(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
         ordered.push((!in_fresh(&t)?, t));
     }
     ordered.sort_by_key(|(stale, _)| *stale);
-    let chosen: Vec<Value> = ordered.into_iter().take(PER_ROUND).map(|(_, t)| t).collect();
+    let chosen: Vec<Value> = ordered
+        .into_iter()
+        .take(PER_ROUND)
+        .map(|(_, t)| t)
+        .collect();
     let tasks = oldest_first(p, chosen)?;
     require(
         tasks.len() == PER_ROUND,
@@ -2028,7 +2164,11 @@ fn attempt(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
     }
     let due = due.ok_or_else(|| Error::raised("StopIteration"))?;
-    require(py::eq(py::at(a, "task")?, &due), "wrong_task", &py::str(&due))?;
+    require(
+        py::eq(py::at(a, "task")?, &due),
+        "wrong_task",
+        &py::str(&due),
+    )?;
     let guesses = py::at(a, "guesses")?;
     let ok = matches!(guesses, Value::Array(g) if g.len() <= 40);
     require(ok, "invalid_intake", "")?;
@@ -2058,7 +2198,13 @@ fn attempt(c: &mut Store, a: &Value) -> Result<Value, Error> {
             ("state", json!(if left != 0 { "trying" } else { "tried" })),
         ],
     );
-    let saved = put(c, "intake_round", text(py::at(&r, "id")?)?, &next, py::at(&r, "rev")?)?;
+    let saved = put(
+        c,
+        "intake_round",
+        text(py::at(&r, "id")?)?,
+        &next,
+        py::at(&r, "rev")?,
+    )?;
     Ok(joined(summary(&saved)?, json!({"tasks_left": left})))
 }
 
@@ -2093,7 +2239,11 @@ fn compare(c: &mut Store, a: &Value) -> Result<Value, Error> {
         let repo = py::at(t, "repo")?;
         py::hashable(repo)?;
         let mirrors = obj(py::at(&p, "mirrors")?)?;
-        let root = repo.as_str().and_then(|r| mirrors.get(r)).cloned().unwrap_or(Value::Null);
+        let root = repo
+            .as_str()
+            .and_then(|r| mirrors.get(r))
+            .cloned()
+            .unwrap_or(Value::Null);
         rows.push(with(t, vec![("mirror", root), ("attempt", x.clone())]));
     }
     let asked = questions(c, pid(&p)?)?;
@@ -2140,7 +2290,13 @@ fn grade(c: &mut Store, a: &Value) -> Result<Value, Error> {
     each(rows, &r)?;
     for row in rows {
         require(one_of(&row["result"], &RESULTS), "invalid_intake", "")?;
-        for item in items(&row["wrong"], 40, &["guess", "truth"], &[], "invalid_intake")? {
+        for item in items(
+            &row["wrong"],
+            40,
+            &["guess", "truth"],
+            &[],
+            "invalid_intake",
+        )? {
             prose(&item["guess"], 1000, "invalid_intake")?;
             prose(&item["truth"], 1000, "invalid_intake")?;
         }
@@ -2169,7 +2325,13 @@ fn grade(c: &mut Store, a: &Value) -> Result<Value, Error> {
             ("grade", done),
         ],
     );
-    summary(&put(c, "intake_round", text(py::at(&r, "id")?)?, &next, py::at(&r, "rev")?)?)
+    summary(&put(
+        c,
+        "intake_round",
+        text(py::at(&r, "id")?)?,
+        &next,
+        py::at(&r, "rev")?,
+    )?)
 }
 
 /// `sorted({*record["outsiders"], session})`.
@@ -2230,7 +2392,13 @@ fn repair(c: &mut Store, a: &Value) -> Result<Value, Error> {
     // Remember the version this session starts from, so a later change by the team is noticed and
     // not lost.
     let next = with(&r, vec![("seen", Value::Object(evidence::pins(&p)?))]);
-    let saved = put(c, "intake_round", text(py::at(&r, "id")?)?, &next, py::at(&r, "rev")?)?;
+    let saved = put(
+        c,
+        "intake_round",
+        text(py::at(&r, "id")?)?,
+        &next,
+        py::at(&r, "rev")?,
+    )?;
     Ok(joined(summary(&saved)?, json!({"output": shown(&root)})))
 }
 
@@ -2241,14 +2409,18 @@ fn commit(p: &Value, repo: &str, revision: &Value) -> Result<String, Error> {
     let ok = match revision {
         Value::String(s) => {
             (s.len() == 40 || s.len() == 64)
-                && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
         }
         _ => false,
     };
     require(ok, "invalid_revision", "")?;
     let revision = text(revision)?;
     let head = format!("refs/heads/{}", text(py::at(p, "branch")?)?);
-    match git(mirror(p, repo)?, &["merge-base", "--is-ancestor", revision, &head]) {
+    match git(
+        mirror(p, repo)?,
+        &["merge-base", "--is-ancestor", revision, &head],
+    ) {
         Ok(_) => Ok(revision.to_string()),
         Err(e) if py::is_error(&e) => Err(Error::new("unknown_revision", revision)),
         Err(e) => Err(e),
@@ -2346,7 +2518,11 @@ fn choose_tasks(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
             .map(|l| json!(l.iter().map(|b| format!("{b:02x}")).collect::<String>()))
             .collect();
         let change = hash(&Value::Array(kept_lines))?;
-        require(!(lines.len() == 1 && lines[0].is_empty()), "nothing_changed", &id)?;
+        require(
+            !(lines.len() == 1 && lines[0].is_empty()),
+            "nothing_changed",
+            &id,
+        )?;
         listing(p, repo, parents[0])?;
         // A merge brings in commits. Trying one and then the other is trying the same work twice.
         let merged: Vec<String> = if parents.len() > 1 {
@@ -2427,7 +2603,9 @@ fn page(p: &Value, row: &Value) -> Result<String, Error> {
         && parts.iter().all(|part| part.len() <= 200)
         && py::len(path) <= 300
         && (lower.ends_with(".md") || lower.ends_with(".mdc"))
-        && !parts.iter().any(|part| matches!(*part, "" | "." | ".." | ".git"))
+        && !parts
+            .iter()
+            .any(|part| matches!(*part, "" | "." | ".." | ".git"))
         && !path.contains('\\');
     require(
         ok,
@@ -2457,11 +2635,18 @@ enum Asked {
 
 /// `_withdraw(c, p, r, prior, row)`: close a question that turned out not to need a person.
 /// Return why not when a session cannot decide that.
-fn withdraw(c: &Store, p: &Value, r: &Value, prior: Option<&Value>, row: &Value) -> Result<Asked, Error> {
+fn withdraw(
+    c: &Store,
+    p: &Value,
+    r: &Value,
+    prior: Option<&Value>,
+    row: &Value,
+) -> Result<Asked, Error> {
     let m = obj(row)?;
     let ok = m.contains_key("id")
         && m.contains_key("withdraw")
-        && m.keys().all(|k| matches!(k.as_str(), "id" | "withdraw" | "sources"));
+        && m.keys()
+            .all(|k| matches!(k.as_str(), "id" | "withdraw" | "sources"));
     require(ok, "invalid_question", "")?;
     let why = prose(&m["withdraw"], 1000, "invalid_intake")?;
     let Some(prior) = prior.filter(|q| py::truthy(q)) else {
@@ -2549,14 +2734,22 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
     if m.contains_key("withdraw") {
         return withdraw(c, p, r, prior.as_ref(), row);
     }
-    let fields = ["id", "ask", "matters", "importance", "guess", "looked", "reopen"];
+    let fields = [
+        "id",
+        "ask",
+        "matters",
+        "importance",
+        "guess",
+        "looked",
+        "reopen",
+    ];
     let ok = ["id", "ask", "matters", "importance"]
         .iter()
         .all(|k| m.contains_key(*k))
         && m.keys().all(|k| fields.contains(&k.as_str()))
         && one_of(&m["importance"], &LEVELS);
     require(ok, "invalid_question", "")?;
-    let prior = prior.filter(|q| py::truthy(q));
+    let prior = prior.filter(py::truthy);
     let replied = match &prior {
         Some(q) => py::truthy(py::get(q, "answer", &Value::Null)?),
         None => false,
@@ -2613,7 +2806,11 @@ fn ask(c: &Store, p: &Value, r: &Value, row: &Value) -> Result<Asked, Error> {
     ] {
         data.insert(k.into(), v);
     }
-    require(text::rstrip(question).ends_with('?'), "invalid_question", "")?;
+    require(
+        text::rstrip(question).ends_with('?'),
+        "invalid_question",
+        "",
+    )?;
     for field in ["guess", "looked", "reopen"] {
         if let Some(v) = m.get(field) {
             let said = prose(v, 1000, "invalid_intake")?;
@@ -2649,16 +2846,29 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let m = obj(a)?;
     if m.contains_key("abandoned") {
         let (r, _) = round(c, a, &OPEN)?;
-        let ok = m.len() == 3 && ["round", "expected", "abandoned"].iter().all(|k| m.contains_key(*k));
+        let ok = m.len() == 3
+            && ["round", "expected", "abandoned"]
+                .iter()
+                .all(|k| m.contains_key(*k));
         require(ok, "invalid_intake", "")?;
         // A grade already given still counts, so walking away cannot hide a wrong guess.
         let ended = now();
         let why = prose(&m["abandoned"], 1000, "invalid_intake")?;
         let next = with(
             &r,
-            vec![("state", json!("abandoned")), ("ended", json!(ended)), ("why", json!(why))],
+            vec![
+                ("state", json!("abandoned")),
+                ("ended", json!(ended)),
+                ("why", json!(why)),
+            ],
         );
-        return summary(&put(c, "intake_round", text(py::at(&r, "id")?)?, &next, py::at(&r, "rev")?)?);
+        return summary(&put(
+            c,
+            "intake_round",
+            text(py::at(&r, "id")?)?,
+            &next,
+            py::at(&r, "rev")?,
+        )?);
     }
     let (r, p) = round(c, a, &["graded"])?;
     require(
@@ -2710,7 +2920,10 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
         let earlier: Vec<Value> = earlier.into_iter().skip(skip).collect();
         let why = prose(&row["why"], 600, "invalid_intake")?;
         let head = heads[name].clone();
-        let since = seen.get(repo).cloned().ok_or_else(|| Error::raised("KeyError"))?;
+        let since = seen
+            .get(repo)
+            .cloned()
+            .ok_or_else(|| Error::raised("KeyError"))?;
         let mut page = object(vec![
             ("why", json!(why)),
             ("at", json!(at)),
@@ -2727,7 +2940,11 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 .map(|f| py::get(f, "text", &Value::Null).cloned())
                 .transpose()?
                 .unwrap_or(Value::Null);
-            require(head.is_some() || py::truthy(&draft), "nothing_to_remove", name)?;
+            require(
+                head.is_some() || py::truthy(&draft),
+                "nothing_to_remove",
+                name,
+            )?;
             if head.is_none() {
                 files.shift_remove(name);
                 continue;
@@ -2786,7 +3003,13 @@ fn finish(c: &mut Store, a: &Value) -> Result<Value, Error> {
             ("claimed_ready", m["ready"].clone()),
         ],
     );
-    put(c, "intake_round", text(py::at(&r, "id")?)?, &next, py::at(&r, "rev")?)?;
+    put(
+        c,
+        "intake_round",
+        text(py::at(&r, "id")?)?,
+        &next,
+        py::at(&r, "rev")?,
+    )?;
     let mut result = status(c, &p)?;
     result["set_aside"] = Value::Array(aside);
     Ok(result)
@@ -2904,7 +3127,11 @@ fn read_rows(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, Error> {
                 start = i + 1;
             }
             b'\r' => {
-                let end = if bytes.get(i + 1) == Some(&b'\n') { i + 1 } else { i };
+                let end = if bytes.get(i + 1) == Some(&b'\n') {
+                    i + 1
+                } else {
+                    i
+                };
                 lines.push(&text[start..=end]);
                 i = end;
                 start = end + 1;
@@ -3028,7 +3255,9 @@ fn read_rows(text: &str, delimiter: char) -> Result<Vec<Vec<String>>, Error> {
 /// `_rows(value)`: the answers in a spreadsheet as exported.
 fn sheet_rows(value: &Value) -> Result<Vec<Value>, Error> {
     let data = load(value, SHEET, "invalid_sheet")?;
-    let data = data.strip_prefix(b"\xef\xbb\xbf".as_slice()).unwrap_or(&data);
+    let data = data
+        .strip_prefix(b"\xef\xbb\xbf".as_slice())
+        .unwrap_or(&data);
     let text = std::str::from_utf8(data).map_err(|_| {
         Error::new(
             "invalid_sheet",
@@ -3064,7 +3293,8 @@ fn sheet_rows(value: &Value) -> Result<Vec<Value>, Error> {
             .iter()
             .map(|i| row.get(*i).map_or("", |c| py::strip(c)))
             .collect();
-        let (ident, version, matters, answer, by) = (cells[0], cells[1], cells[2], cells[3], cells[4]);
+        let (ident, version, matters, answer, by) =
+            (cells[0], cells[1], cells[2], cells[3], cells[4]);
         // The version also carries the rating as exported, so only a person's edit counts as one.
         let seen = version_mark(version);
         let matters = casefold(matters);
@@ -3132,7 +3362,9 @@ fn answer(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
                 }
             }
             Err(e) if py::is_error(&e) => {
-                skipped.push(json!({"id": py::slice(&py::str(&row["id"]), None, Some(64)), "why": e.code}));
+                skipped.push(
+                    json!({"id": py::slice(&py::str(&row["id"]), None, Some(64)), "why": e.code}),
+                );
             }
             Err(e) => return Err(e),
         }
@@ -3190,7 +3422,12 @@ fn answer_row(c: &mut Store, p: &Value, row: &Value) -> Result<Option<Option<Str
     if changes.is_empty() {
         return Ok(None);
     }
-    let by = py::strip(prose(r.get("by").unwrap_or(&Value::Null), 120, "name_required")?).to_string();
+    let by = py::strip(prose(
+        r.get("by").unwrap_or(&Value::Null),
+        120,
+        "name_required",
+    )?)
+    .to_string();
     // Two people can disagree. Keep what the first one said until somebody decides between them.
     let mine = |name: &str| -> Result<bool, Error> {
         if r.get("replace") == Some(&Value::Bool(true)) {
@@ -3256,7 +3493,10 @@ fn answer_row(c: &mut Store, p: &Value, row: &Value) -> Result<Option<Option<Str
         }
         before.push(Value::Object(kept));
         let skip = before.len().saturating_sub(20);
-        changes.insert("before".into(), Value::Array(before.into_iter().skip(skip).collect()));
+        changes.insert(
+            "before".into(),
+            Value::Array(before.into_iter().skip(skip).collect()),
+        );
     }
     let next = py::merge(&q, Value::Object(changes.clone()));
     put(c, "intake_question", &id, &next, py::at(&q, "rev")?)?;
@@ -3349,7 +3589,11 @@ fn settle(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
         wrong.is_empty(),
         "not_in_conflict",
         &py::slice(
-            &wrong.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
+            &wrong
+                .iter()
+                .map(|s| s.as_str())
+                .collect::<Vec<_>>()
+                .join(", "),
             None,
             Some(400),
         ),
@@ -3367,7 +3611,11 @@ fn settle(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
             "Something these pages cite has changed. Check that the repository's version is still true, then \
              send checked:true. {}",
             py::slice(
-                &doubtful.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "),
+                &doubtful
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 None,
                 Some(300)
             )
@@ -3408,7 +3656,8 @@ fn note(c: &mut Store, p: &Value, a: &Value) -> Result<Value, Error> {
     let prior = c.get("intake_note", &id)?.unwrap_or(json!({}));
     let zero = json!(0);
     let why = prose(py::at(a, "why")?, 1000, "invalid_intake")?;
-    let data = json!({"project": pid(p)?, "ticket": py::at(&t, "id")?, "result": result, "why": why});
+    let data =
+        json!({"project": pid(p)?, "ticket": py::at(&t, "id")?, "result": result, "why": why});
     put(c, "intake_note", &id, &data, py::get(&prior, "rev", &zero)?)
 }
 
@@ -3419,11 +3668,17 @@ fn fields(op: &str) -> (&'static [&'static str], &'static [&'static str]) {
     match op {
         "intake.tasks" => (&["project", "session"], &["tasks", "drop", "expected"]),
         "intake.begin" => (&["project", "session", "output"], &[]),
-        "intake.attempt" => (&["round", "expected", "task", "summary", "guesses"], &["patch"]),
+        "intake.attempt" => (
+            &["round", "expected", "task", "summary", "guesses"],
+            &["patch"],
+        ),
         "intake.compare" => (&["round", "output"], &[]),
         "intake.grade" => (&["round", "expected", "session", "results"], &[]),
         "intake.repair" => (&["round", "output"], &[]),
-        "intake.finish" => (&["round", "expected"], &["files", "questions", "ready", "abandoned"]),
+        "intake.finish" => (
+            &["round", "expected"],
+            &["files", "questions", "ready", "abandoned"],
+        ),
         "intake.status" => (&["project"], &[]),
         "intake.sheet" => (&["project"], &["output"]),
         "intake.answer" => (&["project"], &["answers", "file"]),
@@ -3440,7 +3695,15 @@ fn inner_fields(name: &str, x: &Value) -> Vec<&'static str> {
         "results" => vec!["task", "result", "wrong", "note"],
         "files" => vec!["repo", "path", "text", "why", "sources"],
         "questions" => vec![
-            "id", "ask", "matters", "importance", "guess", "looked", "reopen", "withdraw", "sources",
+            "id",
+            "ask",
+            "matters",
+            "importance",
+            "guess",
+            "looked",
+            "reopen",
+            "withdraw",
+            "sources",
         ],
         "wrong" => vec!["guess", "truth"],
         _ => {
@@ -3507,8 +3770,10 @@ fn reported(op: &str, a: &Value) -> Result<(Value, Vec<String>), Error> {
     let args = obj(a)?;
     let ok = match &data {
         Value::Object(m) => !m.keys().any(|k| {
-            matches!(k.as_str(), "round" | "expected" | "session" | "abandoned" | "report")
-                || args.contains_key(k)
+            matches!(
+                k.as_str(),
+                "round" | "expected" | "session" | "abandoned" | "report"
+            ) || args.contains_key(k)
         }),
         _ => false,
     };

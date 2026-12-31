@@ -162,7 +162,10 @@ pub fn shlex_quote(s: &str) -> String {
     }
     let safe = s.bytes().all(|b| {
         b.is_ascii_alphanumeric()
-            || matches!(b, b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-')
+            || matches!(
+                b,
+                b'_' | b'@' | b'%' | b'+' | b'=' | b':' | b',' | b'.' | b'/' | b'-'
+            )
     });
     if safe {
         s.to_string()
@@ -172,7 +175,12 @@ pub fn shlex_quote(s: &str) -> String {
 }
 
 /// `packet(task, asked, left_out, others)`.
-pub fn packet(task: &Value, asked: &[Value], left_out: &[String], others: bool) -> Result<String, Error> {
+pub fn packet(
+    task: &Value,
+    asked: &[Value],
+    left_out: &[String],
+    others: bool,
+) -> Result<String, Error> {
     let mut lines: Vec<String> = vec![
         TRY.into(),
         format!("## Task `{}`", py::str(py::item(task, "id")?)),
@@ -219,7 +227,9 @@ pub fn judge(asked: &[Value]) -> Result<String, Error> {
 fn heard(asked: &[Value]) -> Result<Vec<&Value>, Error> {
     let mut out = Vec::new();
     for q in asked {
-        if py::truthy(py::get(q, "answer", &Value::Null)?) && !py::eq(py::item(q, "state")?, &"withdrawn".into()) {
+        if py::truthy(py::get(q, "answer", &Value::Null)?)
+            && !py::eq(py::item(q, "state")?, &"withdrawn".into())
+        {
             out.push(q);
         }
     }
@@ -325,7 +335,10 @@ mod tests {
     #[test]
     fn shlex_quote_matches_python() {
         assert_eq!(shlex_quote(""), "''");
-        assert_eq!(shlex_quote("/tmp/a-b_c.d@e%f+g=h:i,j"), "/tmp/a-b_c.d@e%f+g=h:i,j");
+        assert_eq!(
+            shlex_quote("/tmp/a-b_c.d@e%f+g=h:i,j"),
+            "/tmp/a-b_c.d@e%f+g=h:i,j"
+        );
         assert_eq!(shlex_quote("a b"), "'a b'");
         assert_eq!(shlex_quote("it's"), "'it'\"'\"'s'");
         assert_eq!(shlex_quote("é"), "'é'");

@@ -210,9 +210,19 @@ fn tree(path: &Path) -> Vec<(String, String, u32, Vec<u8>)> {
             }
         } else if meta.file_type().is_symlink() {
             let target = std::fs::read_link(&full).unwrap_or_default();
-            found.push((name, "link".into(), mode, target.as_os_str().as_encoded_bytes().to_vec()));
+            found.push((
+                name,
+                "link".into(),
+                mode,
+                target.as_os_str().as_encoded_bytes().to_vec(),
+            ));
         } else {
-            found.push((name, "file".into(), mode, std::fs::read(&full).unwrap_or_default()));
+            found.push((
+                name,
+                "file".into(),
+                mode,
+                std::fs::read(&full).unwrap_or_default(),
+            ));
         }
     }
     found.sort();
