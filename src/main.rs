@@ -16,6 +16,7 @@ use std::{
     thread,
     time::Duration,
 };
+mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIMIT: u64 = 16 << 20;
 fn home() -> PathBuf {
@@ -414,12 +415,7 @@ fn run() -> Result<bool> {
         ]);
         let mut response = command(cmd, &q)?;
         if q["op"] == "preview" && response["ok"] == true {
-            let mut tunnel = Command::new("python3");
-            tunnel
-                .args(["-I", "-B"])
-                .arg(root()?.join("engine/ops_tunnel.py"))
-                .args([&h, "start"]);
-            response["result"] = command(tunnel, &response["result"])?;
+            response["result"] = tunnel::start(&h, &response["result"])?;
         }
         response
     } else {
@@ -439,6 +435,18 @@ fn run() -> Result<bool> {
     Ok(result["ok"] == true)
 }
 fn main() -> ExitCode {
+    // The loopback preview service that `--host ALIAS preview` starts. Internal: stdout carries
+    // only its port to the parent.
+    let args: Vec<String> = env::args().skip(1).collect();
+    if args.first().is_some_and(|x| x == tunnel::SERVE) {
+        return match tunnel::serve_main(&args[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::from(2)
+            }
+        };
+    }
     match run() {
         Ok(true) => ExitCode::SUCCESS,
         Ok(false) => ExitCode::FAILURE,
