@@ -189,7 +189,7 @@ CAPABILITIES = {
 KNOWLEDGE = {
     "project.create": "Seed private main from shipped example {id,policy?,missions?,issue_ownership?}",
     "project.adopt": "Inventory local Git {id,repos:{name:path},branch?,policy?,missions?,issue_ownership?,preserved_assets?}",
-    "project.refresh": "Fetch explicitly authorized source advances {project,expected}",
+    "project.refresh": "Fetch explicitly authorized source advances {project,expected,branch_rules?}",
     "discover": "List local repository metadata {paths:[]}",
     "ontology.impact": "Traverse scoped linked terms, consumers, work and evidence {project,id}",
     "project.policy": "Replace owner-controlled policy {project,expected,policy}",
@@ -402,7 +402,22 @@ CODE_REVIEW = {
     "review.record": "Verify and retain one signed review {candidate,data,signature}",
 }
 
+LANES = {
+    "lanes.adopt": "Preview or adopt with a branch assessment {project,expected:0,settings,rules?,approve?}",
+    "lanes.configure": "Preview or approve a delivery policy {project,expected,lanes,rules?,approve?}",
+    "lanes.submit": "Open an unapproved ticket on a chosen target {project,expected,lane,ticket}",
+    "lanes.grant": "Preview or authorize this exact ticket on its branch {project,lane,ticket,expected,production,approve?}",
+    "lanes.bind": "Preview or assign a port to a synced issue {project,ticket,expected,issue,issue_expected,approve?}",
+    "lanes.confirm": "Review a reopened source for pending ports {project,lane,ticket,expected,production,reason,approve?}",
+    "lanes.waive": "Preview or waive an unlanded obligation {project,ticket,expected,reason,approve?}",
+    "lanes.readiness": "Read one project’s policy drift and outstanding ports {project}",
+    "lanes.status": "Read delivery targets and unresolved ports {project,ticket?}",
+    "lanes.assess": "Inspect adoption evidence without choosing a target {project,rules?}",
+}
+
+
 HANDLERS = {
+    "lanes": LANES,
     "assurance": ASSURANCE,
     "code_review": CODE_REVIEW,
     "execution": EXECUTION,

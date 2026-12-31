@@ -262,7 +262,9 @@ def _row(row, current, alone, known):
     # A person's word is recorded with guardrail.correct, where a later look cannot replace it.
     require(not any(i.get("kind") == "statement" and i.get("from") != "vendor" for i in items), "person_only",
             "A report cannot say what a person said. Use guardrail.correct for that.")
-    known = [k for k in known if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
+    # A newer version may have recorded more about a result than this one takes back.
+    known = [{f: v for f, v in k.items() if f in ("kind", "runs") or f in answers.EVIDENCE[k["kind"]]} for k in known
+             if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
     items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
     listed = all(i.get("kind") in ("source", "check") or _kept(i, known) == i for i in items)
     require(listed or not alone, "not_seen_here",

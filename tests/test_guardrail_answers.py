@@ -133,17 +133,106 @@ class Answers(Case):
             self.answer(name, "covered", evidence=[self.ran()])
             self.assertEqual(self.question(name)["state"], "covered")
 
-    def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
+    def test_shared_screen_parts_take_any_answer_and_blocking_fixed_colors_is_only_a_start(self):
         self.start()
+        asked = self.question("code.parts")
+        self.assertEqual((asked["state"], asked["next"], asked["leads"]), ("unknown", "look", []))
+        row = dict(rule="ui.raw-color", tool="react", control="paired", authority="blocking", repositories=["src"])
+        found = answers._factory(self.c, self.project(), [("style", row)])
+        self.assertEqual([item["id"] for item in found["code.parts"]], ["react"])
+        self.assertNotIn("code.consistent", found)
+        for change in (dict(authority="advisory"), dict(control="unknown"), dict(repositories=[])):
+            self.assertNotIn("code.parts", answers._factory(self.c, self.project(), [("style", {**row, **change})]))
+        self.answer("code.consistent", "covered", evidence=[self.said()], respondent_kind="human")
+        person = self.c.get("guardrail_answer", answers.key("p", "code.consistent"))
+        shown = self.question("code.consistent")
+        with patch.object(answers, "_factory", return_value=found):
+            self.assertEqual(self.question("code.parts")["state"], "partial")
+            self.assertEqual(self.question("code.consistent"), shown)
+        self.assertEqual((shown["state"], shown["revision"]), ("covered", 1))
+        self.assertEqual(self.c.get("guardrail_answer", answers.key("p", "code.consistent")), person)
+        self.answer("code.parts", "not_needed", why="This project has no screens")
+        self.assertEqual(self.question("code.parts")["state"], "not_needed")
+        self.answer("code.parts", "covered", expected=1, evidence=[self.ran()])
+        self.assertEqual(self.question("code.parts")["state"], "covered")
+
+    def test_an_older_version_without_a_question_still_shows_the_report_and_the_answer(self):
+        self.start()
+        self.answer("code.parts", "covered", evidence=[self.ran()])
+        self.c.call("guardrail.correct", dict(project="p", question="security.entry", state="covered",
+                                              said="We review access every month", expected=0))
+        text = {name: QUESTIONS[name]["ask"] for name in ("code.parts", "security.entry")}
         with patch.dict(QUESTIONS):
-            del QUESTIONS["running.cause"]
-            self.answer("running.cause", "covered", ask="Can we tell what went wrong?", evidence=[self.ran()])
-        # Nobody has answered the built-in question yet, so the report shows the one they did answer.
-        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
-                         ("covered", "Can we tell what went wrong?"))
-        self.answer("running.cause", "missing", expected=1)
-        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
-                         ("missing", QUESTIONS["running.cause"]["ask"]))
+            for name in text:
+                del QUESTIONS[name]
+            for name, ask in text.items():
+                self.assertEqual((self.question(name)["state"], self.question(name)["ask"]), ("covered", ask))
+            self.answer("code.parts", "missing")
+        self.assertEqual((self.question("code.parts")["state"], self.question("code.parts")["ask"]),
+                         ("missing", text["code.parts"]))
+        self.assertEqual(self.question("security.entry")["state"], "covered")
+
+    def taken(self, name, area, hidden, **extra):
+        """A person answered the project's own question before a later version gave its name to a starting one."""
+        self.start()
+        mine, said = "Are optional modules separated?", "Each module ships alone"
+        row = dict(rule="ui.raw-color", tool="react", control="paired", authority="blocking", repositories=["src"])
+        colors = answers._factory(self.c, self.project(), [("style", row)])
+        with patch.dict(QUESTIONS):
+            del QUESTIONS[name]
+            self.answer(name, "missing", ask=mine, **extra)
+            self.c.call("guardrail.correct", dict(project="p", question=name, state="covered", expected=1, said=said,
+                                                  look_for=["modkit"]))
+        with patch.object(answers, "_factory", return_value=colors):
+            for again in (False, True):
+                if again:  # An agent looks again without knowing about any of this.
+                    self.answer(name, "covered", evidence=[self.ran()])
+                found = self.question(name)
+                self.assertEqual((found["ask"], found.get("replaces"), found["state"], found["said"]["note"]),
+                                 (mine, extra.get("replaces"), "covered", said))
+                self.assertEqual((found["look_for"], found["leads"]), (["modkit"], []))
+                self.assertFalse([e for e in found["evidence"] if e["kind"] == "factory"])
+                ids = {q["id"] for q in self.view()["areas"][area]["questions"]}
+                self.assertEqual(ids & {name, hidden}, {name} if extra else {name, hidden})
+        # Another question cannot stand in for it, as if it were the starting one.
+        with self.code("invalid_replacement"):
+            self.answer(area + ".other", "missing", ask="Do all apps share parts?", replaces=name)
+
+    def test_a_projects_own_question_stays_that_question_when_its_name_becomes_a_built_in_one(self):
+        self.taken("code.parts", "code", "code.unused")
+
+    def test_a_projects_own_question_keeps_what_it_replaces_when_its_name_becomes_a_built_in_one(self):
+        self.taken("code.parts", "code", "code.unused", replaces="code.unused")
+
+    def test_an_older_answer_without_text_or_mark_is_about_the_starting_question(self):
+        self.start()
+        for name in ("running.cause", "security.entry"):
+            self.answer(name, "missing")
+            self.c.call("guardrail.correct", dict(project="p", question=name, state="covered", said="We do", expected=1,
+                                                  look_for=["modkit"]))
+            record = self.c.get("guardrail_answer", answers.key("p", name))
+            # 1.40.49 and older wrote neither.
+            self.c.put("guardrail_answer", record["id"],
+                       {k: v for k, v in record.items() if k not in ("ask", "starting")}, record["rev"])
+            self.assertTrue(corrections.starting(name, self.c.get("guardrail_answer", record["id"])))
+            before = self.question(name)
+            self.assertEqual((before["ask"], before["state"], before["look_for"]),
+                             (QUESTIONS[name]["ask"], "covered", ["modkit"]))
+            with self.code("fixed_question"):
+                self.answer(name, "missing", ask="Something else?")
+            self.answer(name, "covered", evidence=[self.ran()])
+            after = self.question(name)
+            self.assertEqual((after["ask"], after["state"], after["said"]["note"]), (before["ask"], "covered", "We do"))
+            # A later version may word the question better. Answers it already has still belong to it.
+            with patch.dict(QUESTIONS, {name: dict(QUESTIONS[name], ask="Is it better worded?")}):
+                self.answer(name, "covered", evidence=[self.ran()])
+                self.assertEqual(self.question(name)["ask"], "Is it better worded?")
+
+    def test_a_projects_own_question_named_running_cause_stays_that_question(self):
+        self.taken("running.cause", "running", "running.alarms")
+
+    def test_a_projects_own_question_named_security_entry_stays_that_question(self):
+        self.taken("security.entry", "security", "security.attack", replaces="security.attack")
 
     def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
         self.start()

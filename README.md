@@ -24,7 +24,7 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Sign in to coding agents](docs/operator.md#sign-in-to-coding-agents).** Run `millwright login --openai` and `millwright login --anthropic` in a private terminal. Both logins can coexist. Check them with `millwright login --check`. Use `--local` or `--factory NAME` to choose an installation.
 
-**[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. Choose who triages GitHub issues for an existing project. The factory takes all by default, or you can share triage using a label. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. [Connect GitHub](docs/factory-github.md) separately.
+**[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. The preview helps to decide whether the project [needs its own factory](docs/operator.md#one-factory-or-several). Choose who triages GitHub issues for an existing project. The factory takes all by default, or you can share triage using a label. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. [Connect GitHub](docs/factory-github.md) separately.
 
 **[Deploy independent AWS components](docs/aws-deployment.md).** Choose existing infrastructure or provision a Control Tower member, private network, factory or Linux CI host separately. Use `millwright ci baseline OWNER/REPO` to compare GitHub Actions performance before changing runners. Hosted CI remains supported. Add [private factory access](docs/factory-access.md) with optional Rex and Tailscale independently of CI.
 
@@ -42,7 +42,7 @@ Use the optional [Bitwarden gateway](docs/credential-gateway.md) to give agents 
 
 Millwright runs a private software factory. The Rust controller serves a local Unix socket, supervises the scheduler and exposes the same operations over SSH and the CLI. Python operation modules use one local SQLite authority, a content-addressed artifact store, private intelligence Git and separate per-project Git mirrors. Coding runs have no release keys. Verification, integration, activation and observation keep separate records.
 
-This build targets local evaluation. Read the [operator guide](docs/ops.md), [work and connector reference](docs/control.md), [delivery guide](docs/delivery.md) and [economics and learning guide](docs/economy.md) before connecting a new system. [Release history](docs/changelog.json) is also available through `millwright platform notes`. Millwright is licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY.md).
+This build targets local evaluation. Read the [operator guide](docs/ops.md), [work and connector reference](docs/control.md), [delivery guide](docs/delivery.md), [branch and promotion guide](docs/delivery-lanes.md) and [economics and learning guide](docs/economy.md) before connecting a new system. [Release history](docs/changelog.json) is also available through `millwright platform notes`. Millwright is licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY.md).
 
 ## Build and exercise
 

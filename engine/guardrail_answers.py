@@ -206,6 +206,11 @@ def _citable(p, item):
             and item["repo"] + "/" + path not in p["policy"].get("omit_private", {}), "private_file")
 
 
+# What each kind of evidence has besides its kind.
+EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
+                run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
+
+
 def _runs(value):
     """When something cited here runs, and whether it stops the work. What nobody could tell is left out."""
     require(isinstance(value, dict) and {"when"} <= set(value) <= {"when", "stops", "skippable", "every_days"}
@@ -220,11 +225,9 @@ def _runs(value):
 def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
-    fields = dict(source={"repo", "path", "line", "revision"}, check={"id"},
-                  run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
     for item in items:
-        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in fields
-                and set(item) - {"runs"} == fields[item["kind"]] | {"kind"}, "invalid_evidence")
+        require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE
+                and set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
         if "runs" in item:
             _runs(item["runs"])
         kind = item["kind"]
@@ -452,7 +455,7 @@ def view(c, p, index, records, verified, risks):
         questions = []
         for name in names:
             record = rows.get(name)
-            source = (record or {}).get("replaces") or name
+            source = corrections.subject(name, record)
             items = [_observe(i, pins, lines, registered, controls, missed) for i in (record or {}).get("evidence", [])]
             own = factory.get(source, [])
             leads = _leads(source, tools)
@@ -478,7 +481,7 @@ def view(c, p, index, records, verified, risks):
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
             question = dict(
-                # An answer stands under the words it was given to, also when a built-in question now has its name.
+                # An answer stands under the words it was given to.
                 id=name, ask=(record or {}).get("ask") or QUESTIONS[name]["ask"],
                 state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
                 when=_when(evidence),
@@ -598,14 +601,18 @@ def assess(c, p, a, context):
     require(state in STATES and importance in IMPORTANCE and a.get("respondent_kind", "unknown") in PEOPLE
             and type(a.get("expected", 0)) is int, "invalid_answer")
     ask = starter = None
-    if name in QUESTIONS:
+    starting = corrections.starting(name, prior)
+    if starting:
         require(not {"ask", "replaces"} & set(a), "fixed_question")
         require(not _replacing(c, p, name), "question_replaced")
+        # An older version that does not have this question needs its text to show the report at all.
+        ask = QUESTIONS[name]["ask"]
     else:
         ask = _text(a.get("ask", (prior or {}).get("ask")), 200, "question_text_required")
         require(ask.endswith("?"), "question_text_required")
         starter = a["replaces"] if "replaces" in a else (prior or {}).get("replaces")
-        require(starter is None or isinstance(starter, str) and QUESTIONS.get(starter, {}).get("area") == area,
+        require(starter is None or isinstance(starter, str) and QUESTIONS.get(starter, {}).get("area") == area
+                and corrections.starting(starter, stored(c, p, starter)),
                 "invalid_replacement", "Only a starting question in the same area can be replaced.")
         require(starter is None or not _replacing(c, p, starter, name), "question_replaced")
         require(prior or sum(r["project"] == p["id"] and r["question"] not in QUESTIONS for r in c.all(KIND)) < CUSTOM,
@@ -625,7 +632,9 @@ def assess(c, p, a, context):
     data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
                 importance=importance, evidence=evidence, respondent_kind=a.get("respondent_kind", "unknown"),
                 pins=pins, risks=sorted(risks),
-                signals=_signals(_leads(starter or name, _tools(records))))
+                signals=_signals(_leads(starter or corrections.subject(name, prior), _tools(records))))
+    if starting:
+        data["starting"] = True
     for field, value in (("ask", ask), ("replaces", starter), ("ask_client", a.get("ask_client"))):
         if value is not None:
             data[field] = value

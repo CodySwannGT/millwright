@@ -18,7 +18,7 @@ def _parts(repo):
     return owner, name
 
 
-def _api(endpoint, *, body=None, absent=False):
+def _api(endpoint, *, body=None, absent=False, shape=dict):
     # Never forward gh diagnostics, headers or unfiltered response objects to the operator.
     cmd = ["gh", "api", "--hostname", "github.com", "--include", "--method", "GET" if body is None else "POST",
            "-H", "Accept: application/vnd.github+json", endpoint]
@@ -36,7 +36,7 @@ def _api(endpoint, *, body=None, absent=False):
         data = json.loads(raw, object_pairs_hook=unique)
     except (OSError, subprocess.SubprocessError, ValueError, IndexError, RecursionError, Invalid):
         raise Invalid("github_cli_or_response_unavailable") from None
-    require(isinstance(data, dict) and "x-github-sso" not in headers, "github_access_unverified")
+    require(isinstance(data, shape) and "x-github-sso" not in headers, "github_access_unverified")
     if status == 404 and absent and p.returncode == 1 and data.get("message") == "Not Found":
         return None, headers
     require(not p.returncode and status == (200 if body is None else 201),
@@ -74,6 +74,61 @@ def resolve(repo: str) -> dict:
     _parts(repo)
     row, _ = _api("repos/" + repo)
     return _metadata(repo, row)
+
+
+def people(repo: str) -> set | None:
+    """Account IDs that can open a repository, for a comparison. None when the list may be longer than one page."""
+    _parts(repo)
+    rows, _ = _api(f"repos/{repo}/collaborators?affiliation=all&per_page=100", shape=list)
+    require(all(isinstance(row, dict) for row in rows), "github_access_unverified")
+    return {_id(row) for row in rows} if len(rows) < 100 else None
+
+
+def _pages(endpoint):
+    # Do not follow supplied URLs or accept the first page as the full set.
+    result = []
+    for page in (1, 2):
+        rows, headers = _api(f"{endpoint}?per_page=100&page={page}", shape=list)
+        require(len(rows) <= 100 and all(isinstance(row, dict) for row in rows), "github_inventory_unconfirmed")
+        result.extend(rows)
+        if 'rel="next"' not in headers.get("link", ""):
+            return result
+    raise Invalid("github_inventory_too_large")
+
+
+def branch_rules(repo):
+    """Collect only visible branch rules. No Git checkout, enrollment, or write."""
+    from urllib.parse import quote
+
+    identity = resolve(repo)
+    base = "repos/" + identity["repo"]
+    branches, pins = {}, {}
+    initial = _pages(base + "/branches")
+    for row in initial:
+        name = row.get("name")
+        commit = row.get("commit")
+        protected = row.get("protected")
+        require(valid(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,199}", name)
+                and all(x not in ("", ".", "..") for x in name.split("/")) and name not in branches
+                and type(protected) is bool and isinstance(commit, dict)
+                and valid("[a-f0-9]{40}|[a-f0-9]{64}", commit.get("sha")), "github_inventory_unconfirmed")
+        pins[name] = commit["sha"]
+        ref = quote(name, safe="")
+        active = _pages(base + "/rules/branches/" + ref)
+        require(all(valid("[a-z_]+", r.get("type")) for r in active), "github_inventory_unconfirmed")
+        classic = None
+        if protected:
+            # A ruleset can protect a branch without a classic rule. Missing
+            # protection data may also reflect access. Do not guess which.
+            classic, _ = _api(base + "/branches/" + ref + "/protection")
+            require(classic.get("url") and any(k in classic for k in
+                    ("required_status_checks", "required_pull_request_reviews", "enforce_admins",
+                     "restrictions", "required_linear_history")), "github_inventory_unconfirmed")
+        evidence = [identity["id"], name, protected, row.get("protection"), sorted(active, key=encode), classic]
+        branches[name] = dict(protected=protected, rules=sha(encode(evidence)))
+    require(identity["branch"] in branches and resolve(repo) == identity and
+            _pages(base + "/branches") == initial, "github_inventory_changed")
+    return dict(repository=identity["id"], heads=pins, rules=dict(default=identity["branch"], branches=branches))
 
 
 def _actor():

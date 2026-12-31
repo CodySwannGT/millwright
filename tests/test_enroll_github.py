@@ -12,6 +12,7 @@ from helper import ROOT
 sys.path.insert(0, str(ROOT / "scripts"))
 from factory_common import Invalid, encode, sha
 import enroll_github as github
+import enroll_placement as placement
 
 LEAK = "never-print-this-field"
 ACTOR = dict(login="Builder", id=10, type="User", email=LEAK)
@@ -60,6 +61,75 @@ class GithubEnrollment(unittest.TestCase):
             h += "X-GitHub-SSO: required\r\n"
         body = (h + "\r\n").encode() + encode(data)
         return subprocess.CompletedProcess(args, int(status >= 400), body, LEAK.encode())
+
+    def test_read_branch_rules_binds_the_repo_and_preserves_only_digests(self):
+        import enroll
+        base = "repos/Builder/Garden"
+        path = "?per_page=100&page=1"
+        branches = [dict(name="trunk", commit=dict(sha="b" * 40), protected=True),
+                    dict(name="release/one", commit=dict(sha="c" * 40), protected=False)]
+
+        def compare(count):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, branches)
+            self.expect(base + "/rules/branches/trunk" + path,
+                        [dict(type="pull_request", parameters=dict(required_approving_review_count=count), note=LEAK)])
+            self.expect(base + "/branches/trunk/protection", dict(url="https://example.test", enforce_admins=True))
+            self.expect(base + "/rules/branches/release%2Fone" + path, [])
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, branches)
+            with patch.object(sys, "argv", ["enroll", "--branch-rules", "src=Builder/Garden"]), \
+                    patch.object(enroll, "directory", side_effect=AssertionError("read-only")):
+                return enroll.enroll(enroll.parse())
+
+        before, after = compare(1), compare(2)
+        self.assertFalse(self.posts)
+        self.assertEqual("trunk", before["rules"]["src"]["default"])
+        self.assertEqual("b" * 40, before["heads"]["trunk"])
+        self.assertFalse(before["authorized"])
+        self.assertNotIn(LEAK, str(before))
+        one = before["rules"]["src"]["branches"]
+        two = after["rules"]["src"]["branches"]
+        self.assertNotEqual(one["trunk"], two["trunk"])
+        self.assertEqual(one["release/one"], two["release/one"])
+        self.assertFalse(one["release/one"]["protected"])
+
+    def test_rule_reader_refuses_missing_or_inconsistent_evidence(self):
+        base = "repos/Builder/Garden"
+        path = "?per_page=100&page=1"
+        item = dict(name="trunk", protected=True, commit=dict(sha="b" * 40))
+        for changed in (dict(item, protected=1), dict(item, commit={}), dict(item, name="trunk//other")):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, [changed])
+            with self.assertRaises(Invalid):
+                github.branch_rules("Builder/Garden")
+        for status in (404, 403, 200):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, [item])
+            self.expect(base + "/rules/branches/trunk" + path, [])
+            self.expect(base + "/branches/trunk/protection", dict(message=LEAK), status=status)
+            with self.assertRaises(Invalid):
+                github.branch_rules("Builder/Garden")
+        branch = dict(item, protected=False)
+        self.expect(base, repository())
+        self.expect(base + "/branches" + path, [branch])
+        self.expect(base + "/rules/branches/trunk" + path, [])
+        self.expect(base, repository())
+        self.expect(base + "/branches" + path, [dict(branch, commit=dict(sha="c" * 40))])
+        with self.assertRaisesRegex(Invalid, "github_inventory_changed"):
+            github.branch_rules("Builder/Garden")
+        self.assertFalse(self.posts)
+
+    def test_branch_rule_pagination_is_bounded_and_uses_only_the_fixed_endpoint(self):
+        path = "repos/Builder/Garden/branches"
+        first = ([dict(name="main")], {"link": '<https://example.test/private>; rel="next"'})
+        last = ([dict(name="other")], {"link": '<https://example.test/private>; rel="prev"'})
+        with patch.object(github, "_api", side_effect=[first, last]) as api:
+            self.assertEqual(first[0] + last[0], github._pages(path))
+            self.assertEqual([item.args[0] for item in api.call_args_list],
+                             [f"{path}?per_page=100&page={i}" for i in (1, 2)])
+        with patch.object(github, "_api", return_value=first), self.assertRaises(Invalid):
+            github._pages(path)
 
     def personal(self):
         self.expect("user", ACTOR)
@@ -209,3 +279,60 @@ class GithubEnrollment(unittest.TestCase):
         self.expect("repos/Builder/Garden", repository())
         self.assertEqual(self.create(digest, seed=False)["id"], 41)
         self.assertEqual(self.posts, [dict(name="Garden", private=True, auto_init=False)])
+
+    def access(self, repo, *ids, **reply):
+        self.expect(f"repos/{repo}/collaborators?affiliation=all&per_page=100",
+                    [dict(id=i, login=LEAK, type="User") for i in ids], **reply)
+
+    def advise(self, *others, repo="Forge/Benefits", private=True):
+        mine = dict(benefits=dict(repo=repo, private=private, url="https://github.com/" + repo + ".git"))
+        here = {f"p{n}": [r and dict(repo=r, private=True) for r in repos] for n, repos in enumerate(others)}
+        result = placement.advise("benefits", mine, here)
+        self.assertNotIn(LEAK, json.dumps(result))
+        self.assertEqual(result["question"], "May everyone who runs this factory see everything in benefits?")
+        self.assertEqual(result["already_here"], sorted(here))
+        return result["suggestion"], " ".join(result["why"])
+
+    def test_another_owner_suggests_its_own_factory_without_reading_who_has_access(self):
+        suggestion, why = self.advise(["Acme/Portal"], ["acme/Shop", None])
+        self.assertEqual(suggestion, "own_factory")
+        self.assertIn("belongs to Forge", why)
+        self.assertEqual(self.advise()[0], "here")
+
+    def test_the_same_people_fit_in_one_factory(self):
+        self.access("Forge/Benefits", 1, 2)
+        self.access("Forge/Web", 1)
+        self.access("Forge/Api", 2)
+        self.access("forge/Portal", 2, 1)
+        self.assertEqual(self.advise(["Forge/Web", "Forge/Api"], ["forge/Portal"])[0], "here")
+
+    def test_people_with_different_access_are_counted_and_never_named(self):
+        self.access("Forge/Benefits", 1, 2)
+        self.access("Forge/Portal", 1, 3, 4)
+        suggestion, why = self.advise(["Forge/Portal"])
+        self.assertEqual(suggestion, "ask")
+        self.assertIn("2 people who can open a project already here cannot open benefits.", why)
+        self.assertIn("1 person who can open benefits cannot open every project already here.", why)
+
+    def test_unknown_access_is_a_question_and_never_a_yes(self):
+        def one():
+            self.access("Forge/Benefits", 1)
+
+        for case in ("refused", "sso", "long", "broken", "local"):
+            with self.subTest(case):
+                one()
+                self.access("Forge/Portal", 1)
+                if case == "refused":
+                    self.expect("repos/Forge/Api/collaborators?affiliation=all&per_page=100",
+                                dict(message="Must have push access"), status=403)
+                elif case == "sso":
+                    self.access("Forge/Api", 1, sso=True)
+                elif case == "long":
+                    self.access("Forge/Api", *range(1, 101))
+                elif case == "broken":
+                    self.expect("repos/Forge/Api/collaborators?affiliation=all&per_page=100", ["x"])
+                suggestion, why = self.advise(["Forge/Portal"], [None if case == "local" else "Forge/Api"])
+                self.assertEqual(suggestion, "ask")
+                self.assertIn("Could not compare who can open benefits with: p1.", why)
+        # Anyone can open public code, so the list of people says nothing about the rest of the project.
+        self.assertEqual(self.advise(["Forge/Portal"], private=False)[0], "ask")
