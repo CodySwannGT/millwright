@@ -2,9 +2,8 @@
 //! checkouts. No branch or index updates. Helper-only: `agents` (`workspace.storage`) calls
 //! `change`, `ops` calls `archive`, `inspect` and `relocated`, and `delivery` calls `settled`.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery.git` and `delivery.source`
-//! (through `committed`, which every path but `settled` reaches before it changes a file) and
-//! `agents.workspace_tree` (the `workspace_recovery` stubs).
+//! `delivery.git`, `delivery.source` and `agents.workspace_tree` go through the `workspace_recovery`
+//! wrappers to their Rust ports.
 //!
 //! File checks follow Python's: `os.stat_result ==` compares the ten tuple fields (whole-second
 //! times), `os.path.samestat` the device and inode, `shutil.disk_usage(...).free` is

@@ -6,6 +6,13 @@
 //! Usage: mw-shadow --root CHECKOUT --home DISPOSABLE_HOME --requests FILE.jsonl
 //! Exit 0 only if every request was served by Rust and nothing differs. Reports name operations and
 //! ordinals, never stored values. A request may quote an earlier response with `"<<N:path>>"`.
+//!
+//! `--same-path` runs both twins at one path (WORK/home), each moved into place for its own
+//! requests, so records that name the home (restore rewrites every path to it) agree. Each
+//! `--twin-dir DIR` gives each twin its own copy of an outside directory at the same path, such as
+//! a writer-authority directory (`.mw-fences`) that a restore or offboard transfers: the original
+//! is set aside, each side's copy is moved to DIR for that side's requests, and the original is put
+//! back at the end. The engine under test is unchanged; only this harness moves directories.
 use mw_core::canonical;
 use rusqlite::{Connection, OpenFlags, types::ValueRef};
 use serde_json::{Value, json};
@@ -33,6 +40,47 @@ fn reproducible(ordinal: usize) {
         );
         std::env::set_var("MW_SHADOW_SEED", format!("shadow-{ordinal}"));
     }
+}
+
+/// One directory both twins see at the same path, each with its own contents.
+struct Swap {
+    live: PathBuf,
+    python: PathBuf,
+    rust: PathBuf,
+    /// The original contents, set aside while the comparison runs (none for the home).
+    original: Option<PathBuf>,
+}
+
+impl Swap {
+    fn side(&self, rust: bool) -> &Path {
+        if rust { &self.rust } else { &self.python }
+    }
+
+    fn enter(&self, rust: bool) -> bool {
+        std::fs::rename(self.side(rust), &self.live).is_ok()
+    }
+
+    fn leave(&self, rust: bool) -> bool {
+        std::fs::rename(&self.live, self.side(rust)).is_ok()
+    }
+}
+
+/// Move every swapped directory of one side into place, run `f`, and move them back.
+fn on_side<T>(swaps: &[Swap], rust: bool, f: impl FnOnce() -> T) -> Option<T> {
+    for (i, s) in swaps.iter().enumerate() {
+        if !s.enter(rust) {
+            for s in &swaps[..i] {
+                s.leave(rust);
+            }
+            return None;
+        }
+    }
+    let out = f();
+    let mut ok = true;
+    for s in swaps {
+        ok &= s.leave(rust);
+    }
+    ok.then_some(out)
 }
 
 fn python(root: &Path, home: &Path, q: &Value) -> Option<Value> {
@@ -152,6 +200,18 @@ fn earlier(q: Value, responses: &[Option<Value>]) -> Option<Value> {
     }
 }
 
+/// Put every set-aside directory back where the fixture made it.
+fn restore_originals(swaps: &[Swap]) {
+    for s in swaps {
+        if let Some(original) = &s.original
+            && original.exists()
+        {
+            let _ = std::fs::remove_dir_all(&s.live);
+            let _ = std::fs::rename(original, &s.live);
+        }
+    }
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let get = |flag: &str| {
@@ -179,10 +239,12 @@ fn main() -> ExitCode {
     ) else {
         eprintln!(
             "usage: mw-shadow --root CHECKOUT --home DISPOSABLE_HOME --requests FILE.jsonl \
-             [--owned MODULE] [--step] [--verbose] [--keep]\n  \
+             [--owned MODULE] [--step] [--verbose] [--keep] [--same-path] [--twin-dir DIR]...\n  \
              --owned: fail unless Rust served every request for that module's operations\n  \
              --step: compare stored state after every request and stop at the first difference\n  \
-             --verbose: print both responses of a difference (synthetic fixtures only)"
+             --verbose: print both responses of a difference (synthetic fixtures only)\n  \
+             --same-path: run both twins at one path\n  \
+             --twin-dir: give each twin its own copy of DIR at the same path (repeatable)"
         );
         return ExitCode::FAILURE;
     };
@@ -200,6 +262,47 @@ fn main() -> ExitCode {
         eprintln!("could not copy the home");
         return ExitCode::FAILURE;
     }
+    let mut swaps = Vec::new();
+    let live_home = if flag("--same-path") {
+        swaps.push(Swap {
+            live: work.join("home"),
+            python: py_home.clone(),
+            rust: rs_home.clone(),
+            original: None,
+        });
+        work.join("home")
+    } else {
+        PathBuf::new()
+    };
+    let dirs: Vec<PathBuf> = args
+        .iter()
+        .enumerate()
+        .filter(|(_, a)| *a == "--twin-dir")
+        .filter_map(|(i, _)| args.get(i + 1).map(PathBuf::from))
+        .collect();
+    for (n, dir) in dirs.iter().enumerate() {
+        let swap = Swap {
+            live: dir.clone(),
+            python: work.join(format!("twin-{n}.python")),
+            rust: work.join(format!("twin-{n}.rust")),
+            original: Some(work.join(format!("twin-{n}.original"))),
+        };
+        let ready = copy(dir, &swap.python)
+            && copy(dir, &swap.rust)
+            && std::fs::rename(dir, swap.original.as_ref().unwrap()).is_ok();
+        swaps.push(swap);
+        if !ready {
+            eprintln!("could not copy {}", dir.display());
+            restore_originals(&swaps);
+            return ExitCode::FAILURE;
+        }
+    }
+    let same_path = flag("--same-path");
+    let (py_at, rs_at) = if same_path {
+        (live_home.clone(), live_home.clone())
+    } else {
+        (py_home.clone(), rs_home.clone())
+    };
     let text = std::fs::read_to_string(&requests).unwrap_or_default();
     let (mut served, mut same, mut python_only, mut differ) = (0, 0, 0, Vec::new());
     let mut fell_back: BTreeMap<String, usize> = BTreeMap::new();
@@ -242,9 +345,13 @@ fn main() -> ExitCode {
         let op = q["op"].as_str().unwrap_or("").to_string();
         // Same clock and IDs on both sides; Python children inherit them.
         reproducible(ordinal);
-        let expected = python(&root, &py_home, &q);
+        let expected = on_side(&swaps, false, || python(&root, &py_at, &q)).flatten();
         responses.push(expected.clone());
-        let actual = mw_engine::invoke(&q, &root, &rs_home, false);
+        let Some(actual) = on_side(&swaps, true, || mw_engine::invoke(&q, &root, &rs_at, false))
+        else {
+            differ.push(json!({"ordinal": ordinal, "op": op, "problem": "could not swap twins"}));
+            break;
+        };
         match (expected, actual) {
             (Some(e), Some(a)) => {
                 served += 1;
@@ -267,7 +374,7 @@ fn main() -> ExitCode {
                 python_only += 1;
                 *fell_back.entry(op.clone()).or_default() += 1;
                 // Keep the twins in step: Python serves the Rust twin too, and must answer alike.
-                let again = python(&root, &rs_home, &q);
+                let again = on_side(&swaps, true, || python(&root, &rs_at, &q)).flatten();
                 if expected.is_none() || expected.map(normal) != again.map(normal) {
                     differ.push(
                         json!({"ordinal": ordinal, "op": op, "problem": "fallback response"}),
@@ -298,6 +405,7 @@ fn main() -> ExitCode {
     if !unserved.is_empty() {
         differ.push(json!({"problem": "owned operations went to Python", "ops": unserved}));
     }
+    restore_originals(&swaps);
     if flag("--keep") && !differ.is_empty() {
         eprintln!("kept twins in {}", work.display());
     } else {

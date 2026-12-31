@@ -32,7 +32,7 @@ use std::path::{Path, PathBuf};
 /// A directory entry's name: Python's decoded code points and the bytes on disk.
 type Name = (Vec<u32>, Vec<u8>);
 /// What `rglob` calls for each path: the path and its parts relative to the root.
-type Visit<'a> = &'a mut dyn FnMut(&Path, &[Vec<u8>]) -> Result<(), Error>;
+pub(crate) type Visit<'a> = &'a mut dyn FnMut(&Path, &[Vec<u8>]) -> Result<(), Error>;
 
 const FILE: libc::c_int = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK;
 
@@ -467,7 +467,7 @@ fn entries(dir: &Path) -> Vec<(Vec<u8>, bool)> {
 
 /// Call `f(path, relative parts)` for each path `root.rglob("*")` yields, in order, stopping at
 /// the first error.
-fn rglob(root: &Path, f: Visit) -> Result<(), Error> {
+pub(crate) fn rglob(root: &Path, f: Visit) -> Result<(), Error> {
     fn children(dir: &Path, rel: &[Vec<u8>], f: Visit) -> Result<(), Error> {
         for (name, _) in entries(dir) {
             let mut parts = rel.to_vec();

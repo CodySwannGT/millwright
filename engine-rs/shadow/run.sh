@@ -27,8 +27,21 @@ for fixture in "$here/$module"/*.jsonl; do
   if [ -f "$seed" ]; then
     MW_HOME="$home" MW_SHADOW_CLOCK=1767000000 MW_SHADOW_SEED=seed python3 -I -B "$here/python_entry.py" "$root/engine" --script "$seed" "$root" >/dev/null
   fi
+  # Optional FIXTURE.twins: `home` runs both twins at one path; any other line names an outside
+  # directory (made by the seed) that each twin gets its own copy of, at the same path.
+  twins=""
+  if [ -f "${fixture%.jsonl}.twins" ]; then
+    while IFS= read -r line; do
+      case "$line" in
+        "") ;;
+        home) twins="$twins --same-path" ;;
+        *) twins="$twins --twin-dir $(cd "$line" && pwd -P)" ;;
+      esac
+    done < "${fixture%.jsonl}.twins"
+  fi
   printf '%s ' "$(basename "$fixture")"
-  if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step "$@"; then
+  # shellcheck disable=SC2086 # $twins is a list of flags and paths without spaces.
+  if ! "$here/../target/debug/mw-shadow" --root "$root" --home "$home" --requests "$fixture" --owned "$module" --step $twins "$@"; then
     status=1
   fi
 done
