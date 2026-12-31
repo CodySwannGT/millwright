@@ -325,6 +325,8 @@ def configure(c, a):
     if agent and ("agent" in a or a["tickets"] != "ask"):
         import ticket_prepare
         rule["agent"] = ticket_prepare.validate(c, p["id"], agent)
+    elif agent:
+        rule["agent"] = agent  # Kept for when tickets may start again. It is checked then.
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
     require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
     stamp, routes = now(), before.get("routes", {})
