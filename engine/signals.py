@@ -232,7 +232,7 @@ def tracked(c, r, *, facts=False):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
-                        *([dict(marks=[item["name"] for item in x["labels"]], author=x["user"]["login"],
+                        *([dict(marks=[item["name"] for item in x["labels"]], author=x["user"]["login"], default=False,
                                 outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
                           if facts else []),
                     )
@@ -278,7 +278,7 @@ def tracked(c, r, *, facts=False):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description", *(["creator"] if facts else [])],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -298,8 +298,9 @@ def tracked(c, r, *, facts=False):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
-                        *([dict(marks=[f["status"]["name"]], author=None,
-                                outside=(f.get("creator") or {}).get("accountType") == "customer")] if facts else []),
+                        *([dict(marks=[f["status"]["name"]], author=None, default=None,
+                                outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
+                          if facts else []),
                     )
                 )
             if data.get("isLast") is True:
@@ -394,7 +395,7 @@ def handoff(c, r, a):
 def sync(c, r, *, open_only=False):
     require("sync" in r["actions"] and r["enabled"], "denied")
     snapshot = False
-    rule = ticket_start.active(c, r["project"])
+    rule = ticket_start.watched(c, r["project"])
     try:
         rows = tracked(c, r, facts=bool(rule))
         c.db.execute("SAVEPOINT tracker_snapshot")
@@ -486,7 +487,7 @@ def sync(c, r, *, open_only=False):
                 if link and link["route"] == r["id"] and link["external"] in seen:
                     ticket_investigation.linked(c, c.put("signal", signal["id"], dict(
                         signal, ticket=link["ticket"], disposition="linked", pending_source=None)))
-        if rule:
+        if rule and rule["tickets"] != "ask":
             ticket_start.first_read(c, rule, r["id"])
         c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))
