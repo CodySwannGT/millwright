@@ -26,6 +26,8 @@ millwright quality guardrails --project portal
 millwright quality scan --project portal
 ```
 
+Adoption takes an inventory. Use [intake](intake.md) to find out whether an agent new to the project could run it and to write down what is missing.
+
 Use the [guardrail report](guardrails.md) to see which needs the project has covered, whether anyone has seen each one work, and what to offer for the gaps that matter.
 
 Adoption, refresh and indexing attach pinned file hashes, source locations, rule declarations, thresholds, exceptions, overrides, plugins, hooks and design-system leads to the project. Agents see a summary in their work context. The optional path inspection reads local Git objects only. It excludes links, binary content and known private paths. Uncommitted content needs separate inspection. Discovery is static and conservative. Counts include repeated declarations. Dynamic values, tooling defaults, installed hooks, external presets, job wiring and other gaps require independent proof. The [Lisa operation](ops.md#lisa-migration) checks retained inventory hashes before and after ownership transfer. Unknown configurations need review. The synthetic wrapper proofs do not qualify a real migration.
