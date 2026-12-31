@@ -2,10 +2,6 @@
 //! saved files and their Git link. Helper-only: `agents` (`workspace.recover`) calls `rebuild`,
 //! `workspace_storage` calls `link`.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery.git`, `delivery.validate`,
-//! `delivery.source`, `agents.workspace_tree` and `agents.sync_files`. Every path of `rebuild`
-//! reaches `link` (and so `delivery.git`) before any file is written.
-//!
 //! Paths follow `pathlib` on POSIX: `Path(text)` drops empty and `.` components and a trailing
 //! slash (`pure`), `/` joins (`join`), `resolve()` is `os.path.realpath(strict=False)` as Python
 //! 3.14 resolves it (`embedded::realpath_with`), and comparisons are of the normalized text.
@@ -19,34 +15,37 @@ use std::path::Path;
 /// `delivery.source(project, pins)`: `{name: (mode, content)}`, in Python's order.
 pub type Source = Vec<(String, i64, Vec<u8>)>;
 
-// ---- Calls into modules that are not ported yet ---------------------------------------------------
+// ---- Calls into other modules -------------------------------------------------------------------
 
 /// `delivery.git(repo, *args)`: the command's standard output, stripped.
-pub(crate) fn delivery_git(_repo: &str, _args: &[String]) -> Result<String, Error> {
-    Err(crate::pending("delivery.git"))
+pub(crate) fn delivery_git(repo: &str, args: &[String]) -> Result<String, Error> {
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    super::delivery::git(repo, &args)
 }
 
-fn delivery_validate(_w: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.validate"))
+fn delivery_validate(w: &Value) -> Result<(), Error> {
+    super::delivery::validate(w, None)
 }
 
-pub(crate) fn delivery_source(_project: &Value, _pins: &Value) -> Result<Source, Error> {
-    Err(crate::pending("delivery.source"))
+pub(crate) fn delivery_source(project: &Value, pins: &Value) -> Result<Source, Error> {
+    super::delivery::source(project, pins)
 }
 
 /// `agents.workspace_tree(w)`: `{name: [sha, executable]}`.
-pub(crate) fn agents_workspace_tree(_w: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.workspace_tree"))
+pub(crate) fn agents_workspace_tree(w: &Value) -> Result<Value, Error> {
+    super::agents::workspace_tree(w, None)
 }
 
 fn agents_sync_files(
-    _dst: &Value,
-    _files: &Value,
-    _reader: &Reader,
-    _prior: &Value,
-    _limit: &Value,
-) -> Result<Value, Error> {
-    Err(crate::pending("agents.sync_files"))
+    c: &Store,
+    dst: &Value,
+    files: &Value,
+    reader: &Reader,
+    prior: &Value,
+    limit: &Value,
+) -> Result<(), Error> {
+    let mut read = |name: &str, reference: &Value| reader.read(c, name, reference);
+    super::agents::sync_files(dst, files, &mut read, prior, limit)
 }
 
 // ---- pathlib on POSIX --------------------------------------------------------------------------
@@ -531,6 +530,7 @@ pub fn rebuild(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
         let limit = get_or(&w, "source_limit", json!(96 << 20))?;
         agents_sync_files(
+            c,
             &Value::Object(staged.clone()),
             &Value::Object(files),
             &reader,
@@ -645,8 +645,8 @@ mod tests {
         assert_eq!(json!(rel), lines[2]);
     }
 
-    /// `link` and `inspect` on a twin home up to their first pending call, and `source` and
-    /// `rebuild` refusals, compared with Python.
+    /// `link` and `inspect` on a twin home, through `delivery.git` on a mirror that is not a
+    /// repository, compared with Python.
     #[test]
     fn checks_before_git_match_python() {
         use crate::ops::twin::{Twin, show};
@@ -689,39 +689,24 @@ mod tests {
             }
         }
         let code = format!(
-            "import json, delivery, workspace_recovery as r\ndef git(*a, **k):\n    raise Error('pending_git')\ndelivery.git = git\nfor p, w in json.loads({:?}):\n    show(r.link, Context(home, 'r'), p, w, 'app', 'pin')\n    show(r.inspect, Context(home, 'r'), p, w, {{'app': 'pin'}}, {{}})",
+            "import json, workspace_recovery as r\nfor p, w in json.loads({:?}):\n    show(r.link, Context(home, 'r'), p, w, 'app', 'pin')\n    show(r.inspect, Context(home, 'r'), p, w, {{'app': 'pin'}}, {{}})",
             serde_json::to_string(&cases).unwrap()
         );
         let python = twin.python(&code);
         assert_eq!(python.len(), cases.len() * 2);
         let c = twin.store();
-        let norm = |v: Value| {
-            // Python's stub raises `pending_git` where Rust's pending call falls back to Python.
-            match v.get("error").and_then(Value::as_str) {
-                Some("pending_git") => json!("pending"),
-                _ => v,
-            }
-        };
         for (i, case) in cases.iter().enumerate() {
             let (p, w) = (&case[0], &case[1]);
             let got = link(&c, p, w, "app", &json!("pin"))
                 .map(|raw| json!(String::from_utf8(raw).unwrap()));
-            let got = match &got {
-                Err(e) if e.code == mw_store::FALLBACK => json!("pending"),
-                _ => show(got),
-            };
-            assert_eq!(got, norm(python[2 * i].clone()), "link {case}");
+            assert_eq!(show(got), python[2 * i], "link {case}");
             let got = inspect(&c, p, w, &json!({"app": "pin"}), &json!({}))
                 .map(|m| json!(m.into_iter().map(|(r, _)| r).collect::<Vec<_>>()));
-            let got = match &got {
-                Err(e) if e.code == mw_store::FALLBACK => json!("pending"),
-                _ => show(got),
-            };
-            assert_eq!(got, norm(python[2 * i + 1].clone()), "inspect {case}");
+            assert_eq!(show(got), python[2 * i + 1], "inspect {case}");
         }
     }
 
-    /// `rebuild` refusals before any pending call, and `source` from a checkpoint.
+    /// `rebuild` refusals, `source` from the pinned commit and from a checkpoint.
     #[test]
     fn rebuild_refusals_match_python() {
         use crate::ops::twin::{Twin, show};
@@ -767,22 +752,13 @@ mod tests {
             json!({"attempt": "A1", "checkpoint": false}),
         ];
         let code = format!(
-            "import json, delivery, workspace_recovery as r\ndef pend(*a, **k):\n    raise Error('pending_call')\ndelivery.source = pend\nfor a in json.loads({:?}):\n    show(r.rebuild, Context(home, 'r'), a)",
+            "import json, workspace_recovery as r\nfor a in json.loads({:?}):\n    show(r.rebuild, Context(home, 'r'), a)",
             serde_json::to_string(&args).unwrap()
         );
         let python = twin.python(&code);
         for (a, want) in args.iter().zip(&python) {
             let mut c = twin.store();
-            let got = rebuild(&mut c, a);
-            let got = match &got {
-                Err(e) if e.code == mw_store::FALLBACK => json!("pending"),
-                _ => show(got),
-            };
-            let want = match want.get("error").and_then(Value::as_str) {
-                Some("pending_call") => json!("pending"),
-                _ => want.clone(),
-            };
-            assert_eq!(got, want, "{a}");
+            assert_eq!(show(rebuild(&mut c, a)), *want, "{a}");
         }
     }
 }

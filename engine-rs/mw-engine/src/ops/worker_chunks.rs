@@ -2,8 +2,6 @@
 //! second source copy. Helper-only: `worker_transfer` (`checkout`, `read`, `current`) and
 //! `worker_capacity` (`ceiling`, `preflight`) call it.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `agents` (`qualified`,
-//! `launch_budget`, `workspace_tree`, `restore`).
 //! `git.prepare` is reached with `crate::call`. `read` compares the lease with the wall clock
 //! (`time.time()`), as Python does.
 
@@ -69,23 +67,23 @@ fn loads(data: &[u8]) -> Result<Value, Error> {
     }
 }
 
-// ---- Calls into modules that are not ported yet ---------------------------------------------------
+// ---- Calls into other modules --------------------------------------------------------------------
 
 fn agents_qualified(c: &mut Store, worker: &Value) -> Result<Value, Error> {
     work::agents_qualified(c, worker)
 }
 
-fn agents_launch_budget(_c: &mut Store, _x: &Value, _spec: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.launch_budget"))
+fn agents_launch_budget(c: &mut Store, x: &Value, spec: &Value) -> Result<Value, Error> {
+    super::agents::launch_budget(c, x, spec)
 }
 
 /// `agents.workspace_tree(w)`: `{name: [sha, executable]}`.
-fn agents_workspace_tree(_w: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.workspace_tree"))
+fn agents_workspace_tree(w: &Value) -> Result<Value, Error> {
+    super::agents::workspace_tree(w, None)
 }
 
-fn agents_restore(_c: &mut Store, _t: &Value, _w: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.restore"))
+fn agents_restore(c: &mut Store, t: &Value, w: &Value) -> Result<(), Error> {
+    super::agents::restore(c, t, w)
 }
 
 /// `ops_health.limits(c, a)`.
@@ -125,6 +123,40 @@ pub fn ceiling(project: &Value, requested: &Value) -> Result<i64, Error> {
     Ok((approved.min(requested) << 20).min(limit))
 }
 
+/// The running state of `preflight(entries, limit, storage)`'s loop.
+#[derive(Default)]
+struct Sizing {
+    rows: Vec<Value>,
+    size: i64,
+}
+
+impl Sizing {
+    /// One entry: `size += length; require(size <= limit, "transfer_limit")`.
+    fn add(&mut self, row: &delivery_inputs::Row, limit: &Value) -> Result<(), Error> {
+        let (_, name, mode, _, length) = row;
+        self.size += length;
+        require(py::le(&json!(self.size), limit)?, "transfer_limit", "")?;
+        self.rows
+            .push(json!([name, length, "0".repeat(64), mode & 0o111 != 0]));
+        Ok(())
+    }
+
+    fn finish(self, storage: &Value) -> Result<i64, Error> {
+        let (rows, size) = (self.rows, self.size);
+        let placeholder = "0".repeat(64);
+        let blocks = vec![json!(placeholder); py::floordiv(size + PART - 1, PART) as usize];
+        let meta = canon(
+            &json!({"version": 1, "files": rows, "total": size, "part": PART,
+                                 "blocks": blocks}),
+        )?
+        .len() as i64;
+        require(meta <= INDEX_LIMIT, "transfer_limit", "")?;
+        // The checkout also has Git metadata. Measure actual usage after checkout.
+        require(py::lt(&json!(size + meta), storage)?, "storage_budget", "")?;
+        Ok(size)
+    }
+}
+
 /// `preflight(entries, limit, storage)`: the source bytes of the approved pins, checked before an
 /// independent worktree exists.
 pub fn preflight(
@@ -134,24 +166,26 @@ pub fn preflight(
 ) -> Result<i64, Error> {
     // Every SHA-256 is the same length. Size the exact manifest representation
     // from the approved Git pins before creating an independent worktree.
-    let mut rows = Vec::new();
-    let mut size = 0i64;
-    let placeholder = "0".repeat(64);
-    for (_, name, mode, _, length) in entries {
-        size += length;
-        require(size <= limit, "transfer_limit", "")?;
-        rows.push(json!([name, length, placeholder, mode & 0o111 != 0]));
+    let mut sizing = Sizing::default();
+    let limit = json!(limit);
+    for row in entries {
+        sizing.add(row, &limit)?;
     }
-    let blocks = vec![json!(placeholder); py::floordiv(size + PART - 1, PART) as usize];
-    let meta = canon(
-        &json!({"version": 1, "files": rows, "total": size, "part": PART,
-                             "blocks": blocks}),
-    )?
-    .len() as i64;
-    require(meta <= INDEX_LIMIT, "transfer_limit", "")?;
-    // The checkout also has Git metadata. Measure actual usage after checkout.
-    require(py::lt(&json!(size + meta), storage)?, "storage_budget", "")?;
-    Ok(size)
+    sizing.finish(storage)
+}
+
+/// `preflight(delivery_inputs.entries(project, pins, git), limit, storage)`. Python's generator is
+/// consumed lazily, so a size refusal comes before any later entry's own check, as here.
+pub fn preflight_source(
+    project: &Value,
+    pins: &Value,
+    git: &mut delivery_inputs::Git,
+    limit: &Value,
+    storage: &Value,
+) -> Result<i64, Error> {
+    let mut sizing = Sizing::default();
+    delivery_inputs::entries(project, pins, git, &mut |_, row| sizing.add(&row, limit))?;
+    sizing.finish(storage)
 }
 
 pub fn permitted(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
@@ -376,6 +410,14 @@ pub fn checkout(c: &mut Store, a: &Value) -> Result<Value, Error> {
     } else {
         json!(maximum)
     };
+    // Inputs Rust cannot hold exactly go to Python before `git.prepare` writes a checkout.
+    let bound = limit
+        .as_i64()
+        .ok_or_else(|| Error::new(FALLBACK, "non-integer transfer limit"))?;
+    let xid = match at(&x, "id")? {
+        Value::String(id) => id.clone(),
+        _ => return Err(Error::new(FALLBACK, "non-text attempt id")),
+    };
     let w = crate::call(
         c,
         "git.prepare",
@@ -384,14 +426,7 @@ pub fn checkout(c: &mut Store, a: &Value) -> Result<Value, Error> {
     if py::truthy(&get(&ticket, "checkpoint")?) {
         agents_restore(c, &ticket, &w)?;
     }
-    let bound = limit
-        .as_i64()
-        .ok_or_else(|| Error::new(FALLBACK, "non-integer transfer limit"))?;
     let raw = inventory(&w, bound)?;
-    let xid = match at(&x, "id")? {
-        Value::String(id) => id.clone(),
-        _ => return Err(Error::new(FALLBACK, "non-text attempt id")),
-    };
     let peak = economy::check_storage(c, &xid, at(&w, "paths")?)?;
     let used = py::add(&peak, &json!(raw.len()))?;
     require(py::le(&used, &storage)?, "storage_budget", "")?;

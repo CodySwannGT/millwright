@@ -1,9 +1,9 @@
 //! Port of `engine/worker_transfer.py`: compose optional forecasts with the accepted worker
 //! transfer in its transaction.
 //!
-//! `agents.handle` (`worker.pull`, `worker.return`, `worker.heartbeat`) is not in Rust yet and is
-//! `pending`. Every operation here is a worker's, and `invoke` leaves restricted callers with Python
-//! for now, so these run in Rust only once the worker protocol moves.
+//! `agents.handle` serves `worker.pull`, `worker.return` and `worker.heartbeat`. Every operation
+//! here is a worker's, and `invoke` leaves restricted callers with Python for now, so these run in
+//! Rust only once the worker protocol moves.
 
 use super::Owner;
 use super::{check_placement, worker_chunks};
@@ -24,8 +24,8 @@ pub const OWNER: Owner = Owner {
     handle,
 };
 
-fn agents_handle(_c: &mut Store, _op: &str, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("agents.handle"))
+fn agents_handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+    super::agents::handle(c, op, a)
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {

@@ -7,8 +7,7 @@
 //! status, header set and body out). The listening loop and process entry belong to the
 //! `millwright` binary, as the laptop helpers do (PORTING.md), and move with `delivery.gateway`.
 //!
-//! Not in Rust yet (`pending`): `delivery.production` and `delivery.feed`. `secrets.compare_digest`
-//! is a constant-time comparison here too.
+//! `secrets.compare_digest` is a constant-time comparison here too.
 
 use super::delivery_checks as checks;
 use crate::py;
@@ -31,18 +30,13 @@ fn get<'a>(v: &'a Value, k: &str) -> Result<&'a Value, Error> {
 }
 
 /// `delivery.production(c, r)`.
-fn production(_c: &mut Store, _r: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.production"))
+fn production(c: &mut Store, r: &Value) -> Result<Value, Error> {
+    super::delivery::production(c, r, false)
 }
 
 /// `delivery.feed(c, project, audience, release)`.
-fn feed(
-    _c: &mut Store,
-    _project: &Value,
-    _audience: &Value,
-    _release: &Value,
-) -> Result<Value, Error> {
-    Err(crate::pending("delivery.feed"))
+fn feed(c: &mut Store, project: &Value, audience: &Value, release: &Value) -> Result<Value, Error> {
+    super::delivery::feed(c, project, audience, release).map(Value::Array)
 }
 
 /// `select(c, session)`: the release this session sees, and its audience.
