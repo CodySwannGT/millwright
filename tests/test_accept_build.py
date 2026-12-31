@@ -10,6 +10,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from unittest import mock
 
@@ -18,6 +20,9 @@ script = Path(__file__).resolve().parents[1] / "scripts/accept.py"
 spec = importlib.util.spec_from_file_location("installed_accept", script)
 accept = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(accept)
+spec = importlib.util.spec_from_file_location("installed_accept_suite", script.with_name("accept_suite.py"))
+suite = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(suite)
 
 
 class AcceptanceBuild(unittest.TestCase):
@@ -83,7 +88,8 @@ class AcceptanceBuild(unittest.TestCase):
 class InstalledScheduling(unittest.TestCase):
     """Run the actual launcher and suite with a two-module stand-in for an installed feed."""
 
-    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False, only=None, ran=2, status=None):
+    def launch(self, jobs=None, ceiling=None, *, fail=False, invalid=False, only=None, ran=2, status=None,
+               extra=None):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         root = Path(folder.name)
@@ -104,6 +110,7 @@ class InstalledScheduling(unittest.TestCase):
                     "        with open(os.environ['MW_TRACE'], 'a') as out:\n"
                     "            print(os.getpid(), file=out)\n"
                     "        self.assertNotIn('MW_PARENT_ONLY', os.environ)\n"
+                    "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_AFTER', os.environ)\n"
                     f"        self.assertFalse({fail and name == 'alpha'})\n")
             # When named: a module that writes no trace, and one that holds no test at all.
             if "test_quiet" in (only or []):
@@ -112,7 +119,7 @@ class InstalledScheduling(unittest.TestCase):
             if "test_empty" in (only or []):
                 (tests / "test_empty.py").write_text("import unittest\n")
         env = {k: v for k, v in os.environ.items() if k not in ("MW_ACCEPT_JOBS", "MW_ACCEPT_MAX_LOAD")}
-        env.update(MW_ACCEPT_WAIT_SECONDS="0", MW_PARENT_ONLY="absent from installed tests")
+        env.update(MW_ACCEPT_WAIT_SECONDS="0", MW_PARENT_ONLY="absent from installed tests", **(extra or {}))
         if jobs is not None:
             env["MW_ACCEPT_JOBS"] = jobs
         if ceiling is not None:
@@ -135,6 +142,20 @@ class InstalledScheduling(unittest.TestCase):
         pids = (evidence / "trace.jsonl").read_text().splitlines()
         self.assertEqual(len(pids), ran)
         return result, len(set(pids))
+
+    def test_exclusive_marker_reaches_the_suite_but_not_its_modules(self):
+        marker = dict(MW_ACCEPT_EXCLUSIVE_AFTER="/nonexistent/linux-done")
+        result, _ = self.launch("2", "99", extra=marker)
+        self.assertEqual(result["passed"], 2)
+        # A serial run cannot hold exclusive modules back, so the launcher refuses before installing.
+        with self.assertRaisesRegex(ValueError, "MW_ACCEPT_JOBS of at least 2"):
+            self.launch("1", "99", extra=marker, invalid=True)
+        for patience in ("0", "-1", "nan", "inf", "x", "86401"):
+            with self.subTest(patience=patience), \
+                    self.assertRaisesRegex(ValueError, "MW_ACCEPT_EXCLUSIVE_PATIENCE must be"):
+                self.launch("2", "99", extra=dict(marker, MW_ACCEPT_EXCLUSIVE_PATIENCE=patience), invalid=True)
+        with self.assertRaisesRegex(ValueError, "absolute path"):
+            self.launch("2", "99", extra=dict(MW_ACCEPT_EXCLUSIVE_AFTER="linux-done"), invalid=True)
 
     def test_serial_request_reaches_the_installed_suite(self):
         result, processes = self.launch("1", "99")
@@ -468,6 +489,119 @@ class ParallelCases(unittest.TestCase):
                 self.assertEqual({t["module"] for t in pool}, set(self.MODULES))
                 self.assertLessEqual(first["end_ns"], second["start_ns"])
                 self.assertLessEqual(second["end_ns"], pool[0]["start_ns"])
+
+    def test_exclusive_modules_wait_for_concurrent_work_and_run_last(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        marker = Path(tmp.name) / "linux-done"
+        extra = {
+            # Other host work finishes while the pool runs; the exclusive module must see its marker.
+            # Stands in for host work outside the suite. The release's own variable never reaches a module.
+            "test_epsilon": "import os, time, unittest\n"
+                            "assert 'MW_ACCEPT_EXCLUSIVE_AFTER' not in os.environ, 'marker visible at import'\n"
+                            "assert 'MW_ACCEPT_EXCLUSIVE_PATIENCE' not in os.environ, 'patience visible at import'\n"
+                            "class Other(unittest.TestCase):\n"
+                            "    def test_other(self):\n"
+                            "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_AFTER', os.environ)\n"
+                            "        time.sleep(1)\n"
+                            "        open(os.environ['TEST_ONLY_MARKER'], 'w').close()\n",
+            "test_gamma": "import os, unittest\nclass Live(unittest.TestCase):\n"
+                          "    requires_exclusive_executor = True\n"
+                          "    def test_live(self):\n"
+                          "        self.assertNotIn('MW_ACCEPT_EXCLUSIVE_PATIENCE', os.environ)\n"
+                          "        self.assertTrue(os.path.exists(os.environ['TEST_ONLY_MARKER']))\n",
+        }
+        timing = {}
+        with mock.patch.dict(os.environ, MW_ACCEPT_EXCLUSIVE_AFTER=str(marker), TEST_ONLY_MARKER=str(marker),
+                             MW_ACCEPT_EXCLUSIVE_PATIENCE="60"):
+            proc, report, trace = self.run_suite(4, extra, execution=timing)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(len(report["passed"]), 5)
+        *pool, last = sorted(timing["modules"], key=lambda t: t["start_ns"])
+        self.assertEqual(last["module"], "test_gamma")
+        self.assertLessEqual(max(t["end_ns"] for t in pool), last["start_ns"])
+        self.assertEqual(timing["exclusive"]["arrived"], True)
+        self.assertEqual(timing["exclusive"]["after"], str(marker))
+        self.assertEqual(timing["exclusive"]["modules"], ["test_gamma"])
+        self.assertLessEqual(timing["exclusive"]["marker_mtime"], timing["exclusive"]["started_at"])
+
+    def test_only_a_regular_file_seen_before_the_deadline_is_a_marker(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "linux-done"
+        # A directory never counts, however long it is there.
+        path.mkdir()
+        start = time.monotonic()
+        self.assertIsNone(suite.marker(str(path), start + 0.3))
+        self.assertGreaterEqual(time.monotonic() - start, 0.3)
+        path.rmdir()
+        # A file written after the deadline does not count, even though it exists when the wait ends.
+        late = threading.Timer(0.6, path.write_text, args=("",))
+        late.start()
+        self.addCleanup(late.cancel)
+        self.assertIsNone(suite.marker(str(path), time.monotonic() + 0.2))
+        late.join()
+        self.assertTrue(path.is_file())
+        self.assertIsNone(suite.marker(str(path), time.monotonic()))
+        # A file seen before the deadline counts, with the stat that was observed.
+        seen = suite.marker(str(path), time.monotonic() + 5)
+        self.assertEqual(seen.st_mtime, path.stat().st_mtime)
+        # A stat that ends after the deadline does not count, even though it found a regular file.
+        deadline = time.monotonic() + 0.05
+        real = os.stat
+
+        def slow(*args, **kwargs):
+            time.sleep(0.1)
+            return real(*args, **kwargs)
+        with mock.patch.object(suite.os, "stat", slow):
+            self.assertIsNone(suite.marker(str(path), deadline))
+        # A symlink to a regular file is not the marker.
+        link = Path(tmp.name) / "link-done"
+        link.symlink_to(path)
+        self.assertIsNone(suite.marker(str(link), time.monotonic() + 0.3))
+
+    def test_marker_settings_are_one_shot(self):
+        suite.Runner.after, suite.Runner.patience = "/stale/linux-done", 5.0
+        with mock.patch.object(suite.unittest, "main") as run, mock.patch.dict(os.environ, clear=False) as env:
+            env.pop("MW_ACCEPT_EXCLUSIVE_AFTER", None)
+            env.pop("MW_ACCEPT_EXCLUSIVE_PATIENCE", None)
+            run.return_value.result.wasSuccessful.return_value = False
+            self.assertEqual(suite.main("unused.json", "local", ["test_alpha"]), 1)
+        self.addCleanup(setattr, suite.Runner, "after", None)
+        self.assertIsNone(suite.Runner.after)
+        self.assertIsNone(suite.Runner.patience)
+
+    def test_exclusive_modules_fail_closed_when_the_marker_never_comes(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        extra = {"test_gamma": "import unittest\nclass Live(unittest.TestCase):\n"
+                               "    requires_exclusive_executor = True\n    def test_live(self): pass\n"}
+        timing = {}
+        with mock.patch.dict(os.environ, MW_ACCEPT_EXCLUSIVE_AFTER=str(Path(tmp.name) / "never"),
+                             MW_ACCEPT_EXCLUSIVE_PATIENCE="1"):
+            proc, report, trace = self.run_suite(4, extra, execution=timing)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(report)
+        self.assertIn("did not appear within 1 s", proc.stderr)
+        self.assertNotIn("test_live", proc.stderr.replace("module test_gamma", ""))
+        self.assertEqual(trace, "alpha.one\nalpha.two\nbeta.three\n")
+        self.assertEqual(timing["exclusive"]["arrived"], False)
+        self.assertGreaterEqual(timing["exclusive"]["waited_s"], 1)
+
+    def test_exclusive_marker_settings_are_checked(self):
+        extra = {"test_gamma": "import unittest\nclass Live(unittest.TestCase):\n"
+                               "    requires_exclusive_executor = True\n    def test_live(self): pass\n"}
+        for patience in ("0", "-1", "nan", "inf", "x", "86401"):
+            with self.subTest(patience=patience), mock.patch.dict(
+                    os.environ, MW_ACCEPT_EXCLUSIVE_AFTER="/nonexistent", MW_ACCEPT_EXCLUSIVE_PATIENCE=patience):
+                proc, report, _ = self.run_suite(4, extra)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIsNone(report)
+                self.assertIn("MW_ACCEPT_EXCLUSIVE_PATIENCE must be", proc.stderr)
+        with mock.patch.dict(os.environ, MW_ACCEPT_EXCLUSIVE_AFTER="/nonexistent"):
+            proc, report, _ = self.run_suite(1, extra)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("needs a sharded run", proc.stderr)
 
     def test_exclusive_failure_is_reported_once_and_other_modules_run(self):
         extra = {"test_gamma": "import unittest\nclass Gamma(unittest.TestCase):\n"

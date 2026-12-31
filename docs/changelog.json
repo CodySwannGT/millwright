@@ -2,6 +2,26 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.51", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-269", "title": "Read back whether a restore happened after a lost reply", "body": "Repeating a restore with the same request ID reads back what happened: the original reply if it went through, or RESTORED_ELSEWHERE with the historical result if another restore or writer transfer happened since; nothing is restored again. A request ID already in the archive being restored is refused before anything changes. Going back to 1.40.49 or older loses both replay checks; keep request IDs and update again before relying on the readback."},
+        {"id": "pr-280", "title": "Ask whether screens are built from the same parts", "body": "A new readiness question, code.parts, asks whether screens are built from the same parts and whether somebody would notice a screen that makes up its own; projects without screens can say it is not needed. The built-in rule against fixed colors now counts here instead of toward readable code. A project's own question keeps its name when a later version uses the same one (the 1.40.49 fault is #281; answers already moved are not repaired). On 1.40.49 the report stays readable; a question replacing code.parts cannot be answered again until you update."},
+        {"id": "pr-277", "title": "Help decide whether a project needs its own factory", "body": "The preview of millwright enroll asks whether everyone who runs this factory may see the new project. It compares the GitHub owner and who can open the repositories, and suggests here, ask or own_factory, reporting how many people differ without naming them. It is advice and never blocks an approval. millwright factory adopt asks the same question. The operator guide has a section, 'One factory or several?'."},
+        {"id": "pr-237", "title": "Let release acceptance overlap other host work when asked", "body": "With MW_ACCEPT_EXCLUSIVE_AFTER set to an absolute path, acceptance runs its exclusive modules last and alone, once a regular file appears there before a deadline; otherwise they are reported as not run and acceptance fails. Without the variable the order is unchanged."}
+      ]
+    },
+    {
+      "version":"1.40.49", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-257", "title": "Keep a project readable when Git filenames are not UTF-8", "body": "A legacy filename that is not valid UTF-8 no longer stops adoption or refresh. Readable files are indexed; quality.inventory lists each skipped name with its revision, reason and hexadecimal path, and a revision with a non-UTF-8 path cannot create or replace a quality baseline. A checkout that cannot represent the complete tree stops with unsupported_path_encoding and leaves reservations, attempts, worktrees and branches unchanged; no file is renamed."},
+        {"id": "pr-264", "title": "Keep a person's correction when an older version answered over it", "body": "In all but a few rare cases (#266), a correction is used again once you update to this release after a rollback to 1.40.46, even if somebody answered the same question there; the other answer is shown beside it. Search names, their private or shared mark and ruled-out checks come back with it, and a correction that was taken back stays taken back. Keep these answers read-only while a factory runs 1.40.46, and on 1.40.48 for a correction this release brought back."},
+        {"id": "pr-259", "title": "Let one agent examine a whole project and hand back one report", "body": "guardrail.look puts a project's code and its open readiness questions in one folder for one agent; guardrail.record takes the report back and checks each answer on its own. An answer that says a need is covered, fully or partly, must cite evidence, and lines of code are checked against the examined source. What a person said is never replaced. Nothing starts by itself."},
+        {"id": "pr-260", "title": "Ask why it broke and who can get in, and notice unused-code tools beyond JavaScript", "body": "Two new readiness questions, on finding out why something broke and on who can get into the live system, start as not looked at in every project. Unused-code tools are now noticed for Python, Swift, Rust and Go, also through uv run, poetry run and cargo +nightly. Some answered questions may ask for a recheck after the next index; their answers stay."}
+      ]
+    },
+    {
       "version":"1.40.48", "date":"2026-12-31",
       "audience":"operators",
       "changes":[

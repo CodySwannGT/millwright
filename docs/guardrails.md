@@ -15,7 +15,18 @@ The first command returns a project report. The second adds that same report to 
 
 There are ten fixed areas: behavior, code, review, secrets, security, load, access, shipping, running and context. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
 
-**Look.** An agent reads the project and answers. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
+**Look.** An agent reads the project and answers. Nobody fills in a form. Write everything it needs to a new folder, let it work there, then record its report:
+
+```sh
+millwright guardrail.look '{"project":"portal","output":"/ABSOLUTE/NEW/FOLDER"}'
+millwright guardrail.record '{"project":"portal","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
+```
+
+The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. The report names the look it belongs to. A report from an earlier look is refused, because its answers and line numbers are about older source.
+
+Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
+
+To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh
 millwright guardrail.assess '{"project":"portal","question":"security.attack","state":"covered","importance":"high","why":"A scanner probes the staging site on every merge","evidence":[{"kind":"source","repo":"web","path":".github/workflows/scan.yml","line":12,"revision":"FULL_COMMIT"}],"expected":0}'
@@ -64,6 +75,8 @@ Their answer counts at once and `next` asks an agent to look for proof. `said` h
 
 A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
 
+Version 1.40.46 and older do not know corrections. When an update is rolled back to one of them, only read answers until it is updated again. If somebody records an answer there anyway, a version after 1.40.48 finds the correction in the history, uses it again and shows both. Look through `people` and `said` after such a rollback before you record more.
+
 `limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
 
 `look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.
@@ -84,7 +97,7 @@ Looking again keeps the client's decision. An open ticket stays attached until i
 
 ### Questions are open
 
-Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered. If a later version starts to ask something under a name your project already uses, your question keeps its text, its answers and what it replaces. Add the new one under another name if you need both. Version 1.40.49 did not do this yet for `running.cause` and `security.entry`. If your project had its own question under one of these names and it was answered again on 1.40.49, `history` still shows the original text. Ask the person again and record what they say with `guardrail.correct`, or take the answer back with `"state":"unknown"`.
 
 ### Answers age
 

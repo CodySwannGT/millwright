@@ -9,6 +9,7 @@ import guardrail_answers as answers
 import guardrail_corrections as corrections
 from guardrail_history import breakages
 import guardrail_inventory as inventory
+import guardrail_look
 import quality
 
 
@@ -302,6 +303,10 @@ def handle(c, op, a):
     p = c.need("project", safe(a.get("project")))
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
+    if op == "guardrail.look":
+        return guardrail_look.look(c, p, a, state, coverage(c, p))
+    if op == "guardrail.record":
+        return guardrail_look.record(c, p, a, (state, records, risks))
     if op == "guardrail.choose":
         return answers.choose(c, p, a, risks, coverage(c, p)[0])
     if op == "guardrail.correct":
