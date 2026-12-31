@@ -5,6 +5,7 @@ ticket's text and the source. That text is fetched for this and not kept. What i
 """
 import json
 from pathlib import Path
+import re
 import tempfile
 
 import delivery_checks
@@ -22,6 +23,12 @@ FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk"
 CHANGED = {None, "prepare_not_approved", "ticket_changed", "ineligible", "stale_intent", "scope"}
 PASSING = {"unavailable", "agent_failed", "driver_lost", "launch_reconcile", "budget_exhausted", "CREDENTIAL_SCOPE"}
 RUNS, QUESTIONS, ASSUMPTIONS, PATHS, REPORT = 3, 3, 10, 20, 256 << 10
+# Only this puts in what the factory showed. Whatever else somebody answers is for the agent to read.
+YES = {"yes", "yes please", "yes thanks", "yes thank you", "yep", "yeah", "y", "ok", "okay", "sure", "agreed", "as recommended"}
+NO = {"no", "nope", "keep"}
+WHAT = dict(value="what this is for", scope="which files may change", acceptance="the result",
+            verification="how to check the result", instructions="how to do it")
+SHOWN = 1500
 AGENT = dict(revision=2**53, until=2**53, seconds=7200)
 
 GUIDE = """\
@@ -37,7 +44,7 @@ Describe only what was asked for. Leave out anything else you notice.
 2. Find the places in `source/` that this is about, and how the project does such things now.
 3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. Only when
    `changed_since` is true and it does not fit the ticket any more, fill in that field anew as well. The factory then
-   asks a person before it replaces anything.
+   asks a person before it replaces anything. When `decisions` says that they want to keep it, leave it as it is.
 4. What the source, the ticket or `decisions` answers is not a question. When several answers would be fine and the
    choice is easy to change later, choose one and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
@@ -81,20 +88,23 @@ def _by_agent(t, row):
     return sorted(k for k, mark in row.get("filled", {}).items() if digest(t.get(k)) == mark)
 
 
-def _agreed(c, t, row):
-    """What a person wrote and somebody has answered about, after the text changed. It holds for those words only."""
-    asked = row.get("replace") or {}
+def _said(c, asked):
+    """What a person answered about replacing somebody's words. None when nobody did. An agent's answer allows nothing."""
+    import knowledge
+
     q = c.get("question", asked.get("question") or "", {})
-    return [k for k, mark in asked.get("fields", {}).items()
-            if q.get("state") == "answered" and q.get("respondent_kind") != "agent" and digest(t.get(k)) == mark]
+    if q.get("state") != "answered" or q.get("respondent_kind") == "agent":
+        return None
+    found = knowledge.governing(c, q["rule"], q["project"]) or {}
+    said = found["answer"].get("answer") if found.get("source") == q["id"] else None
+    return re.findall(r"\w+", said.casefold()) if isinstance(said, str) else []
 
 
-def fields(c, t, row):
-    """What an agent may fill in: what is empty, what an agent filled in before, and what a person let it replace."""
+def fields(t, row):
+    """What an agent may fill in: what is empty, and what still is as an agent wrote it. Nothing that a person wrote."""
     before = _by_agent(t, row)
     if "verification" in row.get("filled", {}) and "verification" not in before:
         before = [k for k in before if k != "acceptance"]  # A person said how to tell. The results it names go with it.
-    before += _agreed(c, t, row)
     return [k for k in FIELDS if k in before or not t.get(k) or k == "value" and t[k].strip() == t["title"].strip()
             or k == "risk" and t[k] == "routine"]
 
@@ -138,6 +148,8 @@ def schedule(c):
         return
     for rule in c.all(ticket_start.KIND):
         busy = False
+        if rule["tickets"] != "ask":
+            _settle(c, rule["project"])
         for t in _open(c, rule["project"]):
             if t.get("attempt") or t["state"] != "suspended" and approved(c, t):
                 busy = True
@@ -232,8 +244,8 @@ def prepare(c, t, slot):
         left_out, unread = guardrail_look.export(p, guardrail_answers._pins(p), root)
         alert = ticket_investigation.current(c, p, target)
         packet = dict(
-            ticket=target["id"], title=target["title"], **request, missing=row["gaps"], fill_in=fields(c, target, row),
-            known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(c, target, row)},
+            ticket=target["id"], title=target["title"], **request, missing=row["gaps"], fill_in=fields(target, row),
+            known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(target, row)},
             changed_since=bool(target.get("source_changed")),
             filled_in_before={k: target.get(k) for k in _by_agent(target, row)}, checks=delivery_cases.inventory(p, target),
             may_change=p["policy"].get("allowed_scope") or sorted(name + "/" for name in p["mirrors"]),
@@ -281,9 +293,6 @@ def _narrow(p, scope):
 
 def record(c, p, t, data):
     """Fill in the ticket, or ask. Never both: the answers may change what belongs in it."""
-    import ticket_refinement
-    import work
-
     row = c.need(KIND, t["id"])
     require(not delivery_checks.SECRET.search(data), "report_holds_credential")
     try:
@@ -300,7 +309,7 @@ def record(c, p, t, data):
         c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now()))
         return dict(asked=len(asked))
     # What a person wrote and the report only repeats is no change.
-    may = fields(c, t, row)
+    may = fields(t, row)
     changes = {k: v for k, v in report["fill"].items() if v not in (None, "", [], {}) and (k in may or v != t.get(k))}
     theirs = sorted(set(changes) - set(may))
     require(not theirs or t.get("source_changed") and set(theirs) <= set(FIELDS) - {"risk"}, "written_by_a_person", ", ".join(theirs))
@@ -312,12 +321,27 @@ def record(c, p, t, data):
             changes[name] = _strings(changes[name], PATHS, 300, "invalid_" + name)
     if "scope" in changes:
         _narrow(p, changes["scope"])
+    whole = _whole(c, t, changes)
     if theirs:
-        asked = _ask(c, p, t, [_replace(t, theirs, changes)])
-        # This question comes from the factory's own rule. It uses up none of the agent's tries.
-        c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now(), runs=row["runs"] - 1,
-                                  replace=dict(question=asked[0], fields={k: digest(t.get(k)) for k in theirs})))
+        # Nobody has to answer for something that would not hold up anyway. So this comes after the look at the whole.
+        before = row.get("replace") or {}
+        again = before.get("text") == ticket_start.text(t)
+        same = again and all(before["changes"].get(k) == changes.get(k) for k in set(theirs) | set(before["fields"]))
+        require(not (same and (_said(c, before) or [""])[0] in NO), "written_by_a_person", ", ".join(theirs))
+        asked = _ask(c, p, t, [_replace(t, theirs, changes)], SHOWN)
+        # The first such question about a text comes from the factory's own rule and uses up no try. Any other one does.
+        c.put(KIND, t["id"], dict(row, state="asked", asked=asked, assumptions=assumptions, at=now(), runs=row["runs"] - (not again),
+                                  replace=dict(question=asked[0], text=ticket_start.text(t), changes=changes,
+                                               fields={k: digest(t.get(k)) for k in theirs})))
         return dict(asked=1)
+    return _fill(c, t, row, changes, whole, assumptions=assumptions)
+
+
+def _whole(c, t, changes):
+    """What goes into the ticket, once it is clear that nothing is missing then."""
+    import ticket_refinement
+    import work
+
     # The text changed and a person's results still fit it, or the agent would have asked. They stay word for word.
     kept = {k: t[k] for k in ("acceptance", "verification") if t.get("source_changed") and t.get("acceptance")
             and "acceptance" not in changes and t.get(k)}
@@ -325,31 +349,68 @@ def record(c, p, t, data):
     ticket_refinement.amend(c, preview, dict(kept, **changes))
     left = set(work.blockers(c, preview, False)) & GAPS
     require(not left, "still_incomplete", ", ".join(sorted(left)))
-    saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(kept, **changes)))
-    c.put(KIND, t["id"], dict(row, state="filled", assumptions=assumptions,
-                              filled={**row["filled"], **{k: digest(saved.get(k)) for k in changes}},
-                              revision=saved["rev"], at=now()))
-    return dict(filled=sorted(changes), assumptions=len(assumptions))
+    return dict(kept, **changes)
+
+
+def _fill(c, t, row, changes, whole, agreed=(), **more):
+    """Put it in. What a person said yes to is theirs from then on, as if they had written it."""
+    saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=whole))
+    c.put(KIND, t["id"], dict(row, **more, state="filled", revision=saved["rev"], at=now(), filled={
+        **row["filled"], **{k: None if k in agreed else digest(saved.get(k)) for k in changes}}))
+    return dict(filled=sorted(changes), assumptions=len(more.get("assumptions", row["assumptions"])))
+
+
+def _settle(c, project):
+    """Somebody said yes to words that the factory showed them. Exactly those go in, once, and no agent takes part."""
+    import work
+
+    for row in c.all(KIND):
+        asked = row.get("replace")
+        if row["project"] != project or row["state"] != "asked" or not asked or " ".join(_said(c, asked) or ()) not in YES:
+            continue
+        t, used = c.need("ticket", row["id"]), dict(row)
+        if t.get("attempt") or t["state"] not in work.CLAIMABLE:
+            continue
+        del used["replace"]
+        if asked["text"] != ticket_start.text(t) or any(digest(t.get(k)) != mark for k, mark in asked["fields"].items()):
+            c.put(KIND, t["id"], used)  # The question was about something else than what stands there now.
+            continue
+        try:
+            _fill(c, t, used, asked["changes"], _whole(c, t, asked["changes"]), asked["fields"])
+        except Error as e:
+            c.put(KIND, t["id"], dict(used, state="failed", why=e.code, key=None))
+
+
+def _told(value):
+    if isinstance(value, dict):
+        return ", ".join(f"{k}: {_told(v)}" for k, v in value.items())
+    return "; ".join(map(_told, value)) if isinstance(value, list) else str(value)
 
 
 def _replace(t, names, changes):
-    """Ask about what a person wrote. The old words stay in the factory: the question may stand on a public ticket."""
-    what = dict(value="what this is for", scope="which files may change", acceptance="the result",
-                verification="how to check the result", instructions="how to do it")
-    new = " May the result be: \"" + "; ".join(changes["acceptance"])[:120] + "\"?" if "acceptance" in names else " May an agent set that anew?"
+    """Ask about what a person wrote, and show all that would stand there instead.
+
+    The old words stay in the factory: the question may stand on a public ticket.
+    """
+    import intake
+
+    new = " ".join(f"{WHAT[k][0].upper() + WHAT[k][1:]}: \"{_told(changes[k])}\"." for k in names)
+    text = " ".join(("The text of this ticket has changed. Before that, somebody had set " + ", ".join(WHAT[k] for k in names)
+                     + ". May this stand there instead? " + new + " Only a plain yes changes it.").split())
+    # Nobody can say yes to what they do not see. Then a person has to write it.
+    require(len(text) <= SHOWN and not intake._HIDDEN.search(text), "written_by_a_person", ", ".join(names))
     old = json.dumps({k: t.get(k) for k in names}, ensure_ascii=False)
-    return dict(question="The text of this ticket has changed. Before that, somebody had set " + ", ".join(what[k] for k in names) + "." + new,
-                recommendation="Yes", options=["Yes", "No, keep it"], why="Before: " + old[:280])
+    return dict(question=text, recommendation="Yes", options=["Yes", "No, keep it"], why="Before: " + old[:280])
 
 
-def _ask(c, p, t, rows):
+def _ask(c, p, t, rows, most=300):
     """Use the factory's own questions. They hold the ticket, reach chat and take an answer from there."""
     people = sorted({"owner"} | {who for r in c.all("route") if r["project"] == p["id"] and "chat" in r["actions"]
                                  for who in r.get("members", {}).values()})
     drafts = []
     for q in rows:
         require(isinstance(q, dict) and {"question", "recommendation"} <= set(q) <= {"question", "recommendation", "options", "why"}
-                and all(isinstance(q[k], str) and 0 < len(q[k].strip()) <= 300 for k in q if k != "options"), "invalid_question")
+                and all(isinstance(q[k], str) and 0 < len(q[k].strip()) <= (most if k == "question" else 300) for k in q if k != "options"), "invalid_question")
         options = _strings(q.get("options", [q["recommendation"]]), 6, 200, "invalid_question")
         rule = "-".join((t["id"].lower(), digest([t["id"], q["question"]])[:8]))
         drafts.append(dict(
