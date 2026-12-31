@@ -74,9 +74,14 @@ def validate(c, project, value):
     return value
 
 
+def _by_agent(t, row):
+    """What still is as an agent wrote it. Once a person changes a field, it is theirs."""
+    return sorted(k for k, mark in row.get("filled", {}).items() if digest(t.get(k)) == mark)
+
+
 def fields(t, row):
     """What an agent may fill in: what is empty, and what an agent filled in before."""
-    before = row.get("filled", [])
+    before = _by_agent(t, row)
     return [k for k in FIELDS if k in before or not t.get(k) or k == "value" and t[k].strip() == t["title"].strip()
             or k == "risk" and t[k] == "routine" or k == "verification" and "acceptance" in before]
 
@@ -172,7 +177,7 @@ def _start(c, p, rule):
         finally:
             del c.consultation
         c.put(KIND, t["id"], dict(project=p["id"], key=key, text=ticket_start.text(t), state="queued", task=task["id"],
-                                  runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", []),
+                                  runs=(row["runs"] if same else 0) + 1, gaps=sorted(gaps), filled=row.get("filled", {}),
                                   assumptions=row.get("assumptions", []), at=now()))
         return
 
@@ -212,7 +217,7 @@ def prepare(c, t, slot):
         packet = dict(
             ticket=target["id"], title=target["title"], **request, missing=row["gaps"], fill_in=fields(target, row),
             known={k: target[k] for k in FIELDS if target.get(k) and k not in fields(target, row)},
-            filled_in_before={k: target.get(k) for k in row["filled"]}, checks=delivery_cases.inventory(p, target),
+            filled_in_before={k: target.get(k) for k in _by_agent(target, row)}, checks=delivery_cases.inventory(p, target),
             may_change=p["policy"].get("allowed_scope") or sorted(name + "/" for name in p["mirrors"]),
             decisions=[dict(question=d.get("question"), answer=d["answer"]) for r in target["rules"]
                        if (d := _decision(c, r, p["id"], knowledge))],
@@ -287,7 +292,8 @@ def record(c, p, t, data):
     left = set(work.blockers(c, preview, False)) & GAPS
     require(not left, "still_incomplete", ", ".join(sorted(left)))
     saved = c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=changes))
-    c.put(KIND, t["id"], dict(row, state="filled", filled=sorted({*row["filled"], *changes}), assumptions=assumptions,
+    c.put(KIND, t["id"], dict(row, state="filled", assumptions=assumptions,
+                              filled={**row["filled"], **{k: digest(saved.get(k)) for k in changes}},
                               revision=saved["rev"], at=now()))
     return dict(filled=sorted(changes), assumptions=len(assumptions))
 
@@ -312,8 +318,9 @@ def _ask(c, p, t, rows):
 
 def notes(c, t):
     """For whoever does the work or checks it: what an agent assumed. Nobody confirmed it."""
-    row = c.get(KIND, t["id"])
-    return dict(filled_in_by_agent=dict(fields=row["filled"], assumptions=row["assumptions"])) if row and row["filled"] else {}
+    row = c.get(KIND, t["id"], {})
+    mine = _by_agent(t, row)
+    return dict(filled_in_by_agent=dict(fields=mine, assumptions=row["assumptions"])) if mine else {}
 
 
 def summary(c, project):

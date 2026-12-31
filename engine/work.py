@@ -499,6 +499,7 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("matching check callback")
         else:
             wake.append("ticket or policy change")
+    import ticket_prepare
     return dict(
         ticket=t["id"],
         revision=t["rev"],
@@ -509,6 +510,7 @@ def explain(c, t, preview=False, *, reads=None):
         route=route, next="claim" if not reasons else ", ".join(dict.fromkeys(wake)),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
+        **ticket_prepare.notes(c, t),
     )
 
 

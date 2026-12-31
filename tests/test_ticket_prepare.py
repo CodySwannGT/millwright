@@ -194,6 +194,23 @@ class Prepare(Case):
         self.assertEqual(self.packets[1]["filled_in_before"]["acceptance"], [DONE])
         self.assertEqual((self.of("1")["acceptance"], self.gaps()), ([summer], []))
 
+    def test_a_persons_correction_is_theirs_from_then_on(self):
+        self.new()
+        self.turn()
+        seen = self.c.call("explain", dict(ticket=self.of("1")["id"]))["filled_in_by_agent"]
+        self.assertEqual(seen["fields"], sorted(FILL))
+        self.assertEqual(self.c.all("decision"), [])  # What an agent wrote is never a person's answer.
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(scope=["site/about.html"], instructions="Use the footer.")))
+        shown = self.c.call("explain", dict(ticket=t["id"]))["filled_in_by_agent"]["fields"]
+        self.assertEqual(shown, ["acceptance", "value", "verification"])
+        self.new(body=BODY + " Until 14 in summer.")
+        self.answers = [dict(fill=FILL)]
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.packets[1]["known"], dict(scope=["site/about.html"], instructions="Use the footer."))
+        self.assertEqual(self.row()["why"], "written_by_a_person")
+        self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
+
     def test_the_setting_or_the_ticket_changes_while_the_agent_works(self):
         self.new()
         self.meanwhile = lambda: self.turn_on(agent=None)
