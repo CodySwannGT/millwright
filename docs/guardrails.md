@@ -39,6 +39,19 @@ To change the approval, send it again with `expected` set to the current revisio
 
 `examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
+**How much to check before a release.** `recommended_level` suggests one of the [assurance tiers](assurance.md) and says why. The owner chooses. Choosing nothing changes nothing, and then every check runs before a release.
+
+| What is known | Recommended |
+| --- | --- |
+| The project handles money or health records, or has to prove its checks to somebody outside | `regulated` |
+| Errors would be noticed, their cause could be found and undoing a release has really been tried, and the project keeps personal details or decides who gets in | `standard` |
+| The same three hold and none of these risks applies | `prototype` |
+| One of the three is not shown, or nobody has said what the project handles | No tier. `missing` and `not_examined` say what is needed first |
+
+The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs, not the project's own pipeline.
+
+For a project that was examined earlier, use `guardrail.look` with `all` once if `not_examined` stays filled.
+
 **How credentials are looked after.** Two questions under `secrets` ask whether a leaked credential would be caught. A third asks whether anyone knows where each credential is kept, who or what can use it, and how to replace it. A project can stop every leak and still share one key between its pipeline and its agents that never ends and that nobody knows how to replace. No product is required. A vault, a gateway or access that ends by itself can each be enough. Much of this leaves no trace in the source, so expect one plain question for a person. The report never holds a credential, its name or its address.
 
 **How the project's own checks really ran.** The source shows which checks exist. It does not show that one takes hours, or that one has failed for weeks while changes kept merging. Two questions ask about that: whether the checks finish quickly enough to keep up with the work, and whether somebody acts when one fails. Without a result to go by, both stay `unknown`.

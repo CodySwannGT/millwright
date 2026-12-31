@@ -12,6 +12,7 @@ import guardrail_inventory as inventory
 import check_history
 import guardrail_look
 import quality
+import recommended_level
 
 
 # A rule proves only its own property on inputs that checker handles.
@@ -295,7 +296,8 @@ def report(c, p):
             proposal["incidents"] = [row["incident"] for row in active]
     return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True, areas=areas, next=steps,
                 people=corrections.people(areas), examination=examination, history=history, changes=changes,
-                check_history=check_history.status(c, p), **result)
+                check_history=check_history.status(c, p),
+                recommended_level=recommended_level.ready(c, p, areas, _risks(records, hints)), **result)
 
 
 def handle(c, op, a):
