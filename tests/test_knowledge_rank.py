@@ -176,6 +176,39 @@ class Sentences(unittest.TestCase):
         self.assertNotIn("missing", self.search(c, "Who refills the greenhouse logs?")["documents"][0])
         self.assertTrue(self.search(c, "is it for the")["documents"])  # A question of such words alone still means them.
 
+    def test_a_name_in_capitals_is_no_filler(self):
+        """US is a country and "us" is not. Decisions, documents and code are found by the name, and only in the same form."""
+        names = dict(US="Expand US delivery", IT="Notify IT staff", CAN="Decode CAN messages", WHO="Cite WHO statistics", DE="Localize DE pricing", ON="Expand ON delivery",
+                     LA="Display LA pickups", April="Schedule April reminders", EU="Expand EU delivery", HR="Notify HR staff", UART="Decode UART messages",
+                     UNICEF="Cite UNICEF statistics", FR="Localize FR pricing", QC="Expand QC delivery", NYC="Display NYC pickups")
+        c = self.project(docs__regions_md="# Regions\n\nUS packages travel by rail.\n\nTell us when it is late, and who can help.\n", app__price_py="def US_price(): pass\ndef tell_us(): pass\n",
+                         docs__terms_md="# Freight\n\nOverland loads close at noon.\n\nSeaborne loads close at dusk.\n\nPneumatic loads close at dawn.\n")
+        rule = lambda key, value: c.call("claim.record", dict(project="p", scope="desk", rule=key, source="notes", value=value, confidence=.8))
+        for name in names:
+            rule(f"about-{name}", f"{name} parcels need a form")
+        for n, name in enumerate(("us", "it", "can", "who", "de", "on", "la", "may")):
+            rule(f"small-{n}", f"Pictures {name} example")
+        for n, word in enumerate(("The", "In", "Is", "At", "For", "Of", "To", "On")):
+            rule(f"title-{n}", f"{word} box holds cakes")
+        c.call("ontology.put", dict(project="p", id="carriage", scope="desk", meaning="What a parcel costs", aliases=["US rate"], source="notes"))
+        found = lambda query: [fact["record"].get("rule", fact["record"]["id"]) for fact in self.search(c, query)["facts"]]
+        for name, title in names.items():
+            self.assertEqual([rule for rule in found(title) if rule != "carriage"], [f"about-{name}"], title)
+        for word in ("The", "In", "Is", "At", "For", "Of", "To", "On"):
+            self.assertEqual(found(f"Tales {word} Green Valleys") + found(f"Tales {word.lower()} green valleys"), [])
+        self.assertEqual(found("Unrelated us carton"), [])
+        self.assertEqual(found("TELL WHO CAN PRINT IT ON SITE"), [])  # Everything in capitals says nothing about a name.
+        self.assertEqual(sorted(found("US")), ["about-US", "carriage"])
+        self.assertIn("carriage", found("Expand US delivery"))
+        seen = self.search(c, "Expand US delivery")
+        self.assertEqual([(row["text"], row["missing"]) for row in seen["documents"]], [("US packages travel by rail.", ["delivery", "expand"])])
+        # A glossary adds its other words for a name in capitals, and not for the small word.
+        for key, meaning, aliases in (("inland", "Loads by road", ["US", "overland"]), ("ocean", "Loads for US harbours", ["seaborne"]), ("tubes", "Loads that reach us", ["pneumatic"])):
+            c.call("ontology.put", dict(project="p", id=key, scope="desk", meaning=meaning, aliases=aliases, source="notes"))
+        texts = " ".join(row["text"] for row in self.search(c, "Expand US delivery")["documents"])
+        self.assertEqual([word in texts for word in ("Overland", "Seaborne", "Pneumatic")], [True, True, False])
+        self.assertEqual([row["text"] for row in seen["sources"] if row["path"] == "app/price.py"], ["US_price"])
+
     def test_code_and_documents_do_not_push_each_other_out(self):
         c = self.project(docs__fees_md=FEES, app__fee_py="".join(f"class Fee{n}: medicaid = {n}\n" for n in range(40)))
         found = self.search(c, "medicaid fee", limit=3)
@@ -269,7 +302,7 @@ class Sentences(unittest.TestCase):
             self.assertEqual(usual.hide(text), text)
         for text, shown in (
                 (f"Never record a {word} on paper. The {word} is swordfish.", f"Never record a {word} on paper. The {word} is {gap}"),
-                (f"The {word} on paper is swordfish.", f"The {word} on paper is {gap}"), (f"The {word} is swordfish on paper.", f"The {word} is {gap} on {gap}"),
+                (f"The {word} on paper is swordfish.", f"The {word} on paper is {gap}"), (f"The {word} is swordfish on cardboard.", f"The {word} is {gap} on {gap}"),
                 (f"Use the swordfish as the {word}.", f"Use the {gap} as the {word}."), ("The access code is called the swordfish.", f"The access code is called the {gap}"),
                 (f"Never set the {word} to swordfish.", f"Never set the {word} to {gap}"), (f"Never log in to the {word} page with swordfish.", f"Never log in to the {word} page with {gap}"),
                 (f"Change the {word} to swordfish.", f"Change the {word} to {gap}"), ("Say the new one at the desk, not swordfish.", f"Say the new one at the desk, not {gap}"),
@@ -277,6 +310,34 @@ class Sentences(unittest.TestCase):
                 ("We say the new word and not swordfish.", f"We say the new word and not {gap}"), (f"Never keep the {word} in Sw0rdfish.", f"Never keep the {word} in {gap}"),
                 (f"The {word}: the swordfish of the marlin", f"The {word}: the {gap} of the {gap}"), (f"The {word} for the desk at night swordfish", f"The {word} for the desk at night {gap}")):
             self.assertEqual(usual.hide(text), shown)
+
+    def test_no_way_to_say_a_password_shows_it(self):
+        import credential_text
+
+        usual, word = credential_text.Ordinary(), "pass" + "word"
+        frames = """The {p} is {v}.|The wifi {p} is the {v}.|{P}: {v}|{p} = {v}|Use {v} as the {p}.|Use the {p} {v} for the office.|Try {v} for the {p}.|The {p} for the shed is {v}.
+|{P}s: {v}, maple, cedar.|Log in with {v}.|The {p} is on paper: {v}.|Never write the {p} {v} on paper.|Do not share the {p}, it is {v}.|Put the {p} in the drawer; it is {v}.
+|The door code is {v}.|Our shared {p} is our {v}.|The {p} is in the {v}.|The {p}: in the {v}.|{P} - {v}|The new {p} became {v}.|Set the {p} to {v}.|Change the {p} to the {v}.
+|The admin {p}? {v}.|Remember the {p}: the {v} by the river.|{P} (lowercase): {v}|the {p} is my {v}|The PIN is {v}.|Wi-Fi: {v}|The secret word is {v}.|The token is {v}.
+|Give visitors the {p} {v}.|Never give the {p} to {v}.|Never tell anyone the {p} {v}.|The {p}, which is {v}, opens the safe.|{P}s are {v} and {v}2.|If asked for the {p} say {v}.
+|The {p} starts with {v}.|Hint: the {p} is a {v}.|The {p}? It's the {v}.|When the door asks for the {p}, say the {v}.|The guard wants the {v} as the {p}.|Replace the old {p} with the {v}.
+|Make the {p} the {v}.|Swap the {p} for the {v}.|Use the {v} for the {p}.|Never log in with the {v}.|Never change the {p} to the {v}.|The {p} is never the {v}.|The {v} is our {p}.
+|The combination for the safe is {v}.|The lock code: {v}|The {p} was the {v} and now it is {v}.|Never give the {p} to the {v}.|The {p} must be set to {v} on the kiosk.|The {p} sounds like the {v}.|Turn the {p} into the {v}."""
+        for frame in frames.replace("\n", "").split("|"):
+            for value in "swordfish sunshine butterfly dragon rosebud football monkey bluebird letmein trustno1 pumpkin tiger orange river purple-monkey shadow summer monday".split():
+                text = frame.format(p=word, P=word.title(), v=value)
+                self.assertNotIn(value.split("-")[0], (usual.hide(text) or "").lower(), text)
+            if "{p} {v}" not in frame:  # "The token window" is a usual term, so there an everyday thing stays.
+                for value in ("window", "paper", "morning"):
+                    text = frame.replace("on paper", "on a note").format(p=word, P=word.title(), v=value)
+                    self.assertNotIn(value, (usual.hide(text) or "").lower(), text)
+        for text in ("The secret word is 4821.", "The combination for the shed is 4821.", "The door code is 4821.", "The lock combination is 4821."):
+            self.assertTrue(credential_text.near(text), text)
+            self.assertNotIn("4821", usual.hide(text) or "", text)
+        self.assertFalse(credential_text.near("The combination of both flags is unusual."))
+        for rule in ("The token window is an hour.", "Never write the {p} on paper.", "Never give the {p} to visitors.", "Keep the {p} in the vault by the door.",
+                     "The {p} table has two columns.", "A shared {p} opens every room on the first floor."):
+            self.assertEqual(usual.hide(rule.format(p=word)), rule.format(p=word))
 
     def test_right_after_its_name_even_a_usual_word_may_be_the_value(self):
         import credential_text

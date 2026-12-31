@@ -435,7 +435,7 @@ def search(c, a, *, at=None, given=None):
     project = a["project"]
     idx = c.need("index", project)
     phrase = words(a["query"])
-    terms = prose.telling(phrase.split())
+    terms = prose.telling(a["query"], words)
     limit = a.get("limit", 12)
     require(type(limit) is int and limit >= 0, "invalid_limit")
     limit = min(100, limit)
@@ -451,11 +451,13 @@ def search(c, a, *, at=None, given=None):
         for k in fields:
             if k in f:
                 parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
+        parts.extend(prose.named([f[k] for k in fields if k in f], terms))
         candidates.append((kind, f, scope, parts))
         # Only direct matches expand. Do not cascade through terms in record order.
         if kind == "term" and f.get("aliases"):
-            names = set(words([f["id"], f["aliases"]]).split())
-            if terms & names or terms.intersection(words(f.get("meaning", "")).split()):
+            names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
+            meaning = f.get("meaning", "")
+            if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
                 aliases.setdefault(scope, set()).update(names)
 
     def score(parts, expanded, decision=False):
@@ -479,7 +481,7 @@ def search(c, a, *, at=None, given=None):
         (documents if r["kind"] == prose.KIND else lines).append(r)
     for r in lines:
         text = words(r["text"])
-        rank = score([text, words(r["path"])], expanded)
+        rank = score([text, words(r["path"]), *prose.named([r["text"]], terms)], expanded)
         if rank:
             # A path hit alone should not bury matching symbols or excerpts in other files.
             key = (*rank, -len(terms.intersection(text.split())), r["repo"], r["path"],
