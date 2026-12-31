@@ -260,7 +260,9 @@ def index(c, p):
             ordinary.add(row["text"])
     for row in rows:
         if row.pop("near", False):
-            shown = {k: ordinary.hide(row[k]) for k in ("text", "heading") if k in row}
+            # Too many gaps could turn a rule around. Then only the name of the credential is left, to be found by.
+            shown = {k: ordinary.hide(row[k]) or " ".join(credential_text.names(row[k])) or credential_text.MARK
+                     for k in ("text", "heading") if row.get(k)}
             if any(row[k] != text for k, text in shown.items()):
                 row.update(shown, withheld=credential_text.NOTE)
                 withheld += 1

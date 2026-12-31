@@ -148,15 +148,21 @@ def spoken(row):
 
 
 def near(found):
-    """Yield each piece, and whether a credential is named anywhere in its section or in a heading above it.
+    """Yield each piece, and whether a credential is named in its section or in a heading above it.
 
-    A value often stands apart from its name: in the next paragraph, in a table column, or below a heading.
+    A value often stands apart from its name: in the next paragraph, in a table column, or below a heading. What stands
+    above the first subheading counts for the subsections too, but there only for a few lone words, tables and commands.
     """
-    section = []
+    section, above = [], []
 
     def told():
-        named = any(credential_text.near(text) for text in (*section[0].above, *(piece.text for piece in section)))
-        return [(piece, named) for piece in section]
+        at = section[0].above
+        above[:] = [other for other in above if at[:len(other)] == other and at != other]
+        titled, own = any(map(credential_text.near, at)), any(credential_text.near(piece.text) for piece in section)
+        for piece in section:
+            yield piece, titled or own or bool(above) and (piece.form in ("row", "code") or len(piece.text.split()) < 8)
+        if own and at:
+            above.append(at)
 
     for piece in found:
         if section and piece.form == "title":
