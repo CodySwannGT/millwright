@@ -163,6 +163,13 @@ def recover(rpc, target, request, record, restored, missing, verify):
     return dict(observed, state="references_verified", missing=[], recovered=missing)
 
 
+def neighbors(rpc, project):
+    """GitHub sources of the other projects in this factory. None stands for a source without one."""
+    return {p["id"]: [dict(repo=s["repo"], private=s.get("private")) if "url" in s else None
+                      for s in ((p.get("dependencies") or {}).get("sources") or {}).values()]
+            for p in rpc("list", kind="project", workloads=True) if p["id"] != project}
+
+
 def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     home = Path(target["home"])
     require(home.is_absolute() and home == home.resolve(), "unsafe_factory_home")
@@ -345,8 +352,10 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     if not record or missing or missing_dirs:
         return dict(state="incomplete" if record else "new", controller=ctl, project=project, branch=branch,
                     issue_ownership=saved,
-                    missing=missing, directories=missing_dirs, references=refs, autonomous=instance["autonomous"])
-    return enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
+                    missing=missing, directories=missing_dirs, references=refs, autonomous=instance["autonomous"],
+                    others=neighbors(rpc, project))
+    result = enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors)
+    return result if apply else dict(result, others=neighbors(rpc, project))
 
 
 def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors, *, missing=()):
