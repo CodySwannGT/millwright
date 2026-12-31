@@ -126,23 +126,34 @@ def recall(c, record):
     """
     if not record or record.get("recalled"):
         return record
-    history = "from events where kind='guardrail_answer' and id=? and seq>?"
-    start = c.db.execute("select max(seq) " + history + " and json_extract(data, '$.body.deleted')",
+    import guardrail_answers as answers
+
+    # A damaged event is for the audit to report. It must not take every project's report down.
+    history = ("with history as (select seq, case when json_valid(data) then json_extract(data, '$.body') end as body "
+               "from events where kind='guardrail_answer' and id=? and seq>?) ")
+    start = c.db.execute(history + "select max(seq) from history where json_extract(body, '$.deleted')",
                          (record["id"], 0)).fetchone()[0] or 0
     # Everything up to the last answer that was held against its history is in that answer already.
     first = c.db.execute(
-        "select coalesce(max(case when json_extract(data, '$.body.recalled') then seq end), min(seq)) " + history
-        + " and (json_extract(data, '$.body.recalled') or json_extract(data, '$.body.said.at') is not null)",
+        history + "select coalesce(max(case when json_extract(body, '$.recalled') then seq end), min(seq)) "
+        "from history where json_extract(body, '$.recalled') or json_extract(body, '$.said.at') is not null",
         (record["id"], start)).fetchone()[0]
     held = before = None
-    for row in c.db.execute("select data " + history + " order by seq",
+    others = {}
+    for row in c.db.execute(history + "select body from history where body is not null order by seq",
                             (record["id"], first - 1)).fetchall() if first else ():
-        later = json.loads(row["data"])["body"]
-        held, before = _taken_in(held, before, later) if held else later, later
+        later = json.loads(row["body"])
+        name = later.get("replaces")
+        if name not in others:
+            others[name] = answers.stored(c, dict(id=record["project"]), name) if name else None
+        said = _held(others[name])
+        # What was said about the other question after this answer had no part in it.
+        replaced = others[name] if said and said["at"] <= later["updated"] else None
+        held, before = _taken_in(held, before, later, replaced) if held else later, later
     return dict(held or record, recalled=True)
 
 
-def _taken_in(held, before, later):
+def _taken_in(held, before, later, replaced):
     """Add the next answer in the history to what is known so far. `before` is the one written just before it."""
     said, last = later.get("said"), _held(held)
     quoted = {(i["note"], i["at"]) for i in (*_statements(before), *_statements(later))}
@@ -151,7 +162,7 @@ def _taken_in(held, before, later):
     if said and _which(said) == _which(last) or told and (not last or said["at"] >= last["at"]):
         return dict(later, said=_kept(held, said), checks=sorted(cited(held, later)),
                     heard=sorted(_heard(held) | _heard(later))[-HEARD:])
-    taken = carry(held, later)[0]
+    taken = carry(held, later, replaced)[0]
     if later["state"] in ("covered", "partial"):
         return taken
     # Nobody told this author what the person said. Finding nothing is no look at the correction.
@@ -304,7 +315,8 @@ def correct(c, p, a, risks):
 
 def _withdrawn(record):
     """Take an answer back. What a person answered directly has nothing else behind it."""
-    left = dict(record, said=dict(state="unknown", at=now()), checks=sorted(cited(record)))
+    left = dict(record, said=dict(state="unknown", at=now()), checks=sorted(cited(record)),
+                heard=sorted(_heard(record))[-HEARD:])
     if _own(record):
         left.update(state="unknown", why="A person took this answer back", evidence=[], respondent_kind="unknown")
         left.pop("options", None)

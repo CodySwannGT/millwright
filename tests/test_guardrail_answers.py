@@ -70,6 +70,25 @@ class Case(test_assurance.Case):
     def steps(self, do, view=None):
         return [q for row in (view or self.view())["next"] if row["do"] == do for q in row["questions"]]
 
+    def rolled_back(self, *args, **extra):
+        """Answer with a version that knows no corrections. It writes only the fields it knows."""
+        with patch.object(corrections, "carry", lambda prior, data, replaced=None: (data, None)), \
+                patch.object(corrections, "recall", lambda c, record: record):
+            saved = self.answer(*args, **extra)
+        self.assertNotIn("said", saved)
+
+    def forgetful(self, *args, **extra):
+        """Answer with 1.40.48. It knows corrections but does not look for one that an older version wrote over."""
+        real = corrections.carry
+
+        def carry(*given):
+            data, spoken = real(*given)
+            return {k: v for k, v in data.items() if k != "recalled"}, spoken
+
+        with patch.object(corrections, "carry", carry), \
+                patch.object(corrections, "recall", lambda c, record: record):
+            self.answer(*args, **extra)
+
 
 class Vocabulary(unittest.TestCase):
     def test_every_pointer_names_a_real_question_and_questions_read_as_questions(self):
@@ -475,6 +494,18 @@ class PlantedFaults(Case):
         self.assertEqual(self.limit(), ("covered", "unchecked", None))
         self.answer("behavior.pieces", "missing")
         self.assertEqual(self.limit(), ("covered", "unconfirmed", None))
+
+    def test_a_check_ruled_out_for_a_question_stays_ruled_out_through_a_rollback(self):
+        self.baseline("survived")
+        self.cited("partial")
+        self.correct("covered", unrelated=["content"])
+        self.rolled_back("behavior.pieces", "missing", respondent_kind="agent")
+        with patch("time.time", lambda at=core.now() + 60: at):
+            self.forgetful("behavior.pieces", "covered", why="A vendor tests it", respondent_kind="human",
+                           evidence=[self.said()])
+        self.assertEqual(self.limit()[::2], ("covered", None))
+        self.answer("behavior.pieces", "missing", respondent_kind="agent")
+        self.assertEqual(self.limit()[::2], ("covered", None))
 
     def correct(self, state, **extra):
         rev = self.question("behavior.pieces")["revision"]
@@ -1007,25 +1038,6 @@ class Corrections(Case):
         self.answer(evidence=[self.said()])
         self.assertGreater(self.question("security.attack")["said"]["at"], core.now() - 2 * DAY)
 
-    def rolled_back(self, *args, **extra):
-        """Answer with a version that knows no corrections. It writes only the fields it knows."""
-        with patch.object(corrections, "carry", lambda prior, data, replaced=None: (data, None)), \
-                patch.object(corrections, "recall", lambda c, record: record):
-            self.answer(*args, **extra)
-        self.assertNotIn("said", self.c.need("guardrail_answer", answers.key("p", (*args, "security.attack")[0])))
-
-    def forgetful(self, *args, **extra):
-        """Answer with 1.40.48. It knows corrections but does not look for one that an older version wrote over."""
-        real = corrections.carry
-
-        def carry(*given):
-            data, spoken = real(*given)
-            return {k: v for k, v in data.items() if k != "recalled"}, spoken
-
-        with patch.object(corrections, "carry", carry), \
-                patch.object(corrections, "recall", lambda c, record: record):
-            self.answer(*args, **extra)
-
     def test_a_correction_comes_back_when_a_version_in_between_forgot_it(self):
         self.rolled_back(state="missing", respondent_kind="agent")
         self.correct()
@@ -1177,12 +1189,67 @@ class Corrections(Case):
                 last, first = ("shared", "private") if shared else ("private", "shared")
                 self.assertEqual(self.names(), {last: ["quietmon"], first: ["othermon"], "unrelated": []})
 
+    def test_after_a_rollback_other_projects_still_see_the_shared_names_and_no_others(self):
+        self.c.call("project.adopt", dict(id="q", repos={"src": str(self.src)}, policy={}))
+
+        def seen(project):
+            found = self.c.call("quality.guardrails", dict(project=project))["areas"]["security"]["questions"]
+            return next(q for q in found if q["id"] == "security.attack").get("look_for", [])
+
+        self.correct(look_for=["alphamon"])
+        self.correct(look_for=["betamon"], shared=True)
+        self.rolled_back(state="missing", respondent_kind="agent")
+        with patch.object(corrections, "recall", lambda c, record: record):
+            self.correct(look_for=["gammamon"])
+        for _ in range(2):
+            self.assertEqual((set(seen("p")) >= {"alphamon", "betamon", "gammamon"}, seen("q")), (True, ["betamon"]))
+            self.answer(state="missing", respondent_kind="agent")
+        # Giving the name again without sharing it takes the sharing back.
+        self.correct(look_for=["betamon"])
+        self.assertEqual(seen("q"), [])
+
     def test_names_taken_back_with_a_correction_stay_gone_after_a_rollback(self):
         self.correct(look_for=["quietmon"])
         self.correct("unknown")
         self.rolled_back(state="missing", respondent_kind="agent")
         self.forgetful(state="missing", why="We stopped", respondent_kind="human")
         self.assertEqual(self.names(), dict(private=[], shared=[], unrelated=[]))
+
+    def test_after_a_rollback_a_stand_in_still_knows_what_was_said_about_its_question(self):
+        self.commit(**{"scan.yml": WORKFLOW})
+        ask = dict(ask="Has anyone attacked the site?", replaces="security.attack", respondent_kind="agent")
+        words = self.said(at=core.now() - 90 * DAY)
+        for evidence, state in ((lambda: self.said(), "partial"), (self.cite, "unknown")):
+            with self.subTest(state):
+                self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+                self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+                self.answer(evidence=[words])
+                self.correct("partial" if state == "partial" else "missing")
+                self.answer("security.pentest", "missing", **ask)
+                with patch("time.time", lambda at=core.now() + 60: at):
+                    self.rolled_back("security.pentest", "covered", evidence=[evidence()], **ask)
+                    found = self.question("security.pentest")
+                self.assertEqual((found["state"], found["said"]["note"]), (state, self.WORD))
+                if state == "unknown":
+                    self.assertEqual(found["said"]["standing"], "disagreement")
+
+    def test_words_heard_before_a_withdrawal_are_not_new_when_cited_again(self):
+        self.rolled_back(evidence=[self.said(at=core.now() - 90 * DAY)])
+        self.correct("unknown")
+        self.correct("missing")
+        with patch("time.time", lambda at=core.now() + 60: at):
+            self.answer(evidence=[self.said(at=core.now() - 1)], respondent_kind="agent")
+            found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["note"]), ("unknown", self.WORD))
+
+    def test_a_damaged_event_does_not_take_the_report_down(self):
+        self.correct()
+        self.rolled_back(state="missing", respondent_kind="agent")
+        for data in ("{not json", '{"schema": 1}', "[]"):
+            with self.subTest(data):
+                self.c.db.execute("INSERT INTO events(kind,id,actor,at,data,prev,hash) VALUES(?,?,?,?,?,?,?)", (
+                    "guardrail_answer", answers.key("p", "security.attack"), "owner", core.now(), data, "", ""))
+                self.assertEqual(self.question("security.attack")["said"]["note"], self.WORD)
 
     def test_what_was_said_about_a_deleted_answer_stays_gone(self):
         self.correct()
