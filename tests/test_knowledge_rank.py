@@ -282,7 +282,7 @@ class Sentences(unittest.TestCase):
         rules = [f"Never log a {word}.", f"A {word} needs at least 12 characters and one digit.", f"{word.title()}s mustn't be written to the log.", "Tokens shouldn\u2019t leave the browser.",
                  "Mask every token unless the owner asks for it.", f"Neither tokens nor {word}s may be sent by mail.",
                  "Session tokens expire after 3600 seconds, refresh tokens after 14 days.", f"{word.title()}s in tickets are forbidden.",
-                 "API keys are optional for guests but required for partners.", "The secretary of the harbour desk books Quinoa and the design tokens review."]
+                 "API keys are optional for users but required for partners.", "The secretary of the harbour desk books Quinoa and the design tokens review."]
         c = self.project(**{f"docs__{n}_md": f"# Rules\n\n{text}\n" for n, text in enumerate(rules)},
                          docs__desk_md=f"# Desk\n\nThe {word} for the harbour desk is with Quokka in the office.\n\nQuokka zebu gnu {word} okapi.\n")
         kept = [row for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["kind"] == "prose"]
@@ -299,7 +299,7 @@ class Sentences(unittest.TestCase):
         rules = (f"Never record a {word} on paper.", f"Never write a {word} on a sticky note or on the whiteboard.", f"Never leave the {word} in a drawer.",
                  f"Never share the wifi {word} with volunteers or neighbours.", f"Keep the {word}s in an envelope on the shelf.", f"{word.title()}s must not be given to volunteers.",
                  "Do not shout the access code across the kitchen.", "Don\u2019t tape the PIN code under the keyboard.", f"Ask at the kiosk when you forget your {word}.",
-                 f"Never give the {word} to visitors.", f"Keep the {word} in the vault by the door.", f"The {word} table has two columns.", "The token window is an hour.",
+                 f"Never give the {word} to visitors.", f"Keep the {word} in the vault by the door.", f"Change the {word} every Monday.", f"Never enter your {word} on a borrowed laptop.",
                  f"A shared {word} opens every room on the first floor.")
         for text in rules:
             self.assertTrue(credential_text.near(text) or "PIN" in text, text)
@@ -315,8 +315,17 @@ class Sentences(unittest.TestCase):
         for text, shown in (
                 (f"Never record a {word} on paper. The {word} is swordfish.", f"Never record a {word} on paper. The {word} is {gap}"),
                 (f"The {word} is swordfish on paper.", f"The {word} is {gap} on paper."), (f"The {word} was changed from summer.", f"The {word} was changed from {gap}"),
-                (f"Never change the {word} to visitors.", f"Never change the {word} to {gap}"), (f"The {word} isn't summer any longer.", f"The {word} isn't {gap} any longer.")):
+                (f"Never change the {word} to visitors.", f"Never change the {word} to {gap}"), (f"The {word} isn't summer any longer.", f"The {word} isn't {gap} any longer."),
+                # An everyday word that names no place or time is lost, because it may be the value.
+                (f"The {word} table has two columns.", f"The {word} {gap} has two columns."), ("The token window is an hour.", f"The token {gap} is an hour."),
+                (f"Parents never get the door {word}.", f"{gap} never get the door {word}.")):
             self.assertEqual(usual.hide(text), shown)
+        # Not where the project often speaks of it elsewhere. Well-known passwords are lost all the same.
+        often = credential_text.Ordinary(["The window opens on Monday."] * 5)
+        self.assertEqual(often.hide("The token window is an hour."), "The token window is an hour.")
+        self.assertEqual(often.hide(f"Use {word} monday."), f"Use {word} {gap}")
+        # A heading says what a paragraph is about, unless it names the credential itself.
+        self.assertEqual([usual.hide(text, title=True) for text in ("Desk", "Swordfish", f"The {word} window")], ["Desk", None, f"The {word} {gap}"])
 
     def test_no_way_to_say_a_password_shows_it(self):
         import credential_text
@@ -333,15 +342,20 @@ class Sentences(unittest.TestCase):
 |Our {p}? {v}.|{P} goes like this: {v}.|{P} - just {v}|The {p} was changed from {v}.|Everyone knows the {p} is {v}.|Type {v} when it asks for the {p}.|Enter {v} at the {p} prompt.
 |We picked {v} for the {p}.|The {p} we chose: {v}|For the {p}, {v}.|Login: admin / {v}|user admin, {p} {v}|{P} {v} works for both.|The router {p} stays {v}.|Wifi {p} - {v}!
 |The alarm code is {v}.|The combination is {v}.|Passphrase is {v} {v}.|The old {p} {v} no longer works.|Don't use {v} as the {p} again.|The {p} isn't {v} anymore.|Hint for the {p}: {v}.
-|Give the visitors the {p}, {v}.|Tell volunteers to type {v} for the {p}.|The {p} in the drawer says {v}.|the {p} is {v} in lower case|{P} reminder: {v}|Shared {p} => {v}|{P} is \"{v}\"."""
-        for frame in frames.replace("\n", "").split("|"):
+|Give the visitors the {p}, {v}.|Tell volunteers to type {v} for the {p}.|The {p} in the drawer says {v}.|the {p} is {v} in lower case|{P} reminder: {v}|Shared {p} => {v}|{P} is \"{v}\".
+|- {p}: {v}|  {p}: {v}|{U}={v}|export DB_{U}={v}|The {p} (case sensitive) is {v}.|{P} is {v}, all lower case.|Use {p} {v}.|Pass {v} as the {p}.|The {p}, {v}, is on the fridge.
+|The {p} / {v}|{p} -> {v}|p/w: {v}|pw {v}|Code for the back gate: {v}|The front door code is now {v}.|They set the {p} as {v}.|Remember: {p} {v}.|We renamed the {p} to {v}.
+|The {p} used to be {v}.|The {p} stays {v} until March.|{P} is the word {v}.|The {p} is {v} {v}.|The {p} is two words: {v} and {v}.|Login {v}, {p} {v}.|Ask for {v} if the {p} fails.
+|{P} hint - {v}|His {p}: {v}|Their wifi key is {v}.|The vault {p}? It's {v}.|the passcode is {v}|the safe combination: {v}|{P} for guests -- {v}.|Guest {p} = {v};|{P} (temporary) {v}
+|The {p} is spelled {v}.|Tell them {v}; that's the {p}.|{v} is the {p}.|{v} is our {p} now.|{v} - that is the wifi {p}.
+|The {p} is in the car. {v}!|{p} {v} {p} {v}|It is {v}. {P}s change often.|Replace the {p} by {v}."""
+        for frame in [*frames.replace("\n", "").split("|"), "| wifi | {p} | {v} |"]:
             for value in "swordfish sunshine butterfly dragon rosebud football monkey bluebird letmein trustno1 pumpkin tiger orange river purple-monkey shadow summer monday".split():
-                text = frame.format(p=word, P=word.title(), v=value)
+                text = frame.format(p=word, P=word.title(), U=word.upper(), v=value)
                 self.assertNotIn(value.split("-")[0], (usual.hide(text) or "").lower(), text)
-            # "The token window" is a usual term, so right after the name an everyday thing stays, and after a comma or slash too.
-            if not re.search(r"\{[pP]\} \{v\}|[,/] \{v\}", frame):
-                for value in ("window", "paper", "morning"):
-                    text = frame.replace("on paper", "on a note").format(p=word, P=word.title(), v=value)
+            for value in ("window", "paper", "morning", "whiteboard", "envelope", "visitors", "drawer"):
+                text = frame.replace("on paper", "on a note").replace("in the drawer", "in the car").replace("visitors", "people").format(p=word, P=word.title(), U=word.upper(), v=value)
+                if "never give" not in text.lower() or value != "visitors":  # A rule about people, and no value.
                     self.assertNotIn(value, (usual.hide(text) or "").lower(), text)
         for text in ("The secret word is 4821.", "The combination for the shed is 4821.", "The door code is 4821.", "The lock combination is 4821."):
             self.assertTrue(credential_text.near(text), text)
@@ -354,9 +368,9 @@ class Sentences(unittest.TestCase):
         usual = credential_text.Ordinary(["summer party at the office"] + ["it is required"] * 5)
         for text, shown in (
                 (f"The {word} for the office is summer.", f"The {word} for the office is [\u2026]"), (f"In summer every {word} is required.",) * 2,
-                (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The desk must set an API key: [\u2026]"),
+                (f"The {word} for the desk is admin.", f"The {word} for the desk is [\u2026]"), (f"The desk must set an API key: summer", "The [\u2026] must set an API key: [\u2026]"),
                 (f"The minimum for a {word}: 12",) * 2, (f"The longest {word} is 128 characters.",) * 2, ("Max tokens: 4096",) * 2, ("The maximum for a token: 4096",) * 2,
-                ("The maximum is 20 guests, and the door PIN is 4711 at night.", "The maximum is 20 guests, and the door PIN is [\u2026] at night."),
+                ("The maximum is 20 people, and the door PIN is 4711 at night.", "The maximum is 20 people, and the door PIN is [\u2026] at night."),
                 ("The passcode of the desk (max 3 tries): 471123", "The passcode of the desk (max 3 tries): [\u2026]"),
                 (f"The {word} length is 12, the {word}: 12345678", f"The {word} length is 12, the {word}: [\u2026]"),
                 ("Session tokens live for 3600 seconds.",) * 2, (f"The {word} for the desk is Monday.", f"The {word} for the desk is [\u2026]"), ("The door PIN 4711 works at night.", "The door PIN [\u2026] works at night."),

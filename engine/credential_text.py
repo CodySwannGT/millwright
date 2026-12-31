@@ -39,17 +39,19 @@ _WEAK = frozenset("""access admin administrator autumn backup computer default d
 office operator pass password private public root secret security server service shadow spring summer support system test trust user welcome winter
 monday tuesday wednesday thursday friday saturday sunday
 january february march april june july august september october november december""".split())
-# Of these, the ones that hardly ever describe a password. Where a value may stand they are not shown: "use shadow", "with summer".
-_LONE = _WEAK - frozenset("""access admin administrator backup computer default demo internet login manager master network office operator pass password
-private public root secret security server service support system test trust user""".split())
-# Everyday things and people. They are a value only where one is given: "the password is window", but "the token window is an hour".
-_NOUNS = frozenset("""bag bank basement bin board body bridge broker cabinet camera canary card cards cart cash chain children clients clock cloud colleague colleagues
-companion contractor contractors counter cupboard customers desk door dots drawer employees envelope evening fence fight flag flags fleet flight forge
-friend friends garage guests hallway hand home hook hooks interns journey keyboard kiosk kitchen laptop laptops leaf ledger letter light lobby
-midnight million mirror mission morning mount neighbors neighbours night noon notebook orchard orphan paper papers parents patients phone phones photo
-photos picture pilot pocket pool poster pupils race reception relatives room rooms seat seed shelf shell ship shop silicon sticker stock stranger
-strangers street student students table tables teacher teachers track traffic trainees trash tree trees truth tunnel vault visitor visitors volunteer
-volunteers wall wallet warehouse whiteboard window windows winner witness yesterday""".split())
+# Everyday words that may well be a password themselves. Near its name they stay only where they are a place or a time:
+# "on paper", "in the drawer", "every Monday". So "the token window" loses its last word, unless the project often speaks of windows elsewhere.
+_EVERYDAY = frozenset("""april arms august autumn bag bank basement bin board body bridge broker cabinet camera canary card cards cart cash chain children clients clock cloud
+colleague colleagues companion contractor contractors counter cupboard customers december desk doctor door dots drawer driver employee employees
+envelope evening family february fence fight flag flags fleet flight forge friday friend friends garage green guard guest guests half hallway hand
+harness heads heartbeat hello home hook hooks interns january journey judge july june keyboard kiosk kitchen laptop laptops lawyer leaf ledger letter
+light lobby march midnight million mirror mission monday money morning mount neighbors neighbours night noon notebook november nurse october orchard
+orphan paper papers parent parents patient patients phone phones photo photos picture pilot pocket pool poster pupils race reception relatives room
+rooms roots saturday scratch seat seed september shadow shelf shell ship shop silicon spring sticker stock stranger strangers street student students
+summer sunday table tables teacher teachers thursday track traffic trainees trash tree trees truth tuesday tunnel vault visitor visitors volunteer
+volunteers wall wallet warehouse wednesday weight welcome whiteboard window windows winner winter witness yesterday""".split())
+_WHERE = frozenset("""across after around at before behind beside between by during each every in inside near on outside over since under until""".split())
+_LEADS = frozenset("as for from into of to with".split())
 _VERBS = frozenset("is are was were".split())
 _STILL = frozenset("a always called currently just now simply still the".split())
 _LINKS = frozenset("a all an and at each every for in of on our that the this to your".split())
@@ -61,15 +63,8 @@ _DESCRIBE = frozenset("private public security server service system".split())
 _MEASURES = frozenset("budget cost length lifetime limit limits longest max maximum min minimum per price shortest size".split())
 _DET = frozenset("a an another any each every her his its my our same that the their these this those your".split())
 _NOT = re.compile(r"never|not|nobody|neither|nor|cannot|without|no|\w+n['\u2019]t")
-# These may say what the value is, whatever word stands before it: "it is called the swordfish", "use the swordfish for the password".
-_TELLS = re.compile(r"\b(?:called|named|spell(?:s|ed|t)|reads|equals?|means|make(?!\s+sure)|pick|choose|select|swap|exchange|trade)\b|\bas\b.{0,60}?(?:" + _NAMES
-                    + r")|\b(?:us(?:e|es|ing)|try|take)\b.*?\bfor\b.{0,60}?(?:" + _NAMES
-                    + r")|\b(?:is|was|are|were)\s+(?:(?:our|my|your|the|their|his|her|its|a|an)\s+(?:\S+\s+)?(?:" + _NAMES + r")|never\b|not\b)")
-# After these, "to" or "from" brings the value, in a ban too: "never change it to summer".
-_SETS = re.compile(r"\b(?:sets?|setting|chang\w+|resets?|replac\w+|switch\w*|updat\w+|turn\w*|log(?:ged)?|sign(?:ed)?|defaults?|(?:start|begin|end)s?)\b")
-# A value may come right after these.
-_GIVES = frozenset("""is are was were it's that's be became become becomes use uses using try say says type types enter enters like stay stays remain remains
-isn't isn\u2019t wasn't wasn\u2019t aren't aren\u2019t not""".split())
+# After these, "by", "to" and "with" bring the value, in a ban too: "never change it to visitors".
+_SETS = re.compile(r"\b(?:sets?|setting|chang\w+|resets?|replac\w+|switch\w*|updat\w+|turn\w*|log(?:ged)?|sign(?:ed)?|defaults?|swap\w*|exchang\w+|trad\w+|(?:start|begin|end)s?)\b")
 # The answer to such a question is the credential itself.
 _ASKED = re.compile(r"\b(?:what|which)\b[^.?!]{0,200}?(?:" + _NAMES + r"|\bpins?)\s*(?:\?|\b(?:is|are|do|does|did|should|will|can|must|for|on|in|at|to|of)\b)")
 
@@ -135,47 +130,46 @@ class Ordinary:
         return True
 
     @staticmethod
-    def _lone(low, parts, at, lost, said):
-        """Whether a word such as "summer" or "window" stands where the value may be: right after the name or a word that gives it."""
-        if low not in _LONE and low not in _NOUNS:
+    def _place(low, parts, at, said, kept):
+        """Whether an everyday word names a place, a time or people who may not know: "on a borrowed laptop", "never give it to visitors"."""
+        def named(text):
+            return any(not _WORD.search(text + "=", found.end()) for found in NAME.finditer(text + "="))
+
+        back = [_small(part).strip("()*_`\"'") for part in parts[max(0, at - 10):at:2] if part]
+        if not back or not parts[at - 1].isspace() or not parts[at - 2] or back[-1][-1:] in ".,!?":  # Something ends right before it.
             return False
-        back = [_small(part).strip(".,!?()*_`\"'") for part in parts[max(0, at - 12):at:2] if words(part)]
-        while back and back[-1] in _DET | _STILL:
+        if at + 2 < len(parts) and parts[at + 1].isspace() and low == _small(parts[at]) and named(_small(parts[at + 2]).strip(".,!?")):
+            return not named(back[-1])  # "The door PIN" says whose it is.
+        if back[-1] in ("and", "or", "nor"):
+            return kept
+        while len(back) > 1 and back[-1] in _DET - _WHERE:
             back.pop()
-        last = back[-1] if back else ""
-        named = low in _LONE and bool(back) and any(not _WORD.search(text, found.end()) for text in [_small(" ".join(back[-3:]) + "=")] for found in NAME.finditer(text))
-        # "Never tell it to visitors" is a rule. "Never change it to visitors" is not.
-        to = last in ("to", "into", "from", "by", "with") and (len(back) < 2 or back[-2] not in _LONE) and (_SETS.search(said) or not low.endswith("s") and _NOT.search(said))
-        just = re.sub(r"(?:\s+(?:an?|the|my|our|your|just|now|still))?\s*$", "", _small("".join(parts[max(0, at - 6):at])))
-        mark = just.endswith((":", "=", "=>", "|", "-", "?")) and NAME.search(f"{said} {just}=")
-        return bool(lost or named or to or mark or last in _GIVES)
+        if len(back) > 2 and back[-1] not in _WHERE | _LEADS and back[-2] in _DET | _WHERE | _LEADS:  # "on a borrowed laptop"
+            back.pop()
+            while len(back) > 1 and back[-1] in _DET - _WHERE:
+                back.pop()
+        lead, sets = back[-1], _SETS.search(said)
+        if lead in ("for", "of"):
+            return not sets and named(" ".join(back[-3:-1]))
+        if lead in ("to", "with"):
+            return bool(low.endswith("s") and _NOT.search(said) and not sets)
+        return lead in _WHERE and not (lead == "by" and sets)
 
     def _value(self, part, weak=True, short=0):
         """Whether a part right after "password:" may be the password. More is asked of a word there."""
         found = [word for word in words(part) if len(word) >= short or not word.isalpha()]
         return any(weak and word in _WEAK or word not in USUAL and self.used[word] < 5 and not (word.isdecimal() and len(word) < 3) for word in found)
 
-    @staticmethod
-    def _telling(parts):
-        """Where a sentence may say what the value is, whatever word stands before it."""
-        found, start = set(), 0
-        for end in range(0, len(parts), 2):
-            if end + 2 < len(parts) and not parts[end].endswith((".", "!", "?")):
-                continue
-            if _TELLS.search(_small("".join(parts[start:end + 1]))):
-                found.update(range(start, end + 1, 2))
-            start = end + 2
-        return found
-
-    def hide(self, text, also=(), only_value=False):
+    def hide(self, text, also=(), only_value=False, title=False):
         """The text without what may be a credential. Nothing when too much of it would be missing to understand it.
 
         `also` holds words that are known to be harmless. `only_value` hides what follows "password:" or looks like a key.
         """
         parts = _PARTS.split(text)
+        title = title and not NAME.search(text)  # "Desk" above a paragraph says what it is about.
         out, named, told, linked, before, shown, hidden = [], False, False, False, "", 0, 0
         measured = gauge = answer = gone = fresh = listed = False
-        said, telling, lost = "", self._telling(parts), False
+        said, place = "", False
         for at, part in enumerate(parts):
             if at % 2:
                 told, listed = told or named and not part.isspace(), listed or gone and "," in part
@@ -200,13 +194,14 @@ class Ordinary:
             elif only_value:
                 keep = not (value or number or near(part) and not names(part) or _strange(part) and not self._plain(part, "", also))
             else:
-                keep = counted or not (value or number or self._lone(low, parts, at, (fresh if low in _NOUNS else lost) or at in telling, said)) and self._plain(part, after, also)
+                keep = counted or not (value or number) and self._plain(part, after, also)
+                if keep and low in _EVERYDAY and not title and (low in _WEAK or self.used[low] < 5):
+                    keep = place = not fresh and self._place(low, parts, at, said, place)
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)
             told = verb or slash or told and low in _STILL
             gone, listed = not keep, False
             fresh = gone or fresh and low in _DET
-            lost = (lost or gone) and not part.endswith((".", "!", "?"))  # After a value the rest of it may follow.
             said = f"{said} {_small(part)}"[-300:]
             if part.endswith("?"):
                 answer = bool(_ASKED.search(said))
