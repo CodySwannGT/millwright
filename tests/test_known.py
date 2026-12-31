@@ -160,14 +160,20 @@ class Known(unittest.TestCase):
         first = self.c.need("decision", "cancelling")
         for n in range(600):
             self.c.put("decision", f"rule-{n}", dict({k: v for k, v in first.items() if k != "rev"}, id=f"rule-{n}", rationale=text))
-        for n in range(1500):
+        for n in range(500):
             self.c.put("term", f"z{n}", dict(project="shop", scope="office", meaning=text, source="plan.md"))
+        page = known.page(self.c, "shop")
+        self.assertEqual(page.count("\n- rule-"), 600)  # They are the largest part here, and still lose nothing.
+        self.assertIn(" of 500 left out\n", page)
+        for n in range(1500):
+            if n > 499:
+                self.c.put("term", f"z{n}", dict(project="shop", scope="office", meaning=text, source="plan.md"))
             self.c.put("claim", f"z{n}", dict(project="shop", scope="office", rule=f"z{n}", value=text * 2, source="plan.md", confidence=.7))
         shown, left = known.page(self.c, "shop").split("## Did not fit here")
         words, seen = shown.split("## What words mean here")[1].split("## What was seen, not decided")
         self.assertAlmostEqual(len(words), len(seen), delta=600)
         self.assertIn("- cancelling (for office)", shown)
-        self.assertEqual(shown.count("\n- rule-"), 600)  # The decisions take more than a third and lose nothing.
+        self.assertEqual(shown.count("\n- rule-"), 600)
         self.assertEqual(left.count(" of 1500 left out\n"), 2)
 
     def test_a_remark_cannot_pass_itself_off_as_a_decision(self):
