@@ -1,6 +1,6 @@
 {
  "engine/access.py": "374d183d49786806b5b834ca844ca4172f982c4335bd31a8d33e2052645a79b8",
- "engine/assurance.py": "8daaf28241d3ba5a95f32283acf26f6771db19aac10bee525d57c4618b2becb4",
+ "engine/assurance.py": "8084e9c0899c8b23912abb55b7bae717d2431ac4bf4e094069970f1e299f8cc1",
  "engine/backup_reader.py": "f762e8cab3a8160c75b98f757583574c47350d48721759c5be9725a094482baa",
  "engine/backup_snapshot.py": "70168d2c1b0ad6b250bd451e98dff17d97376a26bbbcc715c1f3a1a8796800d1",
  "engine/backup_storage.py": "f3868f5137a6e502f2a954419b12af760da1ed2a67d9a400b77b942f66dc44c0",
@@ -51,13 +51,13 @@
  "engine/metric_store.py": "fa45e6aeccabf740802544dbeaf3259f6aa52c1e3b19759223143330fefc4c82",
  "engine/metrics.py": "01b135cbf01ef734f16499534cedb0bdfd75beb8e3cf4ee545a5f35eef30c14a",
  "engine/offline.py": "5a3dc7a00f3c453ce843d0765c09240e620bd07680402087f672c0b8b3109e55",
- "engine/operations.py": "00375d1a86953f262fcf0606266fa3d82b4b750e3cead5ea715eb8404dbc9649",
+ "engine/operations.py": "f6af2d0d58b82e42037f8e4aa49710743540156907799fba12963578bec19865",
  "engine/ops.py": "f25e2a8184b59f87d61cbd1b2d109f95387d7861b8df34f84b97b03b2c5a417e",
  "engine/ops_controls.py": "8e4f2585bfdc3d3d3a3b844aea31b2fc2b50985fd8ac593f2d51845995f0a6c8",
  "engine/ops_health.py": "0a71aa8b71ed136f6e04c729c99a3dc83ba3fd23877d3feada64062fe3cca608",
  "engine/ops_lisa.py": "e0bde7da6f905e706afb57eb7ad566e9fc39e8a5d208b50acb7ab95bb1d54ac2",
  "engine/ops_lisa_versions.py": "0889fae90a2078cabc777b3b706ed96a695d72b94eb35f61965949bd0854a272",
- "engine/ops_retirement.py": "5456743f2dd58f913fb445a4bbdae1b9a21afcbc58fcf8b9c7d51d649a6f49bd",
+ "engine/ops_retirement.py": "851df525b7808073d1ba41792d96cc95777c0ee70e13bcdac833c30c2fa24a9c",
  "engine/ops_writer.py": "2b0ee47b21087250006e6bfdc2b427c405dc2e196ab1480852af166d6b6a58dc",
  "engine/outcome_evidence.py": "5662c96ccba5515b87cbfd4cdeed03c37dd7591801ffbd1b1cbce301c4676054",
  "engine/outcome_samples.py": "d755eda0af8363cf0918959dca025ff8ff4d10da783152f37a967fb8960a7016",
@@ -82,6 +82,12 @@
  "engine/signals.py": "9a8601d297c7fc108af15ecef1e24b48774aefb1bc9e961e78614514df98e08c",
  "engine/standing.py": "929b36b3ec25ff359cf2a8b1e380e2921265613ce2ffb689430bcb850002016f",
  "engine/ticket_investigation.py": "3000d0423955448c79a935dfd905005c161f09890a2f0a93b4c5112911266cb7",
+ "engine/work.py": "c09b2cefd291f8dd3d6606343df1945521007aebd81514be8d8c29040c774edf",
+ "engine/worker_capacity.py": "5cbfb90e2cf57cb31a5fdb8387937946cddc34819ae0f3d7033b8a416755228c",
+ "engine/worker_chunks.py": "6e508c6f06ab6935cb40a847beecc7c4a95d6757b21cdd42d6ed163374264a76",
  "engine/worker_io.py": "950840f156a7e55ebad8327ed836b0299ca8c7888c956590c0698efe166bc017",
- "engine/worker_policy.py": "91d066b00f3f976d7e657ffa3f76f683ad5ef9a00509d0a8016994868bad7222"
+ "engine/worker_policy.py": "91d066b00f3f976d7e657ffa3f76f683ad5ef9a00509d0a8016994868bad7222",
+ "engine/worker_transfer.py": "57392ba10018b604f10b301c1b268da3a8fed771acc31b794592b032ce074fb6",
+ "engine/workspace_recovery.py": "0adb3d7d7141664359f5bcc6abf7be80d5e992bd66a48367d670d12e68af21d9",
+ "engine/workspace_storage.py": "67619c341f2332808e0f205082f9193c2919b332e5572661106a5008c00e83b0"
 }

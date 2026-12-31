@@ -204,6 +204,8 @@ pub struct Store {
     pub poll: Option<Value>,
     pub recheck: i64,
     pub observe_storage: bool,
+    /// `c.qualifying_ticket`: the ticket `agents.commission` is qualifying a worker with, if any.
+    pub qualifying_ticket: Option<String>,
     db: Connection,
     _writer_lock: Option<File>,
     /// The path the writer fence was opened from (Python's `c._writer_lock.name`).
@@ -249,6 +251,7 @@ impl Store {
             poll: None,
             recheck: 0,
             observe_storage: false,
+            qualifying_ticket: None,
             actor: "owner".into(),
             role: "owner".into(),
             instance: String::new(),

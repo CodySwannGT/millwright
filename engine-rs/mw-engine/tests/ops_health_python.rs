@@ -570,7 +570,7 @@ fn ops_health_matches_python() {
     );
 
     // pressure: a hold left from an earlier cycle is cleared once alerts are gone; new alerts
-    // pause through `c.call`, which Rust leaves to Python.
+    // pause through `c.call` (`work`'s `pause`, in Rust as in Python).
     t.step(
         "c.put('health_hold', 'storage', dict(pause_rev=99, causes=[['low_disk']]))\nout = ops_health.admission_held(c)",
         |c| {
@@ -580,7 +580,7 @@ fn ops_health_matches_python() {
         },
     );
     t.step(
-        "c.call = pending('pause is not in Rust yet')\nout = ops_health.pressure(c, dict(ops_health.limits(c, {}), disk_floor=2**62), apply=True)",
+        "out = ops_health.pressure(c, dict(ops_health.limits(c, {}), disk_floor=2**62), apply=True)",
         |c| {
             let mut policy = health::limits(c, &json!({}))?;
             policy.insert("disk_floor".into(), json!(1u64 << 62));

@@ -521,6 +521,7 @@ pub fn check_scope(c: &Store) -> Result<(), Error> {
         if ["canary", "active", "installing"]
             .iter()
             .any(|s| py::eq(state, &json!(s)))
+            || py::truthy(py::get(&r, "restoring", &Value::Null)?)
         {
             live = true;
             break;

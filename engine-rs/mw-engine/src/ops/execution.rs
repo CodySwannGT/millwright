@@ -1,8 +1,7 @@
 //! Port of `engine/execution.py`: controller verification providers. Policy filters before
 //! preference, independently of inference.
 //!
-//! Calls into modules not in Rust yet are `pending`: `execution_study.idle`/`compare` and
-//! `work.current`.
+//! Calls into modules not in Rust yet are `pending`: `execution_study.idle`/`compare`.
 
 use super::Owner;
 use crate::py;
@@ -723,6 +722,7 @@ fn guard(
     choice: &Value,
     expected: &str,
     study: Option<&Study>,
+    lease: Option<&(Value, Value)>,
     until: f64,
     artifact: &str,
 ) -> Result<(), Error> {
@@ -731,6 +731,9 @@ fn guard(
     if study.is_some() {
         let ok = !busy(c)? && !py::truthy(item(&c.need("system", "instance")?, "paused")?);
         require(ok, "busy", "")?;
+    } else if let Some((tid, sid)) = lease {
+        let slot = super::work::current(c, tid)?;
+        require(py::eq(item(&slot, "id")?, sid), "stale_attempt", "")?;
     }
     require(monotonic() < until, "budget_exhausted", "")
 }
@@ -783,14 +786,23 @@ pub fn dispatch(
         .as_f64()
         .ok_or_else(|| Error::raised("TypeError"))?;
     let mut until = started + seconds;
+    // `(ticket["id"], slot["id"])` of the lease the check runs under, if any.
+    let mut lease: Option<(Value, Value)> = None;
     if let Some(s) = study {
         until = until.min(s.deadline);
-    } else if ticket
+    } else if let Some(t) = ticket
         .as_ref()
-        .is_some_and(|t| t.get("attempt").is_some_and(py::truthy))
+        .filter(|t| t.get("attempt").is_some_and(py::truthy))
     {
-        let _ = wall();
-        return Err(crate::pending("work.current"));
+        let tid = item(t, "id")?.clone();
+        let slot = super::work::current(c, &tid)?;
+        let clock = monotonic();
+        let expires = py::Num::of(item(&slot, "expires")?)?.float();
+        let limit = clock + expires - wall();
+        if limit < until {
+            until = limit;
+        }
+        lease = Some((tid, item(&slot, "id")?.clone()));
     }
     require(until > started, "budget_exhausted", "")?;
     // Stored artifacts already have a trusted content ID. Never derive a new authority from a
@@ -809,7 +821,15 @@ pub fn dispatch(
     };
     let mut receipt = json!({"provider": provider, "decision": dig(choice)?, "artifact": expected,
                              "request": mw_store::uid(), "at": mw_store::now()});
-    guard(c, choice, &expected, study, until, &expected)?;
+    guard(
+        c,
+        choice,
+        &expected,
+        study,
+        lease.as_ref(),
+        until,
+        &expected,
+    )?;
     let registration = config(c)?;
     require(
         py::eq(&json!(dig(&registration)?), item(choice, "registration")?),
@@ -826,7 +846,8 @@ pub fn dispatch(
         Instant::now() + std::time::Duration::from_secs_f64((until - monotonic()).max(0.0));
     let package = c.root.clone();
     let (rc, log, mut details) = {
-        let mut check = |artifact: &str| guard(c, choice, &expected, study, until, artifact);
+        let mut check =
+            |artifact: &str| guard(c, choice, &expected, study, lease.as_ref(), until, artifact);
         if provider == "docker" {
             super::execution_docker::launch(
                 &kit,
@@ -863,7 +884,15 @@ pub fn dispatch(
     } else {
         receipt["engine"] = item(&details, "engine")?.clone();
     }
-    guard(c, choice, &expected, study, until, &expected)?;
+    guard(
+        c,
+        choice,
+        &expected,
+        study,
+        lease.as_ref(),
+        until,
+        &expected,
+    )?;
     receipt["elapsed"] = json!(monotonic() - started);
     receipt["clean"] = json!(true);
     Ok((rc, log, receipt))

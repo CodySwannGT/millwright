@@ -95,8 +95,14 @@ pub mod testkit;
 pub mod ticket_investigation;
 #[cfg(test)]
 pub mod twin;
+pub mod work;
+pub mod worker_capacity;
+pub mod worker_chunks;
 pub mod worker_io;
 pub mod worker_policy;
+pub mod worker_transfer;
+pub mod workspace_recovery;
+pub mod workspace_storage;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -128,6 +134,9 @@ pub const OWNERS: &[Owner] = &[
     metric_outcomes::OWNER,
     knowledge::OWNER,
     prospective::OWNER,
+    work::OWNER,
+    worker_transfer::OWNER,
+    worker_capacity::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

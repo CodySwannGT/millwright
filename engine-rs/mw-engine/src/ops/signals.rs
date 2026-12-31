@@ -1,7 +1,8 @@
 //! Port of `engine/signals.py`: narrow provider transports, tracker reconciliation and durable
 //! signal disposition.
 //!
-//! Calls into code that is not in Rust yet are `pending`: `work.submit` (a new incident ticket),
+//! Calls into code that is not in Rust yet are `pending`: `work.submit`'s own pending calls
+//! (`work::submit_ported`: a new incident ticket),
 //! `publication.check_pull_request` and `delivery.guard` (pull requests through a GitHub App), and
 //! the GitHub App transport inside `github_app.api`. Operations reached through `c.call`
 //! (`ticket.submit`, `decision.answer`, `ontology.search`, `release.rollback`) run through
@@ -335,6 +336,10 @@ fn needs(ops: &[&str]) -> Result<(), Error> {
     for op in ops {
         if !super::served(op) {
             return Err(crate::pending(op));
+        }
+        // `work.submit` is served, but parts of it are still pending.
+        if *op == "ticket.submit" {
+            super::work::submit_ported()?;
         }
     }
     Ok(())
@@ -2604,8 +2609,27 @@ pub fn ingest(
         }
     }
     if actionable && !recovered && !py::truthy(get(&episode, "ticket")?) {
-        // work.submit(c, dict(project, source, kind, title, dedup), incident=dict(obj, id=key))
-        return Err(crate::pending("work.submit"));
+        let kind = if one_of(&fault, &["runner", "analysis", "resource"]) {
+            "infrastructure"
+        } else if py::truthy(&sha) && !py::eq(&fault, &json!("deployment")) {
+            "triage"
+        } else {
+            "incident"
+        };
+        let title = format!(
+            "Investigate {kind} {}",
+            py::slice(&incident, None, Some(12))
+        );
+        let ticket = super::work::submit(
+            c,
+            &json!({"project": project, "source": provider, "kind": kind, "title": title,
+                    "dedup": incident}),
+            &super::work::Submit {
+                incident: with(&obj, json!({"id": key})),
+                ..Default::default()
+            },
+        )?;
+        episode["ticket"] = at(&ticket, "id")?.clone();
     }
     if py::truthy(get(&obj, "manifest")?) {
         episode["release"] = obj["release"].clone();
@@ -3073,7 +3097,7 @@ pub fn relay(c: &mut Store, r: &Value) -> Result<Value, Error> {
     if !chatting {
         // One event's incident ticket comes from `work.submit`, after an earlier event of the same
         // page may have rolled a release back.
-        return Err(crate::pending("work.submit"));
+        super::work::submit_ported()?;
     }
     let mut quarantined: Vec<Value> = Vec::new();
     let outcome = relay_events(c, r, &rid, chatting, &mut cursor, &mut quarantined);
