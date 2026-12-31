@@ -1,0 +1,14 @@
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-a999ae2064"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-f46b1de40d"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-b1a9c6ea20"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-0926806981"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "range", "expected": 1, "limits": {"cash": 5}, "prices": {"scale": {"input": 8, "output": 4, "date": "2026-01-01", "source": "fixture"}}, "mode": "adaptive", "weights": [1, 0, 0]}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-a999ae2064"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-0926806981"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "range", "expected": 2, "limits": {"cash": 5}, "prices": {"scale": {"input": 8, "output": 4, "date": "2026-01-01", "source": "fixture"}}, "mode": "adaptive", "weights": [0, 1, 1]}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-a999ae2064"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "range", "expected": 3, "limits": {"cash": 5}, "prices": {"scale": {"input": 8, "output": 4, "date": "2026-01-01", "source": "fixture"}}, "mode": "custom"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-a999ae2064"}}
+{"op": "cost.policy", "schema": 1, "args": {"id": "range", "expected": 4, "limits": {"cash": 5}, "prices": {"scale": {"input": 8, "output": 4, "date": "2026-01-01", "source": "fixture"}}, "mode": "adaptive"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "MW-a999ae2064"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "MW-b1a9c6ea20"}}
