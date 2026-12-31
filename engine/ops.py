@@ -1,5 +1,6 @@
 """Private control-plane operations. No inherited project commands run here."""
 
+# millwright-restore-6
 import contextlib
 import gzip
 import hashlib
@@ -796,9 +797,11 @@ def restore(c, a, *, checked=False):
             with contextlib.closing(sqlite3.connect(p / "state.db")) as src:
                 require(src.execute("pragma integrity_check").fetchone()[0] == "ok", "DB_INTEGRITY")
                 version = src.execute("pragma user_version").fetchone()[0]
-                require(version in (1, 2, 3, 4) and (meta["schema"] in (1, 2) if version == 1
+                require(type(meta["schema"]) is int and version in (1, 2, 3, 4, 5) and (meta["schema"] in (1, 2) if version == 1
                         else meta["schema"] == version + 1), "INCOMPATIBLE")
-                if version == 4:
+                if version == 5:
+                    c.db.execute("pragma user_version=5")
+                elif version == 4:
                     c.db.execute("pragma user_version=4")
                 elif version == 3:
                     c.db.execute("pragma user_version=3")
@@ -835,6 +838,8 @@ def restore(c, a, *, checked=False):
                 require(not c.get("execution", "local")
                         and not any("execution" in p["policy"] for p in projects)
                         and not any("execution" in t for t in c.all("ticket")), "INCOMPATIBLE")
+            import lanes
+            lanes.check_restore(c, version, projects)
             import index_rows
             index_rows.check_restore(c, p, version)
             for row in c.db.execute("select * from records").fetchall():
