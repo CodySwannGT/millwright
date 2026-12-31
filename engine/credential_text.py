@@ -127,7 +127,8 @@ class Ordinary:
             out.append(part if keep else MARK)
             shown, hidden = shown + keep, hidden + (not keep)
             told = verb or told and low in _STILL
-            is_name = any(found.end() > len(before) + 1 for found in NAME.finditer(_small(f"{before} {part}=")))
+            both = _small(f"{before} {part}=")  # A "token lifetime" is no token, so the name has to come last.
+            is_name = any(found.end() > len(before) + 1 and not _WORD.search(both, found.end()) for found in NAME.finditer(both))
             linked = not is_name and named and (linked or low in _LINKS or part[0] == "(")
             named = is_name or linked and keep and not part.endswith((".", "!", "?"))
             before = part
