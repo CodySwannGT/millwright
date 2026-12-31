@@ -1,8 +1,7 @@
 //! `engine/readiness.py`: mission readiness is a current evidence query. Only reconciliation
 //! creates work. Owns `product.discover` and the `mission.*` operations.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery.heads`, `work.submit`/`transition`
-//! and `economy_learn.protect_exposure`.
+//! Every function it calls in another module is in Rust.
 //!
 //! Python's report hands out the same check and action dicts to the mission list, the action
 //! lists and the references `reconcile` later stamps with a ticket. `Report` keeps them in one
@@ -99,28 +98,32 @@ fn feedback_coverage(c: &Store, project: &Value, sample: &Value) -> Result<Value
     super::feedback::coverage(c, project, sample)
 }
 
-// ---- Calls into modules not in Rust yet.
-
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
-fn work_submit(
-    _c: &mut Store,
-    _a: &Value,
-    _embedded_refresh: Option<Value>,
-) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+/// `work.submit(c, a, embedded_refresh=refresh)`: `None` adds no refresh.
+fn work_submit(c: &mut Store, a: &Value, embedded_refresh: Option<Value>) -> Result<Value, Error> {
+    let o = super::work::Submit {
+        embedded_refresh: embedded_refresh.filter(|v| !v.is_null()),
+        ..Default::default()
+    };
+    super::work::submit(c, a, &o)
 }
 
+/// `work.transition(c, t, state, why)`, with `authorized=...` when given.
 fn work_transition(
-    _c: &mut Store,
-    _t: &Value,
-    _state: &str,
-    _reason: &str,
-    _authorized: Option<bool>,
+    c: &mut Store,
+    t: &Value,
+    state: &str,
+    reason: &str,
+    authorized: Option<bool>,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    let fields = match authorized {
+        Some(a) => json!({"authorized": a}),
+        None => json!({}),
+    };
+    super::work::transition(c, t, state, &json!(reason), fields)
 }
 
 fn announcement_readbacks(c: &Store, project: &Value) -> Result<Value, Error> {
@@ -129,8 +132,8 @@ fn announcement_readbacks(c: &Store, project: &Value) -> Result<Value, Error> {
     ))
 }
 
-fn protect_exposure(_c: &mut Store, _project: &Value) -> Result<(), Error> {
-    Err(crate::pending("economy_learn.protect_exposure"))
+fn protect_exposure(c: &mut Store, project: &Value) -> Result<(), Error> {
+    super::economy_learn::protect_exposure(c, project)
 }
 
 /// `validate(a)`: a mission declaration.

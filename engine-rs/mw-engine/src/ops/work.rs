@@ -1,16 +1,12 @@
 //! Port of `engine/work.py`: one queue. An execution lease and a verification result have
 //! independent lifetimes.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `ticket_refinement` (`validate`,
-//! `plan`, `change_blocker`, `amend`, `inspect`), `agents` (`launch`, `restore`, `snapshot`,
-//! `qualified`, `commission`), `delivery` (`pin_current`, `expire_flags`), `publication.review_target`,
-//! `economy_learn` (`authorize_change`, `review_guidance`), `readiness.schedule` and
-//! `improvement.due`.
+//! Every function it calls in another module is in Rust.
 //!
 //! Operations reached with `c.call` run through `crate::call`, which hands the request to Python
 //! while their owner is not ported. `run` commits before it reaches `git.prepare`, `git.commit`,
-//! `check.run`, `git.land`, `release.run` and the pending `agents` and `delivery` functions, so it
-//! checks first that all of them are in Rust (`run_ported`): a fallback never follows a commit.
+//! `check.run`, `git.land` and `release.run`, so it checks first that all of them are in Rust
+//! (`run_ported`): a fallback never follows a commit.
 //! `tick` is never served by `invoke`.
 //!
 //! `c.consultation` (set by `queue_consultation` for the `submit` it makes) is `Submit::consultation`
@@ -275,44 +271,50 @@ fn pid_of(pid: &Value) -> Result<i32, Error> {
     }
 }
 
-// ---- Calls into modules that are not ported yet ---------------------------------------------------
+// ---- Calls into other modules ----------------------------------------------------------------------
 
-fn ticket_refinement_validate(_t: &Value) -> Result<(), Error> {
-    Err(crate::pending("ticket_refinement.validate"))
+fn ticket_refinement_validate(t: &Value) -> Result<(), Error> {
+    super::ticket_refinement::validate(t)
 }
 
-fn ticket_refinement_plan(_c: &mut Store, _p: &Value, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.plan"))
+/// `ticket_refinement.plan(c, p, t)`.
+fn ticket_refinement_plan(c: &mut Store, p: &Value, t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::plan(c, p, t, None)
 }
 
+/// `ticket_refinement.change_blocker(c, p, t, rows)`: `None` or the blocking reason.
 fn ticket_refinement_change_blocker(
-    _c: &mut Store,
-    _p: &Value,
-    _t: &Value,
-    _rows: &Value,
+    c: &mut Store,
+    p: &Value,
+    t: &Value,
+    rows: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.change_blocker"))
+    let Value::Array(rows) = rows else {
+        return Err(Error::new(FALLBACK, "criteria are not a list"));
+    };
+    let problem = super::ticket_refinement::change_blocker(c, p, t, rows)?;
+    Ok(problem.map_or(Value::Null, |reason| json!(reason)))
 }
 
 /// `ticket_refinement.amend(c, t, changes)`: updates `t` in place.
-fn ticket_refinement_amend(_c: &mut Store, _t: &mut Value, _changes: &Value) -> Result<(), Error> {
-    Err(crate::pending("ticket_refinement.amend"))
+fn ticket_refinement_amend(c: &mut Store, t: &mut Value, changes: &Value) -> Result<(), Error> {
+    super::ticket_refinement::amend(c, t, changes)
 }
 
-fn ticket_refinement_inspect(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.inspect"))
+fn ticket_refinement_inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::inspect(c, a)
 }
 
 fn publication_review_target(c: &mut Store, t: &Value, target: &Value) -> Result<Value, Error> {
     super::publication::review_target(c, t, target)
 }
 
-fn economy_learn_authorize_change(_c: &mut Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.authorize_change"))
+fn economy_learn_authorize_change(c: &mut Store, t: &Value) -> Result<Value, Error> {
+    super::economy_learn::authorize_change(c, t).map(|_| Value::Null)
 }
 
-fn economy_learn_review_guidance(_c: &mut Store) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.review_guidance"))
+fn economy_learn_review_guidance(c: &mut Store) -> Result<Value, Error> {
+    super::economy_learn::review_guidance(c).map(|()| Value::Null)
 }
 
 fn agents_launch(c: &mut Store, t: &Value, w: &Value, slot: &Value) -> Result<Value, Error> {
@@ -335,12 +337,12 @@ fn agents_commission(c: &mut Store, a: &Value) -> Result<Value, Error> {
     super::agents::commission(c, a)
 }
 
-fn delivery_pin_current(_c: &mut Store, _t: &Value, _slot: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.pin_current"))
+fn delivery_pin_current(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
+    super::delivery::pin_current(c, t, slot)
 }
 
-fn delivery_expire_flags(_c: &mut Store, _progressive_only: bool) -> Result<Value, Error> {
-    Err(crate::pending("delivery.expire_flags"))
+fn delivery_expire_flags(c: &mut Store, progressive_only: bool) -> Result<Value, Error> {
+    super::delivery::expire_flags(c, progressive_only).map(|()| Value::Null)
 }
 
 fn code_review_status(c: &mut Store, p: &Value, cand: &Value) -> Result<Value, Error> {
@@ -359,17 +361,18 @@ fn ops_health_limits(c: &mut Store, a: &Value) -> Result<Value, Error> {
     Ok(Value::Object(super::ops_health::limits(c, a)?))
 }
 
-fn readiness_schedule(_c: &mut Store) -> Result<Value, Error> {
-    Err(crate::pending("readiness.schedule"))
+fn readiness_schedule(c: &mut Store) -> Result<Value, Error> {
+    super::readiness::schedule(c).map(|()| Value::Null)
 }
 
-fn improvement_due(_c: &mut Store) -> Result<bool, Error> {
-    Err(crate::pending("improvement.due"))
+/// `improvement.due(c)`, as Python's `if not improvement.due(c)` reads it.
+fn improvement_due(c: &mut Store) -> Result<bool, Error> {
+    Ok(super::improvement::due(c)?.is_some_and(|v| truthy(&v)))
 }
 
 /// `run` commits before it reaches these. Until every one is in Rust the whole request stays with
-/// Python, before any effect: `delivery.pin_current` and the operations `git.prepare`,
-/// `git.commit`, `check.run`, `git.land` and `release.run`.
+/// Python, before any effect: the operations `git.prepare`, `git.commit`, `check.run`, `git.land`
+/// and `release.run`.
 fn run_ported() -> Result<(), Error> {
     for op in [
         "git.prepare",
@@ -382,14 +385,14 @@ fn run_ported() -> Result<(), Error> {
             return Err(crate::pending(op));
         }
     }
-    Err(crate::pending("delivery.pin_current"))
+    Ok(())
 }
 
 /// Whether `submit` runs entirely in Rust. Callers that would reach it after an effect outside the
-/// database (such as a provider request) check this first; `submit` reaches
-/// `ticket_refinement.validate`, which is not ported yet.
+/// database (such as a provider request) check this first. Every function `submit` reaches is in
+/// Rust now.
 pub fn submit_ported() -> Result<(), Error> {
-    Err(crate::pending("ticket_refinement.validate"))
+    Ok(())
 }
 
 // ---- The queue ------------------------------------------------------------------------------------

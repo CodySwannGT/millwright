@@ -1305,9 +1305,9 @@ for t, changes in cases:
         assert_eq!(python.len(), cases.len() + 1);
         let mut outcomes = Vec::new();
         for (i, case) in cases.iter().enumerate() {
-            let c = twin.store();
+            let mut c = twin.store();
             let mut t = case[0].clone();
-            let got = super::super::ticket_refinement::amend(&c, &mut t, &case[1]).map(|()| t);
+            let got = super::super::ticket_refinement::amend(&mut c, &mut t, &case[1]).map(|()| t);
             assert_eq!(show(got), python[i + 1], "amend {case}");
             outcomes.push(python[i + 1].clone());
         }
