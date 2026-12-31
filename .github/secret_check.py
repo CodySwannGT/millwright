@@ -27,7 +27,7 @@ EXCEPTION = "add gitleaks:allow in a comment on that line, with the reason"
 
 HOOKS = ("pre-commit", "pre-push")
 OURS = "Stop a credential before it leaves the computer, and again in CI."
-SECONDS = 20
+SECONDS = 60  # It takes about one. A busy computer must not stop a release.
 # What a person set for reading diffs must not hide a change from the scanner.
 PLAIN = {"color.ui": "false", "color.diff": "false", "diff.noprefix": "false", "diff.mnemonicPrefix": "false",
          "format.pretty": "medium", "log.date": "default", "log.decorate": "false", "log.showRoot": "true",
