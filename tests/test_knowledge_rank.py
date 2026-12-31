@@ -207,7 +207,8 @@ class Sentences(unittest.TestCase):
                    f"# Machines\n\nThe {word}s for all machines are below.\n\n## Staging\n\nswordfish\n\n## Live\n\nswordfish2",
                    "The desk and the office use the same deploy\nkey and it is swordfish for now.",
                    block("docker login registry.example.invalid \\\n  -u ci \\\n  -p " + "swordfish"), "Staging creds: admin / swordfish", "Logins:\n\n- kim / swordfish",
-                   "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish",
+                   "Recovery codes: swordfish, swordfish2", f"The {word}: sw-ordfish-swordfish", "Wifi: Harbour, swordfish",
+                   "Log in with kim / swordfish to see the calendar.",
                    f"# {word.title()}s\n\n## Staging\n\nWhen the machine asks you for the usual word at night, type swordfish and wait."]
         c = self.project(**{f"docs__{n}_md": text + "\n" for n, text in enumerate(holding)},
                          docs__lists_rst=f"User   {word.title()}\n=====  ========\nroot   swordfish\n=====  ========\n",
@@ -215,6 +216,7 @@ class Sentences(unittest.TestCase):
                          app__deploy_py="db = 'postgres://" + "app:" + "swordfish7@db.example.invalid/1'\n",
                          app__deploy_yaml=f"env:\n  - name: DB_{word.upper()}\n    value: swordfish22\n  - event: 1\ntls: |\n  -----BEGIN RSA PRI" +
                                           "VATE KEY-----\n  MIIEow1swordfish\n" + "  x\n" * 9 + "  1swordfish2\n" + "  x\n" * 9 + "  -----END RSA PRI" + "VATE KEY-----\n",
+                         app__places_py="# " + "\u0130" * 200 + f"\nx = 1\ndb_{word} = ask()\nother = 'swordfish22'\n" + "y = 2\n" * 60,
                          app__compose_yaml="event: 2\nenvironment:\n  MYSQL_PA" + "SS: swordfish22\n  API_KEY: swordfish1\n")
         kept = c.read(c.need("index", "p")["blob"]).decode()
         self.assertNotIn("swordfish", kept)
