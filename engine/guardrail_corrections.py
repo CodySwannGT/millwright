@@ -302,7 +302,8 @@ def correct(c, p, a, risks):
         record = prior
     else:
         record = prior or dict(
-            project=p["id"], area=name.partition(".")[0], question=name, state="unknown", why="No agent has looked yet",
+            project=p["id"], area=name.partition(".")[0], question=name, ask=QUESTIONS[name]["ask"],
+            state="unknown", why="No agent has looked yet",
             importance="medium", evidence=[], pins=answers._pins(p), respondent_kind="unknown", recalled=True,
             risks=sorted(risks or ()), signals=[])
         was = before.get("was") if before else record["state"]

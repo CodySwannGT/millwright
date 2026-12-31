@@ -580,6 +580,8 @@ def assess(c, p, a, context):
     if name in QUESTIONS:
         require(not {"ask", "replaces"} & set(a), "fixed_question")
         require(not _replacing(c, p, name), "question_replaced")
+        # An older version that does not have this question needs its text to show the report at all.
+        ask = QUESTIONS[name]["ask"]
     else:
         ask = _text(a.get("ask", (prior or {}).get("ask")), 200, "question_text_required")
         require(ask.endswith("?"), "question_text_required")

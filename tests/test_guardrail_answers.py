@@ -143,12 +143,34 @@ class Answers(Case):
         self.assertNotIn("code.consistent", found)
         for change in (dict(authority="advisory"), dict(control="unknown"), dict(repositories=[])):
             self.assertNotIn("code.parts", answers._factory(self.c, self.project(), [("style", {**row, **change})]))
+        self.answer("code.consistent", "covered", evidence=[self.said()], respondent_kind="human")
+        person = self.c.get("guardrail_answer", answers.key("p", "code.consistent"))
+        shown = self.question("code.consistent")
         with patch.object(answers, "_factory", return_value=found):
             self.assertEqual(self.question("code.parts")["state"], "partial")
+            self.assertEqual(self.question("code.consistent"), shown)
+        self.assertEqual((shown["state"], shown["revision"]), ("covered", 1))
+        self.assertEqual(self.c.get("guardrail_answer", answers.key("p", "code.consistent")), person)
         self.answer("code.parts", "not_needed", why="This project has no screens")
         self.assertEqual(self.question("code.parts")["state"], "not_needed")
         self.answer("code.parts", "covered", expected=1, evidence=[self.ran()])
         self.assertEqual(self.question("code.parts")["state"], "covered")
+
+    def test_an_older_version_without_a_question_still_shows_the_report_and_the_answer(self):
+        self.start()
+        self.answer("code.parts", "covered", evidence=[self.ran()])
+        self.c.call("guardrail.correct", dict(project="p", question="security.entry", state="covered",
+                                              said="We review access every month", expected=0))
+        text = {name: QUESTIONS[name]["ask"] for name in ("code.parts", "security.entry")}
+        with patch.dict(QUESTIONS):
+            for name in text:
+                del QUESTIONS[name]
+            for name, ask in text.items():
+                self.assertEqual((self.question(name)["state"], self.question(name)["ask"]), ("covered", ask))
+            self.answer("code.parts", "missing")
+        self.assertEqual((self.question("code.parts")["state"], self.question("code.parts")["ask"]),
+                         ("missing", text["code.parts"]))
+        self.assertEqual(self.question("security.entry")["state"], "covered")
 
     def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
         self.start()
