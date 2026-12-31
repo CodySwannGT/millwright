@@ -1257,7 +1257,7 @@
    ]
   },
   "expect": {
-   "pending": "not ported yet: delivery.git"
+   "error": "git_failed"
   }
  },
  {
@@ -1516,7 +1516,7 @@
    ]
   },
   "expect": {
-   "pending": "not ported yet: delivery.git"
+   "error": "git_failed"
   }
  },
  {
@@ -1609,7 +1609,7 @@
    "low"
   ],
   "expect": {
-   "pending": "not ported yet: delivery.git"
+   "error": "git_failed"
   }
  },
  {

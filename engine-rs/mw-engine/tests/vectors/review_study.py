@@ -1,6 +1,5 @@
-"""Vectors for engine/review_study.py: outcomes decided before any Git read. Where Python reaches
-`delivery.git` (here a failing read of /nonexistent), Rust reaches its `pending("delivery.git")` at
-the same point. Run: python3 -I -B engine-rs/mw-engine/tests/vectors/review_study.py"""
+"""Vectors for engine/review_study.py: outcomes decided before any Git read, and a failing Git read
+of /nonexistent (`git_failed`). Run: python3 -I -B engine-rs/mw-engine/tests/vectors/review_study.py"""
 import json
 import pathlib
 import sys
@@ -62,7 +61,4 @@ for s in studies:
     out.append({"fn": "compare", "study": s, "expect": show(lambda: review_study.compare("/nonexistent", s))})
 for a in historicals:
     out.append({"fn": "historical", "args": a, "expect": show(lambda: review_study.historical("/nonexistent", *a))})
-for x in out:
-    if x["expect"] == {"error": "git_failed"}:
-        x["expect"] = {"pending": "not ported yet: delivery.git"}
 (HERE / "review_study.json").write_text(json.dumps(out, indent=1) + "\n")

@@ -1,12 +1,12 @@
 //! Port of `engine/github_actions.py`: GitHub actions on an approved installation. Keep issue text
 //! and reviewer comments off the ledger.
 //!
-//! Every GitHub request goes through `github_app::api`, whose credential exchange and HTTPS
-//! transport are still pending there: a request that reaches GitHub goes back to Python before any
-//! effect. Everything decided before the first request, and every replay of a confirmed effect, is
-//! served here. Calls into modules that are not in Rust yet are `pending`: `delivery`
-//! (`preflight`, `report`; `delivery_baseline.for_merge` reaches `delivery.plan`),
-//! `ticket_refinement.fingerprint` and `work` (`finish`, `transition`).
+//! Every GitHub request goes through `github_app::api` (the gateway's credential, then HTTPS).
+//! `delivery.preflight`, `delivery.report`, `delivery_baseline.for_merge`,
+//! `ticket_refinement.fingerprint` and `work` (`finish`, `transition`) are called in Rust; while
+//! those modules still hold `pending` calls of their own, a comparison run that reaches one after a
+//! GitHub request goes to Python after that request. Production serves Rust only once no
+//! `pending` remains.
 //!
 //! `github_attempt` and `github_reports` are this owner's helpers for `github.attempt`,
 //! `github.report` and `github.reports`.
@@ -929,17 +929,14 @@ pub fn observe(c: &mut Store, app: &Value, number: &Value, record: &Value) -> Re
 }
 
 /// `delivery.preflight(c, cand, review=...)`: ticket, project, _, manifest, _, key.
-fn delivery_preflight(
-    _c: &mut Store,
-    _candidate: &Value,
-    _review: bool,
-) -> Result<[Value; 6], Error> {
-    Err(crate::pending("delivery.preflight"))
+fn delivery_preflight(c: &mut Store, candidate: &Value, review: bool) -> Result<[Value; 6], Error> {
+    let (t, p, spec, manifest, history, key) = super::delivery::preflight(c, candidate, review)?;
+    Ok([t, p, spec, manifest, history, key])
 }
 
 /// `delivery.report(c, candidate, key)`.
-fn delivery_report(_c: &mut Store, _candidate: &Value, _key: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.report"))
+fn delivery_report(c: &mut Store, candidate: &Value, key: &Value) -> Result<Value, Error> {
+    super::delivery::report(c, candidate, key)
 }
 
 /// `delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)`.
@@ -955,30 +952,30 @@ fn delivery_baseline_for_merge(
 }
 
 /// `ticket_refinement.fingerprint(t)`.
-fn ticket_fingerprint(_t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.fingerprint"))
+fn ticket_fingerprint(t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::fingerprint(t)
 }
 
 /// `work.finish(c, slot, state, why, **fields)`.
 fn work_finish(
-    _c: &mut Store,
-    _slot: &Value,
-    _state: &str,
-    _why: &str,
-    _fields: Value,
+    c: &mut Store,
+    slot: &Value,
+    state: &str,
+    why: &str,
+    fields: Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.finish"))
+    super::work::finish(c, slot, state, &Value::from(why), fields)
 }
 
 /// `work.transition(c, t, state, why, **fields)`.
 fn work_transition(
-    _c: &mut Store,
-    _t: &Value,
-    _state: &str,
-    _why: &str,
-    _fields: Value,
+    c: &mut Store,
+    t: &Value,
+    state: &str,
+    why: &str,
+    fields: Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(c, t, state, &Value::from(why), fields)
 }
 
 /// Bind both branches to the same installation and recheck the exact verified candidate.
