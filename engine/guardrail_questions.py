@@ -34,6 +34,10 @@ AREAS = {
     "secrets": ("Would a leaked credential be caught?", {
         "new": ("Would a credential in a new change be stopped?", ["scanning on commit, push or merge"]),
         "history": ("Has the existing history been checked for credentials?", ["a full history scan"]),
+        "cared-for": ("Do we know where each credential is kept, who or what can use it, and how to replace it?",
+                      ["a place made for keeping credentials", "access that ends by itself",
+                       "a separate credential for each use", "agents that get a result instead of the credential",
+                       "a replacement that somebody has tried"]),
     }),
     "security": ("Has anyone looked for ways in?", {
         "code": ("Are unsafe patterns in the code caught?", ["security scanning of source"]),

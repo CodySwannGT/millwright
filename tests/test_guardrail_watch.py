@@ -96,6 +96,20 @@ class Watch(shared.Case):
         self.assertFalse(self.view()["examination"]["starts_by_itself"])
         self.assertEqual(self.tick(), [])
 
+    def test_a_starting_question_added_by_an_update_costs_one_look_and_leaves_the_rest_alone(self):
+        self.autonomous()
+        self.grant()
+        with patch.dict(shared.QUESTIONS):
+            del shared.QUESTIONS["secrets.cared-for"]
+            self.tick()
+            self.finish(self.rows("not_needed"))
+            self.assertEqual(self.view()["examination"]["due"], 0)
+        self.assertEqual(self.view()["examination"]["due"], 1)
+        self.assertEqual(len(self.tick(DAY + 1)), 1)
+        given = self.finish([self.row("secrets.cared-for", "unknown", ask_client="When was a key last replaced?")])
+        self.assertEqual([q["id"] for q in given["questions"]], ["secrets.cared-for"])
+        self.assertEqual((self.view()["examination"]["due"], self.steps("ask")), (0, ["secrets.cared-for"]))
+
     def test_only_an_unmetered_profile_for_this_project_can_be_approved(self):
         paid = dict(provider="claude", metered=True, enforced_cash=5, hard_cap_reference="plan", credential="key")
         wrong = dict(roles=["implementation"]), dict(projects=["other"]), paid
