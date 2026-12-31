@@ -6,9 +6,6 @@
 //! calls this module's `handle` (Python's `agents.handle`). `launch`, `restore`, `snapshot`,
 //! `commission` and `qualified` are helpers for `work` and `worker_capacity`.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery` (`validate`, `source`),
-//! `work` (`current`, `claim`, `transition`, `finish`), `workspace_storage.change` and `workspace_recovery.rebuild`.
-//!
 //! Processes run as Python runs them: the trusted offline tool (`engine/offline.py`), the preview
 //! server (`engine/preview.py`) and the commissioning readback (`engine/controller.py`) are started
 //! with the controller's interpreter (`sys.executable`, the `python3` found on PATH), with the same
@@ -316,13 +313,13 @@ pub fn tree(paths: &Value, c: Option<&Store>, limit: &Value) -> Result<Value, Er
 }
 
 /// `delivery.validate(w)`.
-fn delivery_validate(_w: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery.validate"))
+fn delivery_validate(w: &Value) -> Result<(), Error> {
+    super::delivery::validate(w, None)
 }
 
 /// `delivery.source(project, pins)`: `{name: (mode, data)}`.
-fn delivery_source(_project: &Value, _pins: &Value) -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
-    Err(crate::pending("delivery.source"))
+fn delivery_source(project: &Value, pins: &Value) -> Result<Vec<(String, i64, Vec<u8>)>, Error> {
+    super::delivery::source(project, pins)
 }
 
 pub fn snapshot(c: &mut Store, t: &Value, x: &Value) -> Result<String, Error> {

@@ -33,6 +33,10 @@ sha2 = "=0.10.9"
 # delivery_transport's signed receipts, over rustls with the platform's roots (PORTING.md "HTTPS client").
 ureq = { version = "=3.3.0", default-features = false, features = ["rustls"] }
 rustls-native-certs = "=0.8.5"
+# The GitHub App credential exchange (`gateway_remote.exchange`, github_app.rs): TLS 1.3 with the
+# operator's client certificate, pinned to the gateway's certificate. The rustls that ureq already
+# builds, with the same features; no new crate.
+rustls = { version = "=0.23.49", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 
 [dev-dependencies]
 # Tests that compare with Python use the reproducible clock of shadow builds.

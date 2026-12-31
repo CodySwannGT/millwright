@@ -9999,7 +9999,7 @@
     "ignored": 1,
     "incomplete": 1,
     "number": 5,
-    "observed": 1798673558,
+    "observed": 1798696816,
     "open_seconds": null,
     "recorded": false,
     "rounds": 1
@@ -17126,7 +17126,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "confirm_comment",
@@ -17241,7 +17241,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "confirm_comment",
@@ -18310,7 +18310,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "reconcile",
@@ -18486,7 +18486,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "reconcile",
@@ -18660,7 +18660,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "reconcile",
@@ -19055,7 +19055,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "reconcile",
@@ -19186,7 +19186,7 @@
     },
     "rev": 2,
     "state": "confirmed",
-    "updated": 1798673558
+    "updated": 1798696816
    }
   },
   "kind": "reconcile",
@@ -19300,8 +19300,7 @@
    ]
   ],
   "expect": {
-   "error": "__python_fallback__",
-   "message": "not ported yet: work.finish"
+   "raised": "KeyError"
   },
   "kind": "reconcile",
   "replies": {

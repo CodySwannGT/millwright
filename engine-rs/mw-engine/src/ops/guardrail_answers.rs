@@ -99,10 +99,11 @@ pub fn key(project: &Value, question: &Value) -> Result<String, Error> {
     hash(&json!([project, question]))
 }
 
-/// `delivery.git(repo, *args, binary=True, data=None)`.
+/// `delivery.git(repo, *args, binary=True, data=data)`: Git's stdout bytes.
 fn delivery_git(repo: &Value, args: &[String], data: Option<&[u8]>) -> Result<Vec<u8>, Error> {
-    let args: Vec<Value> = args.iter().map(|a| json!(a)).collect();
-    super::delivery::git_fn(repo, &args, data)
+    let repo = repo.as_str().ok_or_else(|| Error::raised("TypeError"))?;
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    super::delivery::git_bytes(repo, &args, data)
 }
 
 /// `_pins(p)`: each mirror's branch head, skipping one that cannot be read.
@@ -1807,14 +1808,19 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
     c.put(KIND, &key(project, name_value)?, &data, expected(a)?)
 }
 
-/// `work.submit(c, a)`: `work` is not in Rust yet.
-fn work_submit(_c: &Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+/// `work.submit(c, a)`.
+fn work_submit(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::work::submit(c, a, &super::work::Submit::default())
 }
 
 /// `choose(c, p, a, risks)`: record the client's pick. It opens unapproved work and changes
 /// nothing else.
-pub fn choose(c: &Store, p: &Value, a: &Value, risks: &BTreeSet<String>) -> Result<Value, Error> {
+pub fn choose(
+    c: &mut Store,
+    p: &Value,
+    a: &Value,
+    risks: &BTreeSet<String>,
+) -> Result<Value, Error> {
     let Value::Object(args) = a else {
         return Err(Error::raised("TypeError"));
     };

@@ -1,0 +1,6 @@
+{"op": "guidance.audit", "schema": 1, "args": {"project": "factory"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "upgrade"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "moved"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "gapped"}}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "factory"}, "request": "ga-e"}
+{"op": "guidance.audit", "schema": 1, "args": {"project": "factory"}, "request": "ga-e"}

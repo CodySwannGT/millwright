@@ -1,8 +1,6 @@
 //! Port of `engine/execution_study.py`: bounded, owner-approved comparisons. A recommendation never
 //! changes live routing. Helper only: `execution.compare` and `execution.sandbox` call it.
 //!
-//! `economy_learn.replay_score` is not in Rust yet (`pending`). Because `rank` needs it only after
-//! the trial has run providers, `compare` checks for it before the trial's first durable effect.
 //! Python reads `time.monotonic()` and `secrets.randbelow(2)` directly; so does this port (the
 //! execution module's monotonic clock and the OS random source), so comparisons avoid them.
 
@@ -232,13 +230,9 @@ pub fn idle(c: &Store) -> Result<(), Error> {
     require(!paused && !execution::busy(c)?, "busy", "")
 }
 
-/// `economy_learn.replay_score` is not in Rust yet; while it is not, `compare` sends an approved
-/// trial to Python before it starts (see the module header).
-const REPLAY_SCORE_PORTED: bool = false;
-
 /// `economy_learn.replay_score(c, rows)`.
-fn replay_score(_c: &mut Store, _rows: &[Value]) -> Result<Value, Error> {
-    Err(crate::pending("economy_learn.replay_score"))
+fn replay_score(c: &Store, rows: &[Value]) -> Result<Value, Error> {
+    super::economy_learn::replay_score(c, &Value::Array(rows.to_vec()))
 }
 
 /// `secrets.randbelow(2)`, from the OS random source as Python's `secrets` reads it.
@@ -291,9 +285,6 @@ pub fn compare(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
     }
     require(entries.len() < 64 && complete, "study_closed", "")?;
-    if !REPLAY_SCORE_PORTED {
-        return Err(crate::pending("economy_learn.replay_score"));
-    }
     let start = execution::monotonic();
     let budget = scope["seconds"].as_f64().unwrap_or_default();
     let deadline = start + budget;
