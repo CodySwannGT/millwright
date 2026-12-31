@@ -64,6 +64,8 @@ If the project maps an alert to one known outcome (`review.signals` in its polic
 
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. The same happens when a ticket gets a `hold` status and later leaves it.
 
+When the owner changes who may start (`tickets`, `ready` or `authors`), work that has begun is checked again as if it were new. If it no longer fits, it stops in the same way. Limits for one ticket are checked again every time.
+
 ## For maintainers
 
 One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.

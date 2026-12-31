@@ -222,6 +222,25 @@ class Running(Start):
         self.assertEqual(self.state(), ("ready", []))
         self.assertTrue(self.c.need("ticket", self.key["ticket"])["checkpoint"])
 
+    def test_the_owner_changed_the_setting_in_the_meantime(self):
+        self.older()
+        for tickets, fields, why in (("ask", {}, "authorization"), ("chosen", dict(ready=["Go"]), "start_not_chosen"),
+                                     ("everything", dict(limits=dict(ticket_seconds=60)), "start_budget")):
+            self.set(tickets, **fields)
+            ticket_start.resume(self.c)
+            state, reasons = self.state()
+            self.assertEqual((state, reasons[-1]), ("suspended", why))
+        # A wider limit takes nothing back, although it is a new revision of the setting.
+        self.set(ready=[], limits=dict(ticket_seconds=3600, day_tickets=50))
+        ticket_start.resume(self.c)
+        self.assertEqual(self.state(), ("ready", []))
+
+    def test_running_work_stops_when_only_chosen_tickets_may_start(self):
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        self.set("chosen", ready=["Go"])
+        self.c.call("recover", {})
+        self.assertEqual(self.state(), ("ready", ["authorization", "start_not_chosen"]))
+
     def test_suspended_work_stays_when_anything_else_is_in_the_way(self):
         self.older()
         t = self.c.need("ticket", self.key["ticket"])
@@ -387,6 +406,20 @@ class Tracker(Start):
                 self.sync()
                 self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
                 self.assertEqual(self.waits("2"), [])
+
+    def test_an_author_the_owner_takes_off_the_list_stops_work_that_has_begun(self):
+        self.connect("github")
+        self.set(authors=["alerts[bot]"])
+        self.sync()
+        self.issue("1", who="NONE", login="alerts[bot]")
+        self.sync()
+        t = self.of("1")
+        self.assertEqual(self.waits("1"), [])
+        self.c.put("ticket", t["id"], dict(t, **ticket_start.evidence(self.c, t)))
+        self.set(authors=["alerts[bot]", "helper[bot]"], limits=dict(day_tickets=50))
+        self.assertEqual(self.waits("1"), [])
+        self.set(authors=["helper[bot]"])
+        self.assertEqual(self.waits("1"), ["authorization", "start_outside"])
 
     def test_only_the_chosen_status(self):
         self.set("chosen", ready=["Ready"])

@@ -44,6 +44,11 @@ def names(rule):
     return digest([rule["ready"], rule["hold"]])[:16]
 
 
+def terms(rule):
+    """Who may start. While the owner keeps this as it was, work that has begun need not be chosen again."""
+    return digest([rule["tickets"], rule["ready"], rule["authors"]])[:16]
+
+
 def text(t):
     return digest([t["title"], t.get("tracker_body_hash")])
 
@@ -123,8 +128,9 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if not rule or not ordinary(p, t):
         return ["authorization"]
     why = []
-    begun = t.get("start", {}).get("text") == text(t)
-    chosen = begun
+    start = t.get("start", {})
+    begun = start.get("text") == text(t)
+    chosen = begun and start.get("terms") == terms(rule)
     if t.get("external"):
         row = link(c, t)
         seen = row.get("seen", {})
@@ -167,7 +173,7 @@ def evidence(c, t):
     rule = active(c, t["project"])
     if not rule or not ordinary(c.need("project", t["project"]), t):
         return {}
-    return dict(start=dict(project=t["project"], rule=rule["rev"], text=text(t), origin=origin(c, t)))
+    return dict(start=dict(project=t["project"], rule=rule["rev"], terms=terms(rule), text=text(t), origin=origin(c, t)))
 
 
 def fill(c):
