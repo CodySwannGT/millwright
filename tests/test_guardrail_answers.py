@@ -172,17 +172,40 @@ class Answers(Case):
                          ("missing", text["code.parts"]))
         self.assertEqual(self.question("security.entry")["state"], "covered")
 
-    def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
+    def taken(self, name, area, hidden, **extra):
+        """A person answered the project's own question before a later version gave its name to a starting one."""
         self.start()
+        mine, said = "Are optional modules separated?", "Each module ships alone"
+        row = dict(rule="ui.raw-color", tool="react", control="paired", authority="blocking", repositories=["src"])
+        colors = answers._factory(self.c, self.project(), [("style", row)])
         with patch.dict(QUESTIONS):
-            del QUESTIONS["running.cause"]
-            self.answer("running.cause", "covered", ask="Can we tell what went wrong?", evidence=[self.ran()])
-        # Nobody has answered the built-in question yet, so the report shows the one they did answer.
-        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
-                         ("covered", "Can we tell what went wrong?"))
-        self.answer("running.cause", "missing", expected=1)
-        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
-                         ("missing", QUESTIONS["running.cause"]["ask"]))
+            del QUESTIONS[name]
+            self.answer(name, "missing", ask=mine, **extra)
+            self.c.call("guardrail.correct", dict(project="p", question=name, state="covered", expected=1, said=said,
+                                                  look_for=["modkit"]))
+        with patch.object(answers, "_factory", return_value=colors):
+            for again in (False, True):
+                if again:  # An agent looks again without knowing about any of this.
+                    self.answer(name, "covered", evidence=[self.ran()])
+                found = self.question(name)
+                self.assertEqual((found["ask"], found.get("replaces"), found["state"], found["said"]["note"]),
+                                 (mine, extra.get("replaces"), "covered", said))
+                self.assertEqual((found["look_for"], found["leads"]), (["modkit"], []))
+                self.assertFalse([e for e in found["evidence"] if e["kind"] == "factory"])
+                ids = {q["id"] for q in self.view()["areas"][area]["questions"]}
+                self.assertEqual(ids & {name, hidden}, {name} if extra else {name, hidden})
+        # Another question cannot stand in for it, as if it were the starting one.
+        with self.code("invalid_replacement"):
+            self.answer(area + ".other", "missing", ask="Do all apps share parts?", replaces=name)
+
+    def test_a_projects_own_question_stays_that_question_when_its_name_becomes_a_built_in_one(self):
+        self.taken("code.parts", "code", "code.unused")
+
+    def test_a_projects_own_question_keeps_what_it_replaces_when_its_name_becomes_a_built_in_one(self):
+        self.taken("code.parts", "code", "code.unused", replaces="code.unused")
+
+    def test_the_two_names_that_1_40_49_added_are_kept_apart_too(self):
+        self.taken("running.cause", "running", "running.alarms")
 
     def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
         self.start()
