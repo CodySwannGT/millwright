@@ -18,7 +18,7 @@ NAMES = ("ready", "hold", "authors")
 # These carry their own approval, or are not a change that somebody asked for.
 OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
                 "embedded_refresh", "lane_source", "lane_grant")
-FACTORY = ("mission.scan", "guardrail.choose", "assurance", "product verification")
+FACTORY = ("ticket.notice", "mission.scan", "guardrail.choose", "assurance", "product verification")
 NEXT = {
     "authorization": "ticket.revise with authorized, or let tickets start within limits with start.set",
     "start_unread": "the next complete read of the tracker",
@@ -100,7 +100,7 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False):
         chosen = before.get("chosen")
     elif marks & set(rule["ready"]) and not default:
         chosen = (None if before.get("placed") else before.get("chosen")) or digest([title, body_hash])
-    return dict(**({"placed": True} if placed else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+    return dict(**({"placed": True} if placed else {}), **({"finished": True} if fact.get("finished") else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
                 hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
 
 

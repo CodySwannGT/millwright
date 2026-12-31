@@ -18,6 +18,7 @@ import guidance_delivery
 import worker_io
 import response_edits
 import scopes
+import ticket_notice
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import AGENTS as OPS
 
@@ -418,6 +419,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
+            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))))
             cmd, name = native(c, p, spec, tmp, limit)
             env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
@@ -476,6 +478,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(not exhausted, "quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
+            ticket_notice.take(c, t, provider, raw)
         c.put("attempt", x["id"], dict(x, launched=True))
 
 

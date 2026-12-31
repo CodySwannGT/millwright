@@ -39,7 +39,8 @@ def counted(t):
     return t.get("tries", 0) - t.get("spared", 0)
 
 
-def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False):
+def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
+           noticed_in=None):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
@@ -76,6 +77,11 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
             and len([x for x in c.all("ticket") if x.get("parent") == parent]) < 24,
             "fanout",
         )
+    if noticed_in:
+        # Not a parent: it is no part of that ticket, so it spends its own budget and has its own release note.
+        require(not parent and noticed_in["project"] == a["project"], "invalid_notice")
+        depth = noticed_in.get("depth", 0) + 1
+        require(depth <= 6, "fanout")
     t = dict(
         title=a["title"],
         project=a["project"],
@@ -145,6 +151,8 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     t["forecast"] = economy.forecast(c, t)
     if incident:
         t["episode"] = identity
+    if noticed_in:
+        t["noticed_in"] = noticed_in["id"]
     if ask and ticket_start.active(c, a["project"]):
         t["own_approval"] = True
     if incident or not t["scope"] or not t["acceptance"]:
@@ -516,6 +524,7 @@ def explain(c, t, preview=False, *, reads=None):
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
+        **({"noticed_in": t["noticed_in"]} if t.get("noticed_in") else {}),
     )
 
 
