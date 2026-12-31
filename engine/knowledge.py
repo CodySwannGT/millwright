@@ -256,7 +256,7 @@ def index(c, p):
                 ):
                     rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed", **(dict(near=True) if i in near else {})))
     for row in rows:
-        if "near" not in row and (row["kind"] != "observed" or row["path"].lower().endswith(prose.FILES)):
+        if "near" not in row and prose.spoken(row):
             ordinary.add(row["text"])
     for row in rows:
         if row.pop("near", False):
