@@ -719,6 +719,26 @@ def invalidate(c):
             )
 
 
+def elsewhere(reply):
+    """A restore reply that belongs to another writer: keep what it produced, never as a success."""
+    return dict(reply, ok=False, reason="RESTORED_ELSEWHERE", next="Inspect this home's restore records.",
+                message="This request restored an earlier writer. Its result names that archive and fence.")
+
+
+def readback(c, reply):
+    """A stored restore success counts only while this home holds the writer fence it produced.
+
+    Readers up to 1.40.49 copy an archived success verbatim. The live writer decides at replay.
+    The reply never covers a retirement custody receipt."""
+    if reply.get("ok") is not True:
+        return reply
+    result = reply.get("result")
+    live = digest(json.loads(private(c.home / "writer.json"))["token"])
+    if isinstance(result, dict) and result.get("fence") == live:
+        return reply
+    return elsewhere(reply)
+
+
 def restore(c, a, *, checked=False):
     expected = a.get("snapshot_audit")
     if checked or "snapshot_audit" in a:
@@ -730,6 +750,8 @@ def restore(c, a, *, checked=False):
         not c.all("project") and not c.all("ticket") and not c.all("grant") and not c.all("restore"),
         "FRESH_INSTANCE_REQUIRED",
     )
+    # Only the owner reaches this handler, so the controller keyed its request row like this.
+    ledger = f"{c.role}/{c.actor}/{c.request}"
     identity = Path(a["identity"])
     private(identity)
     with tempfile.TemporaryDirectory(dir=c.home) as tmp:
@@ -782,12 +804,25 @@ def restore(c, a, *, checked=False):
                     c.db.execute("pragma user_version=3")
                 elif version == 2:
                     c.db.execute("pragma user_version=2")
+                # The archive's ledger replaces this one, and this request's row must survive it
+                # for readback. Never overwrite an archived request under the same key.
+                require(not src.execute("select 1 from requests where id=?", (ledger,)).fetchone(),
+                        "REQUEST_ID_IN_ARCHIVE", "The archive already holds this request ID. Use a new one.")
                 for tbl, n in (("records", 3), ("events", 8), ("requests", 3)):
                     c.db.execute(f"delete from {tbl}")
                     c.db.executemany(
                         "insert into " + tbl + " values (" + ",".join(["?"] * n) + ")",
                         src.execute("select * from " + tbl),
                     )
+                # An archived restore reply describes the writer that request produced, not this
+                # one. Keep it readable, naming that archive and fence, but never as a success here.
+                rows = c.db.execute("select id,response from requests where response like ? order by rowid",
+                                    ('%"target":"restore%',)).fetchall()
+                for key, text in rows:
+                    reply = json.loads(text)
+                    if (isinstance(reply, dict) and reply.get("target") in ("restore", "restore.checked")
+                            and reply.get("ok") is True):
+                        c.db.execute("update requests set response=? where id=?", (canonical(elsewhere(reply)), key))
             c.instance = meta["instance"]
             require(c.need("system", "instance")["uuid"] == c.instance, "INSTANCE_MISMATCH")
             # Capture the verified prefix before relocation and access reset append events.
@@ -831,6 +866,7 @@ def restore(c, a, *, checked=False):
             # writer records will fail the comparison when their lock is granted.
             new["path"] = str(auth)
             write(c.home / "writer.json", canonical(new))
+            fence = digest(new["token"])
             record = c.put(
                 "restore",
                 uid(),
@@ -838,6 +874,8 @@ def restore(c, a, *, checked=False):
                     source=a["sha256"],
                     snapshot_audit=boundary,
                     instance=c.instance,
+                    # The authority holds exactly this value once this request has transferred it.
+                    fence=fence,
                     detached=detached,
                     **({"reference_conflicts": conflicts} if conflicts else {}),
                     uncertain=[e["id"] for e in c.all("effect") if e.get("state") == "uncertain"],
@@ -845,8 +883,17 @@ def restore(c, a, *, checked=False):
                     next="reconnect repositories, investigate pending effects, re-enroll and recommission",
                 ),
             )
+            # Keep this request's reply in the restored ledger, keyed and fingerprinted as a retry
+            # will find it: the restored instance replaces the fresh one. Only a context that holds
+            # the new fence can read it, so a stop before the transfer below gets no credit.
+            target = "restore.checked" if checked else "restore"
+            reply = dict(schema=1, request=c.request, target=target, ok=True, reason="ok", next=None,
+                         evidence=record.get("evidence", []), revision=record.get("rev", 0),
+                         instance=c.instance, result=record)
+            c.db.execute("insert into requests values(?,?,?)",
+                         (ledger, digest([target, a, c.instance, c.role]), canonical(reply)))
             c.commit()
-            with ops_writer.transfer(owner, actual, digest(new["token"]), a["sha256"]):
+            with ops_writer.transfer(owner, actual, fence, a["sha256"]):
                 if meta.get("retirement"):
                     import ops_retirement
                     ops_retirement.custody(auth, meta, a["sha256"], new)
