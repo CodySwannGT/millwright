@@ -125,7 +125,7 @@ class QualificationRace(unittest.TestCase):
         self.addCleanup(c.db.close)
         return c
 
-    def child(self, profile, case, *_):
+    def child(self, profile, case, *_, **__):
         if not self.entered:
             self.entered = True
             peer = self.connection("peer")
@@ -321,7 +321,7 @@ class QualificationRace(unittest.TestCase):
         for detail, cause in (("timeout", subprocess.TimeoutExpired(["private"], 5)),
                               ("os_error", OSError("private"))):
             with self.subTest(detail=detail):
-                def stop(profile, case, *_):
+                def stop(profile, case, *_, **__):
                     if self.execute.call_count == 4:
                         raise Error("executor_unavailable", "private") from cause
                     return dict(accepted=True, guardrails=True, regression=False, inputs=digest(case["input"]),
@@ -386,6 +386,33 @@ class TrialOutput(unittest.TestCase):
         with self.assertRaises(Error) as failure:
             self.evaluate("[0,1]", "warning", 125)
         self.assertEqual(failure.exception.code, "instrument_unavailable")
+
+    def test_slow_start_uses_reserved_time_only(self):
+        trials = exchange.economy_trials
+        limits = []
+
+        def child(*args, **options):
+            limits.append(options["timeout"])
+            return 0, b"[0,1]"
+
+        case = {"input": [[1, 0], [2, 0]]}
+        run = lambda metric="distance", **kw: trials.execute({"argv": ["solver"]}, case if metric != "elapsed"
+                                                              else {"input": 1, "expected": 1}, metric, [], {}, **kw)
+        with patch.object(trials.checks, "cmd", child), patch.object(trials, "now", return_value=1000):
+            self.assertTrue(run(deadline=1031)["accepted"])
+            run(deadline=1031, share=3)
+            run(deadline=1031, share=100)
+            run(deadline=1006)
+            run("elapsed", deadline=1031)
+            run()
+            # Time spent before launch counts: too little left is refused, even for elapsed.
+            for metric in ("distance", "elapsed"):
+                with self.assertRaises(Error) as refused:
+                    run(metric, deadline=1005)
+                self.assertEqual(refused.exception.code, "trial_budget")
+        # The whole remainder, the spare after 5 s for each later call, the old floor when there is
+        # no spare, the floor at the deadline, elapsed, no deadline.
+        self.assertEqual(limits, [30, 20, 5, 5, 5, 5])
 
     def test_runtime_warning_does_not_change_the_score(self):
         quiet = self.evaluate("[0,1]", "")
