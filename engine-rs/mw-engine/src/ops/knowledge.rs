@@ -2140,7 +2140,7 @@ fn refresh(c: &mut Store, a: &Value) -> Result<Value, Error> {
         available.retain(|(n, _)| *n != name);
         available.push((name, meta));
     }
-    // `intent.reconcile` runs after the clones and fetches below and is not in Rust yet.
+    // `intent.reconcile` runs after the clones and fetches below.
     intent_ready("intent.reconcile")?;
     let id = key_text(item(&p, "id")?)?.to_string();
     for (name, meta) in available {
@@ -2421,50 +2421,50 @@ fn delivery_readiness_enroll(_policy: &Value, _prior: Option<&Value>) -> Result<
     Err(crate::pending("delivery_readiness.enroll"))
 }
 
-fn intent_validate(_c: &Store, _project: &str, _policy: &Value) -> Result<(), Error> {
-    Err(crate::pending("intent.validate"))
+fn intent_validate(c: &Store, project: &str, policy: &Value) -> Result<(), Error> {
+    super::intent::validate(c, &json!(project), policy)
 }
 
-fn intent_pending(_c: &Store, _project: &Value, _rule: &str) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("intent.pending"))
+fn intent_pending(c: &Store, project: &Value, rule: &str) -> Result<Vec<Value>, Error> {
+    super::intent::pending(c, project, &json!(rule))
 }
 
 fn intent_answer(
-    _c: &mut Store,
-    _project: &Value,
-    _q: &Value,
-    _a: &Value,
+    c: &mut Store,
+    project: &Value,
+    q: &Value,
+    a: &Value,
 ) -> Result<(Value, Value), Error> {
-    Err(crate::pending("intent.answer"))
+    let (values, follow_up) = super::intent::answer(c, project, q, a)?;
+    Ok((
+        values.unwrap_or(Value::Null),
+        follow_up.unwrap_or(Value::Null),
+    ))
 }
 
-fn intent_known(_spec: &Value, _decision: &Value) -> Result<Value, Error> {
-    Err(crate::pending("intent.known"))
+fn intent_known(spec: &Value, decision: &Value) -> Result<Value, Error> {
+    super::intent::known(spec, decision)
 }
 
-fn intent_reconcile(
-    _c: &mut Store,
-    _project: &Value,
-    _rules: Option<&[Value]>,
-) -> Result<(), Error> {
-    Err(crate::pending("intent.reconcile"))
+fn intent_reconcile(c: &mut Store, project: &Value, rules: Option<&[Value]>) -> Result<(), Error> {
+    super::intent::reconcile(c, project, rules)
 }
 
-/// Refuse before an effect a later `intent` call could not follow in Rust.
-fn intent_ready(what: &str) -> Result<(), Error> {
-    Err(crate::pending(what))
+/// `intent` is in Rust: nothing to refuse before the effects that precede an `intent` call.
+fn intent_ready(_what: &str) -> Result<(), Error> {
+    Ok(())
 }
 
-fn intent_inspect(_c: &mut Store, _p: &Value, _rule: &str) -> Result<Value, Error> {
-    Err(crate::pending("intent.inspect"))
+fn intent_inspect(c: &mut Store, p: &Value, rule: &str) -> Result<Value, Error> {
+    super::intent::inspect(c, p, &json!(rule))
 }
 
-fn intent_applicable(_policy: &Value, _t: &Value, _command: &Value) -> Result<bool, Error> {
-    Err(crate::pending("intent.applicable"))
+fn intent_applicable(policy: &Value, t: &Value, command: &Value) -> Result<bool, Error> {
+    super::intent::applicable(policy, t, command)
 }
 
-fn intent_check_rules(_command: &Value) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("intent.check_rules"))
+fn intent_check_rules(command: &Value) -> Result<Vec<Value>, Error> {
+    super::intent::check_rules(command)
 }
 
 fn guardrail_capture(
@@ -2484,8 +2484,8 @@ fn readiness_validate(_mission: &Value) -> Result<(), Error> {
     Err(crate::pending("readiness.validate"))
 }
 
-fn feedback_shared(_c: &Store, _t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("feedback.shared"))
+fn feedback_shared(c: &Store, t: &Value) -> Result<Value, Error> {
+    Ok(Value::Array(super::feedback::shared(c, t)?))
 }
 
 fn ticket_refinement_feedback(_c: &Store, _t: &Value) -> Result<Value, Error> {

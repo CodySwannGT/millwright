@@ -4,12 +4,12 @@
 //!
 //! Calls into modules not in Rust yet are `pending` (listed at the end of this file):
 //! `work` (`current`, `blockers`, `pending_check`, `finish`, `transition`, `submit`),
-//! `worker_chunks.preflight`, `workspace_storage.settled`, `delivery_readiness` (every function),
-//! `code_review` (`policy`, `gate`, `confirm`), `delivery_transport` (`attest`, `publish`,
-//! `compensate`, `authenticate_sample`), `ticket_refinement` (`plan`, `fingerprint`, `review`),
-//! `delivery_scope`, `delivery_baseline`, `delivery_recovery`, `publication.observed_base` and
-//! `economy_learn`. `delivery_readiness.CONTROL`/`FAILURE`, `code_review.OPERATION` and
-//! `ticket_refinement.RELEASE` are constants, copied here until those modules land.
+//! `worker_chunks.preflight`, `workspace_storage.settled`, `ticket_refinement` (`plan`,
+//! `fingerprint`, `review`), `delivery_scope`, `delivery_baseline`, `delivery_recovery`,
+//! `publication.observed_base` and `economy_learn`. `ticket_refinement.RELEASE` is a constant,
+//! copied here until that module lands. Every path through `guard` reaches `work.current`, so
+//! `git.prepare`, `git.commit`, `git.land`, `check.run` and `release.run` (for a new release) serve
+//! only the refusals before it.
 //!
 //! Elapsed times (`prepare_seconds`, `check.edit`'s `elapsed`, a check's `seconds`) use the
 //! monotonic clock, as Python's `time.monotonic()`; comparison fixtures avoid them.
@@ -73,9 +73,9 @@ pub const OWNER: Owner = Owner {
     handle,
 };
 
-/// `delivery_readiness.CONTROL` and `FAILURE` (constants of a module not in Rust yet).
-const READINESS_CONTROL: &str = "millwright.environment";
-const READINESS_FAILURE: &str = "environment_unavailable";
+/// `delivery_readiness.CONTROL` and `FAILURE`.
+const READINESS_CONTROL: &str = super::delivery_readiness::CONTROL;
+const READINESS_FAILURE: &str = super::delivery_readiness::FAILURE;
 /// `code_review.OPERATION` (`review_protocol.OPERATION`).
 const REVIEW_OPERATION: &str = super::review_protocol::OPERATION;
 /// `ticket_refinement.RELEASE`.
@@ -5846,7 +5846,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     }
 }
 
-// ---- Calls into modules that are not ported yet.
+// ---- Calls into other modules: `pending` where the module is not in Rust yet.
 
 fn work_current(_c: &mut Store, _ticket: &Value) -> Result<Value, Error> {
     Err(crate::pending("work.current"))
@@ -5902,71 +5902,71 @@ fn workspace_storage_settled(_c: &mut Store, _w: &Value) -> Result<(), Error> {
     Err(crate::pending("workspace_storage.settled"))
 }
 
-fn delivery_readiness_contract(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_readiness.contract"))
+fn delivery_readiness_contract(policy: &Value) -> Result<Value, Error> {
+    super::delivery_readiness::contract(policy)
 }
 
-fn delivery_readiness_attach_commands(_spec: &mut Value, _policy: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_readiness.attach_commands"))
+fn delivery_readiness_attach_commands(spec: &mut Value, policy: &Value) -> Result<(), Error> {
+    super::delivery_readiness::attach_commands(spec, policy)
 }
 
-fn delivery_readiness_failed(_c: &Store, _project: &Value) -> Result<bool, Error> {
-    Err(crate::pending("delivery_readiness.failed"))
+fn delivery_readiness_failed(c: &Store, project: &Value) -> Result<bool, Error> {
+    super::delivery_readiness::failed(c, project)
 }
 
-fn delivery_readiness_confirm(_c: &Store, _run: &Value, _expected: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_readiness.confirm"))
+fn delivery_readiness_confirm(c: &Store, run: &Value, expected: &Value) -> Result<(), Error> {
+    super::delivery_readiness::confirm(c, run, expected)
 }
 
-fn delivery_readiness_seal(_c: &Store, _run: &mut Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_readiness.seal"))
+fn delivery_readiness_seal(c: &Store, run: &mut Value) -> Result<(), Error> {
+    super::delivery_readiness::seal(c, run)
 }
 
-fn delivery_readiness_record(_c: &Store, _run: &Value, _policy: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_readiness.record"))
+fn delivery_readiness_record(c: &Store, run: &Value, policy: &Value) -> Result<(), Error> {
+    super::delivery_readiness::record(c, run, policy)
 }
 
-fn delivery_readiness_confirm_staging(_proof: &Value, _stage: &Value) -> Result<(), Error> {
-    Err(crate::pending("delivery_readiness.confirm_staging"))
+fn delivery_readiness_confirm_staging(proof: &Value, stage: &Value) -> Result<(), Error> {
+    super::delivery_readiness::confirm_staging(proof, stage)
 }
 
-fn code_review_policy(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.policy"))
+fn code_review_policy(policy: &Value) -> Result<Value, Error> {
+    super::code_review::policy(policy)
 }
 
-fn code_review_gate(_c: &mut Store, _p: &Value, _cand: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.gate"))
+fn code_review_gate(c: &mut Store, p: &Value, cand: &Value) -> Result<Value, Error> {
+    super::code_review::gate(c, p, cand)
 }
 
-fn code_review_confirm(_c: &mut Store, _p: &Value, _pr: &Value) -> Result<(), Error> {
-    Err(crate::pending("code_review.confirm"))
+fn code_review_confirm(c: &mut Store, p: &Value, pr: &Value) -> Result<(), Error> {
+    super::code_review::confirm(c, p, pr)
 }
 
 fn transport_attest(
-    _c: &mut Store,
-    _p: &Value,
-    _check: &Value,
-    _manifest: &Value,
-    _readback: bool,
+    c: &mut Store,
+    p: &Value,
+    check: &Value,
+    manifest: &Value,
+    readback: bool,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_transport.attest"))
+    super::delivery_transport::attest(c, p, check, manifest, readback)
 }
 
-fn delivery_transport_publish(_c: &mut Store, _a: &Value, _draft: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_transport.publish"))
+fn delivery_transport_publish(c: &mut Store, a: &Value, draft: &Value) -> Result<Value, Error> {
+    super::delivery_transport::publish(c, a, draft)
 }
 
-fn delivery_transport_compensate(_c: &mut Store, _a: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_transport.compensate"))
+fn delivery_transport_compensate(c: &mut Store, a: &Value) -> Result<Value, Error> {
+    super::delivery_transport::compensate(c, a)
 }
 
 fn delivery_transport_authenticate_sample(
-    _c: &mut Store,
-    _p: &Value,
-    _r: &Value,
-    _sample: &Value,
+    c: &mut Store,
+    p: &Value,
+    r: &Value,
+    sample: &Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery_transport.authenticate_sample"))
+    super::delivery_transport::authenticate_sample(c, p, r, sample)
 }
 
 fn ticket_refinement_plan(_c: &mut Store, _p: &Value, _t: &Value) -> Result<Value, Error> {

@@ -1,0 +1,4 @@
+{"op":"notes.publish","schema":1,"args":{"project":"shop"}}
+{"op":"notes.publish","schema":1,"args":{"project":"shop","format":"tweet"}}
+{"op":"notes.compensate","schema":1,"args":{}}
+{"op":"notes.compensate","schema":1,"args":{"project":"shop"}}

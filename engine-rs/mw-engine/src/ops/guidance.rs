@@ -342,8 +342,8 @@ fn mandate(c: &Store) -> Result<String, Error> {
 }
 
 /// `quality.portfolio(c, project)`.
-fn quality_portfolio(_c: &mut Store, _project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("quality.portfolio"))
+fn quality_portfolio(c: &mut Store, project: &Value) -> Result<Value, Error> {
+    super::quality::portfolio(c, project)
 }
 
 /// `bytes.strip()`.
