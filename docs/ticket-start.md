@@ -46,7 +46,7 @@ On GitHub, an issue template can set labels by itself. Do not use a label from a
 
 ## Statuses
 
-`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops and is kept.
+`ready` and `hold` take the names your tracker shows: the status in Linear and Jira, a label on GitHub. Upper and lower case do not matter. `hold` stops a ticket that has the status, even one with its own approval. Work that is already running stops too, see below.
 
 With `chosen`, the status that new tickets get by default chooses nothing. For Linear the factory notices this and says `start_ready_is_default`. In Jira, check it yourself.
 
@@ -62,12 +62,12 @@ If the project maps an alert to one known outcome (`review.signals` in its polic
 
 ## Turn it off
 
-Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes stops at its next step and is kept.
+Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. The same happens when a ticket gets a `hold` status and later leaves it.
 
 ## For maintainers
 
 One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
-An older version ignores the record. After a rollback every ticket needs its own approval again, and running work that relied on the setting stops and is kept. After the next update the setting counts again.
+An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting, and that work then needs `ticket.revise`. After the next update the setting counts again.
 
 Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.

@@ -802,7 +802,7 @@ def run(c, a):
                 finish(c, slot, "ready" if alternatives else "suspended", e.code,
                        checkpoint=cp, exhausted=exhausted)
             else:
-                finish(c, slot, "suspended", e.code)
+                finish(c, slot, "ready" if paused_by_owner(c, latest, e.code) else "suspended", e.code)
         c.commit()
         raise
 
@@ -815,6 +815,13 @@ def alive(pid):
     return True
 
 
+def paused_by_owner(c, t, code):
+    """The owner's setting or a status in the tracker stopped this. It goes on when that changes back."""
+    return (code == "ineligible" and t["state"] in ("planning", "implementing", "verifying")
+            and not c.get("pr", t.get("candidate") or "") and not t.get("review_target")
+            and (reasons := set(blockers(c, t, False))) and reasons <= set(ticket_start.NEXT))
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -823,6 +830,7 @@ def interrupted(c, t, slot, code, checkpoint):
              and not c.get("pr", t["candidate"]) and not slot.get("launching")
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
+    retry = retry or not slot.get("launching") and paused_by_owner(c, t, code)
     return finish(c, slot, "ready" if retry else "suspended", code, checkpoint=checkpoint)
 
 

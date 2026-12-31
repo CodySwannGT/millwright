@@ -7,8 +7,10 @@ import unittest
 from unittest.mock import patch
 
 from helper import ROOT
+from test_control import patch as diff, repo
 
 sys.path.insert(0, str(ROOT / "engine"))
+import agents
 import core
 import signals
 import ticket_start
@@ -22,7 +24,7 @@ class Start(unittest.TestCase):
         self.offset, real = 0, time.time
         self.enterContext(patch("time.time", side_effect=lambda: real() + self.offset))
         d = self.enterContext(tempfile.TemporaryDirectory())
-        self.c = core.Context(Path(d) / "home", core.uid(), True)
+        self.c = core.Context(Path(d).resolve() / "home", core.uid(), True)
         self.addCleanup(self.c.close)
         self.c.call("project.create", dict(id="shop"))
         self.count = 0
@@ -152,6 +154,66 @@ class Local(Start):
             with self.subTest(fields=fields):
                 self.refused(code, "start.set", **base, **fields)
         self.refused("stale_revision", "start.set", project="shop", expected=1, tickets="ask")
+
+
+class Running(Start):
+    """The real workspace, edit and commit of an offline ticket. No container."""
+
+    def setUp(self):
+        super().setUp()
+        root = self.c.home / "source"
+        repo(root, {"readme": "one\n"})
+        self.c.call("project.adopt", dict(id="docs", branch="main", repos={"site": str(root)}, policy=dict(static_only=True)))
+        self.set()
+        self.key = dict(ticket=self.c.call("ticket.submit", dict(
+            project="docs", title="Revise heading", scope=["site/readme"], acceptance=["Heading says two"],
+            verification={"Heading says two": dict(path="site/readme", equals="two\n")},
+            edits=[dict(site=diff("readme", "one\n", "two\n"))]))["id"])
+
+    def set(self, tickets="everything", **fields):
+        a = dict(project="docs", tickets=tickets, expected=self.c.get("ticket_start", "docs", {}).get("rev", 0), **fields)
+        self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+        self.offset += 5
+
+    def state(self):
+        t = self.c.need("ticket", self.key["ticket"])
+        return t["state"], self.why(t)
+
+    def test_stopped_work_goes_on_by_itself(self):
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        self.set("ask")
+        self.c.call("recover", {})
+        self.assertEqual(self.state(), ("ready", ["authorization"]))
+        self.assertTrue(self.c.need("ticket", self.key["ticket"])["checkpoint"])
+        self.set()
+        self.assertEqual(self.state(), ("ready", []))
+        # The saved edit is restored, so this offline worker has nothing left to apply.
+        t = self.c.need("ticket", self.key["ticket"])
+        self.c.put("ticket", t["id"], dict(t, edits=[]))
+        done = self.c.call("run", dict(self.key, until="commit"))
+        self.assertEqual(done["state"], "verifying")
+        self.assertEqual(self.c.need("candidate", done["candidate"])["ticket"], t["id"])
+
+    def test_a_stop_while_an_agent_works(self):
+        real = agents.launch
+
+        def launch(c, t, *rest, **more):
+            self.set("ask")
+            work.current(c, t["id"])
+            real(c, t, *rest, **more)
+
+        with patch.object(agents, "launch", side_effect=launch), self.assertRaises(core.Error):
+            self.c.call("run", dict(self.key, until="commit"))
+        self.c.lock()
+        self.assertEqual(self.state(), ("ready", ["authorization"]))
+
+    def test_any_other_reason_still_waits_for_somebody(self):
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        self.set("ask")
+        t = self.c.need("ticket", self.key["ticket"])
+        self.c.put("ticket", t["id"], dict(t, dispute=True))
+        self.c.call("recover", {})
+        self.assertEqual(self.state()[0], "suspended")
 
 
 class Tracker(Start):
