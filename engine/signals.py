@@ -344,7 +344,7 @@ def read_ticket(c, r, key):
                 break
         else:
             raise Error("page_budget")
-        rows = [dict(at=n["created_at"], bot=(who := n.get("user") or {}).get("type") == "Bot", by=who.get("login"),
+        rows = [dict(id=str(n.get("id")), at=n["created_at"], bot=(who := n.get("user") or {}).get("type") == "Bot", by=who.get("login"),
                      outside=who.get("type") != "User" or n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
                      text=n.get("body") or "") for n in notes]
         return dict(title=x["title"], text=x.get("body") or "", comments=rows)
@@ -352,9 +352,9 @@ def read_ticket(c, r, key):
         rows, after = [], None
         for page in range(10):
             x = http(c, r, "/graphql", dict(query="query($id:String!,$after:String){issue(id:$id){title description "
-                     "comments(first:100,after:$after){nodes{body createdAt user{id app} externalUser{id} botActor{id}} "
+                     "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} "
                      "pageInfo{hasNextPage endCursor}}}}", variables=dict(id=key, after=after)))["data"]["issue"]
-            rows += [dict(at=n["createdAt"], by=(who := n.get("user") or {}).get("id"),
+            rows += [dict(id=str(n.get("id")), at=n["createdAt"], by=(who := n.get("user") or {}).get("id"),
                           bot=bool(n.get("botActor") or who.get("app")),
                           outside=bool(who.get("app") is not False or n.get("externalUser") or n.get("botActor")),
                           text=n["body"])
@@ -378,7 +378,7 @@ def read_ticket(c, r, key):
                 break
         else:
             raise Error("page_budget")
-    rows = [dict(at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
+    rows = [dict(id=str(n.get("id")), at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
                  bot=who.get("accountType") == "app", by=who.get("accountId"), text=plain(n["body"]).strip())
             for n in rows]
     return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=sorted(rows, key=lambda n: n["at"]),

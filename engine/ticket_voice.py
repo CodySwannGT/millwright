@@ -3,6 +3,7 @@
 The owner turns this on. A comment is sent once and never repeated when its fate is unknown. A status is only a sign
 for people. When the factory moves a ticket, that is nobody's yes.
 """
+from datetime import datetime
 import re
 
 import delivery_checks
@@ -13,7 +14,7 @@ from core import Error, digest, now, require
 KIND = "ticket_voice"
 STATES = ("working", "person", "done")
 MARK = re.compile(r"mw-(?:comment-)?[0-9a-f]{64}")
-EACH, WAIT, LISTEN, SETTLED = 5, 300, 120, 300
+EACH, WAIT, LISTEN, SETTLED, CLOCKS = 5, 300, 120, 300, 120
 REFUSED = ("The answer seems to hold a password or a key, so it was not taken. Please take it out of the comment, replace that "
            "password or key wherever it is used, and answer without it.")
 ELSEWHERE = "This waits for a decision that the people who run the factory were asked for. There is nothing to do here."
@@ -62,11 +63,10 @@ def placed(c, t, route, marks):
         # The reply was lost. Now it is clear that the move arrived.
         _arrived(c, t, row["moving"], row["origin"])
         return True
-    if not row.get("status"):
-        return False
-    if row["status"].casefold() in marks:
+    if row.get("status") and row["status"].casefold() in marks:
         return True
-    c.put(KIND, t["id"], dict(row, status=None, before=None))
+    if row.get("status"):  # A move that failed is over as well. Otherwise it would later pass for the factory's.
+        c.put(KIND, t["id"], dict(row, status=None, before=None, moving=None))
     return False
 
 
@@ -105,12 +105,22 @@ def _too_big(c, t):
 
 
 def _stopped(c, t):
-    """Work that ended without a result, and nothing took it up again."""
+    """Work that ended without a result, and nothing took it up again or will: its tries are used up."""
+    import work
+
     last = c.get("attempt", t.get("last_attempt") or "", {})
-    return t["state"] == "suspended" and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now()
+    over = t["state"] == "suspended" or t["state"] in work.CLAIMABLE and work.counted(t) >= t.get("max_attempts", 4)
+    return over and not t.get("attempt") and last.get("ended", now()) + SETTLED <= now()
+
+
+def _dropped(t):
+    """Nobody waits for this any more. The factory says nothing new and only takes its own sign back."""
+    return t["state"] in ("cancelled", "rejected") or t["state"] != "completed" and bool(t.get("external_closed"))
 
 
 def _wanted(c, t, rule, row, open_questions):
+    if _dropped(t):
+        return None
     if t["state"] == "completed":
         # What was finished before the owner turned this on is no news.
         ended = c.get("attempt", t.get("last_attempt") or "", {}).get("ended", 0)
@@ -140,6 +150,12 @@ def schedule(c):
         if (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
                 or t.get("external_closed") and route["provider"] != "github"):
             continue
+        if ticket_start.held(c, t):
+            # A person said not now. The ticket stays where it is. What there is to say comes after the hold.
+            row = c.get(KIND, key, {})
+            if row.get("wanted"):
+                c.put(KIND, key, dict(row, wanted=None))
+            continue
         try:
             left -= _one(c, t, rules[t["project"]], route)
         except (Error, KeyError, TypeError, ValueError) as e:
@@ -158,7 +174,7 @@ def _one(c, t, rule, route):
     """Listen first, then speak, then move. Returns how many steps used the network."""
     used, key, tell, row = 0, t["external"].split("/", 1)[1], rule["tell"], c.get(KIND, t["id"], {})
     pending, mine = _questions(c, t)
-    if tell.get("ask") and (heard := [q for q in mine if row.get("asked", {}).get("questions", {}).get(q["id"]) == digest(q["question"])]):
+    if tell.get("ask") and not _dropped(t) and (heard := [q for q in mine if row.get("asked", {}).get("questions", {}).get(q["id"]) == digest(q["question"])]):
         used += 1
         if _listen(c, t, route, key, row, heard):
             pending, mine = _questions(c, t)
@@ -173,23 +189,24 @@ def _one(c, t, rule, route):
             sent = _comment(c, route, key, name, body)
             row = _save(c, t, tries=0, problem=None, **({"asked": dict(sent, name=name, questions=questions, at=now())} if questions
                                                         else {"note": name}))
-    # Without a wish of its own the factory only takes back "needs a person". It does not argue with somebody who
-    # moved the ticket: it speaks up again when something new happened.
+    # Without a wish of its own the factory only takes back "needs a person", and every sign when the work is dropped.
+    # It does not argue with somebody who moved the ticket: it speaks up again when something new happened.
     status = row.get("status")
     if row.get("moving") and not wanted and not status:
         if route["provider"] != "github":
             return used  # The next read of the tracker shows whether the ticket was moved.
         status = row["moving"]
-    name = tell.get(wanted) if wanted else row.get("before") if status and status == tell.get("person") else None
-    if route["provider"] == "github" and not wanted and status == tell.get("person"):
-        name = ""
+    back = not wanted and status and (status == tell.get("person") or _dropped(t) and status == tell.get("working"))
+    name = tell.get(wanted) if wanted else ("" if route["provider"] == "github" else row.get("before")) if back else None
     news = wanted != row.get("wanted") or row.get("moving") or status and name and name != status
     if not news or row.get("move_after", 0) > now():
         return used
     if name is not None and name != status and (name or status):
         used += 1
         try:
-            _move(c, t, route, key, name)
+            if not _move(c, t, route, key, name, rule["hold"]):
+                _save(c, t, next=now() + LISTEN)
+                return used
         except (Error, KeyError, TypeError) as e:
             # A status that does not work must not delay an answer.
             tries = row.get("tries", 0) + 1
@@ -204,7 +221,9 @@ def _text(c, t, pending, mine):
     """What a person has to know, and which questions it holds."""
     if mine:
         # An agent's words call nobody by name.
-        rows = [q["question"].removeprefix(t["title"][:80] + ": ").replace("@", "@\u200b") for q in mine]
+        # One line for each: an option on a line of its own would look like a copy when somebody answers with it.
+        rows = [" / ".join(line.strip() for line in q["question"].removeprefix(t["title"][:80] + ": ").splitlines() if line.strip())
+                .replace("@", "@\u200b") for q in mine]
         lead = "Before work can start, one decision is needed:" if len(rows) == 1 else f"Before work can start, {len(rows)} decisions are needed:"
         return "\n".join([lead, "", *(f"{n}. {row}" for n, row in enumerate(rows, 1)), "",
                           "Please answer in a comment here. \"As recommended\" is enough."]), {q["id"]: digest(q["question"]) for q in mine}
@@ -223,21 +242,17 @@ def _comment(c, route, key, name, body):
         done = c.call("github.comment", args)
         if done.get("state") != "confirmed":
             done = c.call("github.comment", dict(args, approve=done.get("plan_sha256") or done["approval"]))
-        return dict(state=done["state"], mark="mw-comment-" + done["id"])
+        return dict(state=done["state"], mark="mw-comment-" + done["id"], comment=str(done["receipt"]["comment"]) if done.get("receipt") else None)
     sent = signals.send(c, route, "comment", name, dict(ticket=key, text=body))
     # The tracker refused it and nothing was written. It goes out again later.
     require(sent["state"] != "retry", sent.get("reason") or "comment_not_sent")
-    return dict(state=sent["state"], mark="mw-" + sent["id"])
+    return dict(state=sent["state"], mark="mw-" + sent["id"], comment=str(sent["receipt"]) if sent.get("receipt") else None)
 
 
 def _listen(c, t, route, key, row, asked):
-    """An answer is what somebody on the team wrote below the question, in their own words. It is taken once.
-
-    Nobody could know the mark before the question was there, so the first comment with it is the question. Later ones
-    are copies.
-    """
+    """An answer is what somebody on the team wrote below the question, in their own words. It is taken once."""
     comments = signals.read_ticket(c, route, key)["comments"]
-    place = next((n for n, note in enumerate(comments) if row["asked"]["mark"] in note["text"]), None)
+    place = next((n for n, note in enumerate(comments) if _asks(note, row["asked"])), None)
     # Somebody removed or changed it. The question is still in the factory and in chat.
     require(place is not None, "question_not_on_ticket")
     question = {line.strip() for line in comments[place]["text"].splitlines()}
@@ -259,6 +274,19 @@ def _listen(c, t, route, key, row, asked):
     return True
 
 
+def _asks(note, asked):
+    """Whether this comment is the question. The tracker's number for it says so.
+
+    When that reply was lost, it is the first one with the mark that is not older than the question. Nobody could know
+    the mark before, but an old comment can be changed later.
+    """
+    if asked["mark"] not in note["text"]:
+        return False
+    if asked.get("comment"):
+        return note["id"] == asked["comment"]
+    return datetime.fromisoformat(note["at"]).timestamp() >= asked["at"] - CLOCKS
+
+
 def _fit(words):
     try:
         signals.clean(words[:4000])
@@ -278,8 +306,11 @@ def _own_words(text, question):
                      and line.strip() not in question and not MARK.search(line)).strip()
 
 
-def _move(c, t, r, key, name):
-    """Give the ticket a status by its name. The wish is saved first: when the answer is lost, the move is still ours."""
+def _move(c, t, r, key, name, hold):
+    """Give the ticket a status by its name. The wish is saved first: when the answer is lost, the move is still ours.
+
+    False when a person put it on hold or closed it a moment ago. Then it stays there.
+    """
     row = c.get(KIND, t["id"], {})
     said, again = row.get("status") or row.get("moving"), row.get("moving") == name
     if r["provider"] == "github":
@@ -294,25 +325,28 @@ def _move(c, t, r, key, name):
             except Error as e:
                 require(e.code == "http_404", e.code)  # Somebody took it off already.
         _save(c, t, status=name, moving=None)
-        return
-    current, go = _ways(c, r, key, name)
+        return True
+    current, closed, go = _ways(c, r, key, name)
     there = current.casefold() == name.casefold()
+    if closed and not there or current.casefold() in hold:
+        return False
     if again and not there and current != row["origin"]:
         _save(c, t, status=None, before=None, moving=None)  # Somebody else moved it in the meantime.
-        return
+        return True
     origin = row["origin"] if again else current
     if not there:
         _save(c, t, moving=name, origin=origin)
         c.commit()
         go()
     _arrived(c, t, name, None if there and not again else origin)
+    return True
 
 
 def _ways(c, r, key, name):
-    """Where the ticket is, and how it gets to the other status."""
+    """Where the ticket is, whether it is closed there, and how it gets to the other status."""
     if r["provider"] == "linear":
         found = signals.http(c, r, "/graphql", dict(
-            query="query($id:String!){issue(id:$id){state{name} team{states(first:100){nodes{id name}}}}}",
+            query="query($id:String!){issue(id:$id){state{name type} team{states(first:100){nodes{id name}}}}}",
             variables=dict(id=key)))["data"]["issue"]
         target = [s["id"] for s in found["team"]["states"]["nodes"] if s["name"].casefold() == name.casefold()]
         require(len(target) == 1, "unknown_status", name)
@@ -322,14 +356,15 @@ def _ways(c, r, key, name):
                 query="mutation($id:String!,$state:String!){issueUpdate(id:$id,input:{stateId:$state}){success}}",
                 variables=dict(id=key, state=target[0])))
             require(done["data"]["issueUpdate"]["success"] is True, "provider_error")
-        return found["state"]["name"], go
+        return found["state"]["name"], found["state"]["type"] in ("completed", "canceled", "duplicate"), go
 
     def go():
         ways = signals.http(c, r, f"/rest/api/3/issue/{key}/transitions")["transitions"]
         target = [w["id"] for w in ways if w["to"]["name"].casefold() == name.casefold()]
         require(target, "unknown_status", name)
         signals.http(c, r, f"/rest/api/3/issue/{key}/transitions", dict(transition=dict(id=target[0])))
-    return signals.http(c, r, f"/rest/api/3/issue/{key}?fields=status")["fields"]["status"]["name"], go
+    status = signals.http(c, r, f"/rest/api/3/issue/{key}?fields=status")["fields"]["status"]
+    return status["name"], status["statusCategory"]["key"] == "done", go
 
 
 def summary(c, project):

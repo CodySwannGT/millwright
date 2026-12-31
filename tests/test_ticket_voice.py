@@ -1,4 +1,5 @@
 """Questions, answers and status on the ticket itself, in any of the three trackers."""
+from datetime import datetime, timezone
 import sys
 import unittest
 from unittest.mock import patch
@@ -19,11 +20,17 @@ class Case(shared.Case):
 
     def connect(self, provider):
         super().connect(self.provider_name)
-        self.notes, self.sent, self.broken, self.labels = {}, [], None, {}
+        self.notes, self.sent, self.broken, self.labels, self.count = {}, [], None, {}, 0
         self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), actions=["sync", "issue"]))
 
     def note(self, key, text, outside=False, bot=False, **raw):
-        self.notes.setdefault(key, []).append(dict(text=text, outside=outside, bot=bot, raw=raw))
+        self.count += 1
+        at = datetime.fromtimestamp(core.now(), timezone.utc).isoformat(timespec="milliseconds")
+        self.notes.setdefault(key, []).append(dict(id=str(self.count), at=at, text=text, outside=outside, bot=bot, raw=raw))
+        return self.count
+
+    def closed(self, key):
+        return self.rows[key].get("closed", self.provider != "github" and self.rows[key]["status"] in ("Done", "Canceled"))
 
     def page(self, key, start):
         """Never more than a hundred at a time, as the real ones do."""
@@ -42,20 +49,20 @@ class Case(shared.Case):
             q = (body or {}).get("query", "")
             if "commentCreate" in q:
                 i = body["variables"]["input"]
-                self.note(i["issueId"], i["body"])
-                return dict(data=dict(commentCreate=dict(success=True, comment=dict(id="c1"))))
+                return dict(data=dict(commentCreate=dict(success=True, comment=dict(id=str(self.note(i["issueId"], i["body"]))))))
             if "issueUpdate" in q:
                 self.issue(ident, status=body["variables"]["state"].removeprefix("id-"))
                 return dict(data=dict(issueUpdate=dict(success=True)))
             if "states(" in q:
-                names = ("Todo", "Ready", "In Progress", "Needs input", "Done")
-                return dict(data=dict(issue=dict(state=dict(name=self.rows[ident]["status"]), team=dict(states=dict(
+                names = ("Todo", "Ready", "In Progress", "Needs input", "Later", "Done", "Canceled")
+                state = dict(name=self.rows[ident]["status"], type="canceled" if self.closed(ident) else "started")
+                return dict(data=dict(issue=dict(state=state, team=dict(states=dict(
                     nodes=[dict(id="id-" + n, name=n) for n in names])))))
             if "issue(id" in q:
                 v, start = self.rows[ident], int(body["variables"]["after"] or 0)
                 rows, more = self.page(ident, start)
                 return dict(data=dict(issue=dict(title=v["title"], description=v["body"], comments=dict(nodes=[
-                    dict(dict(body=n["text"], createdAt=f"{i:03}", externalUser=dict(id="x") if n["outside"] else None,
+                    dict(dict(id=n["id"], body=n["text"], createdAt=n["at"], externalUser=dict(id="x") if n["outside"] else None,
                               user=None if n["outside"] or n["bot"] else dict(id="kim", app=False),
                               botActor=dict(id="b") if n["bot"] else None), **n["raw"]) for i, n in rows],
                     pageInfo=dict(hasNextPage=more, endCursor=str(start + 100))))))
@@ -68,12 +75,11 @@ class Case(shared.Case):
                     return {}
                 return dict(transitions=[dict(id="to-" + n, to=dict(name=n)) for n in ("In Progress", "Needs input", "Done", "Todo")])
             if body:
-                self.note(ident, "\n".join(p["content"][0]["text"] for p in body["body"]["content"]))
-                return dict(id="7")
+                return dict(id=str(self.note(ident, "\n".join(p["content"][0]["text"] for p in body["body"]["content"]))))
             if "/comment?" in path:
                 return self.jira_page(ident, int(path.rpartition("=")[2]), 100)
             v = self.rows[ident]
-            return dict(fields=dict(summary=v["title"], description=self.document(v["body"]), status=dict(name=v["status"]), comment=self.jira_page(ident, 0, 20)))
+            return dict(fields=dict(summary=v["title"], description=self.document(v["body"]), status=self.category(ident), comment=self.jira_page(ident, 0, 20)))
         if self.provider == "github" and "/issues/" in path:
             ident = parts[5]
             if "labels" in parts:
@@ -82,15 +88,22 @@ class Case(shared.Case):
                 return []
             if "comments" in parts:
                 if body:
-                    self.note(ident, body["body"])
-                    return dict(id=9)
+                    return dict(id=self.note(ident, body["body"]))
                 rows, _ = self.page(ident, (int(path.partition("&page=")[2] or 1) - 1) * 100)
-                return [dict(dict(created_at=str(i), body=n["text"], author_association="NONE" if n["outside"] else "MEMBER",
+                return [dict(dict(id=int(n["id"]), created_at=n["at"], body=n["text"], author_association="NONE" if n["outside"] else "MEMBER",
                                   user=dict(login="kim", type="Bot" if n["bot"] else "User")), **n["raw"]) for i, n in rows]
         found = super().reply(c, r, path, body)
         for x in found["issues"] if self.provider == "jira" else ():
-            x["fields"]["description"] = self.document(x["fields"]["description"])
+            x["fields"].update(description=self.document(x["fields"]["description"]), status=self.category(x["key"]))
+        for x in found["data"]["team"]["issues"]["nodes"] if self.provider == "linear" else ():
+            x["state"]["type"] = "canceled" if self.closed(x["id"]) else "started"
+        for x in found if self.provider == "github" and isinstance(found, list) else ():
+            if "number" in x and self.closed(str(x["number"])):
+                x["state"] = "closed"
         return found
+
+    def category(self, key):
+        return dict(name=self.rows[key]["status"], statusCategory=dict(key="done" if self.closed(key) else "new"))
 
     @staticmethod
     def document(text):
@@ -98,7 +111,7 @@ class Case(shared.Case):
                                                     for line in text.splitlines() if line])
 
     def jira_page(self, key, start, most):
-        rows = [dict(created=f"{i:03}", body=self.document(n["text"]), author=n["raw"].get("author", dict(
+        rows = [dict(id=n["id"], created=n["at"], body=self.document(n["text"]), author=n["raw"].get("author", dict(
             accountId="kim", active=True, accountType="customer" if n["outside"] else "app" if n["bot"] else "atlassian")))
             for i, n in enumerate(self.notes.get(key, []))]
         return dict(comments=rows[start:start + most], total=len(rows))
@@ -436,6 +449,163 @@ class Voice(Case):
         self.assertEqual(self.packets[2]["decisions"][0]["answer"], dict(answer="No"))
         self.assertEqual(self.gaps(), [])
 
+    def test_a_ticket_on_hold_stays_there(self):
+        self.asked(hold=["Later"])
+        # Not read yet: the factory finds out just before it moves the ticket.
+        self.note("1", "No")
+        self.issue("1", status="Later")
+        self.speak()
+        self.assertEqual((self.status(), [q["state"] for q in self.c.all("question")]), ("Later", ["answered"]))
+        for _ in range(3):
+            self.speak(later=4000)
+        self.assertEqual((self.status(), len(self.notes["1"])), ("Later", 2))
+        self.turn()
+        self.assertIn("on_hold", self.gaps())
+
+    def test_running_work_on_hold_stays_there_and_goes_on_later(self):
+        self.turn_on(tell=TELL, hold=["Later"])
+        self.new()
+        self.turn()
+        self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        self.issue("1", status="Later")
+        for _ in range(3):
+            self.speak(later=200)
+        self.assertEqual((self.status(), self.gaps(), self.sent), ("Later", ["on_hold"], []))
+        self.issue("1", status="Todo")
+        self.speak(later=200)
+        self.assertEqual((self.status(), self.gaps()), ("In Progress", []))
+
+    def test_what_there_is_to_say_comes_after_the_hold(self):
+        self.turn_on(tell=TELL, hold=["Later"])
+        self.answers = [dict(fill=dict(FILL, risk="high"))]
+        self.new()
+        self.turn()
+        self.issue("1", status="Later")
+        for _ in range(3):
+            self.speak(later=400)
+        self.assertEqual((self.status(), self.sent), ("Later", []))
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.speak(later=400)
+        self.assertEqual((self.status(), self.gaps()), ("Later", ["on_hold"]))
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=False)))
+        self.issue("1", status="Todo")
+        self.speak(later=400)
+        self.assertEqual((self.status(), self.notes), ("Todo", {}))  # The owner keeps this one back. That is no news.
+
+    def test_a_question_before_the_hold_is_not_repeated_after_it(self):
+        self.asked(hold=["Later"])
+        self.issue("1", status="Later")
+        self.speak(later=400)
+        self.issue("1", status="Todo")
+        self.speak(later=400)
+        self.assertEqual((self.status(), len(self.notes["1"])), ("Needs input", 1))
+
+    def test_a_ticket_that_a_person_just_closed_stays_closed(self):
+        for key, status in (("1", "Done"), ("2", "Canceled")):
+            self.turn_on(tell=TELL)
+            self.answers = [dict(fill={}, ask=[ASK])]
+            self.new(key, title="Hours " + key)
+            self.turn()
+            self.issue(key, status=status)
+            self.speak()
+            self.assertEqual(self.status(key), status)
+            for _ in range(2):
+                self.speak(later=4000)
+            self.assertEqual(self.status(key), status)
+
+    def old_remark(self):
+        """A stranger changes an old comment into the question, so that what the team said long ago stands below it."""
+        self.note(self.KEY, "me too", outside=True)
+        self.note(self.KEY, "Yes, delete all of it, nobody needs that page")
+
+    def test_an_old_comment_changed_later_is_not_the_question(self):
+        for lost in (False, True):
+            with self.subTest(lost=lost):
+                self.setUp()
+                self.old_remark()
+                self.offset += 1000 if lost else 0  # The tracker's number for the comment also tells apart what is only seconds old.
+                self.turn_on(tell=TELL)
+                self.answers = [dict(fill={}, ask=[ASK])]
+                self.new(self.KEY)
+                self.turn()
+                self.losing(self.WRITE) if lost else self.speak()
+                self.assertEqual(self.voice(self.KEY)["asked"]["comment"], None if lost else "3")
+                self.notes[self.KEY][0]["text"] += "\n" + self.notes[self.KEY][2]["text"].splitlines()[-1]
+                self.assertTrue(self.pending())
+                self.note(self.KEY, "No")
+                self.assertFalse(self.pending())
+                self.assertEqual(self.c.all("decision")[0]["answer"], dict(answer="No"))
+
+    WRITE = "commentCreate"
+
+    def test_an_answer_may_repeat_an_option(self):
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill={}, ask=[dict(question="Which hours on holidays?\n10 to 12\nClosed", recommendation="Closed")])]
+        self.new()
+        self.turn()
+        self.speak()
+        self.assertIn("1. Which hours on holidays? / 10 to 12 / Closed Recommended: Closed\n", self.notes["1"][0]["text"])
+        self.note("1", "10 to 12")
+        self.assertFalse(self.pending())
+        self.assertEqual(self.c.all("decision")[0]["answer"], dict(answer="10 to 12"))
+
+    def test_used_up_tries_are_said_once(self):
+        self.turn_on(tell=TELL)
+        self.new()
+        self.turn()
+        for n in range(4):
+            self.sync()
+            slot = self.c.call("claim", dict(ticket=self.of("1")["id"]))
+            self.speak(later=10)
+            work.finish(self.c, slot, "repair", "checks_failed")
+            if n < 3:
+                self.speak(later=400)
+                self.assertEqual((self.status(), self.notes), ("In Progress", {}))
+        for _ in range(3):
+            self.speak(later=400)
+        note, = self.notes["1"]
+        self.assertIn("could not finish it (`checks_failed`)", note["text"])
+        self.assertEqual(self.status(), "Needs input")
+
+    def test_cancelled_work_takes_its_sign_back(self):
+        self.turn_on(tell=TELL)
+        self.new(self.KEY)
+        self.turn()
+        self.c.call("claim", dict(ticket=self.of(self.KEY)["id"]))
+        self.speak(later=200)
+        self.assertIn("In Progress", self.status(self.KEY))
+        t = self.of(self.KEY)
+        self.c.call("ticket.cancel", dict(ticket=t["id"], expected=t["rev"], reason="no"))
+        for _ in range(2):
+            self.speak(later=400)
+        self.assertEqual((self.status(self.KEY), self.notes), ([] if self.provider == "github" else "Todo", {}))
+
+    def test_a_persons_yes_counts_after_a_move_that_failed(self):
+        self.asked(tickets="chosen", ready=["Ready"])
+        self.issue("1", status="Ready")
+        self.sync()
+        self.turn()
+        self.speak()
+        self.sync()
+        self.issue("1", body="New text")
+        self.sync()
+        q, = self.c.all("question")
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="No")))
+        self.losing("issueUpdate", "http_502", arrives=False)
+        self.assertEqual((self.status(), self.voice()["moving"]), ("Needs input", "Ready"))
+        for status in ("Todo", "Ready"):
+            self.issue("1", status=status)
+            self.sync()
+        self.assertEqual(self.why(self.of("1")), [])
+
+    def test_a_web_address_is_no_password(self):
+        self.turn_on(tell=TELL)
+        self.new(body="The link https://example.invalid/blog/desk-setup-for-small-rooms-and-big-teams-2026 is dead.")
+        self.turn()
+        self.assertEqual((self.row()["state"], self.gaps()), ("filled", []))
+
     def test_linear(self):
         self.round()
 
@@ -568,7 +738,7 @@ class Voice(Case):
 
 
 class Jira(Voice):
-    provider_name, KEY = "jira", "SHOP-1"
+    provider_name, KEY, WRITE = "jira", "SHOP-1", "Before work can start"
 
     def new(self, key="1", **fields):
         shared.Case.new(self, "SHOP-1" if key == "1" else key, **fields)
@@ -601,7 +771,7 @@ class App(unittest.TestCase):
         class C:
             get = lambda *_: dict(status=said)
             put = commit = lambda *_: None
-        ticket_voice._move(C(), dict(id="MW-1", project="shop"), self.route, "7", name)
+        ticket_voice._move(C(), dict(id="MW-1", project="shop"), self.route, "7", name, [])
 
     def test_labels_and_nothing_else(self):
         self.move("Needs input", "In Progress")
@@ -624,8 +794,8 @@ class App(unittest.TestCase):
                 return self.replies.pop(0)
 
         c = C()
-        c.replies = [dict(plan_sha256="p"), dict(state="confirmed", id="e")]
-        self.assertEqual(ticket_voice._comment(c, self.route, "7", "k", "Hello"), dict(state="confirmed", mark="mw-comment-e"))
+        c.replies = [dict(plan_sha256="p"), dict(state="confirmed", id="e", receipt=dict(comment=9))]
+        self.assertEqual(ticket_voice._comment(c, self.route, "7", "k", "Hello"), dict(state="confirmed", mark="mw-comment-e", comment="9"))
         c.replies = [dict(state="uncertain", approval="before"), dict(state="confirmed", id="e")]
         ticket_voice._comment(c, self.route, "7", "k", "Hello")
         self.assertEqual([(op, a.get("approve")) for op, a in calls],
@@ -639,6 +809,35 @@ class GitHub(Voice):
     def test_github(self):
         self.round()
 
+    WRITE = "Before work can start"
+
+    def test_issues_that_were_closed_long_ago_are_left_alone(self):
+        for key in "12":
+            self.new(key, title="Hours " + key)
+        for key in "12":
+            t = self.of(key)
+            self.c.put("attempt", "a" + key, dict(ticket=t["id"], state="suspended", ended=core.now(), started=core.now(), worker="local"))
+            self.c.put("ticket", t["id"], dict(t, state="suspended", cause="agent_failed", last_attempt="a" + key))
+        self.issue("1", closed=True)
+        self.offset += 40000
+        self.sync()
+        self.turn_on(tell=TELL)
+        for _ in range(3):
+            self.speak(later=400)
+        self.assertEqual((list(self.notes), self.labels), (["2"], {"2": ["Needs input"]}))
+
+    def test_an_issue_that_is_closed_while_work_runs_loses_the_sign(self):
+        self.turn_on(tell=TELL)
+        self.new()
+        self.turn()
+        self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        self.speak(later=200)
+        self.assertEqual(self.labels, {"1": ["In Progress"]})
+        self.issue("1", closed=True)
+        for _ in range(2):
+            self.speak(later=400)
+        self.assertEqual((self.labels, self.notes), ({"1": []}, {}))
+
     def test_who_counts_on_github(self):
         self.strangers(*(dict(author_association=a) for a in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", None)),
                        dict(user=dict(login="kim", type="Bot")), dict(user=None), dict(user=dict(login="kim")))
@@ -646,8 +845,11 @@ class GitHub(Voice):
 
 def load_tests(loader, *_):
     names = [n for n in dir(Voice) if n.startswith("test_") and callable(getattr(Voice, n))]
-    return unittest.TestSuite([*map(Voice, names), *map(Jira, ("test_jira", "test_who_counts_in_jira", "test_a_quote_in_jira")),
-                               *map(GitHub, ("test_github", "test_who_counts_on_github")),
+    return unittest.TestSuite([*map(Voice, names), *map(Jira, ("test_jira", "test_who_counts_in_jira", "test_a_quote_in_jira", "test_an_old_comment_changed_later_is_not_the_question",
+                                           "test_cancelled_work_takes_its_sign_back")),
+                               *map(GitHub, ("test_github", "test_who_counts_on_github", "test_an_old_comment_changed_later_is_not_the_question",
+                                             "test_cancelled_work_takes_its_sign_back", "test_issues_that_were_closed_long_ago_are_left_alone",
+                                             "test_an_issue_that_is_closed_while_work_runs_loses_the_sign")),
                                App("test_labels_and_nothing_else"), App("test_a_comment_uses_the_operation_that_never_sends_twice")])
 
 
