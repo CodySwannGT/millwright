@@ -161,7 +161,7 @@ def near(found):
         titled, own = any(map(credential_text.near, at)), any(credential_text.near(piece.text) for piece in section)
         for piece in section:
             yield piece, titled or own or bool(above) and (piece.form in ("row", "code") or len(piece.text.split()) < 8)
-        if own and at:
+        if own:
             above.append(at)
 
     for piece in found:

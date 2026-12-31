@@ -165,13 +165,16 @@ def source_kind(file):
 
 def _beside(body):
     """The lines of code or settings that name a credential, and those around it that may hold its value."""
-    named, near, start, block = deque(sorted(credential_text.places(body))), set(), 0, False
+    named, near, start, block = deque(sorted(credential_text.places(body.replace("\\\n", "  ")))), set(), 0, False
+    goes_on = False  # Over the lines of one command.
     if named:
         for number, line in enumerate(body.splitlines(keepends=True), 1):
             start += len(line)
             block = block or "-----BEGIN" in line
-            if block or named and named[0] < start:
+            goes_on = goes_on or block or bool(named) and named[0] < start
+            if goes_on:
                 near.update(range(number - 1, number + 6))
+            goes_on = goes_on and line.rstrip().endswith("\\")
             block = block and "-----END" not in line
             while named and named[0] < start:
                 named.popleft()
