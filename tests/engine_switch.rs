@@ -518,6 +518,52 @@ fn created_files_follow_the_controller_umask() {
     );
 }
 
+/// `MW_HOME` through a symbolic link: Python's controller resolves it, so stored paths such as a
+/// project's mirrors name the real folder. Rust serves the same request with the same paths.
+#[test]
+fn a_linked_home_stores_resolved_paths() {
+    let dir = Scratch::new("linked");
+    let base = base(&dir.0, None);
+    let src = dir.0.join("src");
+    fs::create_dir(&src).unwrap();
+    fs::write(src.join("a.txt"), "hi\n").unwrap();
+    for args in [
+        &["init", "-q"][..],
+        &["add", "."],
+        &[
+            "-c",
+            "user.email=a@b",
+            "-c",
+            "user.name=n",
+            "commit",
+            "-qm",
+            "init",
+        ],
+    ] {
+        let ok = Command::new("git").args(args).current_dir(&src).status();
+        assert!(ok.unwrap().success());
+    }
+    for (name, py) in [("python", true), ("rust", false)] {
+        let home = twin(&base, name);
+        let link = dir.0.join(format!("{name}-link"));
+        std::os::unix::fs::symlink(&home, &link).unwrap();
+        let q = json!({"op": "project.adopt", "schema": 1, "request": "l-1",
+                       "args": {"id": "demo", "repos": {"app": src.to_str().unwrap()},
+                                "issue_ownership": "factory"}});
+        let reply: Value = serde_json::from_slice(&rpc(&link, &q, py)).unwrap();
+        assert_eq!(reply["ok"], true, "{reply}");
+        let real = fs::canonicalize(&home).unwrap();
+        assert_eq!(
+            reply["result"]["mirrors"]["app"],
+            json!(real.join("repos/demo/app.git").to_str().unwrap()),
+            "{name}"
+        );
+        if !py {
+            assert!(fallbacks(&home).is_empty(), "Rust served it");
+        }
+    }
+}
+
 /// A restricted worker request is Python's: served there with the same answer, and not recorded,
 /// because a caller other than the owner must not change the home.
 #[test]

@@ -150,6 +150,13 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
     ) {
         return Err(Decline::PythonOnly);
     }
+    // `Path(os.environ["MW_HOME"]).resolve()` (engine/controller.py): stored paths, such as a
+    // project's mirrors, name the resolved home even when MW_HOME passes through a symbolic link.
+    let resolved = home
+        .to_str()
+        .and_then(|h| ops::embedded::realpath_with(h, false).ok())
+        .ok_or(Decline::Inexact)?;
+    let home = resolved.as_path();
     let a = match q.get("args") {
         None => json!({}),
         Some(a) => a.clone(),
