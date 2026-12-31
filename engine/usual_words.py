@@ -1,8 +1,8 @@
 """Ordinary English words, so that a rule about passwords stays readable in a small project.
 
 Collected from words that at least two of this project's own documents use, with everyday words added. Never put a name
-or a product here. Everyday things and people also stand in `_NOUNS` of credential_text.py, so they are left out where a
-sentence gives a value.
+or a product here. Everyday things and people also stand in `_EVERYDAY` of credential_text.py, so near a
+password they stay only as a place or a time.
 """
 
 WORDS = frozenset("""
