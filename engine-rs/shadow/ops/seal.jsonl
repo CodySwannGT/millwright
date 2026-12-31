@@ -1,0 +1,11 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "archive"}}
+{"op": "backup", "schema": 1, "request": "bk-1", "args": {"output": "<<0:result.output>>", "recipient": "<<0:result.recipient>>"}}
+{"op": "backup", "schema": 1, "request": "bk-1", "args": {"output": "<<0:result.output>>", "recipient": "<<0:result.recipient>>"}}
+{"op": "restore", "schema": 1, "args": {"file": "<<0:result.file>>", "sha256": "<<0:result.sha256>>", "identity": "<<0:result.other>>"}}
+{"op": "restore", "schema": 1, "args": {"file": "<<0:result.file>>", "sha256": "0000000000000000000000000000000000000000000000000000000000000000", "identity": "<<0:result.identity>>"}}
+{"op": "restore.checked", "schema": 1, "args": {"file": "<<0:result.file>>", "sha256": "<<0:result.sha256>>", "identity": "<<0:result.identity>>", "snapshot_audit": {"count": "<<0:result.snapshot_audit.count>>", "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}
+{"op": "restore.checked", "schema": 1, "request": "rs-1", "args": {"file": "<<0:result.file>>", "sha256": "<<0:result.sha256>>", "identity": "<<0:result.identity>>", "snapshot_audit": "<<0:result.snapshot_audit>>"}}
+{"op": "restore.checked", "schema": 1, "request": "rs-1", "args": {"file": "<<0:result.file>>", "sha256": "<<0:result.sha256>>", "identity": "<<0:result.identity>>", "snapshot_audit": "<<0:result.snapshot_audit>>"}}
+{"op": "list", "schema": 1, "args": {"kind": "restore"}}
+{"op": "list", "schema": 1, "args": {"kind": "workspace"}}
+{"op": "status", "schema": 1, "args": {}}

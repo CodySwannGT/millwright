@@ -5,19 +5,30 @@
 //! there. `ops_health.monitor` serves `schedule.record` and `health*`, and `ops_retirement.plan`
 //! checks an `offboard` request before its export falls back.
 //!
-//! `backup` and `backup.staged` check their arguments, destinations or scratch plan and the writer
-//! record here; `restore` and `restore.checked` check the audit boundary, the fresh instance and
-//! the recovery identity. The archive work after those checks (`ops.seal_snapshot`,
-//! `ops.restore`) stays with Python for now:
-//! - an export's receipt carries the digest of age ciphertext, which differs on every run, so no
-//!   comparison can prove a Rust export; its `bytes` also depend on CPython's zlib stream, and
-//!   `capture_workspaces` needs `agents`, `delivery` and `workspace_storage`;
-//! - whether a restore needs `agents`, `delivery`, `workspace_storage`, `work` or
-//!   `ops_retirement` is known only after `age` has decrypted the archive, an effect no fallback
-//!   may follow.
+//! `backup`, `backup.staged` and `offboard` export as Python does: the SQLite online backup of
+//! `state.db` (the online backup API, as `sqlite3.Connection.backup`), the drafts
+//! (`capture_workspaces`), the manifest, then one tar (`pylib::tarfile_write`, Python's
+//! `tarfile` PAX writer: member order, pax records, modes, owners and float mtimes alike),
+//! compressed once with the system zlib that Python's `gzip` links (`pylib::gzip`, level 1) and
+//! piped to one `age -r RECIPIENT` per destination, with the same arguments and inherited
+//! environment as Python's `subprocess.Popen`. Restore decrypts with `age -d -i IDENTITY`,
+//! reads the archive with `backup_reader`, imports the three tables, relocates, invalidates
+//! and transfers the writer fence in Python's order.
 //!
-//! `capture_workspaces`, `relocate_workspaces`, `seal_snapshot` and `invalidate` serve only those
-//! paths and stay Python's with them. `pending_publications` is ported for `ops_health`.
+//! What cannot match byte for byte: age ciphertext (fresh keys and nonces on every run, in
+//! both); the gzip header's `int(time.time())`, which both read from the wall clock; the copied
+//! `state.db`, whose header records the writing SQLite library (Python links its own, Rust the
+//! bundled one), and the mtimes of the two files each export writes itself (`restore.json`,
+//! `state.db`).
+//!
+//! Falling back to Python: an export or restore goes to Python only while Python could redo it
+//! from scratch. A backup may fall back until it commits its request (`c.unlock()`); an offboard
+//! until it publishes its archive; a restore until it moves the staged directories into this
+//! home (decryption and extraction happen in a temporary directory removed on exit, the import
+//! in a transaction rolled back, and the fence is only read until then). Past those points an
+//! input Rust cannot hold exactly (`settled`) ends the request with ValueError instead. File
+//! names that are not UTF-8 under an exported directory send an export to Python before its
+//! first effect.
 //!
 //! Python draws invitation codes and worker credentials from `secrets.token_hex(32)`, not
 //! `core.uid`, so they are never reproducible; comparison fixtures avoid depending on them.
@@ -33,19 +44,24 @@
 //! PORTING.md ("HTTPS client").
 
 use super::Owner;
+use super::backup_snapshot::Frozen;
+use super::backup_storage::Material;
 use super::bitwarden;
 use super::ebs;
 use super::embedded::{os_error, realpath_with};
 use super::execution_firecracker::{uname, uuid_str};
+use super::ops_health::python_home;
 use super::ops_writer::{private, write};
 use crate::py;
 use crate::pylib::re::Regex;
+use crate::pylib::tarfile_write::TarWriter;
 use mw_core::{canonical, digest, sha256_hex};
 use mw_store::{Error, FALLBACK, Store, current_uid, now, require, safe, uid};
 use serde_json::{Map, Value, json};
 use std::fs;
 use std::io::Read;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::LazyLock;
@@ -79,11 +95,11 @@ pub const OWNER: Owner = Owner {
         "project.migrate",
         "migration.callback",
     ],
-    // Python's `offboard` and `restore` call `audit.verify` only after the archive machinery that
-    // is still pending here. `project.migrate` reaches `project.adopt` through `crate::call`, which
-    // hands the request to Python, before any effect, while `knowledge` is not in Rust; listing it
-    // here would keep every operation of this owner with Python.
-    calls: &[],
+    // `offboard` and `restore` call `audit.verify`. `project.migrate` reaches `project.adopt`
+    // through `crate::call`, which hands the request to Python, before any effect, while
+    // `knowledge` is not in Rust; listing it here would keep every operation of this owner with
+    // Python.
+    calls: &["audit.verify"],
     handle,
 };
 
@@ -92,6 +108,9 @@ static IDENTIFIER: LazyLock<Regex> =
 static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(secret://)?[a-zA-Z0-9_./:-]{1,200}"));
 static HASH: LazyLock<Regex> = LazyLock::new(|| Regex::new("[0-9a-f]{64}"));
 static RECIPIENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"age1[a-z0-9]+"));
+static FILE32: LazyLock<Regex> = LazyLock::new(|| Regex::new("[a-f0-9]{32}"));
+static PRIVATE_EXPORT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|/)(\.env(?:\..*)?|\.netrc|\.npmrc|id_rsa|.*\.pem)$"));
 
 fn hash(v: &Value) -> Result<String, Error> {
     digest(v).map_err(|_| Error::raised("ValueError"))
@@ -1331,8 +1350,706 @@ fn column(v: rusqlite::types::ValueRef) -> Result<Value, Error> {
     })
 }
 
-/// `backup(c, a, retire, staged)`: a consistent encrypted snapshot. Arguments are checked here;
-/// the export itself is Python's until its helper modules are in Rust.
+/// `Path(text)` as `str()` shows it: `pathlib` normalization of a Python string.
+fn pathlib(s: &str) -> PathBuf {
+    PathBuf::from(super::ops_writer::pathlib_str(s))
+}
+
+/// The components of a normalized POSIX path, with `/` as the first for an absolute one.
+fn path_parts(p: &Path) -> Vec<String> {
+    let s = super::ops_writer::pathlib_str(&text(p));
+    let mut out = Vec::new();
+    let rest = if let Some(r) = s.strip_prefix("//").filter(|r| !r.starts_with('/')) {
+        out.push("//".to_string());
+        r.to_string()
+    } else if let Some(r) = s.strip_prefix('/') {
+        out.push("/".to_string());
+        r.to_string()
+    } else {
+        s
+    };
+    out.extend(
+        rest.split('/')
+            .filter(|x| !x.is_empty() && *x != ".")
+            .map(str::to_string),
+    );
+    out
+}
+
+/// `a.is_relative_to(b)` for pathlib paths: `b`'s parts are a prefix of `a`'s.
+fn relative_to(a: &Path, b: &Path) -> Option<PathBuf> {
+    let (pa, pb) = (path_parts(a), path_parts(b));
+    if pb.len() > pa.len() || pa[..pb.len()] != pb[..] {
+        return None;
+    }
+    let rest = &pa[pb.len()..];
+    Some(PathBuf::from(if rest.is_empty() {
+        ".".to_string()
+    } else {
+        rest.join("/")
+    }))
+}
+
+/// `a / b` for pathlib paths: an absolute `b` replaces `a`.
+fn join(a: &Path, b: &str) -> PathBuf {
+    pathlib(&text(&a.join(b)))
+}
+
+/// `os.path.exists(p)`: false on any error.
+fn exists(p: &Path) -> bool {
+    fs::metadata(p).is_ok()
+}
+
+/// `digest(data)` of bytes.
+fn digest_bytes(data: &[u8]) -> String {
+    sha256_hex(data)
+}
+
+/// A string argument, as `str` values reach `Path(...)`: TypeError otherwise.
+fn string(v: &Value) -> Result<&str, Error> {
+    v.as_str().ok_or_else(|| Error::raised("TypeError"))
+}
+
+/// After the first effect Python could not repeat, no request may go to Python: an input Rust
+/// cannot hold exactly ends the request instead (see the module header).
+fn settled(e: Error) -> Error {
+    if e.code == FALLBACK {
+        Error::raised("ValueError")
+    } else {
+        e
+    }
+}
+
+/// `tempfile.mkdtemp(dir=parent)`: `tmpXXXXXXXX`, mode 0700, removed with its contents on drop
+/// (`TemporaryDirectory`).
+struct TempDir(Option<PathBuf>);
+
+impl TempDir {
+    fn new(parent: &Path) -> Result<TempDir, Error> {
+        let mut random = fs::File::open("/dev/urandom").map_err(|e| os_error(&e, None))?;
+        const NAME_CHARS: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789_";
+        for _ in 0..10000 {
+            let mut bytes = [0u8; 8];
+            random
+                .read_exact(&mut bytes)
+                .map_err(|e| os_error(&e, None))?;
+            let name: String = bytes
+                .iter()
+                .map(|b| NAME_CHARS[usize::from(*b) % NAME_CHARS.len()] as char)
+                .collect();
+            let path = parent.join(format!("tmp{name}"));
+            match fs::DirBuilder::new().mode(0o700).create(&path) {
+                Ok(()) => return Ok(TempDir(Some(path))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(os_error(&e, Some(&path))),
+            }
+        }
+        Err(Error::raised("FileExistsError"))
+    }
+
+    fn path(&self) -> &Path {
+        self.0.as_deref().expect("open temporary directory")
+    }
+
+    /// `TemporaryDirectory.cleanup()`.
+    fn close(&mut self) -> Result<(), Error> {
+        if let Some(p) = self.0.take() {
+            fs::remove_dir_all(&p).map_err(|e| os_error(&e, Some(&p)))?;
+        }
+        Ok(())
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        if let Some(p) = self.0.take() {
+            let _ = fs::remove_dir_all(p);
+        }
+    }
+}
+
+/// `path.mkdir(parents=True, exist_ok=True)` under the controller's umask 077.
+fn mkdirs(path: &Path) -> Result<(), Error> {
+    fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(path)
+        .map_err(|e| os_error(&e, Some(path)))
+}
+
+/// `path.write_bytes(data)` under the controller's umask 077 (a new file is 0600).
+fn write_bytes(path: &Path, data: &[u8]) -> Result<(), Error> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt;
+    let mut f = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| os_error(&e, Some(path)))?;
+    f.write_all(data).map_err(|e| os_error(&e, Some(path)))
+}
+
+fn chmod(path: &Path, mode: u32) -> Result<(), Error> {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode))
+        .map_err(|e| os_error(&e, Some(path)))
+}
+
+/// File names Rust handles only as text: any name under an exported directory that is not UTF-8
+/// sends the request to Python before the first effect.
+fn utf8_names(root: &Path) -> bool {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(read) = fs::read_dir(root) else {
+        return true;
+    };
+    for entry in read.flatten() {
+        if std::str::from_utf8(entry.file_name().as_bytes()).is_err() {
+            return false;
+        }
+        if entry.file_type().is_ok_and(|t| t.is_dir()) && !utf8_names(&entry.path()) {
+            return false;
+        }
+    }
+    true
+}
+
+/// `capture_workspaces(c, staging, workspaces, copies, material)`: copy permitted drafts,
+/// preserving the Git index under repos and validating each link.
+fn capture_workspaces(
+    c: &Store,
+    home: &Path,
+    staging: &Path,
+    workspaces: &[Value],
+    mut copies: Option<&mut Vec<(String, String)>>,
+    material: &mut Option<Material>,
+) -> Result<Map<String, Value>, Error> {
+    let mut hashes = Map::new();
+    let mut seen: Vec<(Value, String)> = Vec::new();
+    for w in workspaces {
+        if py::truthy(py::get(w, "removed", &Value::Null)?) {
+            continue;
+        }
+        let mut saved: Option<super::workspace_recovery::Source> = None;
+        let files = if py::truthy(py::get(w, "storage", &Value::Null)?) {
+            let (files, data) = super::workspace_storage::archive(c, w)?;
+            saved = Some(data);
+            files
+        } else {
+            super::delivery::validate(w, None)?;
+            super::agents::workspace_tree(w, None)?
+        };
+        let wid = string(py::item(w, "id")?)?.to_string();
+        let paths = py::item(w, "paths")?;
+        let Value::Object(path_map) = paths else {
+            return Err(Error::raised("AttributeError"));
+        };
+        for (repo, path) in path_map {
+            let src = pathlib(string(path)?);
+            let want = join(&join(&home.join("workspaces"), &wid), repo);
+            require(
+                realpath_with(&text(&src), false)? == want,
+                "UNSAFE_WORKSPACE",
+                "",
+            )?;
+            let ignored = super::delivery::git_bytes(
+                &text(&src),
+                &[
+                    "ls-files",
+                    "-z",
+                    "--others",
+                    "--ignored",
+                    "--exclude-standard",
+                ],
+                None,
+            )?;
+            require(
+                ignored.is_empty(),
+                "PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY",
+                "",
+            )?;
+            let copy = join(&join(&staging.join("workspaces"), &wid), repo);
+            let gitfile = fs::read(src.join(".git")).map_err(|e| os_error(&e, None))?;
+            if let Some(m) = material.as_mut() {
+                m.charge(&copy.join(".git"), gitfile.len() as u64)?;
+            }
+            mkdirs(&copy)?;
+            write_bytes(&copy.join(".git"), &gitfile)?;
+        }
+        let Value::Object(file_map) = &files else {
+            return Err(Error::raised("AttributeError"));
+        };
+        for (name, pair) in file_map {
+            let (expected, executable) = match pair {
+                Value::Array(p) if p.len() == 2 => (&p[0], &p[1]),
+                Value::Array(_) => return Err(Error::raised("ValueError")),
+                _ => return Err(Error::raised("TypeError")),
+            };
+            let Some((repo, rel)) = name.split_once('/') else {
+                return Err(Error::raised("ValueError"));
+            };
+            let base = string(py::value::getitem(paths, repo)?)?;
+            let src = join(&pathlib(base), rel);
+            let dest = join(&join(&join(&staging.join("workspaces"), &wid), repo), rel);
+            if let Some(copies) = copies.as_deref_mut() {
+                let content = json!([expected, executable]);
+                let relpath =
+                    text(&relative_to(&dest, staging).ok_or_else(|| Error::raised("ValueError"))?);
+                if let Some((_, first)) = seen.iter().find(|(k, _)| py::eq(k, &content)) {
+                    copies.push((relpath, first.clone()));
+                    continue;
+                }
+                seen.push((content, relpath));
+            }
+            let data = match &saved {
+                Some(source) => source
+                    .iter()
+                    .find(|(n, _, _)| n == name)
+                    .map(|(_, _, b)| b.clone())
+                    .ok_or_else(|| Error::raised("KeyError"))?,
+                None => fs::read(&src).map_err(|e| os_error(&e, None))?,
+            };
+            require(
+                py::eq(&json!(digest_bytes(&data)), expected),
+                "WORKSPACE_DRIFT",
+                "",
+            )?;
+            if let Some(m) = material.as_mut() {
+                m.charge(&dest, data.len() as u64)?;
+            }
+            mkdirs(&super::backup_storage::parent_of(&dest))?;
+            write_bytes(&dest, &data)?;
+            chmod(&dest, if py::truthy(executable) { 0o700 } else { 0o600 })?;
+        }
+        match &saved {
+            None => require(
+                py::eq(&super::agents::workspace_tree(w, None)?, &files),
+                "WORKSPACE_DRIFT",
+                "",
+            )?,
+            Some(source) => {
+                super::workspace_storage::inspect(c, w, &files, source)?;
+            }
+        }
+        hashes.insert(wid, json!(hash(&files)?));
+    }
+    Ok(hashes)
+}
+
+/// `relocate_workspaces(c, meta)`: rebind each restored checkout's Git link to this home.
+fn relocate_workspaces(c: &mut Store, home: &Path, meta: &Value) -> Result<(), Error> {
+    let old = pathlib(string(py::item(meta, "home")?)?);
+    for w in c.all("workspace")? {
+        if py::truthy(py::get(&w, "removed", &Value::Null)?) {
+            continue;
+        }
+        let wid = string(py::item(&w, "id")?)?.to_string();
+        let mut checksums = Map::new();
+        let Value::Object(paths) = py::item(&w, "paths")? else {
+            return Err(Error::raised("AttributeError"));
+        };
+        for (repo, path) in paths {
+            let root = pathlib(string(path)?);
+            let gitfile = root.join(".git");
+            let want = join(&join(&home.join("workspaces"), &wid), repo);
+            let same = realpath_with(&text(&root), false)? == want && {
+                let data = fs::read(&gitfile).map_err(|e| os_error(&e, None))?;
+                let recorded = py::value::getitem(py::item(&w, "metadata")?, repo)?;
+                py::eq(&json!(digest_bytes(&data)), recorded)
+            };
+            require(same, "WORKSPACE_DRIFT", "")?;
+            let link_text =
+                py::decode(&fs::read(&gitfile).map_err(|e| os_error(&e, None))?)?.to_string();
+            let stripped = py::strip(&link_text);
+            let old_dir = pathlib(stripped.strip_prefix("gitdir: ").unwrap_or(stripped));
+            let rel = relative_to(&old_dir, &old).ok_or_else(|| Error::raised("ValueError"))?;
+            let new_dir = join(home, &text(&rel));
+            let resolved = realpath_with(&text(&new_dir), false)?;
+            let parent_name = path_parts(&super::backup_storage::parent_of(&new_dir))
+                .last()
+                .cloned()
+                .unwrap_or_default();
+            require(
+                relative_to(&resolved, &home.join("repos")).is_some() && parent_name == "worktrees",
+                "UNSAFE_WORKSPACE",
+                "",
+            )?;
+            let link = new_dir.join("gitdir");
+            let recorded =
+                py::decode(&fs::read(&link).map_err(|e| os_error(&e, None))?)?.to_string();
+            let inner = relative_to(&gitfile, home).ok_or_else(|| Error::raised("ValueError"))?;
+            require(
+                py::strip(&recorded) == text(&join(&old, &text(&inner))),
+                "UNSAFE_WORKSPACE",
+                "",
+            )?;
+            write(
+                &gitfile,
+                format!("gitdir: {}\n", text(&new_dir)).as_bytes(),
+                false,
+            )?;
+            write(&link, format!("{}\n", text(&gitfile)).as_bytes(), false)?;
+            let data = fs::read(&gitfile).map_err(|e| os_error(&e, None))?;
+            checksums.insert(repo.clone(), json!(digest_bytes(&data)));
+        }
+        let mut w = py::merge(&w, json!({"metadata": checksums}));
+        let recorded = || -> Result<Value, Error> {
+            Ok(py::value::getitem(py::item(meta, "workspaces")?, &wid)?.clone())
+        };
+        if py::truthy(py::get(&w, "storage", &Value::Null)?) {
+            w = super::workspace_storage::relocated(c, &w, &recorded()?)?;
+        }
+        let w = c.put("workspace", &wid, &object(w), None)?;
+        if !py::truthy(py::get(&w, "storage", &Value::Null)?) {
+            super::delivery::validate(&w, None)?;
+        }
+        let tree = super::agents::workspace_tree(&w, None)?;
+        require(
+            py::eq(&json!(hash(&tree)?), &recorded()?),
+            "WORKSPACE_DRIFT",
+            "",
+        )?;
+    }
+    Ok(())
+}
+
+/// `invalidate(c)`: a restored or retired registry keeps no live authority.
+fn invalidate(c: &mut Store) -> Result<(), Error> {
+    let old = c.need("system", "instance")?;
+    c.put(
+        "system",
+        "instance",
+        &object(py::merge(
+            &old,
+            json!({"paused": true, "autonomous": false}),
+        )),
+        None,
+    )?;
+    let id = |r: &Value| -> Result<String, Error> { Ok(string(py::item(r, "id")?)?.to_string()) };
+    for kind in ["binding", "invitation", "access"] {
+        for r in c.all(kind)? {
+            c.delete(kind, &id(&r)?)?;
+        }
+    }
+    for g in c.all("grant")? {
+        c.put(
+            "grant",
+            &id(&g)?,
+            &object(py::merge(&g, json!({"enabled": false}))),
+            None,
+        )?;
+    }
+    for route in c.all("route")? {
+        c.put(
+            "route",
+            &id(&route)?,
+            &object(py::merge(&route, json!({"enabled": false}))),
+            None,
+        )?;
+    }
+    // Restored gateway paths and Git URLs identify past targets. Reconnect
+    // explicitly before asking the replacement to use them.
+    for app in c.all("github_app")? {
+        if py::truthy(py::item(&app, "enabled")?) {
+            c.put(
+                "github_app",
+                &id(&app)?,
+                &object(py::merge(&app, json!({"enabled": false}))),
+                None,
+            )?;
+        }
+    }
+    for remote in c.all("git_remote")? {
+        if py::truthy(py::get(&remote, "enabled", &Value::Bool(true))?)
+            || py::truthy(py::item(&remote, "actions")?)
+        {
+            c.put(
+                "git_remote",
+                &id(&remote)?,
+                &object(py::merge(&remote, json!({"enabled": false, "actions": []}))),
+                None,
+            )?;
+        }
+    }
+    for login in c.all("login")? {
+        c.delete("login", &id(&login)?)?;
+    }
+    for profile in c.all("profile")? {
+        if !py::eq(
+            py::get(&profile, "provider", &Value::Null)?,
+            &json!("offline"),
+        ) {
+            c.put(
+                "profile",
+                &id(&profile)?,
+                &object(py::merge(
+                    &profile,
+                    json!({"enabled": false, "authorized": false}),
+                )),
+                None,
+            )?;
+        }
+    }
+    for w in c.all("worker")? {
+        // `w["generation"] + 1`, as Python adds an int, a bool or a float.
+        let next = match py::item(&w, "generation")? {
+            Value::Bool(b) => json!(i64::from(*b) + 1),
+            Value::Number(n) if n.is_f64() => json!(n.as_f64().unwrap_or(0.0) + 1.0),
+            Value::Number(n) => match n.as_i64().and_then(|g| g.checked_add(1)) {
+                Some(g) => json!(g),
+                None => return Err(Error::new(FALLBACK, "worker generation beyond 64 bits")),
+            },
+            _ => return Err(Error::raised("TypeError")),
+        };
+        let local = py::eq(py::item(&w, "id")?, &json!("local"));
+        c.put(
+            "worker",
+            &id(&w)?,
+            &object(py::merge(
+                &w,
+                json!({"generation": next, "qualified": false, "enabled": local}),
+            )),
+            None,
+        )?;
+    }
+    for r in c.all("attempt")? {
+        if py::eq(py::get(&r, "state", &Value::Null)?, &json!("active")) {
+            let t = c.need_value("ticket", py::item(&r, "ticket")?)?;
+            let mut cp = py::get(&t, "checkpoint", &Value::Null)?.clone();
+            let w = c.get_id("workspace", py::item(&r, "id")?)?;
+            if let Some(w) = w
+                && !py::truthy(py::get(&w, "removed", &Value::Null)?)
+            {
+                cp = json!(super::agents::snapshot(c, &t, &r)?);
+            }
+            super::work::finish(
+                c,
+                &r,
+                "suspended",
+                &json!("restore requires reconciliation"),
+                json!({"hold": true, "checkpoint": cp}),
+            )?;
+        }
+    }
+    for r in c.all("ticket")? {
+        if !py::truthy(py::get(&r, "attempt", &Value::Null)?) {
+            continue;
+        }
+        let state = py::item(&r, "state")?;
+        let finished = ["closed", "completed", "cancelled", "done"]
+            .iter()
+            .any(|s| py::eq(state, &json!(s)));
+        if !finished {
+            c.put(
+                "ticket",
+                &id(&r)?,
+                &object(py::merge(
+                    &r,
+                    json!({"state": "suspended", "attempt": null,
+                           "hold": "restore requires reconciliation"}),
+                )),
+                None,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// The standard input of one `age -r` encryptor, buffered as Popen's `stdin` (an
+/// `io.BufferedWriter` of `io.DEFAULT_BUFFER_SIZE`).
+struct Encryptor {
+    child: std::process::Child,
+    stdin: Option<std::io::BufWriter<std::process::ChildStdin>>,
+}
+
+/// `Stream.write`: every encryptor sees the same bytes, in order; the first failure ends it.
+struct Fanout<'a>(&'a mut [Encryptor]);
+
+impl std::io::Write for Fanout<'_> {
+    fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+        for e in self.0.iter_mut() {
+            match e.stdin.as_mut() {
+                Some(stdin) => stdin.write_all(data)?,
+                // A write to a closed file: Python's ValueError, never reached here.
+                None => return Err(std::io::Error::other("write to closed file")),
+            }
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// An output staged beside its destination: `tempfile.NamedTemporaryFile(dir=path.parent)`,
+/// removed when dropped (the published archive keeps its own link).
+struct Staged {
+    file: fs::File,
+    name: PathBuf,
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.name);
+    }
+}
+
+/// `int(time.time())` for the gzip header, which Python reads from the wall clock even in
+/// comparisons.
+fn wall_clock() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// `seal_snapshot(snapshot, destinations)`: compress once. Each encryptor sees the same bytes and
+/// only its own recipient.
+fn seal_snapshot(
+    snapshot: &mut dyn Frozen,
+    destinations: &[(PathBuf, String)],
+) -> Result<Value, Error> {
+    use std::io::{Seek, SeekFrom, Write as _};
+    let mut outputs: Vec<Staged> = Vec::new();
+    for (path, _) in destinations {
+        let directory = super::backup_storage::parent_of(path);
+        let (file, name) = super::ops_writer::named_temporary(&directory, "tmp")?;
+        outputs.push(Staged { file, name });
+    }
+    let mut encryptors: Vec<Encryptor> = Vec::new();
+    let sealed = (|| -> Result<(), Error> {
+        for ((_, recipient), out) in destinations.iter().zip(&outputs) {
+            let stdout = out.file.try_clone().map_err(|e| os_error(&e, None))?;
+            let mut child = Command::new("age")
+                .args(["-r", recipient])
+                .stdin(Stdio::piped())
+                .stdout(Stdio::from(stdout))
+                .spawn()
+                .map_err(|e| os_error(&e, Some(Path::new("age"))))?;
+            let stdin = child.stdin.take().map(|s| {
+                std::io::BufWriter::with_capacity(crate::pylib::gzip::DEFAULT_BUFFER_SIZE, s)
+            });
+            encryptors.push(Encryptor { child, stdin });
+        }
+        {
+            let mut fanout = Fanout(&mut encryptors);
+            let mut gz = crate::pylib::gzip::GzipWriter::new(&mut fanout, 1, wall_clock())
+                .map_err(|e| crate::py::os_error(&e))?;
+            // `with GzipFile(...)`: its exit writes the trailer even when draining failed; an
+            // error there replaces the one in flight.
+            let drained = snapshot.drain(&mut gz);
+            let closed = gz.close().map_err(|e| crate::py::os_error(&e));
+            match (drained, closed) {
+                (_, Err(e)) | (Err(e), Ok(())) => return Err(e),
+                (Ok(()), Ok(())) => {}
+            }
+        }
+        for e in encryptors.iter_mut() {
+            if let Some(mut stdin) = e.stdin.take() {
+                stdin.flush().map_err(|e| crate::py::os_error(&e))?;
+            }
+        }
+        let mut ok = true;
+        for e in encryptors.iter_mut() {
+            let status = e.child.wait().map_err(|e| os_error(&e, None))?;
+            if !status.success() {
+                ok = false;
+                break;
+            }
+        }
+        require(ok, "ENCRYPTION_FAILED", "")
+    })();
+    // Popen.__exit__ for each encryptor, last first: close its input (a failed flush replaces
+    // the error in flight), then wait.
+    let mut sealed = sealed;
+    for e in encryptors.iter_mut().rev() {
+        if let Some(mut stdin) = e.stdin.take()
+            && let Err(err) = stdin.flush()
+        {
+            sealed = Err(crate::py::os_error(&err));
+        }
+        let _ = e.child.wait();
+    }
+    sealed?;
+    let mut receipts: Vec<Value> = Vec::new();
+    for ((path, recipient), out) in destinations.iter().zip(outputs.iter_mut()) {
+        out.file.sync_all().map_err(|e| os_error(&e, None))?;
+        let size = out.file.metadata().map_err(|e| os_error(&e, None))?.len();
+        out.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| os_error(&e, None))?;
+        let mut head = Vec::new();
+        (&mut out.file)
+            .take(22)
+            .read_to_end(&mut head)
+            .map_err(|e| os_error(&e, None))?;
+        require(head == b"age-encryption.org/v1\n", "ENCRYPTION_FAILED", "")?;
+        out.file
+            .seek(SeekFrom::Start(0))
+            .map_err(|e| os_error(&e, None))?;
+        let checksum = file_digest(&mut out.file)?;
+        receipts.push(json!({
+            "output": text(path), "bytes": size, "sha256": checksum, "recipient": recipient,
+        }));
+    }
+    // Publish the retained file last. Never replace an existing archive.
+    for (receipt, out) in receipts.iter().zip(&outputs).rev() {
+        let target = string(&receipt["output"])?;
+        fs::hard_link(&out.name, target).map_err(|e| os_error(&e, None))?;
+    }
+    if receipts.len() == 2 {
+        let rehearsal = json!({"bytes": receipts[1]["bytes"], "sha256": receipts[1]["sha256"]});
+        receipts[0]["rehearsal"] = rehearsal;
+    }
+    Ok(receipts.swap_remove(0))
+}
+
+/// `hashlib.file_digest(f, "sha256").hexdigest()` from the current position.
+fn file_digest(f: &mut fs::File) -> Result<String, Error> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 1 << 18];
+    loop {
+        let n = match f.read(&mut buf) {
+            Ok(n) => n,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(os_error(&e, None)),
+        };
+        if n == 0 {
+            break;
+        }
+        h.update(&buf[..n]);
+    }
+    Ok(h.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// `sqlite3.connect(src).backup(sqlite3.connect(dst))` and the reads Python makes on the copy.
+fn copy_database(src: &Path, dst: &Path) -> Result<rusqlite::Connection, Error> {
+    let sql = |e: rusqlite::Error| py::sql_error(e);
+    // `sqlite3.connect` creates the copy under the controller's umask 077.
+    write_bytes(dst, b"")?;
+    let from = rusqlite::Connection::open(src).map_err(sql)?;
+    let _ = from.busy_timeout(Duration::from_secs(5));
+    let mut to = rusqlite::Connection::open(dst).map_err(sql)?;
+    let _ = to.busy_timeout(Duration::from_secs(5));
+    {
+        let backup = rusqlite::backup::Backup::new(&from, &mut to).map_err(sql)?;
+        // Python's `Connection.backup(pages=-1)`: every page in one step, waiting 250 ms while
+        // the source is busy or locked.
+        loop {
+            match backup.step(-1).map_err(sql)? {
+                rusqlite::backup::StepResult::Done => break,
+                rusqlite::backup::StepResult::More => {}
+                _ => std::thread::sleep(Duration::from_millis(250)),
+            }
+        }
+    }
+    Ok(to)
+}
+
+/// `backup(c, a, retire, staged)`: a consistent encrypted snapshot.
 fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value, Error> {
     let has = |k: &str| a.get(k).is_some();
     if has("expansion") {
@@ -1351,6 +2068,8 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
         "INVALID_SCRATCH",
         "",
     )?;
+    let home = python_home(c);
+    let mut policy = Value::Null;
     if retire {
         require(
             json!(c.instance) == *py::item(a, "instance")?,
@@ -1362,18 +2081,29 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
             .iter()
             .any(|r| r.get("state").is_some_and(|s| s == "active"));
         require(!active, "DRAIN_FIRST", "")?;
-        super::ops_retirement::plan(c, a)?;
-        // `ops_writer.exclusive(c._writer_lock)` and the export are Python's (see the header);
-        // nothing outside the database has changed so far.
-        return Err(crate::pending("ops.seal_snapshot"));
+        policy = super::ops_retirement::plan(c, a)?;
     }
+    // Names Rust cannot carry as text go to Python before any effect (see the module header).
+    if !BACKUP_DIRS.iter().all(|n| utf8_names(&home.join(n))) {
+        return Err(Error::new(
+            FALLBACK,
+            "a file name under an export root is not UTF-8",
+        ));
+    }
+    if retire {
+        let lock = c
+            .writer_lock()
+            .ok_or_else(|| Error::raised("AttributeError"))?;
+        super::ops_writer::exclusive(lock)?;
+    }
+    let mut destinations = Vec::new();
     if staged {
         super::backup_storage::check_plan(&c.home, py::item(a, "scratch")?)?;
     } else {
-        backup_destinations(c, a, retire)?;
+        destinations = backup_destinations(c, a, retire)?;
     }
     let auth = private(&c.home.join("writer.json"))?;
-    let _auth = match py::json::loads_str(&auth) {
+    let auth = match py::json::loads_str(&auth) {
         Ok(v) => v,
         Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
         Err(py::json::Loads::Unrepresentable) => {
@@ -1383,15 +2113,373 @@ fn backup(c: &mut Store, a: &Value, retire: bool, staged: bool) -> Result<Value,
             ));
         }
     };
-    // The export itself (staging, draft capture, tar, gzip and age) is not in Rust yet; see the
-    // module header. Nothing outside the database has changed so far.
-    Err(crate::pending("ops.seal_snapshot"))
+    let mut staging = TempDir::new(&c.home)?;
+    let p = staging.path().to_path_buf();
+    let mut material = match a.get("material") {
+        Some(plan) => Some(Material::new(&p, plan)?),
+        None => None,
+    };
+    let sql = |e: rusqlite::Error| py::sql_error(e);
+    let src_path = c.home.join("state.db");
+    let mut size = 0u64;
+    if let Some(m) = material.as_mut() {
+        let src = rusqlite::Connection::open(&src_path).map_err(sql)?;
+        let pages: i64 = src
+            .query_row("pragma page_count", [], |r| r.get(0))
+            .map_err(sql)?;
+        let page_size: i64 = src
+            .query_row("pragma page_size", [], |r| r.get(0))
+            .map_err(sql)?;
+        size = (pages * page_size) as u64;
+        m.charge(&p.join("state.db"), size)?;
+    }
+    let dst = copy_database(&src_path, &p.join("state.db"))?;
+    if material.is_some() {
+        let copied = fs::metadata(p.join("state.db"))
+            .map_err(|e| os_error(&e, None))?
+            .len();
+        require(copied == size, "MATERIAL_CHANGED", "")?;
+    }
+    let reader: i64 = dst
+        .query_row("pragma user_version", [], |r| r.get(0))
+        .map_err(sql)?;
+    let fenced = reader >= 2;
+    let workspaces = c.all("workspace")?;
+    let mut generations = None;
+    if !retire {
+        // The shared writer fence still excludes restore and retirement. Keep scheduler
+        // ticks and health probes live during secret scanning, draft copy and archiving.
+        generations = Some(super::backup_snapshot::inventory(&c.home, BACKUP_DIRS)?);
+        c.unlock()?;
+    }
+    // From here on Python's retry would find a committed request (or, when retiring, an
+    // export under way): every failure is final.
+    let result = (|| -> Result<(Value, Map<String, Value>), Error> {
+        let check: String = dst
+            .query_row("pragma integrity_check", [], |r| r.get(0))
+            .map_err(sql)?;
+        require(check == "ok", "DB_INTEGRITY", "")?;
+        let mut boundary = Value::Null;
+        if !retire {
+            // The live log can advance after unlock. Use the frozen copy.
+            let count: i64 = dst
+                .query_row("select count(*) from events", [], |r| r.get(0))
+                .map_err(sql)?;
+            let head: Option<String> = dst
+                .query_row(
+                    "select hash from events order by seq desc limit 1",
+                    [],
+                    |r| r.get(0),
+                )
+                .map(Some)
+                .or_else(|e| match e {
+                    rusqlite::Error::QueryReturnedNoRows => Ok(None),
+                    e => Err(sql(e)),
+                })?;
+            require(count != 0 && head.is_some(), "audit_corrupt", "")?;
+            boundary = json!({"count": count, "head": head});
+        }
+        drop(dst);
+        if staged {
+            // Even opening a second filesystem can block. Keep every access after unlock.
+            let destinations = backup_destinations(c, a, retire)?;
+            let scratch = py::item(a, "scratch")?;
+            super::backup_storage::stage(&c.home, scratch, |snapshot| {
+                snapshot.reserve()?;
+                let block = super::backup_storage::fstatvfs(snapshot.stream.as_raw_fd())?.0;
+                export(
+                    c,
+                    a,
+                    &home,
+                    &auth,
+                    &policy,
+                    retire,
+                    &mut staging,
+                    &workspaces,
+                    &mut material,
+                    reader,
+                    fenced,
+                    generations.as_ref(),
+                    boundary,
+                    snapshot,
+                    Some(block),
+                    &destinations,
+                )
+            })
+        } else {
+            let mut snapshot = super::backup_snapshot::FrozenTar::new(&c.home);
+            export(
+                c,
+                a,
+                &home,
+                &auth,
+                &policy,
+                retire,
+                &mut staging,
+                &workspaces,
+                &mut material,
+                reader,
+                fenced,
+                generations.as_ref(),
+                boundary,
+                &mut snapshot,
+                None,
+                &destinations,
+            )
+        }
+    })();
+    drop(staging);
+    // A backup has committed its request; an offboard has published nothing before sealing
+    // (`export` settles its own errors from there), so Python may still serve it from scratch.
+    let (receipt, exported) = result.map_err(|e| if retire { e } else { settled(e) })?;
+    let after = (|| -> Result<Value, Error> {
+        c.lock()?;
+        let rec = c.put("backup", &uid(), &object(receipt), None)?;
+        if !retire {
+            return Ok(rec);
+        }
+        retire_writer(c, &home, &rec, &auth, &policy, &Value::Object(exported))
+    })();
+    after.map_err(settled)
 }
 
-/// `restore(c, a, checked)`: fresh host only. Arguments and the recovery identity are checked
-/// here; decryption and import are Python's until their helper modules are in Rust.
+/// The rest of an offboard once its export is published: retire the registry, then hand the
+/// writer fence to the retirement record and remove the credentials.
+fn retire_writer(
+    c: &mut Store,
+    home: &Path,
+    rec: &Value,
+    auth: &Value,
+    policy: &Value,
+    exported: &Value,
+) -> Result<Value, Error> {
+    let sha = string(py::item(rec, "sha256")?)?.to_string();
+    invalidate(c)?;
+    let pid = string(py::item(policy, "id")?)?.to_string();
+    c.put(
+        "retirement",
+        &pid,
+        &object(py::merge(policy, json!({"archive": sha}))),
+        None,
+    )?;
+    crate::call(c, "audit.verify", &json!({}))?;
+    let grants = c.all("grant")?;
+    let auth_path = pathlib(string(py::item(auth, "path")?)?);
+    let owner = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&auth_path)
+        .map_err(|e| os_error(&e, Some(&auth_path)))?;
+    let prior = hash(py::item(auth, "token")?)?;
+    let same = {
+        let lock = c
+            .writer_lock()
+            .ok_or_else(|| Error::raised("AttributeError"))?;
+        let (a, b) = (
+            lock.metadata().map_err(|e| os_error(&e, None))?,
+            owner.metadata().map_err(|e| os_error(&e, None))?,
+        );
+        a.dev() == b.dev() && a.ino() == b.ino()
+    };
+    require(
+        same && super::ops_writer::current(&owner, &auth_path)? == prior.as_bytes(),
+        "WRITER_FENCED",
+        "",
+    )?;
+    let store: &Store = c;
+    let mut commit = || store.unlock();
+    super::ops_writer::transfer(
+        &owner,
+        &auth_path,
+        prior.as_bytes(),
+        &format!("retired:{prior}"),
+        &sha,
+        Some(&mut commit),
+        || {
+            let directory = home.join("keys");
+            require(
+                realpath_with(&text(&directory), false)? == directory,
+                "UNSAFE_CREDENTIAL",
+                "",
+            )?;
+            for g in &grants {
+                let file = string(py::item(g, "file")?)?;
+                require(FILE32.fullmatch(file).is_some(), "UNSAFE_CREDENTIAL", "")?;
+                match fs::remove_file(directory.join(file)) {
+                    Ok(()) => {}
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(os_error(&e, None)),
+                }
+            }
+            super::ops_retirement::seal(store, rec, auth, policy, exported)
+        },
+    )
+}
+
+/// The export itself, inside the staging directory and the frozen stream: drafts, manifest,
+/// tar, the snapshot check and encryption. Returns the receipt, or `[receipt, exported]` when
+/// retiring.
+#[allow(clippy::too_many_arguments)]
+fn export(
+    c: &Store,
+    a: &Value,
+    home: &Path,
+    auth: &Value,
+    policy: &Value,
+    retire: bool,
+    staging: &mut TempDir,
+    workspaces: &[Value],
+    material: &mut Option<Material>,
+    reader: i64,
+    fenced: bool,
+    generations: Option<&std::collections::BTreeMap<PathBuf, super::backup_snapshot::Generation>>,
+    boundary: Value,
+    snapshot: &mut dyn Frozen,
+    block: Option<u64>,
+    destinations: &[(PathBuf, String)],
+) -> Result<(Value, Map<String, Value>), Error> {
+    let p = staging.path().to_path_buf();
+    let mut copies: Vec<(String, String)> = Vec::new();
+    let hashes = capture_workspaces(
+        c,
+        home,
+        &p,
+        workspaces,
+        if retire { None } else { Some(&mut copies) },
+        material,
+    )?;
+    let schema = if fenced {
+        reader + 1
+    } else if !copies.is_empty() {
+        2
+    } else {
+        1
+    };
+    let mut manifest = json!({
+        "schema": schema, "instance": c.instance, "workspaces": hashes,
+        "home": text(home), "authority": py::item(auth, "path")?,
+        "retirement": policy, "fence": hash(py::item(auth, "token")?)?,
+    });
+    if !copies.is_empty() || fenced {
+        let mut m = Map::new();
+        for (dest, source) in &copies {
+            m.insert(dest.clone(), json!(source));
+        }
+        manifest["copies"] = Value::Object(m);
+    }
+    let manifest = canonical(&manifest).map_err(|_| Error::raised("ValueError"))?;
+    if let Some(m) = material.as_mut() {
+        m.charge(&p.join("restore.json"), manifest.len() as u64)?;
+    }
+    write_bytes(&p.join("restore.json"), manifest.as_bytes())?;
+    if let Some(m) = material.as_ref() {
+        m.check(0)?;
+    }
+    let mut exported = Map::new();
+    let mut sink = |data: &[u8]| -> Result<(), Error> { snapshot.write(data).map(|_| ()) };
+    let mut tf = TarWriter::new(&mut sink);
+    let members = (|| -> Result<Vec<super::backup_storage::Member>, Error> {
+        for n in ["restore.json", "state.db"] {
+            tf.add(&p.join(n), n.as_bytes(), true)?;
+        }
+        for n in BACKUP_DIRS {
+            let origin = if *n == "workspaces" { &p } else { home };
+            let base = origin.join(n);
+            if !exists(&base) {
+                continue;
+            }
+            // `[base, *base.rglob("*")]`: the whole listing first, then the files.
+            let mut found: Vec<(PathBuf, Vec<u8>)> = vec![(base.clone(), n.as_bytes().to_vec())];
+            super::ops_retirement::rglob(&base, &mut |path, rel| {
+                let mut name = n.as_bytes().to_vec();
+                for part in rel {
+                    name.push(b'/');
+                    name.extend_from_slice(part);
+                }
+                found.push((path.to_path_buf(), name));
+                Ok(())
+            })?;
+            for (f, rel) in found {
+                let regular = fs::metadata(&f).is_ok_and(|m| m.is_file())
+                    && !fs::symlink_metadata(&f).is_ok_and(|m| m.file_type().is_symlink());
+                if !regular {
+                    continue;
+                }
+                let name = String::from_utf8_lossy(&rel).into_owned();
+                require(
+                    PRIVATE_EXPORT.search(&name).is_none(),
+                    "PRIVATE_FILES_REQUIRE_SEPARATE_CUSTODY",
+                    "",
+                )?;
+                if retire {
+                    exported.insert(name.clone(), json!(super::ops_retirement::sha(&f)?));
+                }
+                tf.add(&f, &rel, false)?;
+            }
+        }
+        tf.close()?;
+        Ok(tf
+            .members
+            .iter()
+            .map(|m| super::backup_storage::Member {
+                name: String::from_utf8_lossy(&m.name).into_owned(),
+                size: m.size,
+                isfile: m.isfile(),
+            })
+            .collect())
+    })();
+    drop(tf);
+    let members = members?;
+    let mut expanded = None;
+    if let Some(expansion) = a.get("expansion") {
+        // Only a staged export, whose scratch stream gave `block`, accepts an expansion plan.
+        let block = block.ok_or_else(|| Error::raised("AttributeError"))?;
+        expanded = Some(super::backup_storage::expansion(
+            &members,
+            &copies,
+            block,
+            py::item(expansion, "limit")?,
+        )?);
+    }
+    // The database and the files must describe a single point in time. Never publish
+    // an export spanning a change. Writes after this check belong to the next export.
+    if let Some(before) = generations {
+        require(
+            *before == super::backup_snapshot::inventory(&c.home, BACKUP_DIRS)?,
+            "SNAPSHOT_CHANGED",
+            "",
+        )?;
+    }
+    if let Some(m) = material.as_ref() {
+        m.check(0)?;
+    }
+    staging.close()?;
+    // Publishing the archive cannot be repeated by Python.
+    let mut receipt = seal_snapshot(snapshot, destinations).map_err(settled)?;
+    if !retire {
+        receipt["snapshot_audit"] = boundary;
+    }
+    if let Some(m) = material.as_ref() {
+        receipt["material"] = json!({
+            "plan": hash(py::item(a, "material")?)?,
+            "bytes": u64::try_from(m.used).map_err(|_| Error::raised("OverflowError"))?,
+        });
+    }
+    if let Some(bytes) = expanded {
+        receipt["expansion"] = json!({
+            "plan": hash(py::item(a, "expansion")?)?,
+            "bytes": u64::try_from(bytes).map_err(|_| Error::raised("OverflowError"))?,
+        });
+    }
+    if let Some(scratch) = a.get("scratch") {
+        receipt["scratch"] = json!({"plan": hash(scratch)?, "bytes": snapshot.tell()});
+    }
+    Ok((receipt, exported))
+}
+
+/// `restore(c, a, checked)`: fresh host only.
 fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
-    let expected = py::get(a, "snapshot_audit", &Value::Null)?;
+    let expected = py::get(a, "snapshot_audit", &Value::Null)?.clone();
     if checked || a.get("snapshot_audit").is_some() {
         let ok = expected.as_object().is_some_and(|m| {
             m.len() == 2
@@ -1408,14 +2496,361 @@ fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
         && c.all("grant")?.is_empty()
         && c.all("restore")?.is_empty();
     require(fresh, "FRESH_INSTANCE_REQUIRED", "")?;
-    let identity = pypath(py::item(a, "identity")?)?;
+    let identity = pathlib(&text(&pypath(py::item(a, "identity")?)?));
     private(&identity)?;
-    // Decryption and import are not in Rust yet; see the module header. Nothing outside the
-    // database has changed so far.
-    Err(crate::pending("ops.restore"))
+    let home = python_home(c);
+    let mut tmp = TempDir::new(&c.home)?;
+    let p = tmp.path().to_path_buf();
+    let result = restore_from(c, a, &expected, &identity, &home, &p);
+    let cleanup = tmp.close();
+    let value = result?;
+    cleanup?;
+    Ok(value)
 }
 
-/// Python's `sys.executable`: the `python3` the controller runs on.
+/// The body of `restore` inside its temporary directory.
+fn restore_from(
+    c: &mut Store,
+    a: &Value,
+    expected: &Value,
+    identity: &Path,
+    home: &Path,
+    p: &Path,
+) -> Result<Value, Error> {
+    use std::io::{Seek, SeekFrom};
+    use std::os::unix::fs::OpenOptionsExt;
+    // Hash and decrypt through the same descriptor without retaining the archive in RAM.
+    let file = pathlib(&text(&pypath(py::item(a, "file")?)?));
+    let mut data = fs::File::open(&file).map_err(|e| os_error(&e, Some(&file)))?;
+    let out = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(p.join("backup.tgz"))
+        .map_err(|e| os_error(&e, None))?;
+    let changed = {
+        let m = data.metadata().map_err(|e| os_error(&e, None))?;
+        (m.ctime(), m.ctime_nsec())
+    };
+    let sha = file_digest(&mut data)?;
+    require(
+        py::eq(&json!(sha), py::item(a, "sha256")?),
+        "BACKUP_MISMATCH",
+        "",
+    )?;
+    data.seek(SeekFrom::Start(0))
+        .map_err(|e| os_error(&e, None))?;
+    let status = Command::new("age")
+        .arg("-d")
+        .arg("-i")
+        .arg(identity)
+        .stdin(Stdio::from(
+            data.try_clone().map_err(|e| os_error(&e, None))?,
+        ))
+        .stdout(Stdio::from(out))
+        .stderr(Stdio::null())
+        .status()
+        .map_err(|e| os_error(&e, Some(Path::new("age"))))?;
+    if !status.success() {
+        return Err(Error::new(
+            "BACKUP_DECRYPTION_FAILED",
+            "Verify the archive and recovery identity.",
+        ));
+    }
+    let now_changed = {
+        let m = data.metadata().map_err(|e| os_error(&e, None))?;
+        (m.ctime(), m.ctime_nsec())
+    };
+    require(now_changed == changed, "BACKUP_MISMATCH", "")?;
+    drop(data);
+    super::backup_reader::contents(&p.join("backup.tgz"), |tf| {
+        use std::os::unix::ffi::OsStrExt;
+        while let Some(ent) = tf.next()? {
+            let parts = crate::pylib::tarfile::parts(&ent.name);
+            let Some(first) = parts.first() else {
+                return Err(Error::raised("IndexError"));
+            };
+            let allowed = BACKUP_DIRS.iter().any(|d| d.as_bytes() == *first)
+                || *first == b"state.db"
+                || *first == b"restore.json";
+            require(
+                allowed && !parts.contains(&&b".."[..]) && ent.isfile() && !ent.issparse(),
+                "INVALID_BACKUP",
+                "",
+            )?;
+            let joined: Vec<u8> = parts.join(&b'/');
+            let target = p.join(std::ffi::OsStr::from_bytes(&joined));
+            mkdirs(&super::backup_storage::parent_of(&target))?;
+            let mut out = fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o666)
+                .open(&target)
+                .map_err(|e| os_error(&e, Some(&target)))?;
+            tf.extract(&ent, &mut out)?;
+            drop(out);
+            chmod(&target, if ent.mode & 0o100 != 0 { 0o700 } else { 0o600 })?;
+        }
+        Ok(())
+    })?;
+    let raw = fs::read(p.join("restore.json")).map_err(|e| os_error(&e, None))?;
+    let meta = match py::json::loads(&raw) {
+        Ok(v) => v,
+        Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
+        Err(py::json::Loads::Unrepresentable) => {
+            return Err(Error::new(
+                FALLBACK,
+                "restore manifest outside Rust's exact range",
+            ));
+        }
+    };
+    super::backup_snapshot::expand(p, &meta)?;
+    let auth = pathlib(string(py::item(&meta, "authority")?)?);
+    require(exists(&auth), "WRITER_AUTHORITY_OFFLINE", "")?;
+    let auth_name = path_parts(&auth).last().cloned().unwrap_or_default();
+    let parent_name = path_parts(&super::backup_storage::parent_of(&auth))
+        .last()
+        .cloned()
+        .unwrap_or_default();
+    let safe_auth = realpath_with(&text(&auth), false)? == auth
+        && parent_name == ".mw-fences"
+        && fs::metadata(&auth).map_err(|e| os_error(&e, None))?.nlink() == 1
+        && relative_to(&auth, home).is_none()
+        && FILE32.fullmatch(&auth_name).is_some();
+    require(safe_auth, "UNSAFE_AUTHORITY", "")?;
+    let owner = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&auth)
+        .map_err(|e| os_error(&e, Some(&auth)))?;
+    super::ops_writer::exclusive(&owner)?;
+    let archive = string(py::item(a, "sha256")?)?.to_string();
+    let actual = super::ops_writer::verify_transfer(&owner, &auth, &meta, &archive)?;
+    let version = import_database(c, p, &meta)?;
+    // `c.instance = meta["instance"]`; Store keeps the instance as text.
+    let instance = py::item(&meta, "instance")?;
+    let Some(instance) = instance.as_str() else {
+        return Err(Error::new(FALLBACK, "archive instance that is not text"));
+    };
+    c.instance = instance.to_string();
+    let system = c.need("system", "instance")?;
+    require(
+        py::eq(py::item(&system, "uuid")?, &json!(instance)),
+        "INSTANCE_MISMATCH",
+        "",
+    )?;
+    // Capture the verified prefix before relocation and access reset append events.
+    let boundary = crate::call(c, "audit.verify", &json!({}))?;
+    if !expected.is_null() {
+        require(py::eq(&boundary, expected), "SNAPSHOT_AUDIT_MISMATCH", "")?;
+    }
+    let projects = c.all("project")?;
+    let mut preserved = false;
+    for row in &projects {
+        if py::truthy(py::get(row, "preserved_assets", &Value::Null)?) {
+            preserved = true;
+            break;
+        }
+    }
+    require(version >= 2 || !preserved, "INCOMPATIBLE", "")?;
+    if version < 3 {
+        let mut ok = c.get("execution", "local")?.is_none();
+        if ok {
+            for project in &projects {
+                if py::within(py::item(project, "policy")?, &json!("execution"))? {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            for t in c.all("ticket")? {
+                if py::within(&t, &json!("execution"))? {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        require(ok, "INCOMPATIBLE", "")?;
+    }
+    super::index_rows::check_restore(c, p, version)?;
+    let old_home = string(py::item(&meta, "home")?)?.to_string();
+    let from = format!("{old_home}/");
+    let to = format!("{}/", text(home));
+    let rows: Vec<(Value, Value, String)> = {
+        let mut stmt = c
+            .db()
+            .prepare("select * from records")
+            .map_err(py::sql_error)?;
+        let mut rows = stmt.query([]).map_err(py::sql_error)?;
+        let mut out = Vec::new();
+        while let Some(r) = rows.next().map_err(py::sql_error)? {
+            let kind = column(r.get_ref(0).map_err(py::sql_error)?)?;
+            let id = column(r.get_ref(1).map_err(py::sql_error)?)?;
+            let data = match column(r.get_ref(2).map_err(py::sql_error)?)? {
+                Value::String(s) => s,
+                _ => return Err(Error::raised("TypeError")),
+            };
+            out.push((kind, id, data));
+        }
+        out
+    };
+    for (kind, id, data) in rows {
+        if data.contains(&from) {
+            let value = match py::json::loads_str(&data.replace(&from, &to)) {
+                Ok(v) => v,
+                Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
+                Err(py::json::Loads::Unrepresentable) => {
+                    return Err(Error::new(FALLBACK, "record outside Rust's exact range"));
+                }
+            };
+            let Value::Object(value) = value else {
+                return Err(Error::raised("TypeError"));
+            };
+            let (Value::String(kind), Value::String(id)) = (&kind, &id) else {
+                return Err(Error::new(FALLBACK, "record key that is not text"));
+            };
+            c.put(kind, id, &value, None)?;
+        }
+    }
+    let conflicts = super::backup_snapshot::relocate_projects(c, p, &old_home, &projects)?;
+    // The staged directories replace this home's: nothing after this may go to Python.
+    let finished = (|| -> Result<Value, Error> {
+        for name in BACKUP_DIRS {
+            let staged = p.join(name);
+            if exists(&staged) {
+                let dest = c.home.join(name);
+                if exists(&dest) {
+                    let aside = c.home.join(format!("pre-restore-{name}-{}", uid()));
+                    fs::rename(&dest, &aside).map_err(|e| os_error(&e, None))?;
+                }
+                fs::rename(&staged, &dest).map_err(|e| os_error(&e, None))?;
+            }
+        }
+        relocate_workspaces(c, home, &meta)?;
+        invalidate(c)?;
+        // A container name on the previous machine is not a grant to
+        // inspect or manipulate a same-named resource on the new host.
+        let mut detached = Vec::new();
+        for env in c.all("environment")? {
+            if !py::eq(py::get(&env, "state", &Value::Null)?, &json!("stopped")) {
+                let id = string(py::item(&env, "id")?)?.to_string();
+                detached.push(json!(id));
+                c.put("detached_environment", &id, &object(env.clone()), None)?;
+                c.delete("environment", &id)?;
+            }
+        }
+        let writer = c.home.join("writer.json");
+        let mut new = match py::json::loads_str(&private(&writer)?) {
+            Ok(v) => v,
+            Err(py::json::Loads::Invalid(name)) => return Err(Error::raised(name)),
+            Err(py::json::Loads::Unrepresentable) => return Err(Error::raised("ValueError")),
+        };
+        // Keep a single authority file over repeated recoveries. All older
+        // writer records will fail the comparison when their lock is granted.
+        if !new.is_object() {
+            return Err(Error::raised("TypeError"));
+        }
+        new["path"] = json!(text(&auth));
+        let encoded = canonical(&new).map_err(|_| Error::raised("ValueError"))?;
+        write(&writer, encoded.as_bytes(), false)?;
+        let mut uncertain = Vec::new();
+        for e in c.all("effect")? {
+            if py::eq(py::get(&e, "state", &Value::Null)?, &json!("uncertain")) {
+                uncertain.push(py::item(&e, "id")?.clone());
+            }
+        }
+        let mut body = json!({
+            "source": archive, "snapshot_audit": boundary, "instance": c.instance,
+            "detached": detached,
+        });
+        if !conflicts.is_empty() {
+            body["reference_conflicts"] = json!(conflicts);
+        }
+        body["uncertain"] = json!(uncertain);
+        body["publications"] = json!(pending_publications(c)?);
+        body["next"] = json!(
+            "reconnect repositories, investigate pending effects, re-enroll and recommission"
+        );
+        let record = c.put("restore", &uid(), &object(body), None)?;
+        c.checkpoint()?;
+        let token = hash(py::item(&new, "token")?)?;
+        super::ops_writer::transfer(&owner, &auth, &actual, &token, &archive, None, || {
+            if py::truthy(py::get(&meta, "retirement", &Value::Null)?) {
+                super::ops_retirement::custody(&auth, &meta, &json!(archive), &new)?;
+            }
+            Ok(record)
+        })
+    })();
+    finished.map_err(settled)
+}
+
+/// Replace this home's records, events and requests with the archive's, in one transaction.
+fn import_database(c: &mut Store, p: &Path, meta: &Value) -> Result<i64, Error> {
+    let sql = |e: rusqlite::Error| py::sql_error(e);
+    let src = rusqlite::Connection::open(p.join("state.db")).map_err(sql)?;
+    let check: String = src
+        .query_row("pragma integrity_check", [], |r| r.get(0))
+        .map_err(sql)?;
+    require(check == "ok", "DB_INTEGRITY", "")?;
+    let version: i64 = src
+        .query_row("pragma user_version", [], |r| r.get(0))
+        .map_err(sql)?;
+    let compatible = (1..=4).contains(&version) && {
+        let schema = py::item(meta, "schema")?;
+        if version == 1 {
+            py::eq(schema, &json!(1)) || py::eq(schema, &json!(2))
+        } else {
+            py::eq(schema, &json!(version + 1))
+        }
+    };
+    require(compatible, "INCOMPATIBLE", "")?;
+    if (2..=4).contains(&version) {
+        c.db()
+            .execute_batch(&format!("pragma user_version={version}"))
+            .map_err(sql)?;
+    }
+    for (tbl, n) in [("records", 3), ("events", 8), ("requests", 3)] {
+        c.db()
+            .execute_batch(&format!("delete from {tbl}"))
+            .map_err(sql)?;
+        let marks = vec!["?"; n].join(",");
+        let mut insert = c
+            .db()
+            .prepare(&format!("insert into {tbl} values ({marks})"))
+            .map_err(sql)?;
+        let mut select = src.prepare(&format!("select * from {tbl}")).map_err(sql)?;
+        let width = select.column_count();
+        let mut rows = select.query([]).map_err(sql)?;
+        while let Some(r) = rows.next().map_err(sql)? {
+            let mut values: Vec<rusqlite::types::Value> = Vec::with_capacity(width);
+            for i in 0..width {
+                let v = match r.get_ref(i).map_err(sql)? {
+                    rusqlite::types::ValueRef::Text(t) => match std::str::from_utf8(t) {
+                        Ok(t) => rusqlite::types::Value::Text(t.to_string()),
+                        // Python's sqlite3 cannot read this row back as text.
+                        Err(_) => {
+                            return Err(Error::new(FALLBACK, "stored text that is not UTF-8"));
+                        }
+                    },
+                    rusqlite::types::ValueRef::Null => rusqlite::types::Value::Null,
+                    rusqlite::types::ValueRef::Integer(i) => rusqlite::types::Value::Integer(i),
+                    rusqlite::types::ValueRef::Real(f) => rusqlite::types::Value::Real(f),
+                    rusqlite::types::ValueRef::Blob(b) => rusqlite::types::Value::Blob(b.to_vec()),
+                };
+                values.push(v);
+            }
+            if values.len() != n {
+                return Err(Error::raised("ProgrammingError"));
+            }
+            insert
+                .execute(rusqlite::params_from_iter(values))
+                .map_err(sql)?;
+        }
+    }
+    Ok(version)
+}
+
 /// `ops.pending_publications(c)`: unresolved git and GitHub effects, kept in the original effect
 /// namespace beside publication-specific receipts.
 pub fn pending_publications(c: &Store) -> Result<Vec<Value>, Error> {
@@ -1434,6 +2869,7 @@ pub fn pending_publications(c: &Store) -> Result<Vec<Value>, Error> {
     Ok(out)
 }
 
+/// Python's `sys.executable`: the `python3` the controller runs on.
 fn executable() -> String {
     which("python3").unwrap_or_else(|| "python3".into())
 }
