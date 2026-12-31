@@ -275,6 +275,13 @@ def delivery(c, p, *, include_readback=True):
     if p.get("gaps"):
         return result("blocked", "delivery_source_gap", "agent",
                       "Resolve missing source mirrors in the project inventory.")
+    if "delivery_lane" in p or "lane_review" in p:
+        import lane_policy
+        reasons = lane_policy.drift(c, p)
+        if reasons:
+            return result("blocked", reasons[0], "agent",
+                          "Read lanes.assess. Review branch evidence and reapprove the affected policy before delivery.",
+                          branch=p["branch"], reasons=reasons)
     policy = p["policy"]
     remote = policy.get("remote_checks", [])
     checks = policy.get("checks", [])

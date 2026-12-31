@@ -57,7 +57,7 @@ class QualityTools(unittest.TestCase):
             "ticket_refinement", "metrics_timeline", "metrics_score", "metrics_reconcile",
             "metrics_catalog", "metrics_query", "metrics_compare", "metrics_explain", "improvement_next",
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
-            "quality_catalog", "evaluate_rule", "mission_status", "github_inventory", "quality_guardrails",
+            "quality_catalog", "evaluate_rule", "mission_status", "github_inventory", "quality_guardrails", "lanes_readiness",
         ])
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
@@ -69,6 +69,36 @@ class QualityTools(unittest.TestCase):
         self.assertTrue(replies[10]["result"]["isError"])
         self.assertEqual(f("record", kind="project", id="garden"), before)
         self.assertTrue((ROOT / "skills/millwright-quality/SKILL.md").is_file())
+
+    def test_lane_readiness_is_project_only_and_never_a_grant(self):
+        from helper import BIN
+
+        f = Factory()
+        self.addCleanup(f.close)
+        f("project.create", id="garden")
+        before = f("record", kind="project", id="garden")
+        expected = f("lanes.readiness", project="garden")
+        self.assertEqual(expected, dict(project="garden", mode="default", drift=[], incoming=0,
+                                        awaiting_ports=0, ticket_grant_required=False, authorized=False))
+        cli = subprocess.run([BIN, "lanes", "readiness", "--project", "garden", "--json"],
+                             env=dict(os.environ, MW_HOME=str(f.home)), check=True, timeout=20,
+                             text=True, capture_output=True)
+        self.assertEqual(expected, json.loads(cli.stdout)["result"])
+        self.assertEqual(f.fail("lanes.readiness", project="garden", approve=True), "invalid_lane_scope")
+        messages = [
+            ("tools/call", dict(name="lanes_readiness")),
+            ("tools/call", dict(name="lanes_readiness", arguments=dict(project="elsewhere"))),
+            ("tools/call", dict(name="lanes_readiness", arguments=dict(approve=True))),
+            ("tools/call", dict(name="lanes.grant")),
+            ("tools/call", dict(name="lanes_configure")),
+        ]
+        replies = self.exchange(f, messages)
+        self.assertEqual(replies[3]["result"]["structuredContent"], expected)
+        for key in (4, 5):
+            self.assertTrue(replies[key]["result"]["isError"])
+        for key in (6, 7):
+            self.assertEqual(replies[key]["error"]["code"], -32602)
+        self.assertEqual(before, f("record", kind="project", id="garden"))
 
     @staticmethod
     def inspect(arguments):

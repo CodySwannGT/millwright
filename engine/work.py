@@ -22,6 +22,10 @@ CLAIMABLE = ("submitted", "ready", "repair", "refined")
 
 
 def transition(c, t, state, why, **fields):
+    if state == "completed" and t.get("lane_grant"):
+        import lanes
+        if lanes.pending(c, t["id"]):
+            state, why = "sync_pending", "required ports outstanding"
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
 
@@ -31,6 +35,7 @@ def check_attempt_limit(limit, used=0):
 
 def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None):
     project = c.need("project", a["project"])
+    require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
     if "execution" in a:
         import execution
@@ -147,6 +152,10 @@ def dependency(c, t, key):
         return "unknown dependency"
     if d["state"] in ("cancelled", "rejected"):
         return "declined dependency"
+    if d.get("lane_grant"):
+        import lanes
+        if lanes.pending(c, d["id"]):
+            return "required ports outstanding"
     cand = c.get("candidate", d.get("candidate"))
     if not cand or not c.get("pr", cand["id"], {}).get("state") == "landed":
         return "not integrated"
@@ -178,6 +187,28 @@ class _QueueReads:
         return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
 
 
+def tracker_ready(c, p, t, *, internal=False):
+    """Keep the same primary queue and freshness checks for admissions and follow-ups."""
+    if not p.get("tracker"):
+        return True
+    tracker = p["tracker"]
+    sync = c.get("sync", tracker, {})
+    route = c.get("route", tracker, {})
+    if not (route.get("enabled") and route.get("project") == p["id"]
+            and "sync" in route["actions"] and sync.get("complete")
+            and 0 <= now() - sync.get("updated", 0) <= 300):
+        return False
+    # Controller comparisons and owner-pinned releases have no source issue.
+    # Neither internal marker can be set through ticket submission.
+    if internal:
+        return True
+    if not t.get("external"):
+        return False
+    link = c.get("source", digest([p["id"], t["external"]]), {})
+    return (link.get("route") == tracker and link.get("ticket") == t["id"]
+            and link.get("revision") == t.get("tracker_revision"))
+
+
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     reasons = []
     p = c.need("project", t["project"])
@@ -186,6 +217,12 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
                  and (not admit or comparison))
     if t["role"] == "evaluation" and not protected:
         reasons.append("protected_evaluation")
+    if p.get("delivery_lane") and not protected and t["role"] != "foreman":
+        import lanes
+        reasons.extend(lanes.blockers(c, p, t, admit))
+    if p.get("lane_review") and not protected and t["role"] != "foreman":
+        import lane_policy
+        reasons.extend(lane_policy.drift(c, p))
     if t.get("instrument") == "migration_readback":
         reasons.append("managed_migration")
     if p.get("migration") or p["id"].startswith("lisa-"):
@@ -222,21 +259,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if p.get("tracker"):
-        sync = c.get("sync", p["tracker"], {})
-        # Controller comparisons and owner-pinned releases have no source
-        # issue. Neither internal marker can be set through ticket submission.
-        route = c.get("route", p["tracker"], {})
-        current = (route.get("enabled") and route.get("project") == p["id"]
-                   and "sync" in route["actions"] and sync.get("complete")
-                   and 0 <= now() - sync.get("updated", 0) <= 300)
-        linked = protected or bool(request)
-        if not linked and t.get("external"):
-            link = c.get("source", digest([p["id"], t["external"]]), {})
-            linked = (link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
-                      and link.get("revision") == t.get("tracker_revision"))
-        if not current or not linked:
-            reasons.append("tracker_incomplete")
+    if not tracker_ready(c, p, t, internal=protected or bool(request)):
+        reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
     if t.get("dispute") or t.get("signal_hold"):
@@ -900,7 +924,12 @@ def handle(c, op, a):
         t = c.need("ticket", a["ticket"])
         require(t["rev"] == a["expected"], "stale_revision")
         if op == "ticket.hold":
-            return c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+            saved = c.put("ticket", t["id"], dict(t, hold=bool(a["hold"])))
+            if not saved["hold"] and saved["state"] == "sync_pending":
+                import lanes
+                lanes.settle(c, t["id"])
+                return c.need("ticket", t["id"])
+            return saved
         project = c.need("project", t["project"])
         rules = set(t["rules"])
         if op == "ticket.reject":
@@ -916,7 +945,10 @@ def handle(c, op, a):
                 result = transition(c, t, "cancelled", a["reason"])
             intent.reconcile(c, project, rules.intersection(project["policy"].get("intent", {})))
             return result
-        require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected"), "active_or_complete")
+        require(not t["attempt"] and t["state"] not in ("completed", "cancelled", "rejected", "sync_pending"), "active_or_complete")
+        if project.get("delivery_lane"):
+            require(not c.get("lane_landing", t["id"]) and
+                    "ports" not in c.get("pr", t.get("candidate", ""), {}), "lane_landed")
         changes = a["changes"]
         worker_policy.validate(changes)
         if "execution" in changes:

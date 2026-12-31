@@ -90,7 +90,7 @@ jobs:
             test_backup_reader test_backup_storage test_backup_producer test_recovery_change test_archive_multipart test_stale_install \
             test_backup_concurrency.SnapshotBoundary.test_git_maintenance_cannot_outlive_the_writer \
             test_backup_concurrency.SnapshotBoundary.test_frozen_tar_releases_consumed_space_and_preserves_bytes \
-            test_delivery_freshness test_announcement_readback \
+            test_delivery_freshness test_announcement_readback test_lanes \
             test_backup_concurrency.SnapshotBoundary.test_incomplete_frozen_data_cannot_be_published \
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
             test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \

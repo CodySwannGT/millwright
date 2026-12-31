@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 
 import index_rows
@@ -241,12 +242,14 @@ def mandate(c):
     return charter(c.root)
 
 
-def adopt(c, op, a):
+def adopt(c, op, a, *, review=None):
     id = safe(a["id"])
     require(not c.get("project", id), "exists")
     ownership = a.get("issue_ownership", "factory")
     require(ownership in ("factory", "shared"), "invalid_issue_ownership")
-    branch = safe(a.get("branch", "main"))
+    from lane_inventory import branch_name
+
+    branch = branch_name(a.get("branch", "main"))
     policy = a.get("policy", {})
     import quality
     import delivery_readiness
@@ -299,32 +302,37 @@ def adopt(c, op, a):
         policy = dict(policy, product=True)
     else:
         repos = a["repos"]
-    mirrors = {}
-    inventory = {}
-    gaps = {}
-    for name, path in repos.items():
-        safe(name)
-        try:
-            info = inspect(path, branch)
-            inventory[name] = info
-            dest = root / (name + ".git")
-            if not managed:
-                require(not dest.exists(), "existing_mirror")
-                git(root, "clone", "--no-local", "--bare", "--", info["path"], str(dest))
-            mirrors[name] = str(dest)
-        except Error as e:
-            gaps[name] = e.code
-    require(mirrors and assets.keys() <= mirrors.keys(), "source_unavailable")
-    if "execution" in policy:
-        import execution
-        execution.require_configured(c)
-    if assets and c.db.execute("pragma user_version").fetchone()[0] < 2:
-        # Commit this fence with the project. Older readers would hydrate and deliver excluded assets.
-        c.db.execute("pragma user_version=2")
-    p = c.put(
-        "project",
-        id,
-        dict(
+    # Lane-aware adoption can discover a changed source only after cloning.
+    # Do that work in a private sibling so a refusal leaves no target mirrors.
+    if review is not None:
+        require(not managed and not root.is_symlink() and not any(root.iterdir()), "existing_mirror")
+        workspace = tempfile.TemporaryDirectory(prefix=".adopt-", dir=root.parent)
+    else:
+        workspace = nullcontext(root)
+    with workspace as stage:
+        mirrors = {}
+        inventory = {}
+        gaps = {}
+        for name, path in repos.items():
+            safe(name)
+            try:
+                info = inspect(path, branch)
+                inventory[name] = info
+                dest = Path(stage) / (name + ".git")
+                if not managed:
+                    require(not dest.exists(), "existing_mirror")
+                    git(stage, "clone", "--no-local", "--bare", "--", info["path"], str(dest))
+                mirrors[name] = str(dest)
+            except Error as e:
+                gaps[name] = e.code
+        require(mirrors and assets.keys() <= mirrors.keys(), "source_unavailable")
+        if "execution" in policy:
+            import execution
+            execution.require_configured(c)
+        if assets and c.db.execute("pragma user_version").fetchone()[0] < 2:
+            # Commit this fence with the project. Older readers would hydrate and deliver excluded assets.
+            c.db.execute("pragma user_version=2")
+        record = dict(
             project=id,
             schema=1,
             repos=repos,
@@ -337,9 +345,14 @@ def adopt(c, op, a):
             issue_ownership=ownership,
             dependencies=a.get("dependencies", {}),
             **({"preserved_assets": assets} if assets else {}),
-        ),
-        0,
-    )
+        )
+        if review is not None:
+            import lane_policy
+            record["id"] = id
+            lane_policy.record_adoption(c, record, review)
+            Path(stage).replace(root)
+            record["mirrors"] = {n: str(root / Path(dest).name) for n, dest in mirrors.items()}
+    p = c.put("project", id, record, 0)
     index(c, p)
     for m in missions:
         c.call("mission.set", dict(m, project=id))
@@ -692,6 +705,9 @@ def handle(c, op, a):
                 source = reviewed[name]["head"] if name in reviewed else ref
                 git(path, "fetch", "origin", f"{source}:{ref}")
                 p["inventory"][name] = reviewed.get(name) or inspect(p["repos"][name], p["branch"])
+        if "delivery_lane" in p or "lane_review" in p or "branch_rules" in a:
+            import lane_policy
+            lane_policy.refreshed(p, a)
         curate(c, "project", c.put("project", p["id"], p, p["rev"]))
         intent.reconcile(c, p)
         return index(c, p)

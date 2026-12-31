@@ -45,6 +45,8 @@ def parse():
     action = p.add_mutually_exclusive_group()
     action.add_argument("--approve", help="Apply this enrollment digest after reviewing the preview")
     action.add_argument("--check", action="store_true", help="Verify exact source pins, scope and private storage")
+    action.add_argument("--branch-rules", action="store_true",
+                        help="Read GitHub branch and rule evidence for one NAME=OWNER/REPO. No enrollment.")
     action.add_argument("--create-private", action="store_true", help="Separately preview a new private GitHub repo")
     p.add_argument("--approve-create", help="With --create-private, approve repository creation only")
     return p.parse_args()
@@ -184,6 +186,15 @@ def host(target, transport, mode, project, repos, stream=None, issue_ownership=N
 
 
 def enroll(a):
+    if getattr(a, "branch_rules", False):
+        require(len(a.sources) == 1 and not any([a.workspace, a.project, a.factory, a.local, a.ssh_config, a.branch,
+                a.preserve_assets, a.recover_references, a.issue_ownership, a.approve_create is not None]),
+                "rules_require_one_github_repo")
+        name, sep, url = a.sources[0].partition("=")
+        require(sep and valid(ID, name) and not url.startswith((".", "/", "~")), "rules_require_one_github_repo")
+        result = enroll_github.branch_rules(github_name(url))
+        return dict(component=name, repository=result["repository"], heads=result["heads"],
+                    rules={name: result["rules"]}, authorized=False)
     base = directory()
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
     if a.recover_references:

@@ -1,5 +1,7 @@
 # Git, verification and delivery
 
+See [delivery lanes](delivery-lanes.md) to approve independent branches and track required follow-up changes across them.
+
 ## Trust and setup
 
 Use a private Docker engine with an unprivileged user, current Git, OpenSSL 3, Python, Node and Chromium. Docker Desktop on Apple silicon runs workloads inside its Linux VM. On Linux, use a dedicated disposable VM per trust domain for equivalent separation. A worktree alone does not isolate code. Keep release keys, browser profiles, the daemon and the controller account away from workers. Host checks parse source and invoke trusted programs. Docker workloads have no inherited credentials, network, host filesystem writes or daemon access. The browser uses Chromium sandboxing and request interception. Never mount production data in a candidate.
