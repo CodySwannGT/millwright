@@ -316,10 +316,10 @@ class GitHubActions(unittest.TestCase):
         with self.assertRaisesRegex(Error, "github_check_source"):
             self.invoke("checks")
         self.runs[0].update(app={"id": 1})
-        self.runs.append(dict(self.runs[0], id=4, name="risk-scan", conclusion="skipped"))
+        self.runs.append(dict(self.runs[0], id=4, name="sk-scan", conclusion="skipped"))
         result = self.invoke("checks")
         self.assertTrue(result["ready"])
-        self.assertNotIn("risk-scan", str(result))
+        self.assertNotIn("sk-scan", str(result))
         self.assertIn("redacted", result["skipped"][0])
         self.assertFalse(self.writes)
 

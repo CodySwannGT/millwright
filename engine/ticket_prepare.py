@@ -194,7 +194,8 @@ def _request(c, t):
         return dict(text=t.get("instructions") or "", comments=[])
     link = ticket_start.link(c, t)
     found = signals.read_ticket(c, c.need("route", link["route"]), t["external"].split("/", 1)[1])
-    require(signals.clean(found["title"]) == t["title"] and found.get("body_hash", digest(found["text"])) == link["body_hash"], "ticket_changed")
+    require(signals.heading(found["title"]) == t["title"] and found.get("body_hash", digest(found["text"])) == link["body_hash"], "ticket_changed")
+    require(not t["title"].startswith(signals.LEFT_OUT), "ticket_holds_credential")
     # A key in a comment goes to no agent. The rest of the ticket can still be worked on.
     kept = [n for n in found["comments"] if _clean(n["text"])]
     # What the agent asks is written on the ticket. So strangers get no say in what that is.

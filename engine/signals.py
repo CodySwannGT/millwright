@@ -394,6 +394,18 @@ def clean(text, *, limit=500):
     return " ".join(text.split())[:limit]
 
 
+LEFT_OUT = "[title left out, it seems to hold a credential "
+
+
+def heading(title):
+    """The title of one ticket. One that seems to hold a credential is left out and stops no other ticket."""
+    require(isinstance(title, str), "invalid_page")
+    try:
+        return clean(title)
+    except Error:
+        return LEFT_OUT + digest(title)[:12] + "]"
+
+
 def github_links(c, route):
     """Detect overlapping issue numbers, including a bridge to the same named repository.
 
@@ -436,7 +448,7 @@ def handoff(c, r, a):
                 and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
                 and ticket["external"] == link["external"] == prior["id"] + "/" + number
                 and revision == link["revision"] == ticket["tracker_revision"]
-                and clean(title) == ticket["title"] and closed == ticket["external_closed"]
+                and heading(title) == ticket["title"] and closed == ticket["external_closed"]
                 and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
                 "handoff_mismatch")
         changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
@@ -485,7 +497,7 @@ def sync(c, r, *, open_only=False):
             require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
         for key, rev, title, closed, priority, body, *fact in rows:
-            title = clean(title)
+            title = heading(title)
             require(isinstance(rev, str) and rev, "source_revision")
             ext = r["id"] + "/" + key
             seen.add(ext)
