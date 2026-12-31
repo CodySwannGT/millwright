@@ -62,6 +62,75 @@ class GithubEnrollment(unittest.TestCase):
         body = (h + "\r\n").encode() + encode(data)
         return subprocess.CompletedProcess(args, int(status >= 400), body, LEAK.encode())
 
+    def test_read_branch_rules_binds_the_repo_and_preserves_only_digests(self):
+        import enroll
+        base = "repos/Builder/Garden"
+        path = "?per_page=100&page=1"
+        branches = [dict(name="trunk", commit=dict(sha="b" * 40), protected=True),
+                    dict(name="release/one", commit=dict(sha="c" * 40), protected=False)]
+
+        def compare(count):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, branches)
+            self.expect(base + "/rules/branches/trunk" + path,
+                        [dict(type="pull_request", parameters=dict(required_approving_review_count=count), note=LEAK)])
+            self.expect(base + "/branches/trunk/protection", dict(url="https://example.test", enforce_admins=True))
+            self.expect(base + "/rules/branches/release%2Fone" + path, [])
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, branches)
+            with patch.object(sys, "argv", ["enroll", "--branch-rules", "src=Builder/Garden"]), \
+                    patch.object(enroll, "directory", side_effect=AssertionError("read-only")):
+                return enroll.enroll(enroll.parse())
+
+        before, after = compare(1), compare(2)
+        self.assertFalse(self.posts)
+        self.assertEqual("trunk", before["rules"]["src"]["default"])
+        self.assertEqual("b" * 40, before["heads"]["trunk"])
+        self.assertFalse(before["authorized"])
+        self.assertNotIn(LEAK, str(before))
+        one = before["rules"]["src"]["branches"]
+        two = after["rules"]["src"]["branches"]
+        self.assertNotEqual(one["trunk"], two["trunk"])
+        self.assertEqual(one["release/one"], two["release/one"])
+        self.assertFalse(one["release/one"]["protected"])
+
+    def test_rule_reader_refuses_missing_or_inconsistent_evidence(self):
+        base = "repos/Builder/Garden"
+        path = "?per_page=100&page=1"
+        item = dict(name="trunk", protected=True, commit=dict(sha="b" * 40))
+        for changed in (dict(item, protected=1), dict(item, commit={}), dict(item, name="trunk//other")):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, [changed])
+            with self.assertRaises(Invalid):
+                github.branch_rules("Builder/Garden")
+        for status in (404, 403, 200):
+            self.expect(base, repository())
+            self.expect(base + "/branches" + path, [item])
+            self.expect(base + "/rules/branches/trunk" + path, [])
+            self.expect(base + "/branches/trunk/protection", dict(message=LEAK), status=status)
+            with self.assertRaises(Invalid):
+                github.branch_rules("Builder/Garden")
+        branch = dict(item, protected=False)
+        self.expect(base, repository())
+        self.expect(base + "/branches" + path, [branch])
+        self.expect(base + "/rules/branches/trunk" + path, [])
+        self.expect(base, repository())
+        self.expect(base + "/branches" + path, [dict(branch, commit=dict(sha="c" * 40))])
+        with self.assertRaisesRegex(Invalid, "github_inventory_changed"):
+            github.branch_rules("Builder/Garden")
+        self.assertFalse(self.posts)
+
+    def test_branch_rule_pagination_is_bounded_and_uses_only_the_fixed_endpoint(self):
+        path = "repos/Builder/Garden/branches"
+        first = ([dict(name="main")], {"link": '<https://example.test/private>; rel="next"'})
+        last = ([dict(name="other")], {"link": '<https://example.test/private>; rel="prev"'})
+        with patch.object(github, "_api", side_effect=[first, last]) as api:
+            self.assertEqual(first[0] + last[0], github._pages(path))
+            self.assertEqual([item.args[0] for item in api.call_args_list],
+                             [f"{path}?per_page=100&page={i}" for i in (1, 2)])
+        with patch.object(github, "_api", return_value=first), self.assertRaises(Invalid):
+            github._pages(path)
+
     def personal(self):
         self.expect("user", ACTOR)
         self.expect("repos/Builder/Garden", MISSING, status=404)

@@ -1,5 +1,6 @@
 """One authority per trust domain. The hash chain is for integrity checks, not authentication."""
 
+# millwright-reader-5
 import hashlib
 import importlib
 import json
@@ -8,6 +9,7 @@ import re
 import secrets
 import sqlite3
 import time
+from contextlib import ExitStack
 from pathlib import Path
 
 
@@ -92,6 +94,7 @@ class Context:
         )
         path = home / "state.db"
         require(init or path.exists(), "setup_required")
+        self.transaction_resources = ExitStack()
         self.db = sqlite3.connect(path, timeout=45, isolation_level=None)
         try:
             self._open(init, snapshot)
@@ -103,6 +106,7 @@ class Context:
         try:
             self.db.close()
         finally:
+            self.transaction_resources.close()
             if getattr(self, "_writer_lock", None):
                 self._writer_lock.close()
 
@@ -110,7 +114,7 @@ class Context:
         home = self.home
         self.db.row_factory = sqlite3.Row
         version = self.db.execute("pragma user_version").fetchone()[0]
-        require(version in (0, 1, 2, 3, 4), "schema")
+        require(version in (0, 1, 2, 3, 4, 5), "schema")
         if init:
             # Repeated setup must never lower the minimum reader of an existing home.
             if not version:
@@ -160,6 +164,7 @@ class Context:
 
     def unlock(self):
         self.db.commit()
+        self.transaction_resources.close()
 
     def commit(self):
         self.unlock()

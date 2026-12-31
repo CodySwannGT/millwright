@@ -177,6 +177,11 @@ class Quality:
         "guidance_audit": tool(
             "guidance_audit", "Review instruction drift, harness patterns and aggregate usage for this project.", {}, True
         ),
+        "lanes_readiness": tool(
+            "lanes_readiness",
+            "Read branch policy drift and counts of outstanding ports for the selected project.",
+            {}, True,
+        ),
         "quality_guardrails": tool(
             "quality_guardrails",
             "Read which needs the selected project has covered, how that is known and what to do next. No policy changes.",
@@ -292,6 +297,19 @@ class Quality:
             raise ToolError("unexpected_arguments")
         if name == "guidance_audit":
             return result(self.rpc("guidance.audit", project=self.project))
+        if name == "lanes_readiness":
+            report = self.rpc("lanes.readiness", project=self.project)
+            keys = {"project", "mode", "drift", "incoming", "awaiting_ports", "ticket_grant_required", "authorized"}
+            if (not isinstance(report, dict) or set(report) != keys or report["project"] != self.project
+                    or report["mode"] not in ("default", "assessed", "configured")
+                    or report["authorized"] is not False
+                    or report["ticket_grant_required"] is not (report["mode"] == "configured")
+                    or any(type(report[x]) is not int or report[x] < 0 for x in ("incoming", "awaiting_ports"))
+                    or not isinstance(report["drift"], list)
+                    or any(v not in ("lane_policy_changed", "branch_rules_changed", "lane_sources_changed",
+                                     "lane_review_required") for v in report["drift"])):
+                raise ToolError("invalid_lane_response")
+            return result(report)
         if name == "quality_guardrails":
             report = self.rpc("quality.guardrails", project=self.project)
             if not isinstance(report, dict) or report.get("project") != self.project or report.get("advisory") is not True:
