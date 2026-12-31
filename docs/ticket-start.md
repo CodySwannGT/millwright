@@ -33,7 +33,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 - An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
 - An agent that costs money for each run counts only when the ticket's own budget covers it.
 - If one has used up its quota, the next one takes over.
-- If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one.
+- If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one. A [worker on another machine](control.md) that the project's policy lists under `workers` can take it in the meantime. If the project has an agent, such a worker is refused this ticket.
 - A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.
 
 ## Limits

@@ -34,7 +34,7 @@ NEXT = {
     "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
     "start_day": "tomorrow's allowance, or a higher limit with start.set",
     "on_hold": "a different status in the tracker",
-    "no_agent": "an enrolled agent that may work on this project, with profile.put, or one named in the ticket's profile",
+    "no_agent": "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
 }
 
 
@@ -86,13 +86,13 @@ def workers(c, p, t):
             or not active(c, p["id"]) or not ordinary(p, t)):
         return None
     cash = (t.get("budget") or {}).get("cash", 0)
-    found = crew(c, p, cash if type(cash) in (int, float) else 0)
-    # A worker on another machine can bring the change itself.
-    return found or (None if p["policy"].get("workers") else [])
+    return crew(c, p, cash if type(cash) in (int, float) else 0)
 
 
 def staffed(c, t):
+    """The ticket as it goes to the router on this machine. Never to the offline worker, which would change nothing."""
     found = workers(c, c.need("project", t["project"]), t)
+    require(found != [], "no_agent")
     return dict(t, profiles=found) if found else t
 
 

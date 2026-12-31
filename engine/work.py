@@ -358,7 +358,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
     crew = ticket_start.workers(c, p, t)
-    if crew == []:
+    if crew == [] and worker == "local":
         reasons.append("no_agent")
     elif crew is None and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
@@ -457,7 +457,7 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, t, uid())
+            booked = economy.reserve(c, ticket_start.staffed(c, t), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -525,7 +525,8 @@ def claim(c, a, *, comparison=False):
     reasons = blockers(c, t, worker=worker, comparison=comparison)
     require(not reasons, "ineligible", canonical(reasons))
     id = uid()
-    route = economy.reserve(c, t, id)
+    # A worker on another machine brings the change itself, so its route is the offline one.
+    route = economy.reserve(c, ticket_start.staffed(c, t) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -805,7 +806,8 @@ def run(c, a):
                 route = slot["route"]
                 exhausted = dict(latest.get("exhausted", {}))
                 exhausted[route["profile"]] = route["profile_revision"]
-                alternatives = set(economy._options(ticket_start.staffed(c, latest))) - set(exhausted)
+                crew = ticket_start.workers(c, c.need("project", latest["project"]), latest)
+                alternatives = set(economy._options(latest) if crew is None else crew) - set(exhausted)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):

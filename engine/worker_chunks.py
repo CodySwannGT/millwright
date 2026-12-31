@@ -50,7 +50,7 @@ def permitted(c, ticket):
     project = c.need("project", ticket["project"])
     require(c.actor in project["policy"].get("workers", [])
             and ticket["role"] in c.need("worker", c.actor)["roles"]
-            and ticket["profile"] == "offline" and ticket_start.workers(c, project, ticket) is None, "denied")
+            and ticket["profile"] == "offline" and not ticket_start.workers(c, project, ticket), "denied")
     require(not c.need("system", "instance")["paused"], "paused")
     require(not ops_health.pressure(c, ops_health.limits(c, {}))["alerts"], "storage_pressure")
     return project
