@@ -57,12 +57,13 @@ Their answer counts at once and `next` asks an agent to look for proof. `said` h
 | `unchecked` | No agent has looked since. |
 | `agrees` | The evidence supports the same answer. |
 | `unconfirmed` | An agent looked and found no proof. The person's answer stands. |
+| `limited` | A check they rely on missed a planted fault, or the factory covers part of it. The state is `partial`. |
 | `disagreement` | New evidence says otherwise. The state is `unknown` until the person says which is right. |
-| `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. |
+| `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. Nobody is asked while the evidence agrees with it. |
 
-A later look never replaces a person's answer, including one recorded as a `statement` from the client. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
+A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. A question that takes the place of another keeps what the person said about it. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
 
-`look_for` lists names an agent should search for next time. Other projects see them only with `"shared":true`. Use that for public products, never for a client's own systems.
+`look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.
 
 `people` counts the answers a person `confirmed`, the ones they `corrected`, the ones they `told` us before any agent had an answer, and the ones they have left `unreviewed`. Many corrections mean the examination is not good enough. Few corrections mean little while most answers are unreviewed.
 

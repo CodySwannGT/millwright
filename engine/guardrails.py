@@ -303,7 +303,7 @@ def handle(c, op, a):
     state, records, _, hints = _context(c, p)
     risks = _risks(records, hints)
     if op == "guardrail.choose":
-        return answers.choose(c, p, a, risks)
+        return answers.choose(c, p, a, risks, coverage(c, p)[0])
     if op == "guardrail.correct":
-        return corrections.correct(c, p, a, risks)
+        return corrections.correct(c, p, a, risks if state in ("current", "partial") else None)
     return answers.assess(c, p, a, (state, records, risks))

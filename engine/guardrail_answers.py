@@ -396,7 +396,8 @@ def view(c, p, index, records, verified, risks):
     cited = {(i["repo"], i["path"]) for r in rows.values() for i in r["evidence"] if i["kind"] == "source"}
     found, unreadable = _lines(p, pins, cited)
     lines = {name: _places(rows) for name, rows in found.items()}, unreadable
-    checks = any(i["kind"] == "check" for r in rows.values() for i in r["evidence"])
+    checks = any(i["kind"] == "check" for r in rows.values() for i in r["evidence"]) or any(
+        (r.get("said") or r.get("heard") or {}).get("checks") for r in rows.values())
     registered, missed = _registered(p), _survivors(c, p) if checks else ()
     controls = defaultdict(list)
     for _, row in verified:
@@ -418,23 +419,19 @@ def view(c, p, index, records, verified, risks):
             found_, standing, said = state, None, None
             if record:
                 state, standing, said = corrections.weigh(
-                    record, items, state, own, lambda since: current and _exposed(area, risks, since))
+                    record, items, state, own, missed, lambda since: current and _exposed(area, risks, since))
             choice = (record or {}).get("choice")
             ticket = c.get("ticket", choice["ticket"]) if choice and choice.get("ticket") else None
             step = _step(record, state, recheck, ticket)
             if step == "recheck" and not recheck:
                 reason = "work_finished"
             todo = [step] if step else []
-            if standing in ("disagreement", "expired", "new_risk"):
-                # Only the person can say which is right, or whether what they said still holds.
-                reason, todo = "person_" + standing, ["ask", *(s for s in todo if s == "recheck")]
-            elif standing in ("unchecked", "unconfirmed"):
-                reason = "person_said"
-                if standing == "unchecked" and "recheck" not in todo:
-                    todo = ["look"]
             # An open ticket needs an answer from a person even after the gap changed.
             if step != "approve" and _open(c, choice or {}) and not ticket.get("authorized"):
                 todo.append("approve")
+            if standing not in (None, "agrees", "limited"):
+                reason = "person_" + (standing if standing in corrections.ASK else "said")
+            todo = corrections.steps((record or {}).get("said"), standing, todo)
             evidence = [*items, *own]
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
@@ -593,10 +590,12 @@ def assess(c, p, a, context):
     choice = _decision(c, area, state, risks, own, new)
     if choice:
         data["choice"] = choice
-    return c.put(KIND, key(p["id"], name), corrections.carry(prior, data), a.get("expected", 0))
+    # What a person said about a starting question also speaks to the one that takes its place.
+    data = corrections.carry(prior, data, c.get(KIND, key(p["id"], starter)) if starter and starter != before else None)
+    return c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
 
 
-def choose(c, p, a, risks):
+def choose(c, p, a, risks, areas):
     """Record the client's pick. It opens unapproved work and changes nothing else."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
                                                             "respondent_kind"}
@@ -605,9 +604,9 @@ def choose(c, p, a, risks):
     record = c.need(KIND, key(p["id"], a["question"]))
     require(record["rev"] == a["expected"], "stale_revision")
     require(not _replacing(c, p, a["question"]), "question_replaced")
-    said = record.get("said") or {}
-    require(record["state"] in ("missing", "partial") and not (
-        said.get("state") in ("covered", "not_needed") and now() < said["until"]), "no_open_gap")
+    # Go by what the report shows, which includes what a person said since.
+    shown = next(q["state"] for q in areas[record["area"]]["questions"] if q["id"] == record["question"])
+    require(record["state"] in ("missing", "partial") and shown not in ("covered", "not_needed"), "no_open_gap")
     prior = record.get("choice", {})
     require(not _open(c, prior), "choice_in_progress", prior.get("ticket", ""))
     choice = dict(option=a["option"], at=now(), respondent_kind=a.get("respondent_kind", "unknown"),
