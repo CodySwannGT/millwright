@@ -6,7 +6,11 @@ A worker should see the applicable decision even if the search term never appear
 
 `ontology search` ranks eligible facts, paragraphs from the project's documents and excerpts from its code before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
 
-`documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. A paragraph that speaks of passwords or keys is kept. One that may hold such a value is left out, and `withheld` in the reply of `ontology index` counts these. An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
+`documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. Blocks of commands are found too.
+
+Text that names a password, token or key is never stored. The same goes for what belongs to it, such as the table column or the list below. The result then holds only the name, for example `password`, with the file and line, and `withheld` says to read it there. In a longer paragraph only that sentence is left out and marked. The reply of `ontology index` counts these places as `withheld`. Lines that look like a key are left out everywhere. This catches common shapes. A password that nothing announces cannot be recognized, so passwords must stay out of the repository.
+
+An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 
 ## Ask again during the work
 
