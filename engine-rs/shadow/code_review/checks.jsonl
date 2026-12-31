@@ -1,0 +1,28 @@
+{"op": "review.request", "schema": 1, "args": {}}
+{"op": "review.request", "schema": 1, "args": {"candidate": "nope", "extra": 1}}
+{"op": "review.request", "schema": 1, "args": {"candidate": "bad id"}}
+{"op": "review.request", "schema": 1, "args": {"candidate": 5}}
+{"op": "review.request", "schema": 1, "args": {"candidate": "nope"}}
+{"op": "review.request", "schema": 1, "args": {"candidate": "no-ticket"}}
+{"op": "review.request", "schema": 1, "args": {"candidate": "no-attempt"}}
+{"op": "review.status", "schema": 1, "args": {}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "nope", "extra": 1}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "bad id"}}
+{"op": "review.status", "schema": 1, "args": {"candidate": 5}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "nope"}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "no-ticket"}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "no-attempt"}}
+{"op": "review.record", "schema": 1, "args": {}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "nope", "extra": 1}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "bad id", "data": {}, "signature": "x"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": 5, "data": {}, "signature": "x"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "nope", "data": {}, "signature": "x"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "no-ticket", "data": {}, "signature": "x"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "no-attempt", "data": {}, "signature": "x"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "nope"}}
+{"op": "review.record", "schema": 1, "args": {"candidate": "nope", "data": {}}}
+{"op": "review.status", "schema": 1, "args": {"candidate": "nope"}, "request": "cr-1"}
+{"op": "review.status", "schema": 1, "args": {"candidate": "nope"}, "request": "cr-1"}
+{"op": "review.status", "schema": 1, "args": {"candidate": "other"}, "request": "cr-1"}
+{"op": "review.request", "schema": 1, "args": {"candidate": "no-ticket"}, "request": "cr-2"}
+{"op": "review.request", "schema": 1, "args": {"candidate": "no-ticket"}, "request": "cr-2"}

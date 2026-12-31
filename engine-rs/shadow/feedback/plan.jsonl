@@ -1,0 +1,48 @@
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}, "request": "p-1"}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}, "request": "p-1"}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.7, "tokens": {"input": 100, "output": 20}}, "request": "p-1"}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.5, "tokens": {"input": 100, "output": 20}, "expected": 1}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "expected": 10000000000000000000}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "expected": 1.0}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "expected": true}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "expected": "2"}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 0, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": "1", "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": true, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1.0, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "endpoint": "review"}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 1, "tokens": {"input": 100, "output": 20}, "endpoint": "completion", "expected": 2}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "endpoint": null}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 1.5, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": true, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": -0.1, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": "0.5", "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": null, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "bare", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "bad id!", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": 5, "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "ghost", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fas", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 1, "output": -1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 1, "output": 1, "zzz": 1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": []}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 1.0, "output": 1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": true, "output": 1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 9223372036854775808, "output": 1}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}, "extra": 1}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-new", "revision": 1, "profile": "fast", "probability": 0.8}}
+{"op": "feedback.plan", "schema": 1, "args": {"revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "nope", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": ["t-new"], "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-tried", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-ready", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-notries", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-review", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-review", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 1, "output": 2, "read": 3, "write": 4}, "endpoint": "review"}, "request": "p-r"}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-refined", "revision": 1, "profile": "slow", "probability": 0, "tokens": {"input": 0, "output": 0}}}
+{"op": "feedback.plan", "schema": 1, "args": {"ticket": "t-refined", "revision": 1, "profile": "fast", "probability": 0.8, "tokens": {"input": 100, "output": 20}}}
+{"op": "record", "schema": 1, "args": {"kind": "prediction", "id": "t-new"}}
+{"op": "record", "schema": 1, "args": {"kind": "prediction", "id": "t-review"}}

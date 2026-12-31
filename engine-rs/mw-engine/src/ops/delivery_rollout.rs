@@ -1113,16 +1113,18 @@ fn readiness_operations_grant(
     credential: &Value,
     purpose: &str,
 ) -> Result<Value, Error> {
-    let found = super::readiness_operations::grant(c, p, credential, purpose, &Map::new(), None)?;
-    Ok(found.unwrap_or(Value::Null))
+    Ok(
+        super::readiness_operations::grant(c, p, credential, purpose, &Map::new(), None)?
+            .unwrap_or(Value::Null),
+    )
 }
 
 fn delivery_heads(_p: &Value) -> Result<Value, Error> {
     Err(crate::pending("delivery.heads"))
 }
 
-fn code_review_gate(_c: &mut Store, _p: &Value, _cand: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.gate"))
+fn code_review_gate(c: &mut Store, p: &Value, cand: &Value) -> Result<Value, Error> {
+    super::code_review::gate(c, p, cand)
 }
 
 fn delivery_authenticate(_c: &mut Store, _release: &Value) -> Result<Value, Error> {

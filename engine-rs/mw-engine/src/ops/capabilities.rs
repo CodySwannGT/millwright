@@ -598,23 +598,25 @@ pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
         Some("gateway") => gateway(c, binding.as_ref().unwrap_or(&Value::Null))?,
         Some("read") => super::readiness_operations::broker_read(c, p, item(&src, "ref")?)?,
         Some("integration") => {
+            // `row, = integration(...)`: exactly one row.
             let rows = super::readiness_operations::integration(
                 c,
                 p,
                 item(&src, "id")?,
                 item(&src, "action")?,
             )?;
-            let [row] = &rows[..] else {
-                return Err(Error::raised("ValueError"));
-            };
-            row.clone()
+            match <[Value; 1]>::try_from(rows) {
+                Ok([row]) => row,
+                Err(_) => return Err(Error::raised("ValueError")),
+            }
         }
         Some("check") => {
+            // `row, = readiness.assess(...)` on the need itself.
             let rows = super::readiness::protected_check(c, p, &src)?;
-            let [row] = &rows[..] else {
-                return Err(Error::raised("ValueError"));
-            };
-            row.clone()
+            match <[Value; 1]>::try_from(rows) {
+                Ok([row]) => row,
+                Err(_) => return Err(Error::raised("ValueError")),
+            }
         }
         _ => result(
             "unknown",

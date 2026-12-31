@@ -1,9 +1,8 @@
 //! `engine/readiness.py`: mission readiness is a current evidence query. Only reconciliation
 //! creates work. Owns `product.discover` and the `mission.*` operations.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery_readiness.assess` (every full
-//! report), `feedback.coverage`, `delivery.heads`, `work.submit`/`transition`,
-//! `delivery_transport.announcement_readbacks` and `economy_learn.protect_exposure`.
+//! Calls into modules not in Rust yet are `pending`: `delivery.heads`, `work.submit`/`transition`
+//! and `economy_learn.protect_exposure`.
 //!
 //! Python's report hands out the same check and action dicts to the mission list, the action
 //! lists and the references `reconcile` later stamps with a ticket. `Report` keeps them in one
@@ -92,15 +91,15 @@ fn keys(a: &Value) -> Result<&Map<String, Value>, Error> {
     }
 }
 
+fn delivery_readiness_assess(c: &mut Store, p: &Value) -> Result<Value, Error> {
+    super::delivery_readiness::assess(c, p)
+}
+
+fn feedback_coverage(c: &Store, project: &Value, sample: &Value) -> Result<Value, Error> {
+    super::feedback::coverage(c, project, sample)
+}
+
 // ---- Calls into modules not in Rust yet.
-
-fn delivery_readiness_assess(_c: &Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_readiness.assess"))
-}
-
-fn feedback_coverage(_c: &Store, _project: &Value, _sample: &Value) -> Result<Value, Error> {
-    Err(crate::pending("feedback.coverage"))
-}
 
 fn delivery_heads(_p: &Value) -> Result<Value, Error> {
     Err(crate::pending("delivery.heads"))
@@ -120,8 +119,10 @@ fn work_transition(
     Err(crate::pending("work.transition"))
 }
 
-fn announcement_readbacks(_c: &Store, _project: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery_transport.announcement_readbacks"))
+fn announcement_readbacks(c: &Store, project: &Value) -> Result<Value, Error> {
+    Ok(Value::Array(
+        super::delivery_transport::announcement_readbacks(c, project)?,
+    ))
 }
 
 fn protect_exposure(_c: &mut Store, _project: &Value) -> Result<(), Error> {

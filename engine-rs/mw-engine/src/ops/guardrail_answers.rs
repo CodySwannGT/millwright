@@ -788,17 +788,12 @@ fn observe(
     Ok(Value::Object(public))
 }
 
-/// `code_review.policy(settings)`: `None` without a `code_review` setting; anything more is
-/// `code_review`'s own, which is not in Rust yet.
 fn code_review_policy(settings: &Value) -> Result<Value, Error> {
-    if !py::within(settings, &json!("code_review"))? {
-        return Ok(Value::Null);
-    }
-    Err(crate::pending("code_review.policy"))
+    super::code_review::policy(settings)
 }
 
-fn code_review_binding(_c: &Store, _p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.binding"))
+fn code_review_binding(c: &Store, p: &Value) -> Result<Value, Error> {
+    super::code_review::binding(c, p)
 }
 
 type Found = Vec<(String, Vec<Value>)>;

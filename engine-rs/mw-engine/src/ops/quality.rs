@@ -1526,7 +1526,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         return Err(crate::pending("guidance_delivery.inspect"));
     }
     if op == "guidance.audit" {
-        return Err(crate::pending("guidance.audit"));
+        return super::guidance::audit(c, a);
     }
     if op == "quality.packs" {
         return Ok(json!({"packs": packs::packs(), "rules": packs::rules()}));
