@@ -260,6 +260,13 @@ class Slots(unittest.TestCase):
         self.ticket(3)
         self.assertEqual(self.c.call("run", dict(ticket="T3"))["state"], "completed")
 
+    def test_work_that_runs_goes_on_when_the_machine_gets_busy(self):
+        slot, other = self.begin(1), self.begin(2)
+        self.host = {"host.load": 99, "host.available_bytes": 0}
+        self.assertEqual(work.current(self.c, "T1")["id"], slot["id"])
+        self.assertEqual(self.go_on(slot)["state"], "completed")
+        self.assertEqual(self.c.need("attempt", other["id"])["state"], "active")
+
     def test_a_machine_that_reports_nothing_is_not_held_back(self):
         self.begin(1)
         self.ticket(2)
