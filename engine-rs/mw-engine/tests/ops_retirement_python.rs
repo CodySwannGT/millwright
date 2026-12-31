@@ -411,6 +411,23 @@ fn helpers(scratch: &Path) {
         retirement::check_scope(c).map(|()| Value::Null)
     });
     std::fs::remove_file(home.join("mw.sock")).unwrap();
+    // A release still restoring service blocks retirement like a live one (#232).
+    for (state, restoring) in [
+        ("done", json!(true)),
+        ("done", json!(0)),
+        ("canary", json!(null)),
+    ] {
+        let data = json!({"state": state, "restoring": restoring});
+        let text = data.to_string();
+        helper(
+            &home,
+            &format!("(c.put('release', 'r1', json.loads({text:?})), r.check_scope(c))[1]"),
+            |c| {
+                c.put("release", "r1", data.as_object().unwrap(), None)?;
+                retirement::check_scope(c).map(|()| Value::Null)
+            },
+        );
+    }
 
     // seal: the sidecar and pinned policy each twin writes are compared, then removed.
     let art = b"sealed artifact";

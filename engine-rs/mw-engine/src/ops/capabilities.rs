@@ -610,7 +610,14 @@ pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
                 Err(_) => return Err(Error::raised("ValueError")),
             }
         }
-        Some("check") => return Err(crate::pending("readiness.assess")),
+        Some("check") => {
+            // `row, = readiness.assess(...)` on the need itself.
+            let rows = super::readiness::protected_check(c, p, &src)?;
+            match <[Value; 1]>::try_from(rows) {
+                Ok([row]) => row,
+                Err(_) => return Err(Error::raised("ValueError")),
+            }
+        }
         _ => result(
             "unknown",
             "capability_unbound",

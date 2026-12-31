@@ -1,0 +1,5 @@
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "behavior.pieces", "option": "add-tests", "expected": 1}, "request": "pick-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "behavior.pieces", "option": "add-tests", "expected": 1}, "request": "pick-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "behavior.pieces", "option": "buy", "expected": 2}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "option": "add-tests", "expected": 1}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo"}}

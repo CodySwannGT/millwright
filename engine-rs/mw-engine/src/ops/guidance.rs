@@ -3,8 +3,8 @@
 //! through `audit`, `quality_git.inspect_snapshot` calls `inspect`, and `economy_learn` reads
 //! `shared`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery.heads`, `knowledge.mandate` and
-//! `quality.portfolio` (all in `audit`, after its argument checks).
+//! Calls into modules not in Rust yet are `pending`: `knowledge.mandate` and `quality.portfolio`
+//! (both in `audit`, after its argument checks).
 //!
 //! `maintenance` sorts lessons by `due` as Python's `sorted` does; like `economy_trials.due` it
 //! raises TypeError when two neighbouring keys cannot be ordered, which is where Python's sort
@@ -329,8 +329,11 @@ pub fn observations(c: &Store, project: &Value) -> Result<Value, Error> {
 // ---- Calls into modules that are not in Rust yet.
 
 /// `delivery.heads(project)`.
-fn heads(_project: &Value) -> Result<Map<String, Value>, Error> {
-    Err(crate::pending("delivery.heads"))
+fn heads(project: &Value) -> Result<Map<String, Value>, Error> {
+    match super::delivery::heads(project)? {
+        Value::Object(m) => Ok(m),
+        _ => unreachable!("heads returns a dict"),
+    }
 }
 
 /// `knowledge.mandate(c)`.

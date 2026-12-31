@@ -1,0 +1,12 @@
+{"op": "product.discover", "schema": 1, "args": {"project": "demo"}}
+{"op": "product.discover", "schema": 1, "args": {"project": "demo"}, "request": "disc-1"}
+{"op": "product.discover", "schema": 1, "args": {"project": "demo"}, "request": "disc-1"}
+{"op": "product.discover", "schema": 1, "args": {"project": "quiet"}, "request": "disc-1"}
+{"op": "product.discover", "schema": 1, "args": {"project": "tracked"}}
+{"op": "product.discover", "schema": 1, "args": {"project": "quiet"}}
+{"op": "product.discover", "schema": 1, "args": {"project": "nope"}}
+{"op": "product.discover", "schema": 1, "args": {"project": "../x"}}
+{"op": "product.discover", "schema": 1, "args": {"project": 5}}
+{"op": "product.discover", "schema": 1, "args": {}}
+{"op": "product.discover", "schema": 1, "args": {"project": "demo", "extra": 1}}
+{"op": "product.discover", "schema": 1, "args": {"project": null}}

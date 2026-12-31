@@ -459,7 +459,7 @@ fn plain_url(v: &Value) -> bool {
 
 /// Whether urllib and the Rust client read `url` alike: lowercase http(s), a plain host with an
 /// optional decimal port, and a path of unreserved and sub-delimiter characters only.
-fn simple_url(url: &str) -> bool {
+pub(crate) fn simple_url(url: &str) -> bool {
     let Some(rest) = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))

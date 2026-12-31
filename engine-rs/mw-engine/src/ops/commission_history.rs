@@ -1,5 +1,5 @@
 //! `engine/commission_history.py`: separate the age of a retired commissioning fixture from
-//! operational cache health. Helper only; `readiness.workloads` is not in Rust yet.
+//! operational cache health. Helper only.
 
 use crate::py::value::{getitem, hashable, member};
 use crate::py::{self, Dumps};
@@ -58,7 +58,7 @@ pub fn historical(c: &Store, alerts: &Value) -> Result<Value, Error> {
     if kept.is_empty() {
         return Ok(json!([]));
     }
-    let workloads: Vec<Value> = Err(crate::pending("readiness.workloads"))?;
+    let workloads = super::readiness::workloads(c)?;
     historical_with(c, &kept, workloads)
 }
 
@@ -263,12 +263,13 @@ mod tests {
             });
             check(&case, got);
         }
-        // Without readiness in Rust, eligible alerts send the request to Python.
+        // Eligible alerts read the workloads through `readiness.workloads`: none on an empty home.
         let (_home, store) = crate::ops::testkit::store(&json!([]), &json!([]), &json!([]), 4);
         let alerts = json!([["stale_cache", "index", "p"]]);
+        let kept = eligible_alerts(&alerts).unwrap();
         assert_eq!(
-            historical(&store, &alerts).unwrap_err().code,
-            mw_store::FALLBACK
+            historical(&store, &alerts).unwrap(),
+            historical_with(&store, &kept, Vec::new()).unwrap()
         );
         assert_eq!(
             historical(&store, &json!([["x", "index", "p"]])).unwrap(),

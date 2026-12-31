@@ -181,7 +181,7 @@ fn known(pack: &Value) -> Result<Option<&'static str>, Error> {
     }
 }
 
-fn matches(pack: &str, path: &str) -> bool {
+pub fn matches(pack: &str, path: &str) -> bool {
     let lower = crate::pylib::text::lower(path);
     suffixes(pack).iter().any(|s| lower.ends_with(s))
         || (pack == "ruby"

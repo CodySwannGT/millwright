@@ -1050,8 +1050,8 @@ pub fn activate_remote(
 
 // Calls into modules that are not ported yet.
 
-fn delivery_serving_policy(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.serving_policy"))
+fn delivery_serving_policy(policy: &Value) -> Result<Value, Error> {
+    super::delivery::serving_policy(policy)
 }
 
 fn ops_secret(
@@ -1104,8 +1104,8 @@ fn knowledge_pins(c: &mut Store, t: &Value) -> Result<Value, Error> {
     super::knowledge::pins(c, t, None)
 }
 
-fn ticket_refinement_fingerprint(_t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.fingerprint"))
+fn ticket_refinement_fingerprint(t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::fingerprint(t)
 }
 
 fn readiness_operations_grant(
@@ -1120,57 +1120,67 @@ fn readiness_operations_grant(
     )
 }
 
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
 fn code_review_gate(c: &mut Store, p: &Value, cand: &Value) -> Result<Value, Error> {
     super::code_review::gate(c, p, cand)
 }
 
-fn delivery_authenticate(_c: &mut Store, _release: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.authenticate"))
+fn delivery_authenticate(c: &mut Store, release: &Value) -> Result<Value, Error> {
+    super::delivery::authenticate(c, release)
+        .map(|path| Value::String(path.to_string_lossy().into_owned()))
 }
 
-fn delivery_production(_c: &mut Store, _release: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.production"))
+fn delivery_production(c: &mut Store, release: &Value) -> Result<Value, Error> {
+    super::delivery::production(c, release, false)
 }
 
 fn delivery_rollback(
-    _c: &mut Store,
-    _release: &Value,
-    _reason: &str,
-    _regression: bool,
+    c: &mut Store,
+    release: &Value,
+    reason: &str,
+    regression: bool,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery.rollback"))
+    super::delivery::rollback(c, release, reason, regression)
 }
 
 fn delivery_reconcile(
-    _c: &mut Store,
-    _p: &Value,
-    _cand: &Value,
-    _previous: &Value,
+    c: &mut Store,
+    p: &Value,
+    cand: &Value,
+    previous: &Value,
 ) -> Result<(Value, Value), Error> {
-    Err(crate::pending("delivery.reconcile"))
+    let (contributions, reconciliation) = super::delivery::reconcile(c, p, cand, previous, false)?;
+    Ok((Value::Array(contributions), reconciliation))
 }
 
-fn delivery_review_remote(_c: &mut Store, _p: &Value, _proof: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.review_remote"))
+fn delivery_review_remote(c: &mut Store, p: &Value, proof: &Value) -> Result<Value, Error> {
+    super::delivery::review_remote(c, p, proof).map(|()| Value::Null)
 }
 
 fn delivery_remote(
-    _c: &mut Store,
-    _release: &Value,
-    _target: &Value,
-    _send: bool,
-    _promotion: &Value,
-    _before_write: &mut dyn FnMut(),
+    c: &mut Store,
+    release: &Value,
+    target: &Value,
+    send: bool,
+    promotion: &Value,
+    before_write: &mut dyn FnMut(),
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery.remote"))
+    super::delivery::remote(
+        c,
+        release,
+        target,
+        send,
+        &Value::Null,
+        promotion,
+        Some(before_write),
+    )
 }
 
-fn delivery_activate(_c: &mut Store, _release: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.activate"))
+fn delivery_activate(c: &mut Store, release: &Value) -> Result<Value, Error> {
+    super::delivery::activate(c, release)
 }
 
 fn execution_run(

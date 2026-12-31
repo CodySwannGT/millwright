@@ -2,8 +2,6 @@
 //! possible access dependencies. Helper only: `knowledge` builds the observations, `capabilities`
 //! and `readiness` read them.
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery.heads` (`_current`, once a stored
-//! observation matches this platform and its pins).
 //! A stored observation Rust cannot hold exactly goes to Python; these readers have no effects.
 
 use super::embedded::{self as guides, Files};
@@ -212,8 +210,8 @@ pub fn observe(data: &mut Value, repo: &str, path: &str, raw: &[u8]) -> Result<(
 }
 
 /// `delivery.heads(p)`.
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
 /// `except (Error, OSError, subprocess.TimeoutExpired, ValueError)`.

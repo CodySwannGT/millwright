@@ -915,8 +915,8 @@ fn code_review_operation() -> Result<&'static str, Error> {
     Ok(super::review_protocol::OPERATION)
 }
 
-fn delivery_heads(_p: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.heads"))
+fn delivery_heads(p: &Value) -> Result<Value, Error> {
+    super::delivery::heads(p)
 }
 
 fn knowledge_pins(c: &Store, ticket: &Value) -> Result<Value, Error> {

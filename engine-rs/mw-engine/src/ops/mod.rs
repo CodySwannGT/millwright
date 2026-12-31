@@ -21,6 +21,7 @@ pub mod ci_timing;
 pub mod code_review;
 pub mod commission_history;
 pub mod core;
+pub mod delivery;
 pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
@@ -44,11 +45,17 @@ pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
 pub mod feedback;
+pub mod feedback_readiness;
 pub mod friction;
 pub mod github_actions;
 pub mod github_app;
 pub mod github_attempt;
 pub mod github_reports;
+pub mod guardrail_answers;
+pub mod guardrail_history;
+pub mod guardrail_inventory;
+pub mod guardrail_questions;
+pub mod guardrails;
 pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
@@ -86,8 +93,10 @@ pub mod quality_inventory;
 pub mod quality_learning;
 pub mod quality_native;
 pub mod quality_packs;
+pub mod readiness;
 pub mod readiness_inventory;
 pub mod readiness_operations;
+pub mod readiness_outcomes;
 pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
@@ -99,6 +108,7 @@ pub mod standing;
 #[cfg(test)]
 pub mod testkit;
 pub mod ticket_investigation;
+pub mod ticket_refinement;
 #[cfg(test)]
 pub mod twin;
 pub mod work;
@@ -147,6 +157,9 @@ pub const OWNERS: &[Owner] = &[
     github_actions::OWNER,
     economy_learn::OWNER,
     improvement::OWNER,
+    delivery::OWNER,
+    guardrails::OWNER,
+    readiness::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

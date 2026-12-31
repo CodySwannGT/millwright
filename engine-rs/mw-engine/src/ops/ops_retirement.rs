@@ -518,6 +518,7 @@ pub fn check_scope(c: &Store) -> Result<(), Error> {
     let mut live = false;
     for r in c.all("release")? {
         let state = py::get(&r, "state", &Value::Null)?;
+        // `state in ("canary", "active", "installing") or r.get("restoring")`.
         if ["canary", "active", "installing"]
             .iter()
             .any(|s| py::eq(state, &json!(s)))

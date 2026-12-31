@@ -5,8 +5,6 @@
 //! those operations here. `INSPECT`, `PROBE`, `INIT` and `CLOCK` are payloads that run inside the
 //! pinned image; they stay Python and are kept byte for byte (`probe` digests are stored).
 //!
-//! Calls into modules not in Rust yet are `pending`: `delivery.inspection_plan` (`operation.plan`
-//! for checks).
 //! Elapsed times use the monotonic clock, as Python's `time.monotonic()`.
 
 use super::Owner;
@@ -226,8 +224,8 @@ fn delivery_readiness_contract(policy: &Value) -> Result<Value, Error> {
 }
 
 /// `delivery.inspection_plan(c, task)`.
-fn delivery_inspection_plan(_c: &mut Store, _task: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.inspection_plan"))
+fn delivery_inspection_plan(c: &mut Store, task: &Value) -> Result<Value, Error> {
+    super::delivery::inspection_plan(c, task, &Value::Null)
 }
 
 /// `re.fullmatch("[A-Za-z_][A-Za-z0-9_]*", name)`.

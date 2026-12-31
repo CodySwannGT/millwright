@@ -959,24 +959,22 @@ pub fn calibration(c: &mut Store, a: &Value) -> Result<Value, Error> {
 
 // Calls into modules that are not ported yet.
 
-fn delivery_command_plan(_policy: &Value) -> Result<Value, Error> {
-    Err(crate::pending("delivery.command_plan"))
+fn delivery_command_plan(policy: &Value) -> Result<Value, Error> {
+    super::delivery::command_plan(policy)
 }
 
 fn delivery_bind_commands(
-    _c: &mut Store,
-    _project: &Value,
-    _ticket: &Value,
-    _files: &Value,
-    _spec: &mut Value,
+    c: &mut Store,
+    project: &Value,
+    ticket: &Value,
+    files: &Value,
+    spec: &mut Value,
 ) -> Result<(), Error> {
-    Err(crate::pending("delivery.bind_commands"))
+    super::delivery::bind_commands(c, project, ticket, files, spec)
 }
 
-type Preflight = (Value, Value, Value, Value, Value, Value);
-
-fn delivery_preflight(_c: &mut Store, _cand: &Value) -> Result<Preflight, Error> {
-    Err(crate::pending("delivery.preflight"))
+fn delivery_preflight(c: &mut Store, cand: &Value) -> Result<super::delivery::Preflight, Error> {
+    super::delivery::preflight(c, cand, true)
 }
 
 fn assurance_changed(cand: &Value) -> Result<Value, Error> {

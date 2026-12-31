@@ -1,0 +1,11 @@
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo"}, "request": "gr-1"}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo"}, "request": "gr-1"}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "bare"}, "request": "gr-1"}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "bare"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "stale"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "nope"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "../demo"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": 5}}
+{"op": "quality.guardrails", "schema": 1, "args": {}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "demo", "extra": true}}

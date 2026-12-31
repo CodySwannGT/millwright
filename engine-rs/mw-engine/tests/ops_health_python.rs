@@ -586,10 +586,9 @@ fn ops_health_matches_python() {
         Ok(health::emergency(&c.home, "tick")?.unwrap_or(Value::Null))
     });
 
-    // A stale index or proof needs `readiness.workloads`, which Rust leaves to Python.
+    // A stale index or proof reads `readiness.workloads` through `commission_history.historical`.
     t.step(
-        "import commission_history\ncommission_history.historical = pending('not ported yet: readiness.workloads')\n\
-         out = ops_health.monitor(c, 'health', dict(max_cache_age=0))",
+        "out = ops_health.monitor(c, 'health', dict(max_cache_age=0))",
         |c| publish(c, "health", &json!({"max_cache_age": 0})),
     );
 }
