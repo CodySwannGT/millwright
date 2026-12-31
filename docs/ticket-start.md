@@ -79,9 +79,9 @@ For each ticket that may start and only lacks details, one at a time for a proje
 - **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
 - **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
 - **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
-- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it again. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
+- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
 - **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
-- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the agent asks.
+- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory asks whether the agent may replace it. The question does not repeat the old words.
 - **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. `start.show` lists those under `filling`.
 
 The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
@@ -112,7 +112,7 @@ Leave out what you do not want. The tracker connection must be allowed to write 
 
 ## Turn it off
 
-Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. The same happens when a ticket gets a `hold` status and later leaves it.
+Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. Such a stop does not count as a failed try. The same happens when a ticket gets a `hold` status and later leaves it.
 
 When the owner changes who may start (`tickets`, `ready` or `authors`), work that has begun is checked again as if it were new. If it no longer fits, it stops in the same way. `start.show` and `status` then list it under `stopped`, with what was allowed before and what is allowed now. Limits for one ticket are checked again every time.
 
