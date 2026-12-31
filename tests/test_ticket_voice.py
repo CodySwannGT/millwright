@@ -723,7 +723,7 @@ class Voice(Case):
 
     def test_a_web_address_is_no_password(self):
         self.turn_on(tell=TELL)
-        self.new(body="The link https://example.invalid/blog/desk-setup-for-small-rooms-and-big-teams-2026 is dead.")
+        self.new(body="The link https://example.invalid/blog/desk-setup-for-" "small-rooms-and-big-teams-2026 is dead.")
         self.turn()
         self.assertEqual((self.row()["state"], self.gaps()), ("filled", []))
 
