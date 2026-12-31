@@ -32,6 +32,7 @@ pub mod delivery_transport;
 pub mod ebs;
 pub mod economy;
 pub mod economy_exchange;
+pub mod economy_learn;
 pub mod economy_replay;
 pub mod economy_report;
 pub mod economy_routes;
@@ -51,6 +52,7 @@ pub mod github_reports;
 pub mod guidance;
 pub mod guidance_facts;
 pub mod guidance_patterns;
+pub mod improvement;
 pub mod index_rows;
 pub mod intent;
 pub mod intent_sources;
@@ -143,6 +145,8 @@ pub const OWNERS: &[Owner] = &[
     worker_capacity::OWNER,
     agents::OWNER,
     github_actions::OWNER,
+    economy_learn::OWNER,
+    improvement::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {
