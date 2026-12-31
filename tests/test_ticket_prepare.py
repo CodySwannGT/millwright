@@ -337,9 +337,9 @@ class Prepare(Case):
         self.assertEqual((t["acceptance"], t["authorized"], self.row()["state"], self.row()["why"]), ([self.MINE], True, "failed", "approved_since"))
 
     def test_only_a_plain_yes_is_one(self):
-        for said in ("Yes", "yes!", " YES. ", "Yes, please", "Yes Yes", "As recommended.", "ok", "Yes.\nyes"):
+        for said in ("Yes", "yes!", " YES. ", "Yes, please", "Yes Yes", "As recommended.", "ok", "Yes.\nyes", "OK, thanks!", "Looks good"):
             self.assertTrue(ticket_prepare._yes(said.casefold()), said)
-        for said in ("Yes?", "Sure?", "OK?", "~~Yes~~", "Yes \N{THUMBS DOWN SIGN}", "Yes, but later", "Yes. No.", "yes sunday", "no", "", "?", "...", None):
+        for said in ("Yes?", "Sure?", "OK?", "~~Yes~~", "Yes \N{THUMBS DOWN SIGN}", "Yes, but later", "Yes. No.", "yes sunday", "looks good but shorter", "no", "", "?", "...", None):
             self.assertFalse(ticket_prepare._yes(said and said.casefold()), said)
 
     def test_the_new_words_are_shown_sign_by_sign(self):
