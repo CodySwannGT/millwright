@@ -204,6 +204,30 @@ class Answers(Case):
     def test_a_projects_own_question_keeps_what_it_replaces_when_its_name_becomes_a_built_in_one(self):
         self.taken("code.parts", "code", "code.unused", replaces="code.unused")
 
+    def test_an_older_answer_without_text_or_mark_is_about_the_starting_question(self):
+        self.start()
+        for name in ("running.cause", "security.entry"):
+            self.answer(name, "missing")
+            self.c.call("guardrail.correct", dict(project="p", question=name, state="covered", said="We do", expected=1,
+                                                  look_for=["modkit"]))
+            record = self.c.get("guardrail_answer", answers.key("p", name))
+            # 1.40.49 and older wrote neither.
+            self.c.put("guardrail_answer", record["id"],
+                       {k: v for k, v in record.items() if k not in ("ask", "starting")}, record["rev"])
+            self.assertTrue(corrections.starting(name, self.c.get("guardrail_answer", record["id"])))
+            before = self.question(name)
+            self.assertEqual((before["ask"], before["state"], before["look_for"]),
+                             (QUESTIONS[name]["ask"], "covered", ["modkit"]))
+            with self.code("fixed_question"):
+                self.answer(name, "missing", ask="Something else?")
+            self.answer(name, "covered", evidence=[self.ran()])
+            after = self.question(name)
+            self.assertEqual((after["ask"], after["state"], after["said"]["note"]), (before["ask"], "covered", "We do"))
+            # A later version may word the question better. Answers it already has still belong to it.
+            with patch.dict(QUESTIONS, {name: dict(QUESTIONS[name], ask="Is it better worded?")}):
+                self.answer(name, "covered", evidence=[self.ran()])
+                self.assertEqual(self.question(name)["ask"], "Is it better worded?")
+
     def test_the_two_names_that_1_40_49_added_are_kept_apart_too(self):
         self.taken("running.cause", "running", "running.alarms")
 
