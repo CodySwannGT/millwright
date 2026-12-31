@@ -2,7 +2,7 @@
 
 import re
 
-from core import require
+from core import Error, require
 import delivery_checks as checks
 import quality_assets
 
@@ -32,6 +32,19 @@ def exclusions(project):
     return omitted
 
 
+def path_text(raw):
+    """Decode a byte path or NUL-delimited list without aliasing any Git name."""
+    try:
+        return raw.decode()
+    except UnicodeDecodeError:
+        raise Error("unsupported_path_encoding", "Git path is not UTF-8. See quality.inventory for skipped paths.") from None
+
+
+def paths(root, pin, git):
+    raw = git(root, "ls-tree", "--name-only", "-rz", pin, binary=True)
+    return path_text(raw).split("\0")[:-1]
+
+
 def entries(project, pins, git):
     limit = limits(project.get("policy", {}))[0]
     omitted = exclusions(project)
@@ -43,7 +56,7 @@ def entries(project, pins, git):
         for row in git(root, "ls-tree", "-rzl", pins[key], binary=True).split(b"\0")[:-1]:
             meta, path = row.split(b"\t", 1)
             mode, kind, oid, size = meta.split()
-            path = path.decode()
+            path = path_text(path)
             if path in preserved:
                 quality_assets.pinned(mode, kind, oid, preserved.pop(path))
                 continue
@@ -131,7 +144,7 @@ def identities(root, pin, names, git):
         require(data.endswith(b"\0"), "invalid_source")
         for row in data[:-1].split(b"\0"):
             entry, path = row.split(b"\t", 1)
-            key = path.decode()
+            key = path_text(path)
             require(key in batch and result[key] is None, "invalid_source", key)
             result[key] = entry
 

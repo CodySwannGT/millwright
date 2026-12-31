@@ -557,7 +557,13 @@ def _listing(p, repo, revision):
     for row in _git(p["mirrors"][repo], "ls-tree", "-rzl", revision, binary=True).split(b"\0")[:-1]:
         meta, path = row.split(b"\t", 1)
         mode, kind, oid, size = meta.split()
-        path = os.fsdecode(path)
+        try:
+            path = path.decode()
+        except UnicodeDecodeError:
+            # A packet travels between filesystems. List the exact name
+            # before opening the blob or trying a lossy filesystem path.
+            skipped.append("non-UTF-8 path (hex) " + path.hex())
+            continue
         if (mode not in (b"100644", b"100755") or kind != b"blob" or evidence._private(path)
                 or repo + "/" + path in omitted or path in preserved or set(path.split("/")) & {"", ".", "..", ".git"}):
             skipped.append(path)
