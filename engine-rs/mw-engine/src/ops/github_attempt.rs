@@ -7,7 +7,6 @@
 
 use super::github_actions::{self as actions, at, eq, get, hash, hex, is_int, items, sorted, text};
 use super::github_app;
-use super::knowledge;
 use crate::py;
 use mw_store::{Error, Store, require};
 use serde_json::{Map, Value, json};
@@ -609,11 +608,6 @@ pub fn observe(c: &mut Store, app: &Value, a: &Value) -> Result<Value, Error> {
     let mut out = items(&result)?.clone();
     out.insert("evidence_sha256".into(), json!(evidence));
     Ok(Value::Object(out))
-}
-
-/// `safe(query["id"])` for `github_reports.observation`.
-pub fn safe_id(v: &Value) -> Result<String, Error> {
-    knowledge::safe(v)
 }
 
 #[cfg(test)]

@@ -1,8 +1,7 @@
 //! Port of `engine/delivery_review.py`: independent product-level review. All expected results stay
 //! on the verifier. Helper only: `delivery` calls `resolve`, `evaluate`, `record` and `close`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `work.submit`, `work.transition`,
-//! `delivery_readiness.wrap` and `delivery_readiness.unwrap`.
+//! Calls into modules not in Rust yet are `pending`: `work.submit` and `work.transition`.
 //!
 //! Application output is parsed as Python's `json.loads(output, object_pairs_hook=unique_keys)`
 //! with `pylib::json` (exact integers, lone surrogates, repeated keys) and compared through
@@ -523,19 +522,19 @@ fn canonical_j(value: &J, out: &mut String) -> Option<()> {
 
 /// `delivery_readiness.wrap(artifact, policy, command)`: the command and its token.
 fn delivery_readiness_wrap(
-    _artifact: &Path,
-    _policy: &Value,
-    _command: &Value,
+    artifact: &Path,
+    policy: &Value,
+    command: &Value,
 ) -> Result<(Value, Value), Error> {
-    Err(crate::pending("delivery_readiness.wrap"))
+    super::delivery_readiness::wrap(artifact, policy, command, false)
 }
 
 /// `delivery_readiness.unwrap(token, output)`: the application output and its preparation.
 fn delivery_readiness_unwrap(
-    _token: &Value,
-    _output: &str,
+    token: &Value,
+    output: &str,
 ) -> Result<(String, Map<String, Value>), Error> {
-    Err(crate::pending("delivery_readiness.unwrap"))
+    super::delivery_readiness::unwrap(token, output)
 }
 
 /// The comparison of one finished case: `None` where Python's `try` ends in

@@ -7,6 +7,7 @@
 
 use crate::Handler;
 
+pub mod access;
 pub mod agents;
 pub mod assurance;
 pub mod backup_reader;
@@ -17,14 +18,17 @@ pub mod capabilities;
 pub mod check_placement;
 pub mod checkpoint_context;
 pub mod ci_timing;
+pub mod code_review;
 pub mod commission_history;
 pub mod core;
 pub mod delivery_cases;
 pub mod delivery_checks;
 pub mod delivery_environment;
 pub mod delivery_inputs;
+pub mod delivery_readiness;
 pub mod delivery_review;
 pub mod delivery_rollout;
+pub mod delivery_transport;
 pub mod ebs;
 pub mod economy;
 pub mod economy_exchange;
@@ -38,6 +42,7 @@ pub mod enroll_inventory;
 pub mod execution;
 pub mod execution_docker;
 pub mod execution_firecracker;
+pub mod feedback;
 pub mod friction;
 pub mod github_actions;
 pub mod github_app;
@@ -62,8 +67,10 @@ pub mod operations;
 #[allow(clippy::module_inception)]
 pub mod ops;
 pub mod ops_controls;
+pub mod ops_health;
 pub mod ops_lisa;
 pub mod ops_lisa_versions;
+pub mod ops_retirement;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
@@ -83,6 +90,7 @@ pub mod replay_bundle;
 pub mod report_writer;
 pub mod response_edits;
 pub mod review_protocol;
+pub mod route_study;
 pub mod scopes;
 pub mod signals;
 pub mod standing;
@@ -110,11 +118,15 @@ pub const OWNERS: &[Owner] = &[
     friction::OWNER,
     github_app::OWNER,
     economy::OWNER,
+    feedback::OWNER,
+    code_review::OWNER,
     ops::OWNER,
     assurance::OWNER,
     delivery_environment::OWNER,
     capabilities::OWNER,
     signals::OWNER,
+    access::OWNER,
+    route_study::OWNER,
     metrics::OWNER,
     quality::OWNER,
     metric_outcomes::OWNER,

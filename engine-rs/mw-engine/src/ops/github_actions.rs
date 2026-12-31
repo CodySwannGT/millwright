@@ -5,7 +5,7 @@
 //! transport are still pending there: a request that reaches GitHub goes back to Python before any
 //! effect. Everything decided before the first request, and every replay of a confirmed effect, is
 //! served here. Calls into modules that are not in Rust yet are `pending`: `delivery`
-//! (`preflight`, `report`), `code_review.gate`, `delivery_baseline.for_merge`,
+//! (`preflight`, `report`), `delivery_baseline.for_merge`,
 //! `ticket_refinement.fingerprint` and `work` (`finish`, `transition`).
 //!
 //! `github_attempt` and `github_reports` are this owner's helpers for `github.attempt`,
@@ -15,7 +15,7 @@ use super::Owner;
 use super::github_app;
 use super::{delivery_checks, github_attempt, github_reports, knowledge, metric_ci, metrics};
 use crate::py;
-use mw_core::{canonical, digest};
+use mw_core::digest;
 use mw_store::{Error, Store, now, require};
 use serde_json::{Map, Value, json};
 
@@ -942,11 +942,6 @@ fn delivery_report(_c: &mut Store, _candidate: &Value, _key: &Value) -> Result<V
     Err(crate::pending("delivery.report"))
 }
 
-/// `code_review.gate(c, project, cand)`.
-fn code_review_gate(_c: &mut Store, _project: &Value, _candidate: &Value) -> Result<Value, Error> {
-    Err(crate::pending("code_review.gate"))
-}
-
 /// `delivery_baseline.for_merge(c, project, candidate, manifest, remote, baseline)`.
 fn delivery_baseline_for_merge(
     _c: &mut Store,
@@ -1048,7 +1043,7 @@ pub fn published(c: &mut Store, app: &Value, pr: &Value, baseline: &Value) -> Re
         "proof_required",
         "",
     )?;
-    let gate = code_review_gate(c, &project, &candidate)?;
+    let gate = super::code_review::gate(c, &project, &candidate)?;
     let mut verified = Map::new();
     verified.insert("ticket".into(), at(&effect, "ticket")?.clone());
     verified.insert("proof".into(), at(&effect, "proof")?.clone());
@@ -1723,11 +1718,6 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     reconcile(c, &app, &effect, &changes)
 }
 
-/// `canonical(x)`, for messages and sizes.
-pub fn canonical_text(v: &Value) -> Result<String, Error> {
-    canonical(v).map_err(|_| Error::raised("ValueError"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1778,7 +1768,8 @@ mod tests {
                 }
                 "acknowledgment" => github_reports::acknowledgment(&a[0], &a[1]),
                 "confirm_comment" | "reconcile" => {
-                    let (_home, mut stored) = testkit::store(&case["rows"], &json!([]), &json!([]), 4);
+                    let (_home, mut stored) =
+                        testkit::store(&case["rows"], &json!([]), &json!([]), 4);
                     let got = if case["kind"] == "reconcile" {
                         reconcile(&mut stored, &a[0], &a[1], &a[2])
                     } else {

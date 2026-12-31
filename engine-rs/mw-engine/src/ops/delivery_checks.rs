@@ -2088,28 +2088,28 @@ pub fn integrated(
 }
 
 fn delivery_readiness_wrap(
-    _artifact: &Path,
-    _policy: &Value,
-    _command: &Value,
-    _driver: bool,
+    artifact: &Path,
+    policy: &Value,
+    command: &Value,
+    driver: bool,
 ) -> Result<(Value, Value), Error> {
-    Err(crate::pending("delivery_readiness.wrap"))
+    super::delivery_readiness::wrap(artifact, policy, command, driver)
 }
 
 fn delivery_readiness_unwrap(
-    _token: &Value,
-    _text: &str,
+    token: &Value,
+    text: &str,
 ) -> Result<(String, Map<String, Value>), Error> {
-    Err(crate::pending("delivery_readiness.unwrap"))
+    super::delivery_readiness::unwrap(token, text)
 }
 
 fn delivery_readiness_browser(
-    _name: &str,
-    _instance: &str,
-    _artifact: &Path,
-    _policy: &Value,
+    name: &str,
+    instance: &str,
+    artifact: &Path,
+    policy: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("delivery_readiness.browser"))
+    super::delivery_readiness::browser(name, instance, artifact, policy)
 }
 
 #[cfg(test)]
