@@ -46,7 +46,8 @@ class Case(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # The real program resolves its home; on macOS the temporary folder is reached through /var -> /private/var.
+        self.root = Path(tmp.name).resolve()
         self.src = self.root / "src"
         repo(self.src, {"text": "right", "load": "fast"})
         sys.path.insert(0, str(ROOT / "engine"))
