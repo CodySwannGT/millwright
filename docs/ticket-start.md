@@ -68,6 +68,6 @@ Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on 
 
 One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
-An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting, and that work then needs `ticket.revise`. After the next update the setting counts again.
+An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 
 Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.

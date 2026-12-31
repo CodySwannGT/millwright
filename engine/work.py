@@ -1186,6 +1186,7 @@ def handle(c, op, a):
                 raise
             import friction
 
+            ticket_start.resume(c)
             ticket_start.fill(c)
             eligible = []
             reads = _QueueReads(c)
