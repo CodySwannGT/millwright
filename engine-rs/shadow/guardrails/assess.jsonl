@@ -1,0 +1,26 @@
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "No cycle check."}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "No cycle check."}, "request": "as-1"}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "No cycle check."}, "request": "as-1"}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "x", "extra": 1}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "Code.tangled", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": 4, "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "weather.rain", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "fine", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "x", "importance": "urgent"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "x", "respondent_kind": "robot"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "x", "expected": 1.0}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.tangled", "state": "missing", "why": "x", "ask": "Why?"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "review.independent", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": "No mark"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": 5}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": "Is it fine?", "replaces": "review.independent"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "review.mine", "state": "missing", "why": "x", "ask": "Is it fine?", "replaces": "review.independent"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": "Is it fine?", "replaces": "code.nothing"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": "Is it fine?", "replaces": 3}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "code.mine", "state": "missing", "why": "x", "ask": "Is it fine?"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "question": "security.vendor", "state": "covered", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "stale", "question": "code.tangled", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "nope", "question": "code.tangled", "state": "missing", "why": "x"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "demo", "state": "missing", "why": "x"}}

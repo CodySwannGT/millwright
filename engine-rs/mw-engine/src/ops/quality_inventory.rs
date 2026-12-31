@@ -209,10 +209,10 @@ static SCRIPT_BUDGET: LazyLock<Regex> = LazyLock::new(|| {
         r"--((?:max|min|fail|coverage|threshold|warnings)[a-zA-Z0-9-]*)[= ]+(-?\d+(?:\.\d+)?)",
     )
 });
-static HOOK: LazyLock<Regex> = LazyLock::new(|| {
+pub static HOOK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::icase(r"(?:^|/)(?:\.husky|\.githooks|git-hooks|\.lefthook|hooks|lefthook[^/]*)(?:/|$)")
 });
-static WORKFLOW: LazyLock<Regex> = LazyLock::new(|| {
+pub static WORKFLOW: LazyLock<Regex> = LazyLock::new(|| {
     Regex::icase(
         r"(?:^|/)(?:\.github/(?:workflows|actions)|\.circleci|\.buildkite|\.gitlab/ci)(?:/|$)",
     )

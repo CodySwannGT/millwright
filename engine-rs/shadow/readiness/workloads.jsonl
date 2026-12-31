@@ -1,0 +1,7 @@
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": true}}
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": false}}
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": true}, "request": "wl-1"}
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": true}, "request": "wl-1"}
+{"op": "product.discover", "schema": 1, "args": {"project": "plain"}}
+{"op": "mission.set", "schema": 1, "args": {"project": "plain", "id": "go", "title": "Go", "needs": [{"kind": "intake"}]}}
+{"op": "list", "schema": 1, "args": {"kind": "project", "workloads": true}}

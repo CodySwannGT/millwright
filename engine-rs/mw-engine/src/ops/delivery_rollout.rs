@@ -1104,8 +1104,8 @@ fn knowledge_pins(c: &mut Store, t: &Value) -> Result<Value, Error> {
     super::knowledge::pins(c, t, None)
 }
 
-fn ticket_refinement_fingerprint(_t: &Value) -> Result<Value, Error> {
-    Err(crate::pending("ticket_refinement.fingerprint"))
+fn ticket_refinement_fingerprint(t: &Value) -> Result<Value, Error> {
+    super::ticket_refinement::fingerprint(t)
 }
 
 fn readiness_operations_grant(
