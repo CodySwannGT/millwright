@@ -255,6 +255,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.extend(ticket_start.reasons(c, p, t, admit=admit, usage=reads.usage))
     if ticket_start.held(c, t):
         reasons.append("on_hold")
+    if admit and "start_unread" not in reasons and ticket_start.unread(c, t):
+        reasons.append("start_unread")
     if admit and t.get("review_submission"):
         reasons.append("review_submitted")
     if target := t.get("review_target"):

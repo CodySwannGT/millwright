@@ -268,7 +268,7 @@ if not again:
     setting = dict(project="guide", tickets="ask", hold=["Later"], expected=0)
     c.call("start.set", dict(setting, approve=c.call("start.set", setting)["approve"]))
 rows = [dict(id=key, title="Update " + key, description="", updatedAt="2026-01-0%dT00:00:00Z" % (1 + again), priority=1, externalUserCreator=None,
-             state=dict(name=status, type="unstarted")) for key, status in (("kept", "Later"), ("free", "Todo"))]
+             state=dict(name=status, type="unstarted")) for key, status in (("kept", "Later"), ("both", "Later"), ("free", "Todo"))]
 reply = dict(data=dict(team=dict(defaultIssueState=dict(name="Todo"),
                                  issues=dict(nodes=rows, pageInfo=dict(hasNextPage=False, endCursor=None)))))
 with patch.object(signals, "http", return_value=reply):
@@ -289,21 +289,32 @@ def tracker_hold(home, engine, old, new):
     """An approved ticket that its status keeps back must stay back on the published version, which may not read any."""
     found = json.loads(run(sys.executable, "-IB", "-c", TRACKER, ROOT / "engine", home, "first"))
     kept = {"held", "on_hold"}
+    held = new("ticket.hold", ticket=found["both"], expected=new("status", ticket=found["both"])["rev"], hold=True)
+    require(held["hold"] is True, ("owner hold", held["hold"]))
     for which, read in [("new", new), ("rollback", old)]:
         reasons = {key: set(read("explain", ticket=found[key])["reasons"]) for key in found}
         require(reasons["kept"] & kept and not reasons["free"] & kept, (which, "tracker hold", reasons))
-    try:
-        old("claim", ticket=found["kept"])
-    except AssertionError as error:
-        require(error.args[0][1] == "claim", error.args)
-    else:
-        raise AssertionError("the published version started a ticket that its status keeps back")
+
+    def refused(key):
+        try:
+            old("claim", ticket=found[key])
+        except AssertionError as error:
+            require(error.args[0][1] == "claim", error.args)
+        else:
+            raise AssertionError("the published version started a ticket that its status keeps back: " + key)
+
+    refused("kept")
     # The other approved ticket starts there, so nothing but the status held the first one.
     require(old("claim", ticket=found["free"])["ticket"] == found["free"], "the free ticket did not start")
     # Back on the candidate, before it has read anything itself. The published version has just read the ticket anew.
     run(sys.executable, "-IB", "-c", TRACKER, engine, home, "again")
     kept_back = new("explain", ticket=found["kept"])["reasons"]
     require("on_hold" in kept_back, ("return", "tracker hold", kept_back))
+    # The owner lifts only their own hold. That holds here and after one more rollback.
+    new("ticket.hold", ticket=found["both"], expected=new("status", ticket=found["both"])["rev"], hold=False)
+    kept_back = new("explain", ticket=found["both"])["reasons"]
+    require("on_hold" in kept_back, ("lifted", "tracker hold", kept_back))
+    refused("both")
     print("A ticket on hold in the tracker stayed back on both versions and on the way back", flush=True)
 
 

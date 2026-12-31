@@ -153,9 +153,17 @@ def held(c, t):
     return bool(seen["hold"]) if seen else t.get("hold") == TRACKER
 
 
+def unread(c, t):
+    """Whether its status may hold this ticket back is not known: not read since the setting, or since an older version ran."""
+    rule = watched(c, t["project"]) if t.get("external") else None
+    row = link(c, t) if rule and rule["hold"] else {}
+    route = c.get("route", row.get("route") or "", {})
+    return bool(route.get("enabled") and "sync" in route["actions"] and row.get("seen", {}).get("names") != names(rule))
+
+
 def own_hold(c, t, wanted):
     """What the owner's word on a hold leaves on the ticket. The status in the tracker is not the owner's to lift here."""
-    return bool(wanted) or (TRACKER if t["state"] not in LANDED and held(c, t) else False)
+    return bool(wanted) or (TRACKER if t["state"] not in LANDED and (held(c, t) or unread(c, t)) else False)
 
 
 def mirror(c, t, hold):
