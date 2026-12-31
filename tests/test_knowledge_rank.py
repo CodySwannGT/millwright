@@ -1,5 +1,6 @@
 """Exercise ranking through the public interface on a disposable project."""
 from contextlib import closing
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -127,7 +128,7 @@ class Sentences(unittest.TestCase):
     def project(self, **files):
         src = self.root / "src"
         for name, text in files.items():
-            path = src / name.replace("__", "/").replace("_md", ".md").replace("_py", ".py")
+            path = src / name.replace("__", "/").replace("_md", ".md").replace("_py", ".py").replace("_rst", ".rst")
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
         for args in (["init", "-qb", "main"], ["add", "."], ["commit", "-qm", "Start"]):
@@ -153,7 +154,7 @@ class Sentences(unittest.TestCase):
             row = self.search(c, query)["documents"][0]
             self.assertEqual((row["path"], row["line"], row["heading"], row["text"], row["kind"]), (path, line, heading, text, "prose"))
             self.assertEqual(row["revision"], self.search(c, query)["revisions"]["src"])
-        self.assertEqual(self.search(c, "plain-command")["documents"], [])
+        self.assertEqual(self.search(c, "plain-command")["documents"][0]["text"], "curl example.invalid/plain-command")
         self.assertEqual([(row["path"], row["text"]) for row in self.search(c, "house")["sources"]], [("AGENTS.md", "# House rules")])
         self.assertEqual(self.search(c, "charged")["sources"], [])
         self.assertEqual(self.search(c, "consent", limit=0)["documents"], [])
@@ -185,31 +186,92 @@ class Sentences(unittest.TestCase):
         self.assertEqual(found()[0], "docs/glossary.md")
         self.assertEqual(found()[-1], "docs/forms.md")  # Its own words come first.
 
-    def test_a_rule_about_passwords_stays_and_a_password_does_not(self):
+    def test_no_password_is_stored_and_the_answer_says_where_to_read(self):
         word, key = "pass" + "word", "gh" + "p_" + "a" * 36
-        for text in (f"Never log a {word}.", "Tokens expire after a day.", f"A {word} is a person's own.", "Keep credentials out of tickets.",
-                     "Sign it with Ed25519 and the private key."):
-            self.assertEqual(self.prose.holds_value(text), " is " in text, text)  # In doubt it stays out.
-        for text in (f"The {word} is swordfish", f"{word}: swordfish", f"The admin {word}, hunter2, is shared.", f"Use {key} for now.",
-                     "Send Bear" + "er 12ab34cd", f"The {word} for https://me:swordfish@example.invalid"):
-            self.assertTrue(self.prose.holds_value(text), text)
-        self.assertTrue(self.prose.holds_value("hunter2", f"Admin {word}"))
-        self.assertFalse(self.prose.holds_value("Ask the office for room12b before you start.", f"Admin {word}"))
-        c = self.project(docs__access_md=f"Never log a {word}.\n\nThe {word} is swordfish.\n\n## Admin {word}\n\nhunter2\n")
-        self.assertEqual([row["text"] for row in self.search(c, word)["documents"]], [f"Never log a {word}."])
-        kept = c.read(c.need("index", "p")["blob"]).decode()
-        self.assertNotIn("swordfish", kept)
-        self.assertNotIn("hunter2", kept)
-        self.assertEqual(c.need("index", "p")["withheld"], 2)
+        holding = [f"The {word} for the admin account is swordfish.", f"Use swordfish as the {word}.", f"{word.title()} (staging): swordfish",
+                   f"| Admin {word} | swordfish |", f"| Place | {word.title()} |\n|---|---|\n| Harbour | swordfish |",
+                   f"Place | {word.title()}\n--- | ---\nHarbour | swordfish", f"## Admin {word}\n\nswordfish",
+                   f"## Admin {word}\n\n### Harbour\n\nadmin / swordfish", f"Admin {word}\n---\n\nswordfish", f"## {word.title()} swordfish\n\nNo more.",
+                   f"**Admin {word}**\n\nswordfish", f"The {word}:\n\n- swordfish\n- swordfish2", f"- {word}s\n  - Harbour, swordfish\n",
+                   f"```sh\nexport {word.upper()}=1\nlogin swordfish\n```", "p" + "wd: swordfish", "\u5bc6\u7801: swordfish",
+                   f"<table>\n<tr><th>{word}</th></tr>\n\n<tr><td>swordfish</td></tr>\n</table>",
+                   f"Set `{key}swordfish` first.", "Open https://" + "me:" + "swordfish7@example.invalid now."]
+        c = self.project(**{f"docs__{n}_md": text + "\n" for n, text in enumerate(holding)},
+                         docs__lists_rst=f"User   {word.title()}\n=====  ========\nroot   swordfish\n=====  ========\n",
+                         docs__millwright__a_md=f"## Admin {word}\n\nswordfish 1\n",
+                         app__deploy_py="db = 'postgres://" + "app:" + "swordfish7@db.example.invalid/1'\n")
+        idx = c.need("index", "p")
+        self.assertNotIn("swordfish", c.read(idx["blob"]).decode())
+        self.assertGreater(idx["withheld"], len(holding))
+        rows = [row for row in json.loads(c.read(idx["blob"])) if row["kind"] == "prose"]
+        self.assertEqual({row["path"] for row in rows if row.get("withheld")}, {row["path"] for row in rows})
+        self.assertEqual(len({row["path"] for row in rows}), len(holding) + 2)
+
+    def test_a_rule_about_passwords_is_named_and_its_neighbours_are_shown(self):
+        word = "pass" + "word"
+        c = self.project(docs__rules_md=f"# Rules\n\nNever log a {word}.\n\nThe secretary books the design tokens review.\n\n"
+                                        f"- Ask for a new {word} at the desk.\n- Lock the door at nine.\n\n| Rule | Why |\n|---|---|\n| Badge | Safety |\n")
+        found = self.search(c, f"log {word}s or a {word}")["documents"]
+        self.assertEqual([(row["path"], row["line"], row["heading"], row["text"]) for row in found],
+                         [("docs/rules.md", 3, "Rules", word), ("docs/rules.md", 7, "Rules", word)])
+        self.assertIn("Read it in the file", found[0]["withheld"])
+        for query, line in (("secretary", 5), ("lock the door", 8), ("badge", 12)):
+            self.assertEqual(self.search(c, query)["documents"][0]["line"], line)
+
+    def test_only_the_sentence_that_names_a_password_is_kept_back(self):
+        word = "pass" + "word"
+        c = self.project(docs__desk_md=f"Visits start at eleven. The desk has a {word}. It is swordfish. Walk-ins wait at the side door.\n\n"
+                                       f"Use the {word}: swordfish. Ask twice.\n\nVisits start at eleven. The {word} of Prof. Smith is swordfish in every office we have.\n")
+        found = self.search(c, "walk-ins at the side door")["documents"][0]
+        self.assertEqual(found["text"], f"Visits start at eleven. [{word} \u2026] Walk-ins wait at the side door.")
+        self.assertIn("Read it in the file", found["withheld"])
+        self.assertNotIn("swordfish", c.read(c.need("index", "p")["blob"]).decode())
+
+    def test_a_page_about_a_credential_gateway_is_not_a_page_of_credentials(self):
+        c = self.project(docs__gateway_md="# Connect a credential gateway\n\nStart the gateway before the first worker asks for a job.\n\nswordfish\n")
+        found = self.search(c, "start the gateway")["documents"]
+        self.assertEqual([(row["line"], row["heading"], "withheld" in row) for row in found],
+                         [(3, "Connect a credential gateway", False), (5, "Connect a credential gateway", True)])
+        self.assertNotIn("swordfish", c.read(c.need("index", "p")["blob"]).decode())
 
     def test_a_long_paragraph_is_split_and_loses_nothing(self):
         text = " ".join(f"Sentence number {n} speaks of room {n}." for n in range(120))
-        pieces = [piece for _, _, piece in self.prose.paragraphs(text)]
+        cut = lambda body: [row["text"] for row in self.prose.rows(dict(path="a.md"), body)[0]]
+        pieces = cut(text)
         self.assertGreater(len(pieces), 3)
         self.assertLessEqual(max(map(len, pieces)), self.prose.LONGEST)
         self.assertEqual(" ".join(pieces), text)
         self.assertTrue(all(piece.endswith(".") for piece in pieces))
-        self.assertEqual("".join(piece for _, _, piece in self.prose.paragraphs("x" * 2500)), "x" * 2500)
+        self.assertEqual("".join(cut("x" * 2500)), "x" * 2500)
+        code = "\n".join(f"  run part {n}" for n in range(200))
+        self.assertEqual("\n".join(cut(f"~~~\n{code}\n~~~")).split(), code.split())
+        self.assertIn("Rare word", " ".join(cut("# " + "Long heading. " * 30 + "Rare word")))
+
+    def test_every_format_keeps_its_text_under_its_headings(self):
+        def told(path, body):
+            return [(" > ".join(p.above), p.text, p.form) for p in self.prose.read(body, path) if p.form != "title"]
+        self.assertEqual(told("a.rst", "=====\nGuide\n=====\n\nFirst.\n\nFees\n~~~~\n\nSecond.\n\nLate\n....\n\nThird.\n\nRooms\n~~~~~\n\nFourth.\n"),
+                         [("Guide", "First.", "text"), ("Guide > Fees", "Second.", "text"), ("Guide > Fees > Late", "Third.", "text"),
+                          ("Guide > Rooms", "Fourth.", "text")])
+        self.assertEqual(told("a.adoc", "= Guide\n\nFirst.\n\nFees\n----\n\nSecond.\n\n[source,sh]\n----\nnpm test\n----\n\n== Rooms\n\n|===\n|Harbour |Two\n|===\n"),
+                         [("Guide", "First.", "text"), ("Guide > Fees", "Second.", "text"), ("Guide > Fees", "[source,sh]", "text"),
+                          ("Guide > Fees", "npm test", "code"), ("Guide > Rooms", "|Harbour |Two", "row")])
+        self.assertEqual(told("a.md", "---\nname: guide\n---\n\nGuide\n=====\n\nFirst.\n\n```npm start``` runs it.\n\n## Rules for C#\n\nSecond.\n\n## Fees ##\n"
+                                      "- One\n  more\n- Two\n---\n````sh\n# install\n```\nnpm test\n````\nLast.\r\n"),
+                         [("", "name: guide", "text"), ("Guide", "First.", "text"), ("Guide", "```npm start``` runs it.", "text"),
+                          ("Guide > Rules for C#", "Second.", "text"), ("Guide > Fees", "- One more", "item"), ("Guide > Fees", "- Two", "item"),
+                          ("Guide > Fees", "# install\n```\nnpm test", "code"), ("Guide > Fees", "Last.", "text")])
+        self.assertEqual(told("a.md", "```\nnever closed"), [("", "never closed", "code")])
+
+    def test_one_odd_file_costs_neither_much_time_nor_much_room(self):
+        started = time.process_time()
+        for body in ("-" * 400000 + "x", "# a" + "=" * 400000 + "b", "`" * 400000 + "x", "|" * 400000, "a " * 200000, "-----BEGIN " * 40000,
+                     "x\n" * 200000, "://" * 130000, "pass" * 100000):
+            for path in ("a.md", "a.rst", "a.adoc"):
+                self.prose.rows(dict(path=path), body)
+        self.assertLess(time.process_time() - started, 60)
+        found = self.prose.rows(dict(path="a.md"), "# " + "long " * 4000 + "\n\n" + "- a\n" * 2000)[0]
+        self.assertLess(sum(len(row["heading"]) for row in found), 2100 * self.prose.TRAIL)
 
     def test_an_index_from_before_still_answers(self):
         c = self.project(docs__fees_md=FEES)
@@ -239,7 +301,9 @@ class Sentences(unittest.TestCase):
         c.call("tick", {})
         self.assertEqual(c.need("index", "p")["rev"], built)
         from_before()
-        with patch.object(knowledge, "index", side_effect=self.core.Error("git_failed")) as tried:
-            for _ in range(3):
-                c.call("tick", {})
-        self.assertEqual((tried.call_count, self.search(c, "medicaid")["documents"]), (1, []))
+        for failure in (self.core.Error("git_failed"), MemoryError()):
+            from_before()
+            with patch.object(knowledge, "index", side_effect=failure) as tried:
+                for _ in range(3):
+                    c.call("tick", {})
+            self.assertEqual((tried.call_count, self.search(c, "medicaid")["documents"]), (1, []))
