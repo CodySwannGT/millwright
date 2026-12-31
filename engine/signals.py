@@ -347,14 +347,14 @@ def clean(text, *, limit=500):
     return " ".join(text.split())[:limit]
 
 
-LEFT_OUT = "[title left out, it seems to hold a credential "
+LEFT_OUT, NO_TITLE = "[title left out, it seems to hold a credential ", "[no title]"
 
 
 def heading(title):
-    """The title of one ticket. One that seems to hold a credential is left out and stops no other ticket."""
+    """The title of one ticket. One that is blank or seems to hold a credential gets a note, and stops no other ticket."""
     require(isinstance(title, str), "invalid_page")
     try:
-        return clean(title)
+        return clean(title) or NO_TITLE
     except Error:
         return LEFT_OUT + digest(title)[:12] + "]"
 
@@ -401,7 +401,7 @@ def handoff(c, r, a):
                 and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
                 and ticket["external"] == link["external"] == prior["id"] + "/" + number
                 and revision == link["revision"] == ticket["tracker_revision"]
-                and heading(title) == ticket["title"] and closed == ticket["external_closed"]
+                and heading(title) == (ticket["title"] or NO_TITLE) and closed == ticket["external_closed"]
                 and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
                 "handoff_mismatch")
         changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
@@ -474,7 +474,7 @@ def sync(c, r, *, open_only=False):
                 t = c.need("ticket", old["ticket"])
             body_hash = digest(body)
             if old and old["revision"] == rev:
-                require(t["title"] == title and old.get("body_hash", body_hash) == body_hash
+                require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
@@ -488,13 +488,17 @@ def sync(c, r, *, open_only=False):
                 t.get("external_closed"),
                 t.get("dispute"),
             ) != (title, priority, rev, closed, False) or body_changed:
-                changed = t["title"] != title or closed or body_changed
+                # Before 1.40.52 a blank title was kept as it was. Its note is no other title.
+                changed = (t["title"] or NO_TITLE) != title or closed or body_changed
+                # A new ticket takes its purpose from its title. A note stands there only until there is a real one.
+                stand_in = t["title"].startswith((LEFT_OUT, NO_TITLE)) and t.get("value") == t["title"]
                 t = c.put(
                     "ticket",
                     t["id"],
                     dict(
                         t,
                         title=title,
+                        value=title if stand_in else t.get("value"),
                         priority=priority,
                         external_closed=closed,
                         tracker_revision=rev,
