@@ -353,6 +353,17 @@ class Watch(shared.Case):
         self.assertLessEqual({"tracker_incomplete", "scope_denied", "unbound_intent:retention"},
                              set(work.blockers(self.c, ordinary, False)))
 
+    def test_rules_for_delivering_to_a_branch_do_not_stop_a_look(self):
+        # Nobody has approved yet how changes reach this project's branches. A look delivers nothing.
+        self.autonomous()
+        self.c.put("project", "p", dict(self.project(), lane_review=dict(
+            blocked=True, policy="earlier", rules={}, boundary="earlier")))
+        self.grant()
+        task, = self.tick()
+        self.assertEqual(work.blockers(self.c, task, False), [])
+        self.assertLessEqual({"lane_review_required", "lane_policy_changed"},
+                             set(work.blockers(self.c, dict(task, role="implementation"), False)))
+
     def test_a_look_that_can_never_run_is_not_counted_and_the_report_says_why(self):
         self.autonomous()
         self.grant()

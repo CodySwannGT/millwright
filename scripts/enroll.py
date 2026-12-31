@@ -15,6 +15,7 @@ from factory_common import (ID, NAME, SCRIPTS, Invalid, directory, encode, issue
                             run, sha, valid, validate)
 from factory_login import connection, local_home
 import enroll_github
+import enroll_placement
 
 sys.path.insert(0, str(SCRIPTS.parent / "engine"))
 from core import Error
@@ -44,6 +45,8 @@ def parse():
     action = p.add_mutually_exclusive_group()
     action.add_argument("--approve", help="Apply this enrollment digest after reviewing the preview")
     action.add_argument("--check", action="store_true", help="Verify exact source pins, scope and private storage")
+    action.add_argument("--branch-rules", action="store_true",
+                        help="Read GitHub branch and rule evidence for one NAME=OWNER/REPO. No enrollment.")
     action.add_argument("--create-private", action="store_true", help="Separately preview a new private GitHub repo")
     p.add_argument("--approve-create", help="With --create-private, approve repository creation only")
     return p.parse_args()
@@ -183,6 +186,15 @@ def host(target, transport, mode, project, repos, stream=None, issue_ownership=N
 
 
 def enroll(a):
+    if getattr(a, "branch_rules", False):
+        require(len(a.sources) == 1 and not any([a.workspace, a.project, a.factory, a.local, a.ssh_config, a.branch,
+                a.preserve_assets, a.recover_references, a.issue_ownership, a.approve_create is not None]),
+                "rules_require_one_github_repo")
+        name, sep, url = a.sources[0].partition("=")
+        require(sep and valid(ID, name) and not url.startswith((".", "/", "~")), "rules_require_one_github_repo")
+        result = enroll_github.branch_rules(github_name(url))
+        return dict(component=name, repository=result["repository"], heads=result["heads"],
+                    rules={name: result["rules"]}, authorized=False)
     base = directory()
     require(a.create_private or a.approve_create is None, "creation_requires_create_private")
     if a.recover_references:
@@ -205,6 +217,7 @@ def enroll(a):
         for name, summary in quality_assets.summary(assets).items():
             repos[name]["preserved_assets"] = summary
     observed = host(target, transport, "inspect", project, repos)
+    others = observed.pop("others", {})
     saved = observed.get("issue_ownership")
     require(not saved or not a.issue_ownership or saved == a.issue_ownership, "ownership_mismatch")
     if a.check:
@@ -218,7 +231,9 @@ def enroll(a):
         plan["issue_ownership"] = ownership
         digest = sha(encode(plan))
         if a.approve is None:
-            return dict(plan=plan, observed=observed, plan_sha256=digest)
+            # Outside the digest: who can open a project may change before the approval.
+            return dict(placement=enroll_placement.advise(project, repos, others), plan=plan, observed=observed,
+                        plan_sha256=digest)
         if observed["state"] == "enrolled":
             # A local bootstrap preview has no controller UUID. Permit only an exact readback.
             if a.approve == digest or a.local and a.approve == sha(encode(dict(plan, target=dict(target, controller=None)))):

@@ -403,6 +403,9 @@ def plan(p, t=None):
         **commands,
         quality=quality.plan(p),
         **({"code_review": review} if review else {}),
+        **({"lane": dict(target=p["delivery_lane"], decision=t.get("lane_grant", {}).get("approval") if t else None)}
+           if p.get("delivery_lane") else {}),
+        **({"lane_review": p["lane_review"]["approval"]} if p.get("lane_review") else {}),
         controls=controls,
         conflicts=conflicts,
         browser=policy.get("product", False),
@@ -425,6 +428,7 @@ def plan(p, t=None):
             f.name: digest(f.read_bytes())
             for f in [*checks.ROOT.glob("delivery*.*"), *checks.ROOT.glob("quality*.*"),
                       *checks.ROOT.glob("execution*.*"),
+                      *(checks.ROOT.glob("lane*.py") if p.get("delivery_lane") or p.get("lane_review") else []),
                       *([checks.ROOT / name for name in ("code_review.py", "review_protocol.py", "capabilities.py")]
                         if review else []),
                       checks.ROOT / "core.py", checks.ROOT / "operations.py", checks.ROOT / "ops_writer.py",
@@ -948,6 +952,13 @@ def preflight(c, cand, *, review=False):
     p = c.need("project", t["project"])
     require(review or not (p.get("preserved_assets") or t.get("review_target")), "git_review_only")
     validate_source(c, cand, t, p)
+    if p.get("delivery_lane"):
+        import lanes
+        require(t["role"] == "implementation", "lane_grant_required")
+        lanes.validate(c, p, t, cand)
+    elif p.get("lane_review"):
+        import lane_policy
+        lane_policy.check_boundary(c, p, cand["pins"])
     spec, manifest, history = recipe(c, cand, p, t, review=review)
     key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
                   t.get("dependencies")])
@@ -1230,6 +1241,7 @@ def land(c, a):
     t, p, _, _, _, key = preflight(c, cand)
     require(not (t.get("experiment") and a.get("defer_release")), "exposure_denied")
     waiver = None
+    require(not (p.get("delivery_lane") and a.get("exception")), "lane_checks")
     if a.get("exception"):
         waiver = c.need("exception", cand["id"])
         proof = c.need("proof", cand["id"])
@@ -1246,6 +1258,9 @@ def land(c, a):
     else:
         proof = report(c, cand["id"], key)
     require(not proof.get("pending_prd") or a.get("defer_release") is True, "incomplete_prd")
+    if p.get("delivery_lane"):
+        required = set(t["lane_grant"]["target"]["checks"])
+        require(required <= {x["rule"] for x in proof["tests"] if x["state"] == "passed"}, "lane_checks")
     unresolved = [x["id"] for x in c.all("pr") if x["project"] == p["id"]
                   and x["state"] == "exception" and x["id"] != cand["id"]]
     require(not unresolved, "outstanding_exception", str(unresolved))
@@ -1262,6 +1277,14 @@ def land(c, a):
         exception=waiver,
         state="landing",
     )
+    if p.get("delivery_lane"):
+        import lanes
+        destinations = lanes.prepare(c, t, p, cand, proof)
+        prior = c.get("pr", cand["id"])
+        if prior:
+            require(prior.get("ports") == destinations and prior.get("verified_run") == proof["run"],
+                    "lane_changed")
+        pr["ports"] = destinations
     c.put("pr", cand["id"], pr)
     c.commit()
     for n in order:
@@ -1289,6 +1312,8 @@ def land(c, a):
                 "integration_race")
     if waiver:
         return c.put("pr", cand["id"], dict(pr, state="exception", promotion=False))
+    if p.get("delivery_lane"):
+        lanes.record(c, t, p, cand, proof, pr["ports"])
     if not proof.get("pending_prd"):
         c.put("verified", p["id"], dict(candidate=cand["id"], pins=cand["pins"], verification=proof["run"]))
     result = c.put("pr", cand["id"], dict(pr, state="landed"))
@@ -1840,7 +1865,7 @@ def withdrawn(c, r, previous, reason):
     }
     for tid in affected:
         ticket = c.need("ticket", tid)
-        if ticket.get("release") == r["id"] and ticket["state"] in ("completed", "observing"):
+        if ticket.get("release") == r["id"] and ticket["state"] in ("completed", "observing", "sync_pending"):
             transition(c, ticket, "suspended", "withdrawn: " + reason)
     return result
 

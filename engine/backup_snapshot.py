@@ -1,4 +1,5 @@
 """Freeze a controller export without holding its scheduler behind bulk file I/O."""
+# millwright-archive-6
 import contextlib
 import os
 from pathlib import Path
@@ -77,10 +78,11 @@ def inventory(home, roots):
 
 def expand(directory, meta):
     """Materialize independent workspace copies. Never extract links or accept a path outside the drafts."""
+    require(type(meta["schema"]) is int, "INCOMPATIBLE")
     if meta["schema"] == 1:
         require("copies" not in meta, "INVALID_BACKUP")
         return
-    require(meta["schema"] in (2, 3, 4, 5) and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
+    require(meta["schema"] in (2, 3, 4, 5, 6) and isinstance(meta.get("copies"), dict), "INCOMPATIBLE")
 
     def workspace(name):
         path = Path(name)

@@ -151,6 +151,9 @@ def patches(c, t, w):
                 and prior["version"] == t.get("version", 0) and prior["intent"] == knowledge.pins(c, t)):
             # The saved tree already includes this edit and any newer uncommitted draft.
             return {}
+    if t.get("lane_source"):
+        import lanes
+        return lanes.patches(c, t, w)
     choices = t.get("edits", [])
     choice = choices[min(len(choices), t["tries"]) - 1] if choices else {}
     if isinstance(choice, str):

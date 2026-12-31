@@ -110,7 +110,7 @@ Looking again keeps the client's decision. An open ticket stays attached until i
 
 ### Questions are open
 
-Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered.
+Add a question with an ID in one of the areas and its text in `ask`, such as `behavior.ledger` with "Do totals always balance?". Set `replaces` to swap out a starting question that is too broad, or to `null` to bring it back. One question can replace a starting question. To split it further, add the others without `replaces`. Leaving out `ask`, `replaces`, `importance` or `options` on a later answer keeps the earlier value. Mark a question `not_needed` instead of leaving it unanswered. If a later version starts to ask something under a name your project already uses, your question keeps its text, its answers and what it replaces. Add the new one under another name if you need both. Version 1.40.49 did not do this yet for `running.cause` and `security.entry`. If your project had its own question under one of these names and it was answered again on 1.40.49, `history` still shows the original text. Ask the person again and record what they say with `guardrail.correct`, or take the answer back with `"state":"unknown"`.
 
 ### Answers age
 
