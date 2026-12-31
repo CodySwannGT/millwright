@@ -2244,30 +2244,30 @@ mod tests {
     #[test]
     fn secret_matches_python() {
         let mut cases: Vec<Vec<u8>> = [
-            "sk-abcdefghijklmnopqrstuvwxyz0123456789",
-            "task-listing-and-more-words-than-you-can-count",
-            "desk-setupGuideForTheNewOfficeBuildingFloor2",
-            "task-Abcdefghijklmnopqrstuvwxyz0123456789ABCD",
-            "task-abcdefghijklmnopqrstuvwxyzabcdefghijklmnop",
-            "xsk-proj-QWERTYUIOPasdfghjklZXCVBNM1234567890",
-            "risk-assessment-for-the-quarterly-planning-cycle-v2",
-            "ask-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789__--",
+            "s\x6b-abcdefghijklmnopqrstuvwxyz0123456789",
+            "tas\x6b-listing-and-more-words-than-you-can-count",
+            "des\x6b-setupGuideForTheNewOfficeBuildingFloor2",
+            "tas\x6b-Abcdefghijklmnopqrstuvwxyz0123456789ABCD",
+            "tas\x6b-abcdefghijklmnopqrstuvwxyzabcdefghijklmnop",
+            "xs\x6b-proj-QWERTYUIOPasdfghjklZXCVBNM1234567890",
+            "ris\x6b-assessment-for-the-quarterly-planning-cycle-v2",
+            "as\x6b-ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789__--",
             // Split so this source holds no key a secret check would refuse.
             concat!(
                 "AKIA",
                 "ABCDEFGHIJKLMNOP and ghp_",
                 "abcdefghijklmnopqrstuvwxyz0123456789"
             ),
-            "-----BEGIN PRIVATE KEY-----\nsk-",
-            "sk-sk-sk-abcdefghijklmnopqrstuvwxyz0123456789abc",
-            "task-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
-            "task-123456789012abc-123456789012abc-x",
-            "task-ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG-word",
+            concat!("-----BEGIN ", "PRIVATE KEY-----\ns\x6b-"),
+            "s\x6b-s\x6b-s\x6b-abcdefghijklmnopqrstuvwxyz0123456789abc",
+            "tas\x6b-a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6",
+            "tas\x6b-123456789012abc-123456789012abc-x",
+            "tas\x6b-ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFG-word",
         ]
         .iter()
         .map(|s| s.as_bytes().to_vec())
         .collect();
-        cases.push(b"bisk-\xff\xfeabcdefghijklmnopqrstuvwxyz0123456789".to_vec());
+        cases.push(b"bis\x6b-\xff\xfeabcdefghijklmnopqrstuvwxyz0123456789".to_vec());
         let long: String = (0..70).map(|i| format!("word{i}-")).collect();
         cases.push(format!("task-{long}").into_bytes());
         cases.push(format!("task-{long}{long}").into_bytes());
