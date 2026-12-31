@@ -250,7 +250,11 @@ fn serve(
                 "Operation crossed a durable boundary. Inspect history before retrying.",
             ));
         };
-        return stored(&response);
+        let receipt = stored(&response)?;
+        if op == "restore" || op == "restore.checked" {
+            return ops::ops::readback(c, receipt);
+        }
+        return Ok(receipt);
     }
     if !c.snapshot {
         c.request_start(&key, &fp)?;
