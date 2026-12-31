@@ -398,7 +398,7 @@ def words(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
-def search(c, a, *, at=None):
+def search(c, a, *, at=None, given=None):
     project = a["project"]
     idx = c.need("index", project)
     phrase = words(a["query"])
@@ -412,7 +412,7 @@ def search(c, a, *, at=None):
               "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind, f in known.facts(c, project, a.get("scope"), at):
+    for kind, f in (known.facts(c, project, a.get("scope"), at) if given is None else given):
         scope = canonical(f.get("scope"))
         parts = []
         for k in fields:

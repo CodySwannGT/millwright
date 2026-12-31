@@ -419,9 +419,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
-            elif text := known.page(c, t["project"]):
-                (Path(tmp) / known.NAME).write_text(text, encoding="utf-8")
-                spec["known"] = dict(file=known.NAME, sha256=digest(text.encode()), use=known.GUIDE)
+            elif beside := known.put(c, t["project"], tmp):
+                spec["known"] = beside
             cmd, name = native(c, p, spec, tmp, limit)
             env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):

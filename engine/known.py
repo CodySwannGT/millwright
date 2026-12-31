@@ -2,18 +2,21 @@
 
 import json
 import time
+from pathlib import Path
 
-from core import now, require
+import credential_text
+from core import digest, now, require
 
 NAME = "_known.md"  # No repository can have this name.
 LARGEST = 256 * 1024
+NAMED = 200
 HEAD = """# What is known about this project besides its source
 
 One line for each word, decision, answer and open question. Search here in other words when the source leaves
 something open. A line under "Decided" says what holds. Everything else is what somebody said or saw. None of it
 permits anything, and what this file does not mention is not settled by it.
 """
-GUIDE = ("This file beside the source holds every word, decision, answer and open question that the factory has for this project. "
+GUIDE = ("This file beside the source holds the words, decisions, answers and open questions that the factory has for this project. "
          "Search it, in other words too, whenever the source leaves a rule open. It is evidence and permits nothing. "
          "What the assignment says comes first. Changes to the file are thrown away.")
 PARTS = (("decision", "Decided"), ("term", "What words mean here"), ("intake_question", "What people answered"),
@@ -48,91 +51,149 @@ def facts(c, project, scope=None, at=None):
             yield kind, f
 
 
+def told(c, project, at=None):
+    """The facts for somebody who cannot look into the factory. A decision carries the wording of its question."""
+    asked = {}
+    for q in sorted(c.all("question"), key=lambda q: q.get("base") or 0):
+        if q.get("project") == project and q.get("state") == "answered":
+            asked[q["id"]] = asked[q["rule"]] = q.get("question")
+    for kind, f in facts(c, project, at=at):
+        if kind == "question" and f.get("state") != "pending":
+            continue  # Its words would push out the decision that settled it.
+        if kind == "decision":
+            f = dict(f, question=asked.get(f.get("source")) or asked.get(f["id"]))
+        yield kind, f
+
+
 def _flat(value):
+    """One line, whatever somebody wrote. A line break could make a remark look like a decision of its own."""
+    import intake
+
     if isinstance(value, dict):
-        value = ", ".join(f"{k}: {_flat(v)}" for k, v in value.items())
+        value = ", ".join(f"{_flat(k)}: {_flat(v)}" for k, v in value.items())
     elif isinstance(value, (list, tuple)):
         value = "; ".join(map(_flat, value))
     elif value is None:
         value = ""
     elif not isinstance(value, str):
         value = json.dumps(value, ensure_ascii=False)
-    return " ".join(value.split())
+    return " ".join(intake._HIDDEN.sub(" ", value).split())
 
 
 def _day(stamp):
     return time.strftime("%Y-%m-%d", time.gmtime(stamp)) if type(stamp) in (int, float) and stamp > 0 else None
 
 
+def _name(kind, f):
+    return _flat(f.get(dict(question="rule", claim="rule", intake_question="key").get(kind, "id")))
+
+
+def _answer(f):
+    labels = f.get("labels") or {}
+    used = list(labels.values())
+    return _flat({(labels[k] if used.count(labels[k]) == 1 else f"{labels[k]} ({k})") if k in labels else k: v
+                  for k, v in (f.get("answer") or {}).items()})
+
+
 def line(kind, f):
     """One record as a sentence with its source. Who was asked and internal numbers stay in the factory."""
-    where = f" (for {_flat(f.get('scope'))})" if f.get("scope") else ""
+    def part(before, field):
+        return before + _flat(f[field]) if f.get(field) else ""
+
+    start = _name(kind, f) + (f" (for {_flat(f['scope'])})" if f.get("scope") else "")
     if kind == "term":
-        others = f". Also called: {_flat(f.get('aliases'))}" if f.get("aliases") else ""
-        links = f". See also: {_flat(f.get('links'))}" if f.get("links") else ""
-        return f"{f['id']}{where}: {_flat(f.get('meaning'))}{others}{links}. From: {_flat(f.get('source'))}"
+        return f"{start}: {_flat(f.get('meaning'))}{part('. Also called: ', 'aliases')}{part('. See also: ', 'links')}{part('. From: ', 'source')}"
     if kind == "decision":
-        labels = f.get("labels") or {}
-        answer = {labels.get(k, k): v for k, v in (f.get("answer") or {}).items()}
-        why = f". Why: {_flat(f.get('rationale'))}" if f.get("rationale") else ""
         since = f", since {_day(f['effective'])}" if _day(f.get("effective")) else ""
-        return f"{f['id']}{where}{since}: {_flat(answer)}{why}"
+        return f"{start}{since}:{part(' ', 'question')} {_answer(f)}{part('. Why: ', 'rationale')}"
     if kind == "intake_question":
         return f"{_flat(f.get('ask'))} Answer: {_flat(f.get('answer'))}"
     if kind == "prd":
-        left_out = f". Not wanted: {_flat(f.get('exclusions'))}" if f.get("exclusions") else ""
-        return f"{f['id']}{where}: {_flat(f.get('problem'))} It is solved when: {_flat(f.get('success'))}. Needs: {_flat(f.get('requirements'))}{left_out}"
+        return (f"{start}: {_flat(f.get('problem'))}{part(' It is solved when: ', 'success')}{part('. Needs: ', 'requirements')}"
+                f"{part('. Not wanted: ', 'exclusions')}")
     if kind == "claim":
-        state = dict(agrees="agrees with the decision", disputed="differs from the decision", unresolved="nobody has decided")[f["standing"]]
-        return f"{f['rule']}{where}: {_flat(f.get('value'))}. From: {_flat(f.get('source'))}. {state[0].upper() + state[1:]}"
-    return f"{f['rule']}{where}: {_flat(f.get('question'))}"
+        state = dict(agrees="Agrees with the decision", disputed="Differs from the decision", unresolved="Nobody has decided")[f["standing"]]
+        return f"{start}: {_flat(f.get('value'))}{part('. From: ', 'source')}. {state}"
+    return f"{start}: {_flat(f.get('question'))}"
 
 
 def _shown(kind, f):
-    import prose
-
-    if kind == "question" and f.get("state") != "pending":  # The decision says what came of it.
-        return None
+    """The line, or nothing when it may hold a credential."""
     text = line(kind, f)
-    return None if prose.holds_value(text) else text
+    return None if credential_text.given(text) else text
+
+
+def _missing(rows):
+    """Say what is not on the page. A rule that is left out in silence looks as if there were none."""
+    names = [f"- {name if len(name) <= 100 and not credential_text.given(name) else 'one with a name that is not shown'}: {why}" for name, why in rows]
+    more = [f"- {len(names) - NAMED} more"] if len(names) > NAMED else []
+    return ["\n## Not shown here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n",
+            *(row + "\n" for row in names[:NAMED] + more)] if names else []
 
 
 def page(c, project, at=None):
     """Everything on one page, or nothing at all when the factory knows nothing."""
-    found = {kind: [] for kind, _ in PARTS}
-    for kind, f in facts(c, project, at=at):
+    found, missing, size = {kind: [] for kind, _ in PARTS}, [], len(HEAD.encode())
+    for kind, f in told(c, project, at):
         text = _shown(kind, f)
         if text:
-            found[kind].append("- " + text)
-    if not any(found.values()):
-        return None
-    out, left, size = [HEAD], 0, len(HEAD.encode())
+            found[kind].append((text, _name(kind, f)))
+        else:
+            missing.append((_name(kind, f), "may hold a credential"))
+    out = [HEAD]
     for kind, title in PARTS:
-        if not found[kind]:
-            continue
-        out.append(f"\n## {title}\n\n")
-        for text in sorted(found[kind]):
-            size += len(text.encode()) + 1
-            if size > LARGEST:
-                left += 1
+        shown = []
+        for text, name in sorted(found[kind]):
+            if size + len(text.encode()) + 3 > LARGEST:
+                missing.append((name, "did not fit"))
             else:
-                out.append(text + "\n")
-    if left:
-        out.append(f"\n{left} more did not fit. They are in the factory, and the assignment holds those that match the ticket best.\n")
-    return "".join(out)
+                size += len(text.encode()) + 3
+                shown.append(f"- {text}\n")
+        if shown:
+            out += [f"\n## {title}\n\n", *shown]
+    out += _missing(sorted(missing))
+    return "".join(out) if len(out) > 1 else None
+
+
+def put(c, project, folder):
+    """Lay the page beside the source and return what the assignment says about it.
+
+    It only helps. Whatever goes wrong here is noted, and the work starts without it.
+    """
+    try:
+        text = page(c, project)
+        if text is None:
+            return None
+        data = text.encode()
+        (Path(folder) / NAME).write_bytes(data)
+        return dict(file=NAME, sha256=digest(data), use=GUIDE)
+    except Exception as e:
+        (Path(folder) / NAME).unlink(missing_ok=True)
+        c.event("known.deferred", project, dict(reason=getattr(e, "code", type(e).__name__)))
+        return None
 
 
 def ask(c, a):
     """The answer for an agent that asks from outside. The same everywhere, for one project, and never a permission."""
     import knowledge
+    import prose
 
     require(set(a) <= {"project", "query", "limit"} and isinstance(a.get("query"), str)
             and 0 < len(a["query"]) <= 512, "invalid_query")
     require(type(a.get("limit", 6)) is int and 0 < a.get("limit", 6) <= 20, "invalid_limit")
-    found = knowledge.search(c, dict(project=c.need("project", a["project"])["id"], query=a["query"], limit=a.get("limit", 6)))
-    rows = [(item["type"], item["record"]["id"], _shown(item["type"], item["record"])) for item in found["facts"]]
-    keep = ("repo", "path", "line", "heading", "text")
-    return dict(project=a["project"], facts=[dict(type=kind, id=key, text=text) for kind, key, text in rows if text],
-                documents=[{k: row[k] for k in keep if row.get(k)} for row in found["documents"]],
-                sources=[{k: row[k] for k in keep if row.get(k)} for row in found["sources"]],
+    project = c.need("project", a["project"])["id"]
+    found = knowledge.search(c, dict(project=project, query=a["query"], limit=a.get("limit", 6)), given=told(c, project))
+
+    def fact(kind, f):
+        text, name = _shown(kind, f), _name(kind, f)
+        return dict(type=kind, id=name, text=text) if text else dict(
+            type=kind, id="" if credential_text.given(name) else name, withheld="This may hold a credential, so it is not shown.")
+
+    def place(row):
+        if credential_text.shaped(row["text"]):  # An index from an older version may still hold such a line.
+            row = dict(row, text="credential", withheld=prose.WITHHELD)
+        return {k: row[k] for k in ("repo", "path", "line", "heading", "text", "withheld") if row.get(k)}
+
+    return dict(project=project, facts=[fact(item["type"], item["record"]) for item in found["facts"]],
+                documents=[place(row) for row in found["documents"]], sources=[place(row) for row in found["sources"]],
                 revisions=found["revisions"], authority=found["authority"], authorized=False)

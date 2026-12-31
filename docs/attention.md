@@ -16,11 +16,11 @@ An index that an older version made has no paragraphs. The factory builds it aga
 
 The assignment holds what matches the words of the ticket. A rule often turns up only halfway, under another name. So an agent can look it up while it works.
 
-- **An agent of the factory** finds `_known.md` beside the source: one line for each decision in force, word with its other names, answer from a person, goal, observation and open question of its project. It searches the file with the tools it already has. The file needs no connection and is thrown away with the container. It is missing when nothing is known, and for profiles that work without files.
+- **An agent of the factory** finds `_known.md` beside the source: one line for each decision in force with the question it settled, word with its other names, answer from a person, goal, observation and open question of its project. It searches the file with the tools it already has. The file needs no connection and is thrown away with the container. It is missing when nothing is known, for profiles that work without files, and on enrolled remote workers. Those have only the assignment.
 - **An agent outside**, connected to the [read-only MCP server](agent-first.md), calls `project_knowledge` with a question. It gets the same facts, with paragraphs and code from the source.
 - **On the command line** it is `ontology ask --project NAME --query TEXT`.
 
-All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. A line that may hold a credential is left out.
+All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. A fact that may hold a credential, or that is too long for the page, is named as missing. The page takes at most 256 kB, decisions first. If it cannot be made, the work starts without it.
 
 ## Compare before limiting
 
