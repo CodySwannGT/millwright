@@ -140,6 +140,12 @@ def held(c, t):
     return bool(t.get("external") and watched(c, t["project"]) and link(c, t).get("seen", {}).get("hold"))
 
 
+def _read_lately(c, route):
+    """What the tracker said about a ticket counts as long as the factory can still read it."""
+    row = c.get("sync", route, {})
+    return bool(c.get("route", route, {}).get("enabled") and row.get("complete") and 0 <= now() - row.get("updated", 0) <= 300)
+
+
 def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     """Empty when the owner's standing yes covers this ticket. Says nothing about whether it is complete."""
     rule = rule or active(c, p["id"])
@@ -152,7 +158,7 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
     if t.get("external"):
         row = link(c, t)
         seen = row.get("seen", {})
-        if seen.get("names") != names(rule) or row.get("route") not in rule["routes"]:
+        if seen.get("names") != names(rule) or row.get("route") not in rule["routes"] or not _read_lately(c, row["route"]):
             return ["authorization", "start_unread"]
         chosen = chosen or seen["chosen"] == text(t)
         if seen["outside"] and not chosen and (seen["author"] or "").casefold() not in rule["authors"]:
@@ -337,10 +343,14 @@ def configure(c, a):
     if agent and ("agent" in a or a["tickets"] != "ask"):
         import ticket_prepare
         rule["agent"] = ticket_prepare.validate(c, p["id"], agent)
+    elif agent:
+        rule["agent"] = agent  # Kept for when tickets may start again. It is checked then.
     tell = a["tell"] if "tell" in a else before.get("tell")
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
         rule["tell"] = ticket_voice.validate(c, p["id"], rule, tell)
+    elif tell:
+        rule["tell"] = tell
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
     require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
     stamp, routes = now(), before.get("routes", {})

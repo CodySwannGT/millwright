@@ -211,6 +211,17 @@ class Prepare(Case):
         self.assertEqual(self.row()["why"], "written_by_a_person")
         self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
 
+    def test_the_agent_is_still_there_when_the_setting_comes_back(self):
+        a = dict(project="shop2")
+        for tickets in ("ask", "everything"):
+            rule = self.c.need("ticket_start", "shop2")
+            a.update(tickets=tickets, expected=rule["rev"])
+            self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+            self.assertEqual(self.c.need("ticket_start", "shop2")["agent"], rule["agent"])
+            self.offset += 5
+            self.new(tickets)
+            self.assertEqual(self.turn(), int(tickets == "everything"))
+
     def test_how_to_tell_that_it_worked_stays_as_a_person_corrected_it(self):
         self.new()
         self.turn()
