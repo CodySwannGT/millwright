@@ -106,6 +106,10 @@ def invoke(q, *, timer=False):
                 "Operation crossed a durable boundary. Inspect history before retrying.",
             )
             receipt = json.loads(prev["response"])
+            if op in ("restore", "restore.checked"):
+                import ops
+
+                receipt = ops.readback(c, receipt)
             if op == "worker.checkout":
                 import worker_chunks
 
