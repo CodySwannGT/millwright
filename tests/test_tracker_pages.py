@@ -75,10 +75,15 @@ class Pages(unittest.TestCase):
                          "a_" + key, "a-" + key, "a\n" + key, "a," + key):
                 with self.subTest(text=text), self.assertRaisesRegex(core.Error, "sensitive"):
                     signals.clean(text)
-        for key in keys[1:3]:
-            with self.subTest(glued=key), self.assertRaisesRegex(core.Error, "sensitive"):
-                signals.clean("KEY" + key)
-        for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me"):
+        glued = [*keys[:4], s + "a1B2" * 5, s + "abcdefghijklmnopqrstuvwxy7", s + "svcacct-" + "a1B2" * 8, s + "or-v1-" + "a1B2" * 8]
+        for key in glued:
+            for before in ("KEY", "key", "ri", "7"):
+                with self.subTest(glued=before + key), self.assertRaisesRegex(core.Error, "sensitive"):
+                    signals.clean(before + key + " is in the log")
+        for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me",
+                     "risk-assessment-2026", "risk-assessment-for-new-customers", "task-list-for-release-2026-q1-and-q2",
+                     "disk-usage_by_customer_2026", "task-internationalization", "risk-internationalizations",
+                     "risk-assessment-framework-2026", "task-listingforallprojects"):  # Letters alone are a word, however long.
             with self.subTest(text=text):
                 self.assertEqual(signals.clean("A " + text), "A " + text)
 

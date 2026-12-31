@@ -297,11 +297,16 @@ def tracked(c, r):
     raise Error("page_budget")
 
 
+# "sk-" also ends the first half of risk-free and task-list. A key starts a word, names its maker, or goes on with one
+# long run of letters and digits. A long row of ordinary words has hyphens in between.
+KEY = r"(?<![a-z0-9])sk-|sk-(?:ant|proj)-|sk-(?:[a-z0-9_]+-){0,3}(?=[a-z]*[0-9])[a-z0-9]{20}"
+
+
 def clean(text, *, limit=500):
     require(
         isinstance(text, str)
         and len(text) < 5000
-        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|(?<![a-z0-9])sk-|sk-(?:ant|proj)-|@everyone|<!)", text),
+        and not re.search(r"(?i)(bearer |password[=:]|secret://|ghp_|" + KEY + r"|@everyone|<!)", text),
         "sensitive",
     )
     return " ".join(text.split())[:limit]
