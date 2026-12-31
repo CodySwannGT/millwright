@@ -721,6 +721,44 @@ class Tracker(Start):
         self.assertEqual(self.waits("1"), [])
         self.assertEqual(self.c.need("ticket_start", "shop")["rev"], 3)
 
+    def test_a_version_that_reads_no_status_finds_the_hold_on_the_ticket(self):
+        self.set("ask", hold=["Later"])
+        self.connect("linear")
+        for key in "123":
+            self.issue(key, "Later" if key != "3" else "Todo")
+        self.sync()
+        own = lambda key: self.of(key)["hold"]
+        def owner(key, hold):
+            t = self.of(key)
+            self.c.call("ticket.hold", dict(ticket=t["id"], expected=t["rev"], hold=hold))
+        self.assertEqual([own(key) for key in "123"], ["tracker", "tracker", False])
+        # One reason, not two, for one status.
+        reasons = work.blockers(self.c, self.of("1"))
+        self.assertEqual(("on_hold" in reasons, "held" in reasons), (True, False))
+        # The owner's own hold stays, and the owner cannot lift the one in the tracker from here.
+        owner("1", True)
+        owner("2", False)
+        owner("3", True)
+        self.assertEqual(self.waits("2"), ["authorization", "on_hold"])
+        self.sync()
+        self.assertEqual([own(key) for key in "123"], [True, "tracker", True])
+        for key in "123":
+            self.issue(key, "Todo")
+        self.sync()
+        self.assertEqual([own(key) for key in "123"], [True, False, True])
+        self.assertIn("held", work.blockers(self.c, self.of("1")))
+        # It ends with the ticket, and with the setting.
+        self.issue("4", "Later")
+        self.issue("2", "Later")
+        self.sync()
+        t = self.of("4")
+        self.assertEqual((t["hold"], own("2")), ("tracker", "tracker"))
+        self.c.call("ticket.cancel", dict(ticket=t["id"], expected=t["rev"], reason="not needed"))
+        self.sync()
+        self.assertEqual((own("4"), own("2")), (False, "tracker"))
+        self.set("ask", hold=[])
+        self.assertEqual([own(key) for key in "1234"], [True, False, True, False])
+
     def test_one_ticket_with_a_broken_budget_stops_no_other(self):
         self.set()
         bad = self.ticket()

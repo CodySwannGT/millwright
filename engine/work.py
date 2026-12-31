@@ -27,6 +27,8 @@ def transition(c, t, state, why, **fields):
         import lanes
         if lanes.pending(c, t["id"]):
             state, why = "sync_pending", "required ports outstanding"
+    if state in ticket_start.FINISHED and t.get("hold") == ticket_start.TRACKER:
+        fields = {"hold": False, **fields}
     return c.put("ticket", t["id"], {**t, **fields, "state": state, "cause": why}, t["rev"])
 
 
@@ -255,7 +257,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("stale_policy")
         if worker != "local":
             reasons.append("controller_release")
-    if t.get("hold"):
+    if t.get("hold") and t["hold"] != ticket_start.TRACKER:
         reasons.append("held")
     if not t.get("authorized"):
         reasons.extend(ticket_start.reasons(c, p, t, admit=admit, usage=reads.usage))

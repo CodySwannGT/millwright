@@ -142,4 +142,12 @@ One record of kind `ticket_start` for each project, with `tickets`, `limits`, `r
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 
+An older version reads no status in the tracker, so a `hold` status is also kept on the ticket itself, as `"hold":"tracker"`. After a rollback:
+
+- A ticket that had a `hold` status at the last read stays back, also one with its own approval. `explain` then says `held`. Work that is running on it is suspended. If the ticket has its own approval, that work does not go on by itself later: approve the ticket again with `ticket.revise`.
+- A ticket that gets a `hold` status only then is not held back. Use `ticket.hold` for it.
+- A ticket that leaves its `hold` status only then stays back until somebody lifts it with `ticket.hold`, or until the next update.
+
+After the next update the status counts again from the first complete read. A hold that the owner set with `ticket.hold` is never changed by any of this.
+
 Projects with [delivery lanes](delivery-lanes.md) cannot use it. Their tickets need an approval for the exact branch.
