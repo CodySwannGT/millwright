@@ -343,6 +343,23 @@ class Prepare(Case):
             self.assertEqual(self.of("1")["acceptance"], [self.MINE])
             self.assertLess(len(self.packets), 9)
         self.assertEqual(len(self.packets), 1 + 1 + ticket_prepare.RUNS)
+        self.assertEqual([(x["ticket"], x["why"]) for x in self.c.call("start.show", dict(project="shop2"))["filling"]["need_a_person"]],
+                         [(self.of("1")["id"], "tries_used_up")])
+        # Another text is another chance.
+        self.new(body="Show Monday.")
+        self.answers = [dict(fill=self.shows("Monday"))]
+        self.turn()
+        self.assertEqual(self.row()["state"], "asked")
+
+    def test_questions_that_no_answer_settles_end_with_a_person(self):
+        self.new()
+        self.answers = [dict(fill={}, ask=[dict(question="Which day?", recommendation="Sunday")])]
+        self.turn()
+        for n in range(1, ticket_prepare.RUNS):
+            self.says("Not sure", dict(fill={}, ask=[dict(question=f"Which day, {n}?", recommendation="Sunday")]))
+        self.assertEqual(self.row()["state"], "asked")
+        self.says("Still not sure")
+        self.assertEqual((self.row()["state"], self.row()["why"], len(self.packets)), ("failed", "tries_used_up", ticket_prepare.RUNS))
 
     def test_nobody_is_asked_about_what_they_cannot_see_or_what_would_not_hold(self):
         self.new()
