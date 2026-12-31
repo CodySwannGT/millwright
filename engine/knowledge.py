@@ -247,7 +247,7 @@ def index(c, p):
 
 def renew(c):
     """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
-    old = next((row for row in c.all("index") if "withheld" not in row), None)
+    old = next((row for row in c.all("index") if row.get("sources") and "withheld" not in row), None)
     if not old:
         return
     c.db.execute("SAVEPOINT renew_index")
