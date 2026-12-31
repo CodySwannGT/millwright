@@ -299,7 +299,7 @@ class Sentences(unittest.TestCase):
         rules = (f"Never record a {word} on paper.", f"Never write a {word} on a sticky note or on the whiteboard.", f"Never leave the {word} in a drawer.",
                  f"Never share the wifi {word} with volunteers or neighbours.", f"Keep the {word}s in an envelope on the shelf.", f"{word.title()}s must not be given to volunteers.",
                  "Do not shout the access code across the kitchen.", "Don\u2019t tape the PIN code under the keyboard.", f"Ask at the kiosk when you forget your {word}.",
-                 f"Never give the {word} to visitors.", f"Keep the {word} in the vault by the door.", f"Change the {word} every Monday.", f"Never enter your {word} on a borrowed laptop.",
+                 f"Never give the {word} to visitors.", f"Keep the {word} in the vault by the door.", f"Change the {word} every Monday.", "The door code changes every Monday.", f"Never enter your {word} on a borrowed laptop.",
                  f"A shared {word} opens every room on the first floor.")
         for text in rules:
             self.assertTrue(credential_text.near(text) or "PIN" in text, text)
@@ -320,10 +320,19 @@ class Sentences(unittest.TestCase):
                 (f"The {word} table has two columns.", f"The {word} {gap} has two columns."), ("The token window is an hour.", f"The token {gap} is an hour."),
                 (f"Parents never get the door {word}.", f"{gap} never get the door {word}.")):
             self.assertEqual(usual.hide(text), shown)
+        # These are shown, and the guide says so: a place or a time, and right before or after "for" the name.
+        for text in (f"The {word} is behind window.", f"Use the window {word}.", f"The {word} for window."):
+            self.assertEqual(usual.hide(text), text)
         # Not where the project often speaks of it elsewhere. Well-known passwords are lost all the same.
         often = credential_text.Ordinary(["The window opens on Monday."] * 5)
         self.assertEqual(often.hide("The token window is an hour."), "The token window is an hour.")
         self.assertEqual(often.hide(f"Use {word} monday."), f"Use {word} {gap}")
+        # But never right where the value stands, not even a word of the project.
+        often = credential_text.Ordinary(["The swordfish hangs near the window."] * 6)
+        for value in ("swordfish", "window"):
+            self.assertEqual(often.hide(f"Our shared {word} for the desk is {value}."), f"Our shared {word} for the desk is {gap}")
+            self.assertEqual(often.hide(f"This is the {word} for the desk: {value}."), f"This is the {word} for the desk: {gap}")
+        self.assertEqual(often.hide(f"Use swordfish as the {word}."), f"Use swordfish as the {word}.")  # The guide says so.
         # A heading says what a paragraph is about, unless it names the credential itself.
         self.assertEqual([usual.hide(text, title=True) for text in ("Desk", "Swordfish", f"The {word} window")], ["Desk", None, f"The {word} {gap}"])
 
@@ -348,12 +357,16 @@ class Sentences(unittest.TestCase):
 |The {p} used to be {v}.|The {p} stays {v} until March.|{P} is the word {v}.|The {p} is {v} {v}.|The {p} is two words: {v} and {v}.|Login {v}, {p} {v}.|Ask for {v} if the {p} fails.
 |{P} hint - {v}|His {p}: {v}|Their wifi key is {v}.|The vault {p}? It's {v}.|the passcode is {v}|the safe combination: {v}|{P} for guests -- {v}.|Guest {p} = {v};|{P} (temporary) {v}
 |The {p} is spelled {v}.|Tell them {v}; that's the {p}.|{v} is the {p}.|{v} is our {p} now.|{v} - that is the wifi {p}.
-|The {p} is in the car. {v}!|{p} {v} {p} {v}|It is {v}. {P}s change often.|Replace the {p} by {v}."""
-        for frame in [*frames.replace("\n", "").split("|"), "| wifi | {p} | {v} |"]:
+|The {p} is in the car. {v}!|{p} {v} {p} {v}|It is {v}. {P}s change often.|Replace the {p} by {v}.
+|{P}: on {v}.|Wifi {p} for guests: {v}|{P}, every time: {v}|The {p} until later: {v}.|## {P}\\n{v}|# Wifi\\n{p} {v}|{P}\\n\\n{v}|* {P}: `{v}`|{P} and username: {v} and {v}.
+|The {p} or code is {v} or {v}.|The PIN, in short, is {v}.|The alarm code {v} opens it.|{P}: {v} (lowercase)|{p}\\t{v}|credentials = admin/{v}|The {p} is in {v}, which is {v}.
+|Front door: {v} is the code.|Router: {p} is {v}|pin {v}|Tell guests the wifi is {v}.|The wifi is called {v}, the {p} too.|Login via {v}, {p} {v}.|Every week the {p} changes to {v}.
+|{P} - see {v}.|The {p}: same as the {v}."""
+        for frame in [*frames.replace("\n", "").replace("\\n", "\n").replace("\\t", "\t").split("|"), "| wifi | {p} | {v} |"]:
             for value in "swordfish sunshine butterfly dragon rosebud football monkey bluebird letmein trustno1 pumpkin tiger orange river purple-monkey shadow summer monday".split():
                 text = frame.format(p=word, P=word.title(), U=word.upper(), v=value)
                 self.assertNotIn(value.split("-")[0], (usual.hide(text) or "").lower(), text)
-            for value in ("window", "paper", "morning", "whiteboard", "envelope", "visitors", "drawer"):
+            for value in ("window", "paper", "morning", "whiteboard", "envelope", "visitors", "drawer", "ticket", "mirror"):
                 text = frame.replace("on paper", "on a note").replace("in the drawer", "in the car").replace("visitors", "people").format(p=word, P=word.title(), U=word.upper(), v=value)
                 if "never give" not in text.lower() or value != "visitors":  # A rule about people, and no value.
                     self.assertNotIn(value, (usual.hide(text) or "").lower(), text)
