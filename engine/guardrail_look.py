@@ -67,7 +67,8 @@ row for each of @HANDLES@:
                  "evidence": [{"kind": "source", "repo": "NAME", "path": "src/pay.ts", "line": 40}]}]
 
 It stands beside `answers` in the report. Judge what the product does for its users, not a word in a file name: a
-database transaction is not a payment. `applies` is `false` only when you looked and it does not. Then `why` is enough.
+database transaction is not a payment. The `level` that the owner chose is no reason either: a choice cannot justify
+itself. `applies` is `false` only when you looked and it does not. Then `why` is enough.
 Leave out a row that you cannot tell.
 
 ## The answer
