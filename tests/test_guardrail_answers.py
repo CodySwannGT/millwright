@@ -118,10 +118,12 @@ class Answers(Case):
         with patch.dict(QUESTIONS):
             del QUESTIONS["running.cause"]
             self.answer("running.cause", "covered", ask="Can we tell what went wrong?", evidence=[self.ran()])
+        # Nobody has answered the built-in question yet, so the report shows the one they did answer.
         self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
-                         ("covered", QUESTIONS["running.cause"]["ask"]))
+                         ("covered", "Can we tell what went wrong?"))
         self.answer("running.cause", "missing", expected=1)
-        self.assertEqual(self.question("running.cause")["state"], "missing")
+        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
+                         ("missing", QUESTIONS["running.cause"]["ask"]))
 
     def test_an_unexamined_project_gets_questions_and_no_verdicts(self):
         self.start()

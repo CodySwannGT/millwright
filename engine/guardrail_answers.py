@@ -452,7 +452,8 @@ def view(c, p, index, records, verified, risks):
             # The factory's own partial cover cannot prove a wider claim that somebody only stated.
             proof = items if state == "covered" else evidence
             question = dict(
-                id=name, ask=record.get("ask") if record and name not in QUESTIONS else QUESTIONS[name]["ask"],
+                # An answer stands under the words it was given to, also when a built-in question now has its name.
+                id=name, ask=(record or {}).get("ask") or QUESTIONS[name]["ask"],
                 state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
                 # What a person said is not proof, whatever else the agent saw working.
                 seen_working=state == found_ and any(
