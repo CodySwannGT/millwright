@@ -27,6 +27,10 @@ STUCK = ("An agent could not work out what to change here, or how to tell that i
          "want and where it should show, in the text of this ticket.")
 SECRET = ("This ticket seems to hold a password or a key, so no agent reads it. Please take it out of the text and the "
           "comments, and replace that password or key wherever it is used.")
+TITLE = ("The title of this ticket looks as if it held a password or a key, so no agent reads the ticket. If it does hold one, "
+         "please replace that password or key wherever it is used. In any case, write the title in other words.")
+# The tracker said no, and nothing was moved. Any other fault leaves open whether the ticket was moved.
+NOT_MOVED = re.compile(r"http_4(?!08|09|25|29)\d\d|unknown_status")
 
 
 def validate(c, project, rule, value):
@@ -115,7 +119,7 @@ def _stopped(c, t):
 
 def _dropped(t):
     """Nobody waits for this any more. The factory says nothing new and only takes its own sign back."""
-    return t["state"] in ("cancelled", "rejected") or t["state"] != "completed" and bool(t.get("external_closed"))
+    return t["state"] in ("cancelled", "rejected", "superseded") or t["state"] != "completed" and bool(t.get("external_closed"))
 
 
 def _wanted(c, t, rule, row, open_questions):
@@ -186,9 +190,14 @@ def _one(c, t, rule, route):
         name = digest([t["id"], questions or [body, ticket_start.text(t), t.get("last_attempt")]])
         if new or not questions and row.get("note") != name:
             used += 1
+            # Kept before it is sent. After a crash it still says from when on a comment can be the question.
+            began = row.get("asking") or {}
+            began = began if began.get("name") == name else dict(name=name, at=now())
+            _save(c, t, asking=began)
+            c.commit()
             sent = _comment(c, route, key, name, body)
-            row = _save(c, t, tries=0, problem=None, **({"asked": dict(sent, name=name, questions=questions, at=now())} if questions
-                                                        else {"note": name}))
+            row = _save(c, t, tries=0, problem=None, asking=None, **(
+                {"asked": dict(sent, name=name, questions=questions, at=began["at"])} if questions else {"note": name}))
     # Without a wish of its own the factory only takes back "needs a person", and every sign when the work is dropped.
     # It does not argue with somebody who moved the ticket: it speaks up again when something new happened.
     status = row.get("status")
@@ -230,7 +239,9 @@ def _text(c, t, pending, mine):
     if pending:
         return ELSEWHERE, {}
     if why := _given_up(c, t):
-        return SECRET if "credential" in why else STUCK, {}
+        if "credential" not in why:
+            return STUCK, {}
+        return TITLE if signals.stands_in(t["title"]) and t["title"] != signals.NO_TITLE else SECRET, {}
     if _stopped(c, t):
         return STOPPED.format(t["cause"]), {}
     return APPROVAL.format(_too_big(c, t)), {}
@@ -337,7 +348,12 @@ def _move(c, t, r, key, name, hold):
     if not there:
         _save(c, t, moving=name, origin=origin)
         c.commit()
-        go()
+        try:
+            go()
+        except Error as e:
+            if NOT_MOVED.fullmatch(e.code):
+                _save(c, t, moving=None)  # So wherever it goes next, a person moved it.
+            raise
     _arrived(c, t, name, None if there and not again else origin)
     return True
 

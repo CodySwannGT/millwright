@@ -582,6 +582,83 @@ class Voice(Case):
             self.speak(later=400)
         self.assertEqual((self.status(self.KEY), self.notes), ([] if self.provider == "github" else "Todo", {}))
 
+    def test_work_that_was_replaced_or_taken_out_takes_its_sign_back(self):
+        self.turn_on(tell=TELL)
+        self.new(self.KEY)
+        self.turn()
+        slot = self.c.call("claim", dict(ticket=self.of(self.KEY)["id"]))
+        self.speak(later=200)
+        self.assertIn("In Progress", self.status(self.KEY))
+        work.finish(self.c, slot, "superseded", "reverted before delivery")
+        for _ in range(2):
+            self.speak(later=400)
+        self.assertEqual((self.status(self.KEY), self.notes), ([] if self.provider == "github" else "Todo", {}))
+
+    def test_an_answer_counts_when_the_factory_stopped_right_after_it_asked(self):
+        class Killed(BaseException):
+            pass
+
+        def reply(c, r, path, body=None, *rest):
+            found = self.reply(c, r, path, body, *rest)
+            if "No public holidays" not in str(body) and "public holidays" in str(body):
+                raise Killed()
+            return found
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill={}, ask=[ASK]), dict(fill=FILL)]
+        self.new(self.KEY)
+        self.turn()
+        with patch.object(signals, "http", side_effect=reply), self.assertRaises(Killed):
+            ticket_voice.schedule(self.c)
+        self.c.db.rollback()
+        self.c.lock()
+        self.offset += 4000  # Much later than clocks can differ.
+        self.sync()
+        self.speak()
+        self.assertEqual(len(self.notes[self.KEY]), 1)
+        self.assertIsNone(self.voice(self.KEY)["asked"]["comment"])
+        self.note(self.KEY, "No")
+        self.speak(later=200)
+        self.assertEqual([q["state"] for q in self.c.all("question")], ["answered"])
+
+    def test_a_title_that_looks_like_a_key_says_what_to_do_about_it(self):
+        self.turn_on(tell=TELL)
+        self.new(self.KEY, title="Rotate " + "gh" + "p_" + "a1" * 18)
+        self.turn()
+        self.speak(later=200)
+        note, = self.notes[self.KEY]
+        self.assertIn("write the title in other words", note["text"])
+        self.assertEqual(self.packets, [])
+        self.issue(self.KEY, title="Rotate the key")
+        self.sync()
+        self.turn()
+        self.assertEqual(len(self.packets), 1)
+
+    def yes_after(self, code):
+        """The way back to Ready fails with this code, and then a person moves the ticket there."""
+        self.asked(tickets="chosen", ready=["Ready"])
+        self.issue("1", status="Ready")
+        self.sync()
+        self.turn()
+        self.speak(later=200)
+        self.issue("1", body="New text")
+        self.sync()
+        q, = self.c.all("question")
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="No")))
+        self.losing("issueUpdate", code, arrives=False)
+        self.assertEqual((self.status(), self.voice()["problem"]), ("Needs input", code))
+        self.issue("1", status="Ready")
+        self.sync()
+        return "start_not_chosen" not in self.why(self.of("1"))
+
+    def test_a_persons_yes_counts_right_after_a_move_the_tracker_refused(self):
+        self.assertTrue(self.yes_after("http_403"))
+
+    def test_a_move_nobody_heard_of_again_is_never_a_persons_yes(self):
+        self.assertFalse(self.yes_after("http_502"))
+
+    def test_too_many_requests_say_nothing_about_a_move(self):
+        self.assertFalse(self.yes_after("http_429"))
+
     def test_a_persons_yes_counts_after_a_move_that_failed(self):
         self.asked(tickets="chosen", ready=["Ready"])
         self.issue("1", status="Ready")

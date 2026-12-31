@@ -46,8 +46,8 @@ Describe only what was asked for. Leave out anything else you notice.
    `changed_since` is true and it does not fit the ticket any more, fill in that field anew as well. The factory then
    asks a person before it replaces anything. When `decisions` says that they want to keep it, leave it as it is.
 4. What the source, the ticket or `decisions` answers is not a question. If an answer there settles nothing, ask again
-   and say what is still open. When several answers would be fine and the
-   choice is easy to change later, choose one and list it under `assumptions`.
+   and say what is still open. When several answers would be fine and the choice is easy to change later, choose one
+   and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
 
