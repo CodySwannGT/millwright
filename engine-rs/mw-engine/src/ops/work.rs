@@ -14,7 +14,7 @@
 //! `tick` is never served by `invoke`.
 //!
 //! `c.consultation` (set by `queue_consultation` for the `submit` it makes) is `Submit::consultation`
-//! here. `c.qualifying_ticket` (set by `agents.commission`) is `Store::qualifying_ticket`.
+//! here. `c.qualifying_ticket` (set by `agents.commission`) is `Store::attrs["qualifying_ticket"]`.
 //! Lease expiry compares with the wall clock (`time.time()`), as Python does, not the shadow clock.
 
 use super::Owner;
@@ -1133,9 +1133,7 @@ fn list_concat(a: &Value, b: &Value) -> Result<Value, Error> {
 
 /// `getattr(c, "qualifying_ticket", None)`.
 fn qualifying(c: &Store) -> Value {
-    c.qualifying_ticket
-        .as_ref()
-        .map_or(Value::Null, |x| Value::String(x.clone()))
+    c.attrs.get("qualifying_ticket").cloned().unwrap_or(Value::Null)
 }
 
 /// `current(c, ticket)`: the active lease of a ticket, still valid for its policy and intent.

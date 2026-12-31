@@ -1,5 +1,6 @@
 {
  "engine/access.py": "374d183d49786806b5b834ca844ca4172f982c4335bd31a8d33e2052645a79b8",
+ "engine/agents.py": "7f4971f7dcb68938fcf6a66285dc9e03097a7d862da3a6ded293d7a4c4100e13",
  "engine/assurance.py": "8084e9c0899c8b23912abb55b7bae717d2431ac4bf4e094069970f1e299f8cc1",
  "engine/backup_reader.py": "f762e8cab3a8160c75b98f757583574c47350d48721759c5be9725a094482baa",
  "engine/backup_snapshot.py": "70168d2c1b0ad6b250bd451e98dff17d97376a26bbbcc715c1f3a1a8796800d1",
@@ -36,7 +37,10 @@
  "engine/execution_firecracker.py": "0156b16c9721950c6d9ad7c489c3669787071ac20fb6b628f2815e66e1eed994",
  "engine/feedback.py": "ccdebbb55294b43a2d672680fd96a1003c88f010973769c987f72265bccd0f8c",
  "engine/friction.py": "603940e732e89e1b09af2dbf2d58f552e1b69f2d6a90c6cf1d4064f8c84ed08f",
+ "engine/github_actions.py": "45fa7b81dfdec9a65830f8253dbc5ba8302b0757509061e9b0b8704b2647554c",
  "engine/github_app.py": "ddfe3530e545d0ffbcd8409e9304fda759a61b255b499fb675bd817990bc7048",
+ "engine/github_attempt.py": "10c5473fcdc0e50834fada711c124c99883aca50325f48f8abf7565ea5a34bcd",
+ "engine/github_reports.py": "d5ef8ee235b9c1f6bc5af8e4dcfd7f7809df956d846027fe1b4442988027f0b2",
  "engine/guidance.py": "401604124705d41dfa771bfac189c38e9de3cc0df5a1ae3674093ef034c491ae",
  "engine/guidance_facts.py": "cbb443bd69ebacd9e471b1443001faa535169f2f00f09744708124ac433f5cd6",
  "engine/guidance_patterns.py": "d412b2353b7db7eff2eac8c500878d0d434bf01f9a69f0b394bcfad57a74983d",

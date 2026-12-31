@@ -204,8 +204,9 @@ pub struct Store {
     pub poll: Option<Value>,
     pub recheck: i64,
     pub observe_storage: bool,
-    /// `c.qualifying_ticket`: the ticket `agents.commission` is qualifying a worker with, if any.
-    pub qualifying_ticket: Option<String>,
+    /// Attributes Python handlers set on the Context for the rest of the request
+    /// (`c.qualifying_ticket = ...`, read back with `getattr(c, name, None)`).
+    pub attrs: serde_json::Map<String, Value>,
     db: Connection,
     _writer_lock: Option<File>,
     /// The path the writer fence was opened from (Python's `c._writer_lock.name`).
@@ -251,7 +252,7 @@ impl Store {
             poll: None,
             recheck: 0,
             observe_storage: false,
-            qualifying_ticket: None,
+            attrs: serde_json::Map::new(),
             actor: "owner".into(),
             role: "owner".into(),
             instance: String::new(),

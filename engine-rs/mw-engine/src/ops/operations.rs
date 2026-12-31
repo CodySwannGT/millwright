@@ -901,11 +901,13 @@ pub const GUARDRAILS: &[(&str, &str)] = &[
     ),
     (
         "guardrail.assess",
-        "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,ask_client?,ask?,replaces?,respondent_kind?,expected?}",
+        "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,\
+         ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     ),
     (
         "guardrail.choose",
-        "Record the client's pick or none. Opens unapproved work only {project,question,option,expected,why?,respondent_kind?}",
+        "Record the client's pick or none. Opens unapproved work only \
+         {project,question,option,expected,why?,respondent_kind?}",
     ),
 ];
 

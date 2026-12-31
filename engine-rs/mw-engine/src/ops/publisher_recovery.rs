@@ -1,7 +1,6 @@
 //! `engine/publisher_recovery.py`: read existing publication outcomes after a restore. No provider
 //! writes or new approvals. Helper only (`effects.reconcile` in signals.py calls `readback`);
-//! `publication.head`, `github_actions.confirm_comment` and `github_actions.reconcile` are not in
-//! Rust yet.
+//! `publication.head` is not in Rust yet.
 
 use crate::py;
 use crate::py::value::{getitem, hashable};
@@ -249,7 +248,7 @@ pub fn github(c: &mut Store, effect: &Value, args: &Map<String, Value>) -> Resul
         if py::eq(getitem(effect, "state")?, &json!("confirmed")) {
             return Ok(effect.clone());
         }
-        return Err(crate::pending("github_actions.confirm_comment"));
+        return super::github_actions::confirm_comment(c, &app, effect, &payload);
     }
     let arguments = (op("github.issue") && same_set(&given, &["changes"]))
         || (op("github.merge") && given.iter().all(|g| py::eq(g, &json!("method"))));
@@ -267,7 +266,7 @@ pub fn github(c: &mut Store, effect: &Value, args: &Map<String, Value>) -> Resul
     if py::eq(getitem(effect, "state")?, &json!("confirmed")) {
         return Ok(effect.clone());
     }
-    Err(crate::pending("github_actions.reconcile"))
+    super::github_actions::reconcile(c, &app, effect, &changes)
 }
 
 /// `readback(c, a)`: read back an uncertain publication effect.
