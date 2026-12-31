@@ -321,6 +321,11 @@ def heading(title):
         return LEFT_OUT + digest(title)[:12] + "]"
 
 
+def stands_in(title):
+    """Whether this is exactly such a note. A real title may begin with the same words."""
+    return title == NO_TITLE or bool(re.fullmatch(re.escape(LEFT_OUT) + r"[0-9a-f]{12}\]", title))
+
+
 def github_links(c, route):
     """Detect overlapping issue numbers, including a bridge to the same named repository.
 
@@ -452,14 +457,14 @@ def sync(c, r, *, open_only=False):
                 # Before 1.40.52 a blank title was kept as it was. Its note is no other title.
                 changed = (t["title"] or NO_TITLE) != title or closed or body_changed
                 # A new ticket takes its purpose from its title. A note stands there only until there is a real one.
-                stand_in = t["title"].startswith((LEFT_OUT, NO_TITLE)) and t.get("value") == t["title"]
+                follow = stands_in(t["title"]) and t.get("value") == t["title"]
                 t = c.put(
                     "ticket",
                     t["id"],
                     dict(
                         t,
                         title=title,
-                        value=title if stand_in else t.get("value"),
+                        value=title if follow else t.get("value"),
                         priority=priority,
                         external_closed=closed,
                         tracker_revision=rev,
