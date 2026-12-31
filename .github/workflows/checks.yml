@@ -88,6 +88,9 @@ jobs:
             test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
+            test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \
+            test_quality.Quality.test_refresh_keeps_asset_checks_with_new_and_existing_legacy_names \
+            test_quality.Quality.test_opaque_name_cannot_stand_in_for_a_pinned_asset \
             test_quality.Quality.test_adoption_and_candidate \
             test_quality.Quality.test_greenfield_and_protected \
             test_factory_updates.Host.test_current_check_keeps_every_copy_when_the_running_release_is_unknown \

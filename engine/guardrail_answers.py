@@ -411,9 +411,13 @@ def _step(record, state, recheck, ticket):
     return "choose" if record.get("options") else "offer"
 
 
+def stored(c, p, name):
+    return corrections.recall(c, c.get(KIND, key(p["id"], name)))
+
+
 def view(c, p, index, records, verified, risks):
     pins = _pins(p)
-    everyone = c.all(KIND)
+    everyone = [corrections.recall(c, r) for r in c.all(KIND)]
     rows = {r["question"]: r for r in everyone if r["project"] == p["id"]}
     known = corrections.terms(everyone, p["id"])
     replaced = {r["replaces"] for r in rows.values() if r.get("replaces")}
@@ -567,7 +571,7 @@ def assess(c, p, a, context):
     area = name.partition(".")[0]
     require(area in AREAS, "unknown_area", area)
     state = a["state"]
-    prior = c.get(KIND, key(p["id"], name))
+    prior = stored(c, p, name)
     importance = a.get("importance", (prior or {}).get("importance", "medium"))
     require(state in STATES and importance in IMPORTANCE and a.get("respondent_kind", "unknown") in PEOPLE
             and type(a.get("expected", 0)) is int, "invalid_answer")
@@ -608,14 +612,14 @@ def assess(c, p, a, context):
         if options:
             data["options"] = options
     before = (prior or {}).get("replaces")
-    old, new = (c.get(KIND, key(p["id"], q)) if q and starter != before else None for q in (before, starter))
+    old, new = (stored(c, p, q) if q and starter != before else None for q in (before, starter))
     # A starting question that comes back takes its own decision with it.
     own = None if old and old.get("choice") == (prior or {}).get("choice") else prior
     choice = _decision(c, area, state, risks, own, new)
     if choice:
         data["choice"] = choice
     # What a person said about a starting question also speaks to the one that takes its place.
-    replaced = c.get(KIND, key(p["id"], starter)) if starter else None
+    replaced = stored(c, p, starter) if starter else None
     data, spoken = corrections.carry(prior, data, replaced)
     saved = c.put(KIND, key(p["id"], name), data, a.get("expected", 0))
     if spoken:
@@ -629,7 +633,7 @@ def choose(c, p, a, risks, areas):
                                                             "respondent_kind"}
             and type(a["expected"]) is int and a.get("respondent_kind", "unknown") in PEOPLE, "invalid_choice")
     require(isinstance(a["question"], str), "invalid_question")
-    record = c.need(KIND, key(p["id"], a["question"]))
+    record = corrections.recall(c, c.need(KIND, key(p["id"], a["question"])))
     require(record["rev"] == a["expected"], "stale_revision")
     require(not _replacing(c, p, a["question"]), "question_replaced")
     # Go by what the report shows, which includes what a person said since.

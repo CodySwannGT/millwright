@@ -50,6 +50,21 @@ def patch(filename, old, new):
     )
 
 
+def stage_index_files(path, files):
+    """Use raw Git path bytes, independent of what the host filesystem can store."""
+    data = bytearray()
+    for name, content in files.items():
+        oid = subprocess.check_output(["git", "-C", path, "hash-object", "-w", "--stdin"], input=content)
+        data.extend(b"100644 " + oid.strip() + b"\t" + name + b"\0")
+    subprocess.run(["git", "-C", path, "update-index", "--add", "-z", "--index-info"], input=data, check=True)
+
+
+def commit_index_files(path, files):
+    stage_index_files(path, files)
+    git(path, "commit", "-qm", "add index entries")
+    return git(path, "rev-parse", "HEAD")
+
+
 def repo(path, files):
     path.mkdir()
     git(path, "init", "-b", "main")

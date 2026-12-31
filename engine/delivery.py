@@ -122,6 +122,11 @@ def prepare(c, a):
             worker_chunks.preflight(entries, a["chunk_limit"], storage)
         else:
             check_transfer_size((name, size) for _, name, _, _, size in entries)
+    else:
+        # Local and restored workspaces skip transfer preflight. Check every
+        # repository before creating the first worktree, including on macOS.
+        for name, root in mirrors(p).items():
+            delivery_inputs.paths(root, bases[name], git)
     root = c.home / "workspaces" / attempt
     root.mkdir(parents=True, exist_ok=True)
     paths, metadata = {}, {}
@@ -218,11 +223,8 @@ def prune(c, attempt):
 
 
 def changed_paths(base, root):
-    return (
-        git(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base, "--", binary=True)
-        .decode()
-        .split("\0")[:-1]
-    )
+    raw = git(root, "diff", "--cached", "--name-only", "--no-renames", "-z", base, "--", binary=True)
+    return delivery_inputs.path_text(raw).split("\0")[:-1]
 
 
 def validate(w, pins=None):
@@ -236,14 +238,15 @@ def validate(w, pins=None):
             and digest(gitfile.read_bytes()) == w["metadata"][n],
             "workspace_changed",
         )
+        # Backup also validates workspaces. A status refresh can write the
+        # linked index after backup has recorded its file generations.
         if pins is None:
             require(git(path, "branch", "--show-current") == w["branch"], "branch_changed")
             continue
-        # One fresh worktree observation per preflight. Keep filenames as bytes.
-        raw = git(path, "status", "--porcelain=v2", "--branch", "--no-ahead-behind",
-                  "-z", "--untracked-files=normal", binary=True)
+        raw = git(path, "--no-optional-locks", "status", "--porcelain=v2", "--branch",
+                  "--no-ahead-behind", "-z", "--untracked-files=normal", binary=True)
         rows = raw.split(b"\0")
-        require(b"# branch.head " + w["branch"].encode() in rows, "branch_changed")
+        require(b"# branch.head " + w["branch"].encode() in rows[:2], "branch_changed")
         require(rows[-1] == b"" and b"# branch.oid " + pins[n].encode() in rows
                 and all(row.startswith(b"# ") for row in rows[:-1]), "uncommitted_changes", n)
 
@@ -257,6 +260,11 @@ def commit(c, a):
     require(w["ticket"] == a["ticket"], "wrong_workspace")
     t = guard(c, w["ticket"], w["id"])
     validate(w)
+    # Check every component before staging any of them. Automatic staging
+    # can erase an index-only path that the filesystem cannot represent.
+    for path in w["paths"].values():
+        names = git(path, "ls-files", "-z", "--cached", "--others", "--exclude-standard", binary=True)
+        delivery_inputs.path_text(names)
     changed, pins, trees = {}, dict(w["bases"]), {}
     assets = c.need("project", t["project"]).get("preserved_assets", {})
     for n, path in w["paths"].items():
@@ -267,9 +275,10 @@ def commit(c, a):
         if current_head != base:
             # Net tree differences alone lose a staged revert of an earlier checkpoint.
             # Keep its ancestry and check scope across all intermediate changes.
-            history = git(path, "log", "--format=", "--name-only", "--no-renames", "-z",
+            # Include changes made by merges themselves, even if a later merge undoes them.
+            history = git(path, "log", "--format=", "--diff-merges=first-parent", "--name-only", "--no-renames", "-z",
                           base + "..HEAD", "--", binary=True)
-            names.update(filter(None, history.decode().split(chr(0))))
+            names.update(filter(None, delivery_inputs.path_text(history).split(chr(0))))
             names.update(changed_paths("HEAD", path))
         require(names.isdisjoint(assets.get(n, {})), "preserved_asset_changed")
         names = sorted(names)
@@ -623,7 +632,7 @@ def reconcile(c, p, candidate, previous, *, review=False):
         # a present commit can refer to a missing tree.
         unlinked[n] = set() if base == tip else set(git(path, "rev-list", base + ".." + tip).splitlines())
         paths = git(path, "diff", "--no-renames", "--name-only", "-z", base, tip, "--", binary=True)
-        material.update(n + "/" + s for s in paths.decode().split(chr(0)) if s)
+        material.update(n + "/" + s for s in delivery_inputs.path_text(paths).split(chr(0)) if s)
     landed = [
         r
         for r in c.all("pr")
@@ -762,7 +771,7 @@ def inventory_controls(p, spec):
     # in the checked sources. Bind the owner's classification to its siblings too.
     reviews = dict(p["policy"].get("non_client_entries", {}))
     for repo, pin in spec["pins"].items():
-        files = git(mirrors(p)[repo], "ls-tree", "--name-only", "-rz", pin, binary=True).decode().split("\0")[:-1]
+        files = delivery_inputs.paths(mirrors(p)[repo], pin, git)
         for name in files:
             copilot_hook = name.startswith(".github/hooks/") and name.endswith(".json") and name.count("/") == 2
             if copilot_hook or name.startswith((
@@ -2114,7 +2123,8 @@ def handle(c, op, a):
             for n, path in w["paths"].items():
                 for item in Path(path).rglob("*"):
                     if item.is_file() and not item.is_symlink() and item.name != ".git":
-                        files[n + "/" + str(item.relative_to(path))] = (0o644, item.read_bytes())
+                        rel = delivery_inputs.path_text(os.fsencode(item.relative_to(path)))
+                        files[n + "/" + rel] = (0o644, item.read_bytes())
         else:
             pins = {n: git(path, "write-tree") if stage == "staged" else git(path, "rev-parse", "HEAD")
                     for n, path in w["paths"].items()}
