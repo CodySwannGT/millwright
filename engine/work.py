@@ -357,7 +357,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
         reasons.append("commission_required")
     if t.get("external") and not p.get("tracker") and t.get("external_closed"):
         reasons.append("closed")
-    if p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
+    crew = ticket_start.workers(c, p, t)
+    if crew == []:
+        reasons.append("no_agent")
+    elif crew is None and p["policy"].get("profiles") and not set(t.get("profiles") or [t["profile"]]) <= set(
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
@@ -798,11 +801,11 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the explicit candidate list can authorize another provider.
+                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
                 route = slot["route"]
                 exhausted = dict(latest.get("exhausted", {}))
                 exhausted[route["profile"]] = route["profile_revision"]
-                alternatives = set(latest.get("profiles") or [latest["profile"]]) - set(exhausted)
+                alternatives = set(economy._options(ticket_start.staffed(c, latest))) - set(exhausted)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
