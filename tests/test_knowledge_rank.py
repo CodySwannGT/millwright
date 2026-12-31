@@ -273,7 +273,8 @@ class Sentences(unittest.TestCase):
                 (f"Use the swordfish as the {word}.", f"Use the {gap} as the {word}."), ("The access code is called the swordfish.", f"The access code is called the {gap}"),
                 (f"Never set the {word} to swordfish.", f"Never set the {word} to {gap}"), (f"Never log in to the {word} page with swordfish.", f"Never log in to the {word} page with {gap}"),
                 (f"Change the {word} to swordfish.", f"Change the {word} to {gap}"), ("Say the new one at the desk, not swordfish.", f"Say the new one at the desk, not {gap}"),
-                ("Say the new one at the desk, never swordfish.", f"Say the new one at the desk, never {gap}"), (f"Never keep the {word} in Sw0rdfish.", f"Never keep the {word} in {gap}"),
+                ("Say the new one at the desk, never swordfish.", f"Say the new one at the desk, never {gap}"),
+                ("We say the new word and not swordfish.", f"We say the new word and not {gap}"), (f"Never keep the {word} in Sw0rdfish.", f"Never keep the {word} in {gap}"),
                 (f"The {word}: the swordfish of the marlin", f"The {word}: the {gap} of the {gap}"), (f"The {word} for the desk at night swordfish", f"The {word} for the desk at night {gap}")):
             self.assertEqual(usual.hide(text), shown)
 
