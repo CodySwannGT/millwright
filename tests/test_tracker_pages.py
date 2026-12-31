@@ -69,6 +69,47 @@ class Pages(unittest.TestCase):
         self.assertTrue(self.sync(linear([dict(row, title=row["title"] + " again", updatedAt="2026-01-02") for row in rows]))["complete"])
         self.assertTrue(all(t["source_changed"] for t in self.c.all("ticket")))
 
+    def test_a_note_for_a_title_gives_way_to_the_real_one(self):
+        self.register("linear")
+        secret, day = "password=" + "x" * 9, iter(range(2, 29))
+
+        def title(text, **more):
+            row = dict(self.issue, title=text, updatedAt=f"2026-01-{next(day):02}", **more)
+            self.assertTrue(self.sync(linear([row, dict(self.issue, id="2")]))["complete"])
+            self.assertEqual(len(self.c.all("ticket")), 2)
+            t, = (t for t in self.c.all("ticket") if t["external"] == "tracker/1")
+            return t
+
+        for text in (" \t ", "", secret):
+            t = title(text)
+            self.assertRegex(t["title"], r"^\[(no title|title left out, .*)\]$")
+            self.assertEqual(t["value"], t["title"])
+        self.assertNotIn(secret, str(t))
+        t = title("Record a visit")
+        self.assertEqual((t["title"], t["value"]), ("Record a visit", "Record a visit"))
+        # From here on the purpose is somebody's own, or the title that the ticket first had. No note replaces it.
+        for text in ("Record two visits", " ", secret, "Record three visits"):
+            self.assertEqual(title(text)["value"], "Record a visit")
+
+    def test_a_purpose_the_owner_wrote_outlives_the_note(self):
+        self.register("linear")
+        self.assertTrue(self.sync(linear([dict(self.issue, title=" ")]))["complete"])
+        t, = self.c.all("ticket")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(value="Visits are counted")))
+        self.assertTrue(self.sync(linear([dict(self.issue, title="Record a visit", updatedAt="2026-01-02")]))["complete"])
+        t, = self.c.all("ticket")
+        self.assertEqual((t["title"], t["value"]), ("Record a visit", "Visits are counted"))
+
+    def test_a_blank_title_from_an_older_version_stops_nothing(self):
+        self.register("linear")
+        self.assertTrue(self.sync(linear([self.issue]))["complete"])
+        t, = self.c.all("ticket")
+        self.c.put("ticket", t["id"], dict(t, title="", authorized=True))
+        for _ in range(2):
+            self.assertTrue(self.sync(linear([dict(self.issue, title=" ")]))["complete"])
+            t, = self.c.all("ticket")
+            self.assertEqual((t["title"], t["value"], t["authorized"], t.get("source_changed", False)), ("[no title]", "Record a booking", True, False))
+
     def test_real_keys_are_caught_and_common_words_are_not(self):
         s = "s" + "k-"
         keys = [s + "a1B2" * 8, s + "proj-" + "a1B2" * 8, s + "ant-api03-" + "a1B2" * 8, s.upper() + "A1B2" * 8, s + "short"]
