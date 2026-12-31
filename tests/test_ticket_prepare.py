@@ -306,6 +306,13 @@ class Prepare(Case):
         self.assertIn("Monday", self.says("As recommended"))
         self.assertEqual(self.shown(), ("filled", ["The hours page shows Monday"], []))
 
+    def test_words_that_a_person_wrote_after_the_question_stay(self):
+        self.changed()
+        t, own = self.of("1"), self.shows("Sunday 11 to 12")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=own))
+        self.says("Yes")
+        self.assertEqual((self.of("1")["acceptance"], self.gaps(), len(self.packets)), (own["acceptance"], [], 2))
+
     def test_a_no_keeps_what_a_person_wrote(self):
         self.changed()
         self.says("No, keep it", dict(fill=dict(instructions="Leave Saturday.")))
