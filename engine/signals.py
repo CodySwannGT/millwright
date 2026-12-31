@@ -567,6 +567,7 @@ def sync(c, r, *, open_only=False):
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
                                              external=ext, body_hash=body_hash, **noted))
+            ticket_start.mirror(c, t, bool(noted and noted["seen"]["hold"]))
             for marker in re.findall("mw-([a-f0-9]{64})", body):
                 e = c.get("effect", marker)
                 if e and e["route"] == r["id"] and e["action"] == "issue" and e["state"] == "uncertain":
