@@ -15,7 +15,18 @@ The first command returns a project report. The second adds that same report to 
 
 There are ten fixed areas: behavior, code, review, secrets, security, load, access, shipping, running and context. Each starts with a few questions about what kind of mistake would get through. "Do the pieces work together?" is a question. Integration tests are one possible answer. The `examples` are there to help an agent new to the subject. They are not requirements.
 
-**Look.** An agent reads the project and answers. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
+**Look.** An agent reads the project and answers. Nobody fills in a form. Write everything it needs to a new folder, let it work there, then record its report:
+
+```sh
+millwright guardrail.look '{"project":"portal","output":"/ABSOLUTE/NEW/FOLDER"}'
+millwright guardrail.record '{"project":"portal","report":"/ABSOLUTE/NEW/FOLDER/report.json"}'
+```
+
+The folder has instructions, the questions that need a look, what is already known, what people said and the current source without private files. Add `"all":true` to examine everything again. The report names the look it belongs to. A report from an earlier look is refused, because its answers and line numbers are about older source.
+
+Each answer is checked and recorded on its own. `recorded` lists the ones that held up. `refused` says what is wrong with each of the others. Correct those and send the file again. Answers already recorded are left alone. When the project moves on during the look, a cited line is found again if it is unchanged. An answer that somebody changed meanwhile is refused, and the next look shows the agent what changed. A report counts as an agent's work whatever it says about itself. It cannot say what a person said, record options or a choice, or approve anything.
+
+To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
 ```sh
 millwright guardrail.assess '{"project":"portal","question":"security.attack","state":"covered","importance":"high","why":"A scanner probes the staging site on every merge","evidence":[{"kind":"source","repo":"web","path":".github/workflows/scan.yml","line":12,"revision":"FULL_COMMIT"}],"expected":0}'
@@ -40,9 +51,37 @@ The project needs a current index before an answer can be recorded. When `next` 
 
 `seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
 
-Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record a dated `statement`.
+Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
 The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.
+
+**Correct.** Agents examine the project. A person only says what they got wrong, in their own words and without evidence. "We use something else for that, you missed it" is enough:
+
+```sh
+millwright guardrail.correct '{"project":"portal","question":"running.alarms","state":"covered","said":"We page the person on call. You missed it.","look_for":["pagerly"],"expected":1}'
+```
+
+Their answer counts at once and `next` asks an agent to look for proof. `said` holds their words, and `standing` says how they compare with what agents found:
+
+| Standing | Meaning |
+| --- | --- |
+| `unchecked` | No agent has looked since. |
+| `agrees` | The evidence supports the same answer. |
+| `unconfirmed` | An agent looked and found no proof. The person's answer stands. |
+| `limited` | A check cited for this question missed a planted fault, or the factory covers part of it. The state is `partial`. |
+| `unsupported` | They answered from evidence that has since changed or run out. An agent looks again. |
+| `disagreement` | New evidence says otherwise. The state is `unknown` until the person says which is right. |
+| `expired`, `new_risk` | Ask the person whether it is still true. It lasts 180 days unless `until` says otherwise. Nobody is asked while the evidence agrees with it. |
+
+A later look never replaces a person's answer, including one recorded as a `statement` from the client. Citing an older statement does not either. Citing the same words with a new date and another state does not count as a new answer. A question that takes the place of another shows what the person said about either. The newer answer counts and `before` shows the other. Finding nothing is not evidence against them. Their word alone never makes `seen_working` true, hides a missed fault or removes what the factory does itself. Send `unknown` to take a correction back.
+
+Version 1.40.46 and older do not know corrections. When an update is rolled back to one of them, only read answers until it is updated again. If somebody records an answer there anyway, a version after 1.40.48 finds the correction in the history, uses it again and shows both. Look through `people` and `said` after such a rollback before you record more.
+
+`limited_by` names the checks that missed. Leaving one out of a later answer, renaming it or removing it does not lift the limit. A later catch does. If a check was cited for the wrong question, the person can say so with `"unrelated":["check-id"]`.
+
+`look_for` lists names an agent should search for next time. Other projects see the names in a call only when that same call says `"shared":true`. Use it for public products, never for a client's own systems.
+
+`people` counts the answers a person `confirmed`, the ones they `corrected`, the ones they `told` us before any agent had an answer, and the ones they have left `unreviewed`. Many corrections mean the examination is not good enough. Few corrections mean little while most answers are unreviewed.
 
 **Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
 

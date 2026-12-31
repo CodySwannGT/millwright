@@ -658,7 +658,9 @@ class Packet(Case):
         self.tasks(6, 7)
         r = self.begin("s1")
         held = [os.fsencode(f.name) for f in (Path(r["output"]) / "project").iterdir()]
-        self.assertEqual((b"caf\xe9.txt" in held) + r["left_out"], 1)
+        self.assertNotIn(b"caf\xe9.txt", held)
+        self.assertEqual(r["left_out"], 1)
+        self.assertIn("non-UTF-8 path (hex) 636166e92e747874", (Path(r["output"]) / "README.md").read_text())
 
     def test_page_replaces_a_file_that_was_in_its_way(self):
         (self.src / "guide").write_text("old")

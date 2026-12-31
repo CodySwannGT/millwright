@@ -32,7 +32,7 @@ millwright intake.tasks '{"project":"portal","session":"operator","tasks":[{"id"
 
 To add more later, pass `expected` with `tasks.rev` from `intake.status`. If a task gives its answer away, remove it with `"drop":["late-fee"]` before anyone tries it. The same work never counts twice, whether it arrives as a commit or as the merge that brought it in.
 
-**Try it.** The folder holds the instructions, one task, the project as it was before that change, the pages written so far and what people have said. Pages about other repositories are in `pages/`, as they were before the work began. If people changed a page as part of that same work, the session gets the earlier page. A draft that the repository disagrees with is left out, so nobody is tested on a page people turned down. It leaves out history, links and private files, and its README names what is missing. Put it outside any Git checkout. Start a new session and give it only that folder.
+**Try it.** The folder holds the instructions, one task, the project as it was before that change, the pages written so far and what people have said. Pages about other repositories are in `pages/`, as they were before the work began. If people changed a page as part of that same work, the session gets the earlier page. A draft that the repository disagrees with is left out, so nobody is tested on a page people turned down. It leaves out history, links and private files. A Git name outside UTF-8 stays out of the packet on every platform. The README counts omissions and lists up to 20, showing such names in hexadecimal. Put it outside any Git checkout. Start a new session and give it only that folder.
 
 ```sh
 millwright intake.begin '{"project":"portal","session":"round-1","output":"/private/work/1"}'

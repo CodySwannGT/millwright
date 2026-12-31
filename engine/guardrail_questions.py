@@ -36,6 +36,8 @@ AREAS = {
         "code": ("Are unsafe patterns in the code caught?", ["security scanning of source"]),
         "dependencies": ("Would we hear about a known hole in something we depend on?", ["dependency alerts"]),
         "attack": ("Has anyone tried to break in?", ["a penetration test", "scanning the running product"]),
+        "entry": ("Who can get into the live system, and can that access be taken away?",
+                  ["named accounts", "short-lived access", "a record of who connected", "a rehearsed removal"]),
     }),
     "load": ("Will it hold up under real use?", {
         "speed": ("Is it fast enough for one person?", ["speed budgets"]),
@@ -54,6 +56,9 @@ AREAS = {
     }),
     "running": ("Would we know if it broke, and could we recover?", {
         "alarms": ("Would we know if it broke in production?", ["monitoring", "alerting"]),
+        "cause": ("When it breaks, can we find out why?",
+                  ["logs", "error tracking", "tracing one request through the system",
+                   "a safe look at the running system"]),
         "recovery": ("Could we get the data back, and has anyone tried?", ["backups", "restore drills"]),
     }),
     "context": ("Would an agent new to this project know what it needs to?", {
@@ -97,6 +102,7 @@ LEADS = {
     "access.accessible": ("accessibility",),
     "shipping.undo": ("recovery",),
     "running.alarms": ("monitoring",),
+    "running.cause": ("monitoring",),
     "running.recovery": ("recovery",),
     "context.intent": ("comments",),
 }

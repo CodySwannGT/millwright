@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import delivery_checks as checks
+import delivery_inputs
 import economy
 import guidance_delivery
 import worker_io
@@ -31,7 +32,7 @@ def tree(paths, blobs=False, c=None, limit=96 << 20):
     for name, folder in paths.items():
         root = Path(folder)
         for path in root.rglob("*"):
-            rel = path.relative_to(root).as_posix()
+            rel = delivery_inputs.path_text(os.fsencode(path.relative_to(root)))
             if rel == ".git":
                 continue
             require(not path.is_symlink() and not checks.PRIVATE.search(rel), "private_file", rel)

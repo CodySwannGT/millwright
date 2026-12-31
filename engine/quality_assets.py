@@ -35,11 +35,9 @@ def verify(path, ref, files, git):
     """Reject drift before advancing a mirror, without reading any asset bodies."""
     if not files:
         return
-    missing = set(files)
+    missing = {key.encode(): expected for key, expected in files.items()}
     for row in git(path, "ls-tree", "-rz", ref, binary=True).split(b"\0")[:-1]:
         meta, name = row.split(b"\t", 1)
-        key = name.decode()
-        if key in missing:
-            pinned(*meta.split(), files[key])
-            missing.remove(key)
+        if name in missing:
+            pinned(*meta.split(), missing.pop(name))
     require(not missing, "preserved_asset_changed")
