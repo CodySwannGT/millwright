@@ -1,0 +1,30 @@
+{"op": "workspace.list", "schema": 1, "args": {}}
+{"op": "workspace.list", "schema": 1, "args": {"ticket": "T-1"}}
+{"op": "workspace.list", "schema": 1, "args": {"ticket": "T-9"}}
+{"op": "workspace.list", "schema": 1, "args": {"ticket": ""}}
+{"op": "logs", "schema": 1, "args": {"attempt": "att-2"}}
+{"op": "logs", "schema": 1, "args": {"attempt": "att-3"}}
+{"op": "logs", "schema": 1, "args": {"attempt": "att-9"}}
+{"op": "logs", "schema": 1, "args": {}}
+{"op": "shell.clone", "schema": 1, "args": {"attempt": "att-1"}}
+{"op": "shell.clone", "schema": 1, "args": {"attempt": "att-9"}}
+{"op": "shell.clone", "schema": 1, "args": {"attempt": 5}}
+{"op": "preview", "schema": 1, "args": {"service": "db"}}
+{"op": "preview", "schema": 1, "args": {}}
+{"op": "preview", "schema": 1, "args": {"ticket": "T-1", "generation": 2}}
+{"op": "preview", "schema": 1, "args": {"ticket": "T-1"}}
+{"op": "preview", "schema": 1, "args": {"environment": "env-2", "generation": 1, "ttl": 0}}
+{"op": "preview", "schema": 1, "args": {"environment": "env-2", "generation": 1, "ttl": 901}}
+{"op": "preview", "schema": 1, "args": {"environment": "env-3", "generation": 1}}
+{"op": "preview", "schema": 1, "args": {"attempt": "att-2", "ticket": "T-1", "generation": 1}}
+{"op": "preview", "schema": 1, "args": {"environment": "env-1", "generation": "3", "ttl": 5}}
+{"op": "profile.inspect", "schema": 1, "args": {"provider": "offline"}}
+{"op": "profile.inspect", "schema": 1, "args": {"provider": "external"}}
+{"op": "profile.inspect", "schema": 1, "args": {"provider": "bogus"}}
+{"op": "profile.inspect", "schema": 1, "args": {}}
+{"op": "profile.probe", "schema": 1, "args": {"id": "lapsed"}}
+{"op": "profile.probe", "schema": 1, "args": {"id": "unsigned"}}
+{"op": "profile.probe", "schema": 1, "args": {"id": "metered"}}
+{"op": "profile.probe", "schema": 1, "args": {"id": "external"}}
+{"op": "profile.probe", "schema": 1, "args": {"id": "missing"}}
+{"op": "profile.probe", "schema": 1, "args": {}}

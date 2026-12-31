@@ -8,6 +8,7 @@
 use crate::Handler;
 
 pub mod access;
+pub mod agents;
 pub mod assurance;
 pub mod backup_reader;
 pub mod backup_snapshot;
@@ -48,7 +49,10 @@ pub mod execution_firecracker;
 pub mod execution_study;
 pub mod feedback;
 pub mod friction;
+pub mod github_actions;
 pub mod github_app;
+pub mod github_attempt;
+pub mod github_reports;
 pub mod guidance;
 pub mod guidance_delivery;
 pub mod guidance_facts;
@@ -103,8 +107,14 @@ pub mod testkit;
 pub mod ticket_investigation;
 #[cfg(test)]
 pub mod twin;
+pub mod work;
+pub mod worker_capacity;
+pub mod worker_chunks;
 pub mod worker_io;
 pub mod worker_policy;
+pub mod worker_transfer;
+pub mod workspace_recovery;
+pub mod workspace_storage;
 
 /// A ported owner: the operations it handles, the operations it may call, and its handler.
 pub struct Owner {
@@ -137,6 +147,11 @@ pub const OWNERS: &[Owner] = &[
     knowledge::OWNER,
     prospective::OWNER,
     publication::OWNER,
+    work::OWNER,
+    worker_transfer::OWNER,
+    worker_capacity::OWNER,
+    agents::OWNER,
+    github_actions::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

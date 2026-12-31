@@ -1,5 +1,5 @@
-"""A retired release still restoring its predecessor: offboard_restoring.jsonl must stop at
-DRAIN_FIRST before the scope walk (ops_retirement.check_scope, #232). Synthetic data only."""
+"""A retired release still restoring service, so offboard_restoring.jsonl's retention plan stops
+at DRAIN_FIRST (engine/ops_retirement.py check_scope, #232). Synthetic data only."""
 import os
 import sys
 from pathlib import Path

@@ -150,14 +150,17 @@ fn delivery_git(_path: &Value, _args: &[Value]) -> Result<Vec<u8>, Error> {
 }
 
 /// `github_actions.pull(c, app, number)`.
-fn github_pull(_c: &mut Store, _app: &Value, _number: &Value) -> Result<Value, Error> {
-    Err(crate::pending("github_actions.pull"))
+fn github_pull(c: &mut Store, app: &Value, number: &Value) -> Result<Value, Error> {
+    super::github_actions::pull(c, app, number)
 }
 
 /// `work.finish(c, work.current(c, ticket), "observing", "awaiting external review", hold=True,
 /// authorized=False, review_handoff=receipt)`.
-fn work_finish_review(_c: &mut Store, _ticket: &Value, _receipt: &Value) -> Result<(), Error> {
-    Err(crate::pending("work.current"))
+fn work_finish_review(c: &mut Store, ticket: &Value, receipt: &Value) -> Result<(), Error> {
+    let slot = super::work::current(c, ticket)?;
+    let fields = json!({"hold": true, "authorized": false, "review_handoff": receipt});
+    super::work::finish(c, &slot, "observing", &json!("awaiting external review"), fields)?;
+    Ok(())
 }
 
 // ---- Git.

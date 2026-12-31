@@ -1,8 +1,9 @@
 //! Port of `engine/assurance.py`: the client quality policy (which checks block a release), the
 //! debt ledger of deferred checks, and periodic verification against deployed releases.
 //!
-//! Calls into modules that are not in Rust yet are `pending`: `delivery.resolved_plan` and
-//! `work.submit`. `delivery_baseline.run_at` is in Rust, but it reaches `delivery.plan` (not in Rust
+//! Calls into modules that are not in Rust yet are `pending`: `delivery.resolved_plan` and the
+//! pending parts of `work.submit` (`work::submit_ported`), which `incident` and `escape` reach after
+//! a measurement. `delivery_baseline.run_at` is in Rust, but it reaches `delivery.plan` (not in Rust
 //! yet) before it runs a check, so the guards below still send such requests to Python.
 //! `check.periodic` commits between steps, so a request whose traces would run a check goes to
 //! Python before its first write (`measures`), never after a commit.
@@ -373,8 +374,15 @@ fn run_at(c: &mut Store, p: &Value, pins: &Value, checks: &[Value]) -> Result<Ve
 }
 
 /// `work.submit(c, a, incident=...)`.
-fn work_submit(_c: &mut Store, _a: &Value, _incident: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+fn work_submit(c: &mut Store, a: &Value, incident: &Value) -> Result<Value, Error> {
+    super::work::submit(
+        c,
+        a,
+        &super::work::Submit {
+            incident: incident.clone(),
+            ..Default::default()
+        },
+    )
 }
 
 // ---- Policy -----------------------------------------------------------------------------------
@@ -2921,6 +2929,8 @@ fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<
         }
         let stepped = py::eq(&lease_holder(&current, holder)?, &json!(holder));
         if stepped && would_measure(c, &current)? {
+            // A measurement may open an incident through `work.submit` after a commit.
+            super::work::submit_ported()?;
             return Err(crate::pending("delivery_baseline.run_at"));
         }
         let check = at(&current, "check")?.clone();
@@ -2928,6 +2938,7 @@ fn measures(c: &Store, pid: &Value, holder: &str, selected: &[Value]) -> Result<
     }
     if !selected.is_empty() {
         // A new trace is current and its check registered, so its first step measures.
+        super::work::submit_ported()?;
         return Err(crate::pending("delivery_baseline.run_at"));
     }
     Ok(())

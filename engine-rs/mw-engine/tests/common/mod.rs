@@ -184,6 +184,14 @@ pub fn sorted(mut items: Vec<Value>) -> Value {
 
 /// Run every case of a module's vectors through `run` and report all mismatches at once.
 pub fn check(module: &str, run: impl Fn(&str, &Value, Option<&Store>) -> Result<Value, Error>) {
+    check_mut(module, |name, args, c| run(name, args, c.map(|c| &*c)));
+}
+
+/// `check` for functions that write through `&mut Store`.
+pub fn check_mut(
+    module: &str,
+    mut run: impl FnMut(&str, &Value, Option<&mut Store>) -> Result<Value, Error>,
+) {
     let v = vectors(module);
     let mut failures = Vec::new();
     let cases = v["cases"].as_array().unwrap();
@@ -192,8 +200,8 @@ pub fn check(module: &str, run: impl Fn(&str, &Value, Option<&Store>) -> Result<
         let fname = case["fn"].as_str().unwrap();
         let tmp = scratch(module);
         let (got, state) = if case.get("records").is_some() {
-            let c = home(&tmp.0, &case["records"], &case["files"]);
-            let got = outcome(run(fname, &case["args"], Some(&c)));
+            let mut c = home(&tmp.0, &case["records"], &case["files"]);
+            let got = outcome(run(fname, &case["args"], Some(&mut *c)));
             let state = dump(&c);
             (got, Some(state))
         } else {

@@ -1,8 +1,6 @@
 //! Port of `engine/delivery_review.py`: independent product-level review. All expected results stay
 //! on the verifier. Helper only: `delivery` calls `resolve`, `evaluate`, `record` and `close`.
 //!
-//! Calls into modules not in Rust yet are `pending`: `work.submit` and `work.transition`.
-//!
 //! Application output is parsed as Python's `json.loads(output, object_pairs_hook=unique_keys)`
 //! with `pylib::json` (exact integers, lone surrogates, repeated keys) and compared through
 //! `canonical`, so no output, however unusual, needs Python after the application ran. Python's
@@ -744,19 +742,25 @@ fn concat(parts: &[&Value]) -> Result<String, Error> {
 }
 
 /// `work.submit(c, args)`.
-fn work_submit(_c: &mut Store, _args: &Value) -> Result<Value, Error> {
-    Err(crate::pending("work.submit"))
+fn work_submit(c: &mut Store, args: &Value) -> Result<Value, Error> {
+    super::work::submit(c, args, &super::work::Submit::default())
 }
 
 /// `work.transition(c, ticket, state, reason, release=...)`.
 fn work_transition(
-    _c: &mut Store,
-    _ticket: &Value,
-    _state: &str,
-    _reason: &str,
-    _release: &Value,
+    c: &mut Store,
+    ticket: &Value,
+    state: &str,
+    reason: &str,
+    release: &Value,
 ) -> Result<Value, Error> {
-    Err(crate::pending("work.transition"))
+    super::work::transition(
+        c,
+        ticket,
+        state,
+        &json!(reason),
+        json!({"release": release}),
+    )
 }
 
 /// Turn counterexamples into bounded, deduplicated and actionable work.
@@ -1104,7 +1108,7 @@ mod tests {
             "prd-2": {"revision": 1, "journeys": [journey]}}}})
     }
 
-    /// `resolve` and `close` on twin homes; `close` stops before any `work.transition`.
+    /// `resolve` and `close` on twin homes, through `work.transition`.
     #[test]
     fn resolve_and_close_match_python() {
         let twin = Twin::new();
@@ -1232,16 +1236,32 @@ mod tests {
                 &json!("ce-6")
             ]
         );
-        // A linked ticket that is submitted, unauthorized and unattempted is Python's for now.
+        // A linked ticket that is submitted, unauthorized and unattempted is superseded through
+        // `work.transition`, as in Python.
+        let ce8 = json!({"project": "p", "ticket": "t-3", "prd": "prd-1", "revision": 1,
+                         "state": "open"});
         let release = c.need("release", "rel-1").unwrap();
-        put(
-            &c,
-            "counterexample",
-            "ce-8",
-            json!({"project": "p", "ticket": "t-3", "prd": "prd-1",
-                                                "revision": 1, "state": "open"}),
+        put(&c, "counterexample", "ce-8", ce8.clone());
+        close(&mut c, &release).unwrap();
+        c.checkpoint().unwrap();
+        let mut ours = vec![timeless(c.need("ticket", "t-3").unwrap())];
+        ours.extend(c.all("counterexample").unwrap().into_iter().map(timeless));
+        drop(c);
+        let code = format!(
+            "import delivery_review\nc = Context(home, 'r')\nc.put('counterexample', 'ce-8', {})\ndelivery_review.close(c, c.need('release', 'rel-1'))\nc.unlock()\nprint(canonical([c.need('ticket', 't-3')] + c.all('counterexample')))\nc.close()",
+            serde_json::to_string(&ce8).unwrap()
         );
-        assert_eq!(close(&mut c, &release).unwrap_err().code, FALLBACK);
+        let python = py_twin.python(&code);
+        let theirs: Vec<Value> = python[0]
+            .as_array()
+            .unwrap()
+            .iter()
+            .cloned()
+            .map(timeless)
+            .collect();
+        assert_eq!(ours, theirs);
+        assert_eq!(ours[0]["state"], "superseded");
+        assert_eq!(ours[0]["release"], "rel-1");
     }
 
     /// `record` and `evaluate` without a new ticket or a container: compared with Python.

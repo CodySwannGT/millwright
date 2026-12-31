@@ -1,0 +1,3592 @@
+[
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": ""
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": ""
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": ""
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": ""
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "2020200a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "2020200a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "2020200a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "2020200a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "2020200a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "2020200a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "2020200a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "2020200a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "6e6f74206a736f6e",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "6e6f74206a736f6e"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "6e6f74206a736f6e",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "6e6f74206a736f6e"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "6e6f74206a736f6e",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "6e6f74206a736f6e"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "6e6f74206a736f6e",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "6e6f74206a736f6e"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "fffe",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "fffe"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "fffe",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "fffe"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "fffe",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "fffe"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "fffe",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "fffe"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "5b5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "5b5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "5b5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "5b5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "5b5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "5b5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "5b5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "5b5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "6e756c6c",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "6e756c6c"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "6e756c6c",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "6e756c6c"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "6e756c6c",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "6e756c6c"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "6e756c6c",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "6e756c6c"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "35",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "35"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "35",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "35"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "35",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "35"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "35",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "35"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": "th-1",
+    "usage": {
+     "includes_read": true,
+     "input": 10,
+     "output": 3,
+     "read": 4
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a2031302c20226361636865645f696e7075745f746f6b656e73223a20342c20226f75747075745f746f6b656e73223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a202274682d31227d0a7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e7075745f746f6b656e73223a20312c20226361636865645f696e7075745f746f6b656e73223a20347d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "quota"
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a2022596f752068697420796f7572207573616765206c696d6974227d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "reauthenticate"
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e6661696c6564222c20226572726f72223a207b226d657373616765223a20224e6f74206c6f6767656420696e227d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "agent_error"
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20226572726f72222c20226d657373616765223a2022626f6f6d227d0a7b2274797065223a20227475726e2e6661696c6564227d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "includes_read": true
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a0a20200a7b2274797065223a20226974656d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a202d317d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20747275657d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20227573616765223a207b22696e707574223a20312e307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a20226d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d6d227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564222c20226d6f64656c223a2022677074227d0a7b2274797065223a20227468726561642e73746172746564222c20227468726561645f6964223a20357d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "includes_read": true
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227468726561642e73746172746564227d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226e6f5f74797065223a20317d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a7b226e6f5f74797065223a20317d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "5b312c20325d0a7b2274797065223a20227475726e2e636f6d706c65746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0a67617262616765"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a20227475726e2e636f6d706c65746564227d0d0a7b2274797065223a202278227d0b0a"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": "claude-x",
+    "session": "s-1",
+    "usage": {
+     "input": 5,
+     "output": 6,
+     "read": 9,
+     "write": 1
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a2022732d31222c20226d6f64656c5573616765223a207b22636c617564652d78223a207b7d2c202279223a207b7d7d2c20227573616765223a207b22696e7075745f746f6b656e73223a20352c20226f75747075745f746f6b656e73223a20362c202263616368655f6372656174696f6e5f696e7075745f746f6b656e73223a20312c202263616368655f726561645f696e7075745f746f6b656e73223a20397d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "quota"
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022415049204572726f723a2034323920726174655f6c696d69745f6572726f72227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "reauthenticate"
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a2022496e76616c696420415049206b6579205c753030623720506c656173652072756e202f6c6f67696e227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": "agent_error"
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20747275652c2022726573756c74223a20226f74686572227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {}
+   }
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a20307d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022617373697374616e74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022617373697374616e74227d"
+ },
+ {
+  "expect": {
+   "error": "agent_error",
+   "message": "agent_error"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022617373697374616e74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022617373697374616e74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022617373697374616e74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022617373697374616e74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022617373697374616e74227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022617373697374616e74227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {}
+   }
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20226d6f64656c5573616765223a205b5d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "input": 1180591620717411303424
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20313138303539313632303731373431313330333432347d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "input": 9223372036854775808
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c20227573616765223a207b22696e7075745f746f6b656e73223a20393232333337323033363835343737353830387d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b2274797065223a2022726573756c74222c202269735f6572726f72223a2066616c73652c202273657373696f6e5f6964223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": "high",
+    "guidance_used": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "model": "m",
+    "session": "s",
+    "usage": {
+     "input": 7,
+     "output": 2,
+     "read": 3,
+     "write": 4
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": "high",
+    "guidance_used": [
+     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    ],
+    "model": "m",
+    "session": "s",
+    "usage": {
+     "cash": 0,
+     "input": 7,
+     "output": 2,
+     "read": 3,
+     "write": 4
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202273657373696f6e223a202273222c20226d6f64656c223a20226d222c20226566666f7274223a202268696768222c202267756964616e63655f75736564223a205b2261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161225d2c20227573616765223a207b22696e707574223a20312c20226f7574707574223a20322c202272656164223a20332c20227772697465223a20342c2022696e7075745f746f6b656e73223a20377d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a205b2278225d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202267756964616e63655f75736564223a202261616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161616161227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a20226661696c6564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20226566666f7274223a20357d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "input": 1
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "cash": 0,
+     "input": 1
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a20312c202263617368223a20337d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a206e756c6c7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_usage",
+   "message": "invalid_usage"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c20227573616765223a207b22696e707574223a2031653430307d7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {}
+   }
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "cash": 0
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a204e614e7d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {}
+   }
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "cash": 0
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d",
+  "unrepresentable": true
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "7b226f7574636f6d65223a2022656469746564222c202278223a20225c7564383030227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {}
+   }
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d"
+ },
+ {
+  "expect": {
+   "ok": {
+    "effort": null,
+    "guidance_used": [],
+    "model": null,
+    "session": null,
+    "usage": {
+     "cash": 0
+    }
+   }
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "efbbbf7b226f7574636f6d65223a2022656469746564227d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "codex",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "codex",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "claude",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "claude",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "external",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "external",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+ },
+ {
+  "expect": {
+   "error": "invalid_output",
+   "message": "invalid_output"
+  },
+  "fn": "parse",
+  "provider": "offline",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d",
+  "unrepresentable": false
+ },
+ {
+  "expect": {
+   "ok": null
+  },
+  "fn": "reported_error",
+  "provider": "offline",
+  "raw": "5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5b5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d5d"
+ }
+]

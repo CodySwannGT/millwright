@@ -4,7 +4,7 @@
 //!
 //! `knowledge` is in Rust, but its `index` is not all ported (`knowledge::index_ready`): `align`
 //! hands the request to Python before its fetch, ref update and page commit when it would
-//! reindex. `work.submit` (the migration ticket) is `pending`. `project.adopt` goes through
+//! reindex. The migration ticket comes from `work::submit`. `project.adopt` goes through
 //! `crate::call`, which hands the request to Python while adoption's own calls are pending.
 //!
 //! Differences that only a concurrent change can show: Python reads a file of the checkout again
@@ -2356,18 +2356,52 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         }
         let ticket = format!("MIG-{}", py::slice(&mid, None, Some(10)));
         if !c.get("ticket", &ticket)?.is_some_and(|v| py::truthy(&v)) {
-            return Err(crate::pending("work.submit"));
+            let scope: Vec<&str> = TEMPLATES.iter().map(|(path, _, _)| *path).collect();
+            super::work::submit(
+                c,
+                &json!({
+                    "id": ticket, "project": project, "title": "Transfer Lisa writer",
+                    "scope": scope, "acceptance": ["Control parity and single writer"],
+                    "risk": "high", "dependencies": [], "budget": {"seconds": 600, "cash": 0},
+                    "authorized": true, "source": "migration",
+                }),
+                &super::work::Submit {
+                    instrument: json!("migration_readback"),
+                    ..Default::default()
+                },
+            )?;
+            let t = c.need("ticket", &ticket)?;
+            require(
+                py::eq(
+                    t.get("instrument").unwrap_or(&Value::Null),
+                    &json!("migration_readback"),
+                ),
+                "migration_ticket",
+                "",
+            )?;
+            put(
+                c,
+                "ticket",
+                &ticket,
+                &py::merge(
+                    &t,
+                    json!({"hold": true, "state": "planning",
+                           "cause": format!("managed by plan {mid}")}),
+                ),
+                None,
+            )?;
+        } else {
+            let cause = c
+                .need("ticket", &ticket)?
+                .get("cause")
+                .cloned()
+                .unwrap_or(Value::Null);
+            require(
+                py::eq(&cause, &json!(format!("managed by plan {mid}"))),
+                "migration_ticket",
+                "",
+            )?;
         }
-        let cause = c
-            .need("ticket", &ticket)?
-            .get("cause")
-            .cloned()
-            .unwrap_or(Value::Null);
-        require(
-            py::eq(&cause, &json!(format!("managed by plan {mid}"))),
-            "migration_ticket",
-            "",
-        )?;
         m = prepare(
             c,
             &py::merge(&m, json!({"ticket": ticket, "project": project})),

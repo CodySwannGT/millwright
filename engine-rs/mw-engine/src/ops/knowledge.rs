@@ -5,7 +5,7 @@
 //! `git` command line and environment as Python.
 //!
 //! Calls into modules not in Rust yet are `pending`: `intent.*` (validate, pending, answer, known,
-//! reconcile, inspect, applicable, check_rules), `delivery_readiness.enroll`, `readiness.validate`,
+//! reconcile, inspect, applicable, check_rules), `readiness.validate`,
 //! `feedback.shared` and `ticket_refinement.feedback`/`plan`. Where Python would reach one of them
 //! after an effect outside the database (`project.refresh` clones and fetches before
 //! `intent.reconcile`; `project.adopt` calls `mission.set` after cloning), the request goes to Python
@@ -2418,8 +2418,8 @@ pub fn bind_checks(c: &Store, t: &Value, spec: &mut Value, policy: &Value) -> Re
 
 // ---- Calls into modules that are not in Rust yet.
 
-fn delivery_readiness_enroll(_policy: &Value, _prior: Option<&Value>) -> Result<Value, Error> {
-    Err(crate::pending("delivery_readiness.enroll"))
+fn delivery_readiness_enroll(policy: &Value, prior: Option<&Value>) -> Result<Value, Error> {
+    super::delivery_readiness::enroll(policy, prior)
 }
 
 fn intent_validate(c: &Store, project: &str, policy: &Value) -> Result<(), Error> {
