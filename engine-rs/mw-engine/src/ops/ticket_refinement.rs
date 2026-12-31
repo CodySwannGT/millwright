@@ -3,7 +3,8 @@
 //! call it.
 //!
 //! Calls into modules not in Rust yet are `pending`: `delivery.heads`/`git`, `work.explain` and
-//! `publication.review_target`. A file map (`files`, `before`, `authored`) is the pinned
+//! `publication.review_target`. `plan` rechecks an enrolled guidance refresh through
+//! `readiness_inventory.refresh_problem`. A file map (`files`, `before`, `authored`) is the pinned
 //! `(path, mode, bytes)` list that `delivery_inputs.source` returns.
 
 use super::{delivery_cases, delivery_inputs, knowledge, scopes, ticket_investigation};
@@ -202,6 +203,11 @@ pub fn plan(c: &Store, p: &Value, t: &Value, inventory: Option<&Value>) -> Resul
     let mut names: Vec<(Value, Vec<(Value, i64)>)> = Vec::new();
     let mut unresolved: Vec<Value> = Vec::new();
     let mut rows: Vec<Value> = Vec::new();
+    if py::within(t, &json!("embedded_refresh"))?
+        && let Some(reason) = super::readiness_inventory::refresh_problem(c, p, t)?
+    {
+        unresolved.push(json!({"field": "embedded_refresh", "reason": reason}));
+    }
     if py::truthy(py::get(policy_all, "product", &Value::Null)?)
         && !one_of(
             py::get(t, "scenario", &json!("basic"))?,
@@ -482,7 +488,11 @@ pub fn fingerprint(t: &Value) -> Result<Value, Error> {
         "prd_revision",
         "rules",
         "instrument",
+        "embedded_refresh",
     ] {
+        if k == "embedded_refresh" && !py::within(t, &json!(k))? {
+            continue;
+        }
         fields.insert(k.into(), py::get(t, k, &Value::Null)?.clone());
     }
     Ok(json!(hash(&Value::Object(fields))?))
@@ -975,6 +985,7 @@ pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "risk",
         "recovery",
         "instructions",
+        "embedded_refresh",
     ];
     let ok = match &changes {
         Value::Object(m) => m.keys().all(|k| allowed.contains(&k.as_str())),
@@ -1189,6 +1200,37 @@ pub fn amend(c: &Store, t: &mut Value, changes: &Value) -> Result<(), Error> {
             "scope_creep",
             "",
         )?;
+    }
+    if has("embedded_refresh") {
+        // Only a previously proposed refresh may be rebound. Its old authorization
+        // cannot travel to a different checkout or a changed renderer.
+        let target = &changes_map["embedded_refresh"];
+        let ok = py::within(t, &json!("embedded_refresh"))?
+            && match target {
+                Value::Object(m) => {
+                    m.len() == 2
+                        && m.contains_key("repository")
+                        && m.contains_key("binding")
+                        && py::eq(
+                            &m["repository"],
+                            py::at(py::at(t, "embedded_refresh")?, "repository")?,
+                        )
+                        && m["binding"].as_str().is_some_and(|b| {
+                            b.len() == 64
+                                && b.bytes().all(|c| matches!(c, b'a'..=b'f' | b'0'..=b'9'))
+                        })
+                }
+                _ => false,
+            };
+        require(ok, "invalid_embedded_refresh", "")?;
+        if !py::eq(target, py::at(t, "embedded_refresh")?) {
+            require(
+                !py::truthy(changes_map.get("authorized").unwrap_or(&Value::Null)),
+                "review_required",
+                "",
+            )?;
+            t["authorized"] = json!(false);
+        }
     }
     if has("acceptance") {
         if let Some(Value::Object(current)) = t.get("verification").cloned() {

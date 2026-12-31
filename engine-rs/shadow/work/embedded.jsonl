@@ -1,0 +1,11 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "tickets"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.factory/behind>>"}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/behind>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "max_attempts": 99}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/behind>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "authorized": "yes"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/behind>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "behind", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "title": "x"}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/customized>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "customized", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/customized>>", "expected": 1, "changes": {"embedded_refresh": {"repository": "customized", "binding": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}, "max_attempts": 99}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/customized>>", "expected": 1, "changes": {"embedded_refresh": null}}}
+{"op": "ticket.revise", "schema": 1, "args": {"ticket": "<<0:result.factory/customized>>", "expected": 1, "changes": {"max_attempts": 99}}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.factory/behind>>"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket", "id": "<<0:result.factory/customized>>"}}

@@ -424,6 +424,8 @@ pub struct Submit {
     pub instrument: Value,
     pub incident: Value,
     pub consultation: Value,
+    /// `embedded_refresh=None`: a reviewed guidance refresh (`readiness_inventory`).
+    pub embedded_refresh: Option<Value>,
 }
 
 const SUBMIT_KEYS: &str = "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions execution edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions";
@@ -530,6 +532,9 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
         if let Some(v) = args.get(key) {
             t[key] = v.clone();
         }
+    }
+    if let Some(refresh) = &o.embedded_refresh {
+        t["embedded_refresh"] = refresh.clone();
     }
     if truthy(&o.instrument) {
         t["instrument"] = o.instrument.clone();
@@ -2456,6 +2461,9 @@ fn change(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let mut allowed = words(
         "execution scope acceptance verification dependencies rules edits authorized risk value recovery priority budget profile profiles routing instructions checkpoint",
     );
+    if truthy(&get(&t, "embedded_refresh")?) {
+        allowed.push("embedded_refresh".into());
+    }
     if truthy(&get(&t, "release_request")?) {
         allowed = words(
             "acceptance verification dependencies rules authorized risk value recovery priority budget",
