@@ -212,8 +212,8 @@ class Prepare(Case):
         # The text changed since. So the factory asks before it replaces anything, and shows no old words.
         q, = self.c.all("question")
         self.assertEqual((self.row()["state"], q["state"], self.packets[1]["changed_since"]), ("asked", "pending", True))
-        self.assertIn('had set how to do it, which files may change. May this stand there instead? How to do it: "Add one row.". '
-                      'Which files may change: "site/hours.html". Only a plain yes changes it.', q["question"])
+        self.assertIn('had set how to do it, which files may change. May this stand there instead? How to do it: `Add one row.`. '
+                      'Which files may change: `site/hours.html`. Only a plain yes changes it.', q["question"])
         self.assertNotIn("footer", q["question"])
         self.assertIn("footer", str(q["evidence"]))
         self.assertEqual((self.of("1")["scope"], self.of("1")["instructions"]), (["site/about.html"], "Use the footer."))
@@ -279,8 +279,8 @@ class Prepare(Case):
         self.says("Yes", dict(fill=self.shows("Sunday")))
         self.assertEqual(self.shown()[:2], ("asked", [self.MINE]))
         asked = self.says("yes!", dict(fill=self.shows("nothing")))
-        self.assertIn('The result: "The hours page shows Sunday". How to check the result: "The hours page shows Sunday: '
-                      'path: site/hours.html, contains: Sunday". Only a plain yes changes it. Recommended: Yes', asked)
+        self.assertIn('The result: `The hours page shows Sunday` (check: `path: site/hours.html, contains: Sunday`). '
+                      'Only a plain yes changes it. Recommended: Yes', asked)
         self.assertEqual(self.shown(), ("filled", ["The hours page shows Sunday"], []))
         # No agent had another word in it. And from now on it is the person's.
         self.assertEqual((len(self.packets), self.of("1")["verification"]), (3, self.shows("Sunday")["verification"]))
@@ -312,6 +312,50 @@ class Prepare(Case):
         self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=own))
         self.says("Yes")
         self.assertEqual((self.of("1")["acceptance"], self.gaps(), len(self.packets)), (own["acceptance"], [], 2))
+
+    def test_a_yes_never_reaches_what_was_not_shown(self):
+        """The agent wanted to change more than a person's result. While the question waits, a person writes there."""
+        self.changed(dict(fill=dict(self.shows("Sunday"), instructions="Rewrite both pages.", scope=["site/hours.html", "site/about.html"])))
+        q, = self.c.all("question")
+        self.assertNotIn("Rewrite", q["question"])
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(instructions="Touch nothing else.")))
+        self.says("Yes", dict(fill=self.shows("Sunday")))
+        t = self.of("1")
+        self.assertEqual((t["instructions"], t["scope"], t["acceptance"]), ("Touch nothing else.", ["site/hours.html"], [self.MINE]))
+        # The agent looked again and saw their words. Nothing is lost, it only takes another yes.
+        self.assertEqual(self.packets[-1]["known"]["instructions"], "Touch nothing else.")
+        self.says("Yes")
+        self.assertEqual((self.shown(), self.of("1")["instructions"]), (("filled", ["The hours page shows Sunday"], []), "Touch nothing else."))
+
+    def test_a_yes_changes_nothing_that_the_owner_approved_since(self):
+        self.changed()
+        t = self.of("1")
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(authorized=True)))
+        self.says("Yes")
+        t = self.of("1")
+        self.assertEqual((t["acceptance"], t["authorized"], self.row()["state"], self.row()["why"]), ([self.MINE], True, "failed", "approved_since"))
+
+    def test_only_a_plain_yes_is_one(self):
+        for said in ("Yes", "yes!", " YES. ", "Yes, please", "Yes Yes", "As recommended.", "ok", "Yes.\nyes"):
+            self.assertTrue(ticket_prepare._yes(said.casefold()), said)
+        for said in ("Yes?", "Sure?", "OK?", "~~Yes~~", "Yes \N{THUMBS DOWN SIGN}", "Yes, but later", "Yes. No.", "yes sunday", "no", "", "?", "...", None):
+            self.assertFalse(ticket_prepare._yes(said and said.casefold()), said)
+
+    def test_the_new_words_are_shown_sign_by_sign(self):
+        for value, shown in ((["site/shop/**", "site/app/__init__.py"], "`site/shop/**; site/app/__init__.py`"),
+                             (dict(path="a.html", contains="<td>Sunday</td>"), "`path: a.html, contains: <td>Sunday</td>`"),
+                             ("Run `make` first", "``Run `make` first``"), ("`make`", "`` `make` ``"), ("a ``` b", "```` a ``` b ````".replace("` a", "`a").replace("b `", "b`"))):
+            self.assertEqual(ticket_prepare._code(value), shown)
+        # A check that belongs to no shown result is not left out.
+        both = dict(acceptance=["A"], verification={"A": ["x"], "B": ["y"]})
+        self.assertEqual(list(ticket_prepare._new(["acceptance", "verification"], both)), ["The result: `A`.", "How to check the result: `A: x, B: y`."])
+
+    def test_a_question_that_nothing_would_send_goes_to_a_person(self):
+        self.new()
+        self.answers = [dict(fill={}, ask=[dict(question="Should it say Password: here?", recommendation="Yes")])]
+        self.turn()
+        self.assertEqual((self.row()["state"], self.row()["why"], self.c.all("question")), ("failed", "question_cannot_be_sent", []))
 
     def test_a_no_keeps_what_a_person_wrote(self):
         self.changed()
@@ -377,9 +421,9 @@ class Prepare(Case):
                 self.assertEqual((self.shown()[:2], self.row()["why"], self.c.all("question")), (("failed", [self.MINE]), why, []))
 
     def test_chat_shows_the_whole_question_with_its_number(self):
-        self.changed(dict(fill=self.shows("Sunday" + " and Monday" * 20)))
+        self.changed(dict(fill=self.shows("Sunday" + " and Monday" * 24)))
         q, = self.c.all("question")
-        self.assertGreater(len(q["question"]), 700)
+        self.assertGreater(len(q["question"]), 600)
         self.c.put("route", "chat", dict(project="shop2", provider="slack", enabled=True, actions=["notify"], members={}, channel="C1", owned=True))
         sent = []
         with patch.object(signals, "send", side_effect=lambda c, r, action, key, b, **_: sent.append(signals.outbound(r, action, b, key))):
