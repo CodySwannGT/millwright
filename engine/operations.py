@@ -104,7 +104,7 @@ WORK = {
     "callback": "Record authoritative {project,repo,run,check,number,commit,result}",
     "recover": "Reconcile expired leases and waits",
     "tick": "Reconcile and dispatch when enabled",
-    "dispatch": "Start one more ticket beside those at work, up to the configured slots",
+    "dispatch": "Work on the next ticket. The service calls this when tick answers start",
     "foreman": "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",
     "doctor": "Local health, qualification and audit",
     "commission": "Run qualification {worker?}",

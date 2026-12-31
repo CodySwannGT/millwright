@@ -197,7 +197,7 @@ class _QueueReads:
         """Whether this machine is too busy for one more session. It always takes the first one."""
         import metric_events
 
-        here = [a for a in self.active if a["worker"] == "local"]
+        here = [a for a in self.active if a["worker"] == "local" and a.get("driver") and alive(a["driver"])]
         if not here:
             return False
         # What started a moment ago does not show in the measurements yet.
@@ -847,9 +847,15 @@ def alive(pid):
     return True
 
 
+CLOSED = ("completed", "cancelled", "rejected")
 TURN = 5  # Seconds between two looks at whether it is this ticket's turn.
 WAIT = 600
 MOVED = ("stale_base", "nonlinear_release")
+
+
+def working(x):
+    """Whether a process works on this attempt by itself. One that waits for a person has none."""
+    return bool(x["state"] == "active" and x.get("automatic") and alive(x["driver"]))
 
 
 def _ahead(c, t, slot, states, checks):
@@ -859,7 +865,7 @@ def _ahead(c, t, slot, states, checks):
     if checks and any(now() - updated < 600 for updated in _QueueReads(c).running):
         return True
     for x in c.all("attempt"):
-        if x["state"] == "active" and x["id"] != slot["id"] and x.get("automatic") and alive(x["driver"]):
+        if x["id"] != slot["id"] and working(x):
             other = c.need("ticket", x["ticket"])
             if other["project"] == t["project"] and other["state"] in states:
                 return True
@@ -907,37 +913,62 @@ def follow(c, t):
         require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
 
 
+def _lost(c):
+    """Whether a ticket's process ended in the middle of its work."""
+    for x in c.all("attempt"):
+        if x["state"] == "active" and x.get("automatic") and not working(x):
+            t = c.need("ticket", x["ticket"])
+            # There the process has done its part. Only the owner's publication goes on from it.
+            if not (t["state"] == "integrating" and t.get("review_target")):
+                return True
+    return False
+
+
 def dispatch(c):
-    """Start one more ticket beside those at work. `tick` takes the first one and does everything else."""
+    """Work on one ticket. The service starts this in a process of its own whenever `tick` answers `start`."""
     import agents
     import ops_health
 
+    if ops_health.admission_held(c):
+        return dict(state="idle")
+    if _lost(c):  # Also while paused. This work was admitted before.
+        return dict(state="recovered", tickets=[t["id"] for t in recover(c)])
     s = c.need("system", "instance")
-    lanes = min(s["slots"], c.need("worker", "local")["slots"]) - 1
-    if not s["autonomous"] or s["paused"] or lanes < 1:
-        return dict(state="idle", lanes=0)
-    idle = dict(state="idle", lanes=lanes)
-    active = [x for x in c.all("attempt") if x["state"] == "active"]
-    if not active or ops_health.admission_held(c):
-        return idle
-    if any(x.get("automatic") and not alive(x["driver"]) for x in active):
-        # `tick` can be busy with its own ticket for a long time.
-        return dict(state="recovered", lanes=lanes, tickets=[t["id"] for t in recover(c)])
-    try:
-        agents.qualified(c, "local")
-    except Error:
-        return idle  # `tick` reports this.
-    reads = _QueueReads(c)
-    for t in order(c):
-        if t["state"] in ("completed", "cancelled", "rejected") or blockers(c, t, reads=reads):
-            continue
+    if not s["autonomous"] or s["paused"]:
+        return dict(state="idle")
+    agents.qualified(c, "local")
+    tried = set()
+    while True:
+        reads = _QueueReads(c)  # The queue can have changed while the last one ran.
+        t = next((t for t in order(c) if t["id"] not in tried and t["state"] not in CLOSED
+                  and not blockers(c, t, reads=reads)), None)
+        if not t:
+            return dict(state="idle", tried=sorted(tried))
+        tried.add(t["id"])
         try:
             result = run(c, dict(ticket=t["id"]))
         except Error as e:
             c.event("dispatch.error", t["id"], dict(code=e.code))
-            return dict(state="stopped", lanes=lanes, ticket=t["id"], reason=e.code)
-        return dict(state="worked", lanes=lanes, ticket=t["id"], outcome=result["state"])
-    return idle
+            continue
+        afterwards(c, t)
+        return dict(state="worked", ticket=t["id"], outcome=result["state"])
+
+
+def afterwards(c, t):
+    """A busy queue still advances one deferred check and the review of what was learned."""
+    import assurance
+
+    assurance.schedule(c)
+    if t.get("kind") != "incident" and c.all("lesson"):
+        # Preserve the dispatch before optional work releases the database lock.
+        c.commit()
+        try:
+            import economy_learn
+            economy_learn.review_guidance(c)
+        except Error as e:
+            c.db.rollback()
+            c.lock()
+            c.event("maintenance.deferred", t["id"], dict(reason=e.code))
 
 
 def interrupted(c, t, slot, code, checkpoint):
@@ -989,7 +1020,8 @@ def recover_checks(c):
         interrupt_check(c, t, slot, "driver_lost")
 
 
-def recover(c):
+def recover(c, *, drive=True):
+    """Settle what was interrupted. Without `drive`, leave the work that can go on to `dispatch`."""
     import agents
     import economy_trials
 
@@ -997,6 +1029,7 @@ def recover(c):
     economy_trials.reconcile_parents(c)
     recovered = []
     for x in c.all("attempt"):
+        x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
         if x["state"] != "active":
             continue
         c.wake_by(0)  # Driver loss can happen without a new journal entry.
@@ -1010,6 +1043,8 @@ def recover(c):
                     raise Error("launch_reconcile")
                 if t["state"] == "integrating" and t.get("review_target"):
                     # The driver has finished. Only a live owner publication can advance this attempt.
+                    continue
+                if not drive:
                     continue
                 interrupt_check(c, t, x, "driver_lost")
                 try:
@@ -1264,7 +1299,8 @@ def handle(c, op, a):
 
         if ops_health.admission_held(c):
             return {"state": "held", "reason": "storage_pressure"}
-        timer = c.poll is not None and not c.need("system", "instance")["autonomous"]
+        service = c.poll is not None  # The service gives every ticket a process of its own.
+        timer = service and not c.need("system", "instance")["autonomous"]
         if timer and c.poll and ops_health.unchanged(c):
             return dict(state="waiting", poll=c.poll)
         job = "scheduler-" + uid()
@@ -1275,7 +1311,8 @@ def handle(c, op, a):
             c.recheck = now() + min(ops_health.MAX_POLL_WAIT, ops_health.limits(c, {})["max_idle"] // 4)
             start = c.db.execute("SELECT max(seq) FROM events").fetchone()[0]
         c.commit()
-        recover(c)
+        recover(c, drive=not service)
+        start = service and _lost(c)
         # Scheduled withdrawals can become effective without another write.
         for decision in c.all("decision"):
             if not decision.get("withdrawn"):
@@ -1316,12 +1353,20 @@ def handle(c, op, a):
 
             eligible = []
             reads = _QueueReads(c)
-            for t in order(c):
-                closed = t["state"] in ("completed", "cancelled", "rejected")
+            here = [a for a in reads.active if a["worker"] == "local"]
+            busy = service and any(map(working, here))
+            full = busy and len(here) >= min(s["slots"], c.need("worker", "local")["slots"])
+            for t in [] if full else order(c):
+                closed = t["state"] in CLOSED
                 reasons = [] if closed else blockers(c, t, reads=reads)
-                friction.observe(c, t, reasons)
+                if not busy:  # Waiting behind other work is no friction.
+                    friction.observe(c, t, reasons)
                 if not closed and not reasons:
                     eligible.append(t)
+            if service and (busy or eligible):
+                # Optional work waits, as it always did while there are tickets.
+                c.call("schedule.record", dict(id=job, stage="success"))
+                return dict(state="working", start=bool(start or eligible))
             for t in eligible:
                 try:
                     c.call("schedule.record", dict(id=job, stage="progress"))
@@ -1330,18 +1375,7 @@ def handle(c, op, a):
                     c.event("dispatch.error", t["id"], dict(code=e.code))
                     continue
                 c.call("schedule.record", dict(id=job, stage="success"))
-                # Dispatch gets first use of the slot. A busy queue still advances one deferred check.
-                assurance.schedule(c)
-                if t.get("kind") != "incident" and c.all("lesson"):
-                    # Preserve the dispatch before optional work releases the database lock.
-                    c.commit()
-                    try:
-                        import economy_learn
-                        economy_learn.review_guidance(c)
-                    except Error as e:
-                        c.db.rollback()
-                        c.lock()
-                        c.event("maintenance.deferred", job, dict(reason=e.code))
+                afterwards(c, t)
                 return result
         assurance.schedule(c)
         s = c.need("system", "instance")
@@ -1360,4 +1394,4 @@ def handle(c, op, a):
             row = c.db.execute("SELECT kind,id,hash FROM events ORDER BY seq DESC LIMIT 1").fetchone()
             if row[0] == "telemetry" and row[1] == "scheduler":
                 return dict(state="idle", poll=dict(hash=row[2], until=c.recheck))
-        return {"state": "idle"}
+        return dict(state="idle", **({"start": True} if start else {}))

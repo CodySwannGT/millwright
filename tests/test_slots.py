@@ -19,22 +19,19 @@ FILES = {f"f{n}": "one\n" for n in range(4)}
 # Another process of the same factory. Only the worker's qualification is assumed.
 LANE = """
 import sys, time
-from pathlib import Path
 from unittest.mock import patch
-sys.path.insert(0, sys.argv[2])
-import agents, core, work
+sys.path.insert(0, sys.argv[1])
+import agents, controller, core, work
 work.TURN = .05
+def call(op):
+    q = dict(schema=1, op=op, args={})
+    return controller.invoke(dict(q, poll=None) if op == "tick" else q, timer=op == "tick")
 with patch.object(agents, "qualified"), patch("metric_events.host_sample", return_value={}):
     for _ in range(400):
-        c = core.Context(Path(sys.argv[1]), core.uid(), False)
-        try:
-            c.call(sys.argv[3], {})
-            c.unlock()
-            done = all(t["state"] in ("completed", "suspended") for t in c.all("ticket"))
-        finally:
-            c.db.close()
-            c._writer_lock.close()
-        if done:
+        reply = call(sys.argv[2])
+        assert reply["ok"], reply
+        tickets = controller.invoke(dict(schema=1, op="list", args=dict(kind="ticket")))["result"]
+        if all(t["state"] in ("completed", "suspended") for t in tickets):
             break
         time.sleep(.05)
 """
@@ -207,10 +204,56 @@ class Slots(unittest.TestCase):
         self.assertTrue(work._ahead(self.c, self.at(1), dict(slot, automatic=True), ("staging",), True))
         self.assertFalse(work._ahead(self.c, dict(self.at(1), project="other"), slot, ("staging",), True))
 
-    def test_a_ticket_starts_beside_one_at_work_and_never_first(self):
+    def service(self):
+        """The loop of the service, which only says whether a ticket can start."""
+        self.c.poll = {}
+        self.addCleanup(setattr, self.c, "poll", None)
+        try:
+            with mock.object(work, "run", side_effect=AssertionError("the loop worked on a ticket")):
+                return self.c.call("tick", {})
+        finally:
+            self.c.poll = None
+
+    def test_the_loop_only_says_whether_a_ticket_can_start(self):
+        self.assertEqual(self.service()["state"], "idle")
+        self.ticket(1)
+        self.assertEqual(self.service(), dict(state="working", start=True))
+        self.assertEqual(self.at(1)["state"], "submitted")
+        slot = self.c.call("run", dict(ticket="T1", until="commit")) and self.c.need("attempt", self.at(1)["attempt"])
+        self.c.put("attempt", slot["id"], dict(slot, automatic=True))
+        self.assertEqual(self.service(), dict(state="working", start=False))
         self.ticket(2)
-        self.assertEqual(self.c.call("dispatch", {}), dict(state="idle", lanes=2))
+        self.assertEqual(self.service(), dict(state="working", start=True))
+        self.slots(1)
+        with mock.object(work, "order", side_effect=AssertionError("looked at the queue for nothing")):
+            self.assertEqual(self.service(), dict(state="working", start=False))
+
+    def test_optional_work_goes_on_while_a_ticket_waits_for_a_person(self):
+        slot = self.begin(1)  # No process works on it by itself.
+        self.assertFalse(self.c.need("attempt", slot["id"])["automatic"])
+        with mock("assurance.schedule") as optional:
+            self.assertEqual(self.service()["state"], "idle")
+            self.assertTrue(optional.called)
+            optional.reset_mock()
+            self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), automatic=True))
+            self.assertEqual(self.service()["state"], "working")
+            self.assertFalse(optional.called)
+
+    def test_a_ticket_that_cannot_start_does_not_hold_up_the_next(self):
+        self.ticket(1, priority=9)
+        self.ticket(2)
+        reserve = work.economy.reserve
+
+        def spent(c, t, id):
+            if t["id"] == "T1":
+                raise Error("budget_exhausted")
+            return reserve(c, t, id)
+        with mock.object(work.economy, "reserve", side_effect=spent):
+            self.assertEqual(self.c.call("dispatch", {})["ticket"], "T2")
+
+    def test_a_ticket_starts_beside_one_at_work(self):
         self.begin(1)
+        self.ticket(2)
         got = self.c.call("dispatch", {})
         self.assertEqual((got["state"], got["ticket"], got["outcome"]), ("worked", "T2", "completed"))
         self.assertEqual(self.c.call("dispatch", {})["state"], "idle")
@@ -282,25 +325,54 @@ class Slots(unittest.TestCase):
                 self.c.put("system", "instance", dict(kept, **change))
                 self.c.commit()
                 before = self.c.db.execute("select max(seq) from events").fetchone()[0]
-                self.assertEqual(self.c.call("dispatch", {}), dict(state="idle", lanes=0))
+                self.assertEqual(self.c.call("dispatch", {})["state"], "idle")
                 self.assertEqual(self.c.db.execute("select max(seq) from events").fetchone()[0], before)
                 self.c.put("system", "instance", dict(self.c.need("system", "instance"),
                                                       **{k: kept.get(k) for k in ("slots", "paused", "autonomous")}))
         self.assertEqual(self.at(2)["state"], "submitted")
 
-    def test_a_ticket_whose_process_died_is_picked_up_while_the_loop_is_busy(self):
-        slot = self.begin(1)
+    def lose(self, slot):
         gone = subprocess.run([sys.executable, "-c", "import os; print(os.getpid())"], capture_output=True, text=True)
-        self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), automatic=True, driver=int(gone.stdout)))
-        self.assertEqual(self.c.call("dispatch", {})["tickets"], ["T1"])
-        self.assertEqual(self.at(1)["state"], "completed")
+        return self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), automatic=True,
+                                                      driver=int(gone.stdout)))
+
+    def test_a_ticket_whose_process_died_goes_on_also_while_paused_or_in_manual_mode(self):
+        for n, change in enumerate((dict(), dict(paused=True), dict(autonomous=False))):
+            with self.subTest(change):
+                self.slots(3)
+                self.c.put("system", "instance", dict(self.c.need("system", "instance"), paused=False))
+                self.lose(self.begin(n))
+                self.c.put("system", "instance", dict(self.c.need("system", "instance"), **change))
+                self.assertTrue(self.service()["start"])
+                self.assertEqual(self.c.call("dispatch", {})["tickets"], [f"T{n}"])
+                self.assertEqual(self.at(n)["state"], "completed")
+
+    def test_a_ticket_that_waits_for_its_owner_keeps_no_other_from_starting(self):
+        slot = self.lose(self.begin(1))
+        self.c.put("ticket", "T1", dict(self.at(1), state="integrating", review_target="main"))
+        self.ticket(2)
+        self.host = {"host.load": 99}
+        self.assertEqual(self.c.call("dispatch", {})["ticket"], "T2")
+        self.assertEqual(self.c.need("attempt", slot["id"])["state"], "active")
+
+    def test_a_ticket_that_another_process_took_over_is_left_alone(self):
+        first, second = self.lose(self.begin(1)), self.lose(self.begin(2))
+        run = work.run
+
+        def meanwhile(c, a):  # While this process goes on with T1, another one takes T2.
+            c.put("attempt", second["id"], dict(c.need("attempt", second["id"]), driver=os.getpid()))
+            return run(c, a)
+        with mock.object(work, "run", side_effect=meanwhile), mock.object(work, "interrupt_check") as stopped:
+            self.c.call("recover", {})
+        self.assertNotIn("T2", [call.args[1]["id"] for call in stopped.call_args_list if call.args[3] == "driver_lost"])
+        self.assertEqual((self.at(1)["state"], self.at(2)["state"]), ("completed", "verifying"))
 
     def test_separate_processes_finish_every_ticket_of_one_project(self):
         for n in range(4):
             self.ticket(n)
         self.c.unlock()
-        lanes = [subprocess.Popen([sys.executable, "-B", "-c", LANE, str(self.root / "home"), str(ROOT / "engine"), op],
-                                  stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        lanes = [subprocess.Popen([sys.executable, "-B", "-c", LANE, str(ROOT / "engine"), op],
+                                  env=dict(os.environ, MW_HOME=str(self.root / "home")), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
                  for op in ("tick", "dispatch", "dispatch")]
         errors = [lane.communicate(timeout=180)[1] for lane in lanes]
         self.c.lock()
