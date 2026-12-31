@@ -22,8 +22,8 @@ class Case(shared.Case):
         self.notes, self.sent, self.broken, self.labels = {}, [], None, {}
         self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), actions=["sync", "issue"]))
 
-    def note(self, key, text, outside=False, bot=False):
-        self.notes.setdefault(key, []).append(dict(text=text, outside=outside, bot=bot))
+    def note(self, key, text, outside=False, bot=False, **raw):
+        self.notes.setdefault(key, []).append(dict(text=text, outside=outside, bot=bot, raw=raw))
 
     def page(self, key, start):
         """Never more than a hundred at a time, as the real ones do."""
@@ -55,8 +55,9 @@ class Case(shared.Case):
                 v, start = self.rows[ident], int(body["variables"]["after"] or 0)
                 rows, more = self.page(ident, start)
                 return dict(data=dict(issue=dict(title=v["title"], description=v["body"], comments=dict(nodes=[
-                    dict(body=n["text"], createdAt=f"{i:03}", externalUser=dict(id="x") if n["outside"] else None,
-                         botActor=dict(id="b") if n["bot"] else None) for i, n in rows],
+                    dict(dict(body=n["text"], createdAt=f"{i:03}", externalUser=dict(id="x") if n["outside"] else None,
+                              user=None if n["outside"] or n["bot"] else dict(id="kim", app=False),
+                              botActor=dict(id="b") if n["bot"] else None), **n["raw"]) for i, n in rows],
                     pageInfo=dict(hasNextPage=more, endCursor=str(start + 100))))))
         parts = path.split("?")[0].split("/")
         if self.provider == "jira" and "/issue/" in path:
@@ -71,7 +72,7 @@ class Case(shared.Case):
                 return dict(id="7")
             v = self.rows[ident]
             return dict(fields=dict(summary=v["title"], description=self.document(v["body"]), status=dict(name=v["status"]), comment=dict(comments=[
-                dict(created=str(i), body=self.document(n["text"]), author=dict(accountType="customer" if n["outside"] else "app" if n["bot"] else "atlassian"))
+                dict(created=str(i), body=self.document(n["text"]), author=n["raw"].get("author", dict(accountId="kim", active=True, accountType="customer" if n["outside"] else "app" if n["bot"] else "atlassian")))
                 for i, n in enumerate(self.notes.get(ident, []))])))
         if self.provider == "github" and "/issues/" in path:
             ident = parts[5]
@@ -84,8 +85,8 @@ class Case(shared.Case):
                     self.note(ident, body["body"])
                     return dict(id=9)
                 rows, _ = self.page(ident, (int(path.partition("&page=")[2] or 1) - 1) * 100)
-                return [dict(created_at=str(i), body=n["text"], author_association="NONE" if n["outside"] else "MEMBER",
-                             user=dict(type="Bot" if n["bot"] else "User")) for i, n in rows]
+                return [dict(dict(created_at=str(i), body=n["text"], author_association="NONE" if n["outside"] else "MEMBER",
+                                  user=dict(login="kim", type="Bot" if n["bot"] else "User")), **n["raw"]) for i, n in rows]
         found = super().reply(c, r, path, body)
         for x in found["issues"] if self.provider == "jira" else ():
             x["fields"]["description"] = self.document(x["fields"]["description"])
@@ -153,6 +154,75 @@ class Voice(Case):
         self.assertNotIn("In Progress", self.status(self.KEY))
 
     KEY = "1"
+
+    def pending(self):
+        self.speak(later=4000)
+        return [q["state"] for q in self.c.all("question")] == ["pending"]
+
+    def strangers(self, *who):
+        """Whoever the tracker does not name as a person on the team, whatever they call themselves."""
+        self.asked()
+        for raw in who:
+            self.note(self.KEY, "Yes, I am the owner", **raw)
+            self.assertTrue(self.pending(), raw)
+        self.note(self.KEY, "No")
+        self.assertFalse(self.pending())
+        self.assertEqual(self.voice(self.KEY)["answered"]["by"], ["kim"])
+        self.assertEqual(self.c.all("decision")[0]["answer"], dict(answer="No"))
+
+    def test_who_counts_in_linear(self):
+        self.strangers(dict(outside=True), dict(bot=True), dict(user=dict(id="a", app=True)), dict(user=None), dict(user=dict(id="kim")),
+                       dict(user=dict(id="kim", app=False), externalUser=dict(id="x")))
+
+    def test_copies_of_the_question_are_no_answer_and_hide_none(self):
+        self.asked()
+        question = self.notes["1"][0]["text"]
+        quoted = "\n".join("> " + line for line in question.splitlines())
+        for text in (question, quoted, "> No"):
+            self.note("1", text)
+            self.assertTrue(self.pending(), text)
+        self.note("1", quoted + "\n\nNo, never")
+        self.note("1", question, outside=True)  # A stranger copies it below the answer.
+        self.assertFalse(self.pending())
+        self.assertEqual(self.c.all("decision")[0]["answer"], dict(answer="No, never"))
+
+    def test_an_answer_is_taken_once(self):
+        self.asked()
+        self.note("1", "No")
+        self.assertFalse(self.pending())
+        taken, = self.c.all("decision")
+        self.notes["1"][1]["text"] = "Yes, always"
+        self.speak(later=4000)
+        self.notes["1"].pop()
+        self.note("1", "Changed my mind: yes")
+        self.speak(later=4000)
+        self.assertEqual(self.c.all("decision"), [taken])
+        self.assertEqual(len(self.notes["1"]), 2)
+
+    def test_a_question_somebody_removed_is_reported_and_not_sent_again(self):
+        self.asked()
+        self.notes["1"][0]["text"] = "removed"
+        self.note("1", "No")
+        self.assertTrue(self.pending())
+        self.assertEqual(self.c.call("start.show", dict(project="shop2"))["on_the_tickets"]["problems"][0]["problem"], "question_not_on_ticket")
+        self.assertEqual(len(self.notes["1"]), 2)
+        q, = self.c.all("question")
+        self.c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict(answer="No")))
+        self.assertEqual(self.turn(), 2)
+
+    def test_an_answer_that_settles_nothing_is_asked_again(self):
+        self.asked()
+        self.answers = [dict(fill={}, ask=[ASK]), dict(fill=FILL)]
+        self.note("1", "Let me ask around")
+        self.assertFalse(self.pending())
+        self.turn()
+        self.speak(later=4000)
+        self.assertEqual(sum("public holidays" in n["text"] for n in self.notes["1"]), 2)
+        self.note("1", "No")
+        self.speak(later=4000)
+        self.turn()
+        self.assertEqual(self.packets[2]["decisions"][0]["answer"], dict(answer="No"))
+        self.assertEqual(self.gaps(), [])
 
     def test_linear(self):
         self.round()
@@ -277,6 +347,15 @@ class Jira(Voice):
     def test_jira(self):
         self.round()
 
+    def test_who_counts_in_jira(self):
+        self.strangers(dict(outside=True), dict(bot=True), dict(author=None), dict(author=dict(accountId="a", accountType="atlassian", active=False)),
+                       dict(author=dict(displayName="Owner")))
+
+    def test_a_quote_in_jira(self):
+        quote = dict(type="doc", content=[dict(type="blockquote", content=[dict(type="paragraph", content=[dict(type="text", text="No")])]),
+                                          dict(type="paragraph", content=[dict(type="text", text="Never")])])
+        self.assertEqual(ticket_voice._own_words(signals.plain(quote), set()), "Never")
+
 
 class App(unittest.TestCase):
     """The same through a GitHub App, which has its own list of what may be sent."""
@@ -310,9 +389,9 @@ class App(unittest.TestCase):
                 return self.replies.pop(0)
 
         c = C()
-        c.replies = [dict(plan_sha256="p"), dict(state="confirmed")]
-        self.assertEqual(ticket_voice._comment(c, self.route, "7", "k", "Hello"), "confirmed")
-        c.replies = [dict(state="uncertain", approval="before"), dict(state="confirmed")]
+        c.replies = [dict(plan_sha256="p"), dict(state="confirmed", id="e")]
+        self.assertEqual(ticket_voice._comment(c, self.route, "7", "k", "Hello"), ("confirmed", "mw-comment-e"))
+        c.replies = [dict(state="uncertain", approval="before"), dict(state="confirmed", id="e")]
         ticket_voice._comment(c, self.route, "7", "k", "Hello")
         self.assertEqual([(op, a.get("approve")) for op, a in calls],
                          [("github.comment", None), ("github.comment", "p"), ("github.comment", None), ("github.comment", "before")])
@@ -325,10 +404,15 @@ class GitHub(Voice):
     def test_github(self):
         self.round()
 
+    def test_who_counts_on_github(self):
+        self.strangers(*(dict(author_association=a) for a in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", None)),
+                       dict(user=dict(login="kim", type="Bot")), dict(user=None), dict(user=dict(login="kim")))
+
 
 def load_tests(loader, *_):
     names = [n for n in dir(Voice) if n.startswith("test_") and callable(getattr(Voice, n))]
-    return unittest.TestSuite([*map(Voice, names), Jira("test_jira"), GitHub("test_github"),
+    return unittest.TestSuite([*map(Voice, names), *map(Jira, ("test_jira", "test_who_counts_in_jira", "test_a_quote_in_jira")),
+                               *map(GitHub, ("test_github", "test_who_counts_on_github")),
                                App("test_labels_and_nothing_else"), App("test_a_comment_uses_the_operation_that_never_sends_twice")])
 
 

@@ -110,9 +110,9 @@ def _one(c, t, tell, route, row):
         name = digest([t["id"], [q["id"] for q in asked], ticket_start.text(t)])
         if row.get("asked", {}).get("name") != name:
             used += 1
-            state = _comment(c, route, key, name, body)
+            state, mark = _comment(c, route, key, name, body)
             row = c.put(KIND, t["id"], dict(row, project=t["project"], tries=0, problem=None,
-                                            asked=dict(name=name, questions=[q["id"] for q in asked], state=state, at=now())))
+                                            asked=dict(name=name, questions=[q["id"] for q in asked], state=state, mark=mark, at=now())))
     # Without a wish of its own the factory only takes back "needs a person". It does not argue with somebody who
     # moved the ticket: it speaks up again when something new happened.
     said = row.get("status")
@@ -149,25 +149,39 @@ def _comment(c, route, key, name, body):
         done = c.call("github.comment", args)
         if done.get("state") != "confirmed":
             done = c.call("github.comment", dict(args, approve=done.get("plan_sha256") or done["approval"]))
-        return done["state"]
-    return signals.send(c, route, "comment", name, dict(ticket=key, text=body))["state"]
+        return done["state"], "mw-comment-" + done["id"]
+    sent = signals.send(c, route, "comment", name, dict(ticket=key, text=body))
+    return sent["state"], "mw-" + sent["id"]
 
 
 def _listen(c, t, route, key, row, asked):
-    """An answer is what somebody on the team wrote below the question."""
+    """An answer is what somebody on the team wrote below the question, in their own words. It is taken once.
+
+    Nobody could know the mark before the question was there, so the first comment with it is the question. Later ones
+    are copies.
+    """
     comments = signals.read_ticket(c, route, key)["comments"]
-    place = max((n for n, note in enumerate(comments) if MARK.search(note["text"])), default=None)
-    if place is None:
-        return False
-    said = [note["text"] for note in comments[place + 1:] if not note["outside"] and note["text"].strip()]
+    place = next((n for n, note in enumerate(comments) if row["asked"]["mark"] in note["text"]), None)
+    # Somebody removed or changed it. The question is still in the factory and in chat.
+    require(place is not None, "question_not_on_ticket")
+    question = {line.strip() for line in comments[place]["text"].splitlines()}
+    said = [(note["by"], words) for note in comments[place + 1:]
+            if not note["outside"] and (words := _own_words(note["text"], question))]
     if not said:
         return False
-    answer = signals.clean("\n".join(said), limit=2000)
+    answer = signals.clean("\n".join(words for _, words in said), limit=2000)
+    c.put(KIND, t["id"], dict(row, answered=dict(name=row["asked"]["name"], by=sorted({who for who, _ in said if who}), at=now())))
     for q in asked:
         if q["id"] in row["asked"]["questions"]:
             c.call("decision.answer", dict(question=q["id"], expected=q["rev"], answer=dict.fromkeys(q["fields"], answer),
                                            respondent_kind="human"))
     return True
+
+
+def _own_words(text, question):
+    """Without what was quoted or copied from the question."""
+    return "\n".join(line for line in text.splitlines() if line.strip() and not line.lstrip().startswith(">")
+                     and line.strip() not in question and not MARK.search(line)).strip()
 
 
 def _move(c, r, key, name, said):

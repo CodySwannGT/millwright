@@ -318,13 +318,18 @@ def plain(node):
     if isinstance(node, dict):
         inner = "".join(plain(child) for child in node.get("content") or [])
         attrs = node.get("attrs") or {}
+        if node.get("type") == "blockquote":
+            return "".join("> " + line + "\n" for line in inner.splitlines())
         own = node.get("text") or ("\n" if node.get("type") == "hardBreak" else "") or str(attrs.get("text") or attrs.get("url") or "")
         return own + inner + ("\n" if node.get("type") in ("paragraph", "heading", "codeBlock", "tableRow") else "")
     return node if isinstance(node, str) else ""
 
 
 def read_ticket(c, r, key):
-    """One issue as people wrote it, with every comment. For the moment only: nothing here is stored."""
+    """One issue as people wrote it, with every comment. For the moment only: nothing here is stored.
+
+    A comment is from the team only when the tracker says so. A name proves nothing, and what is unclear is outside.
+    """
     require("sync" in r["actions"] and r["enabled"], "denied")
     if r["provider"] == "github":
         require(re.fullmatch("[0-9]{1,12}", key), "invalid_ticket")
@@ -337,17 +342,19 @@ def read_ticket(c, r, key):
                 break
         else:
             raise Error("page_budget")
-        rows = [dict(at=n["created_at"], outside=n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR")
-                     or (n.get("user") or {}).get("type") == "Bot", bot=(n.get("user") or {}).get("type") == "Bot",
+        rows = [dict(at=n["created_at"], bot=(who := n.get("user") or {}).get("type") == "Bot", by=who.get("login"),
+                     outside=who.get("type") != "User" or n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
                      text=n.get("body") or "") for n in notes]
         return dict(title=x["title"], text=x.get("body") or "", comments=rows)
     if r["provider"] == "linear":
         rows, after = [], None
         for page in range(10):
             x = http(c, r, "/graphql", dict(query="query($id:String!,$after:String){issue(id:$id){title description "
-                     "comments(first:100,after:$after){nodes{body createdAt externalUser{id} botActor{id}} "
+                     "comments(first:100,after:$after){nodes{body createdAt user{id app} externalUser{id} botActor{id}} "
                      "pageInfo{hasNextPage endCursor}}}}", variables=dict(id=key, after=after)))["data"]["issue"]
-            rows += [dict(at=n["createdAt"], outside=bool(n.get("externalUser") or n.get("botActor")), bot=bool(n.get("botActor")),
+            rows += [dict(at=n["createdAt"], by=(who := n.get("user") or {}).get("id"),
+                          bot=bool(n.get("botActor") or who.get("app")),
+                          outside=bool(who.get("app") is not False or n.get("externalUser") or n.get("botActor")),
                           text=n["body"])
                      for n in x["comments"]["nodes"]]
             after = x["comments"]["pageInfo"]["endCursor"]
@@ -358,8 +365,8 @@ def read_ticket(c, r, key):
         return dict(title=x["title"], text=x.get("description") or "", comments=sorted(rows, key=lambda n: n["at"]))
     require(r["provider"] == "jira" and re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", key), "invalid_ticket")
     f = http(c, r, f"/rest/api/3/issue/{key}?fields=summary,description,comment")["fields"]
-    rows = [dict(at=n["created"], outside=(n.get("author") or {}).get("accountType") != "atlassian",
-                 bot=(n.get("author") or {}).get("accountType") == "app", text=plain(n["body"]).strip())
+    rows = [dict(at=n["created"], outside=(who := n.get("author") or {}).get("accountType") != "atlassian" or who.get("active") is False,
+                 bot=who.get("accountType") == "app", by=who.get("accountId"), text=plain(n["body"]).strip())
             for n in (f.get("comment") or {}).get("comments", [])]
     return dict(title=f["summary"], text=plain(f.get("description")).strip(), comments=rows,
                 body_hash=digest(canonical(f.get("description"))))

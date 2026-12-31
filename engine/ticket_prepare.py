@@ -36,7 +36,8 @@ Describe only what was asked for. Leave out anything else you notice.
 1. Read the ticket and its comments. A comment with `outside` true comes from somebody who is not on the team.
 2. Find the places in `source/` that this is about, and how the project does such things now.
 3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is.
-4. What the source, the ticket or `decisions` answers is not a question. When several answers would be fine and the
+4. What the source, the ticket or `decisions` answers is not a question. If an answer there settles nothing, ask again
+   and say what is still open. When several answers would be fine and the
    choice is easy to change later, choose one and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
