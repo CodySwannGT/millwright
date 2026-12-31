@@ -11,6 +11,7 @@ import urllib.request
 import delivery_checks
 import ops
 import ticket_investigation
+import ticket_start
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -201,7 +202,8 @@ def http(c, r, path, body=None, key=None, method=None):
         raise Error("unavailable")
 
 
-def tracked(c, r):
+def tracked(c, r, *, facts=False):
+    """Every issue. With facts, also its status or labels and whether somebody outside the team opened it."""
     provider = r["provider"]
     target = r["target"]
     cursor = None
@@ -231,6 +233,9 @@ def tracked(c, r):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
+                        *([dict(marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
+                                outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
+                          if facts else []),
                     )
                 )
             if len(data) < 100:
@@ -241,10 +246,15 @@ def tracked(c, r):
                 r,
                 "/graphql",
                 dict(
-                    query="query($id:String!,$after:String){team(id:$id){issues(first:100,after:$after){nodes{id title description updatedAt priority state{type}} pageInfo{hasNextPage endCursor}}}}",
+                    query="query($id:String!,$after:String){team(id:$id){" + ("defaultIssueState{name} " if facts else "")
+                    + "issues(first:100,after:$after){nodes{id title description updatedAt priority "
+                    + ("state{name type} externalUserCreator{id}" if facts else "state{type}")
+                    + "} pageInfo{hasNextPage endCursor}}}}",
                     variables=dict(id=target, after=cursor),
                 ),
-            )["data"]["team"]["issues"]
+            )["data"]["team"]
+            default = (data.get("defaultIssueState") or {}).get("name")
+            data = data["issues"]
             info = data["pageInfo"]
             require(isinstance(data["nodes"], list) and type(info["hasNextPage"]) is bool, "invalid_page")
             for x in data["nodes"]:
@@ -259,6 +269,8 @@ def tracked(c, r):
                         state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
+                        *([dict(marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
+                                default=x["state"]["name"] == default)] if facts else []),
                     )
                 )
             if not info["hasNextPage"]:
@@ -267,7 +279,7 @@ def tracked(c, r):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description"],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -287,6 +299,9 @@ def tracked(c, r):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
+                        *([dict(marks=[f["status"]["name"]], author=None, default=None,
+                                outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
+                          if facts else []),
                     )
                 )
             if data.get("isLast") is True:
@@ -399,8 +414,9 @@ def handoff(c, r, a):
 def sync(c, r, *, open_only=False):
     require("sync" in r["actions"] and r["enabled"], "denied")
     snapshot = False
+    rule = ticket_start.watched(c, r["project"])
     try:
-        rows = tracked(c, r)
+        rows = tracked(c, r, facts=bool(rule))
         c.db.execute("SAVEPOINT tracker_snapshot")
         snapshot = True
         require(len(rows) == len({x[0] for x in rows}), "overlap")
@@ -415,7 +431,7 @@ def sync(c, r, *, open_only=False):
             taken = {s["external"].split("/", 1)[1] for s in github_links(c, r) if s["route"] != r["id"]}
             require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
-        for key, rev, title, closed, priority, body in rows:
+        for key, rev, title, closed, priority, body, *fact in rows:
             title = heading(title)
             require(isinstance(rev, str) and rev, "source_revision")
             ext = r["id"] + "/" + key
@@ -438,7 +454,7 @@ def sync(c, r, *, open_only=False):
                 )
             else:
                 t = c.need("ticket", old["ticket"])
-            body_hash = digest(body)
+            body_hash, again = digest(body), bool(old and t.get("external_closed") and not closed)
             if old and old["revision"] == rev:
                 require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
@@ -475,9 +491,11 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            if old.get("revision") != rev or "body_hash" not in old:
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], closed, again)) if rule else {}
+            if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
-                                             external=ext, body_hash=body_hash))
+                                             external=ext, body_hash=body_hash, **noted))
+            ticket_start.mirror(c, t, bool(noted and noted["seen"]["hold"]))
             for marker in re.findall("mw-([a-f0-9]{64})", body):
                 e = c.get("effect", marker)
                 if e and e["route"] == r["id"] and e["action"] == "issue" and e["state"] == "uncertain":
@@ -493,6 +511,8 @@ def sync(c, r, *, open_only=False):
                 if link and link["route"] == r["id"] and link["external"] in seen:
                     ticket_investigation.linked(c, c.put("signal", signal["id"], dict(
                         signal, ticket=link["ticket"], disposition="linked", pending_source=None)))
+        if rule and rule["tickets"] != "ask":
+            ticket_start.first_read(c, rule, r["id"])
         c.db.execute("RELEASE tracker_snapshot")
         return c.put("sync", r["id"], dict(complete=True, count=len(seen), cursor=digest(rows), failures=0, **options))
     except (Error, KeyError, ValueError, TypeError) as e:
