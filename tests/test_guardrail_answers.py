@@ -1074,6 +1074,66 @@ class Corrections(Case):
                         self.c.need("guardrail_answer", answers.key("p", "security.attack"))["said"])
                     self.assertEqual(self.question("security.attack")["state"], state)
 
+    def spoken_then_cited(self, last, statement_at, at, between=None):
+        """A person speaks, 1.40.46 answers over it, and 1.40.48 then cites a statement of another date."""
+        self.c.db.execute("DELETE FROM records WHERE kind='guardrail_answer'")
+        self.c.db.execute("DELETE FROM events WHERE kind='guardrail_answer'")
+        with patch("time.time", lambda: at):
+            self.correct()
+            if last == "unknown":
+                self.correct("unknown")
+            self.rolled_back(state="missing", respondent_kind="agent")
+            if between:
+                between()
+            cited = self.said(at=statement_at, note="Nobody does that")
+        with patch("time.time", lambda: max(at, statement_at) + 5):
+            self.forgetful(state="missing", evidence=[cited], respondent_kind="agent")
+            # An agent that answers after it repeats what the record holds, without the statement.
+            self.forgetful(state="missing", why="Found nothing", respondent_kind="agent")
+            found = self.question("security.attack")
+        return found["state"], found.get("said", {}).get("note")
+
+    def test_a_statement_cited_after_a_rollback_counts_only_when_it_is_newer(self):
+        at = core.now() - 100
+        for last, kept in (("covered", ("covered", self.WORD)), ("unknown", ("missing", None))):
+            for name, statement, expected in (("earlier", at - DAY, kept), ("same second", at, kept),
+                                              ("newer", at + 1, ("missing", "Nobody does that"))):
+                with self.subTest(last=last, statement=name):
+                    self.assertEqual(self.spoken_then_cited(last, statement, at), expected)
+
+    def test_a_direct_answer_on_the_older_version_outlasts_an_older_statement(self):
+        at = core.now() - 100
+
+        def between():
+            with patch("time.time", lambda: at + 3):
+                self.rolled_back(state="not_needed", why="We closed the site", respondent_kind="human")
+                self.rolled_back(state="missing", respondent_kind="agent")
+
+        self.assertEqual(self.spoken_then_cited("covered", at + 2, at, between), ("not_needed", "We closed the site"))
+
+    def test_the_last_of_two_direct_words_in_one_second_counts(self):
+        with patch("time.time", lambda at=core.now(): at):
+            self.correct()
+            self.correct("unknown")
+            self.correct("not_needed")
+            self.rolled_back(state="missing", respondent_kind="agent")
+            self.forgetful(state="missing", respondent_kind="agent")
+            self.assertEqual(self.question("security.attack")["state"], "not_needed")
+
+    def test_a_check_cited_before_a_rollback_still_counts_after_a_new_correction(self):
+        self.correct()
+        record = self.c.need("guardrail_answer", answers.key("p", "security.attack"))
+        self.c.put("guardrail_answer", record["id"], dict(record, checks=["unit"]), record["rev"])
+        self.rolled_back(state="missing", respondent_kind="agent")
+        with patch.object(corrections, "recall", lambda c, r: r):
+            self.correct("covered", said="We still do")
+            record = self.c.need("guardrail_answer", answers.key("p", "security.attack"))
+            self.c.put("guardrail_answer", record["id"], {k: v for k, v in record.items() if k != "recalled"},
+                       record["rev"])
+        self.forgetful(state="missing", respondent_kind="agent")
+        kept = answers.stored(self.c, self.c.need("project", "p"), "security.attack")
+        self.assertEqual((kept["checks"], kept["said"]["note"]), (["unit"], "We still do"))
+
     def test_what_was_said_about_a_deleted_answer_stays_gone(self):
         self.correct()
         self.c.delete("guardrail_answer", answers.key("p", "security.attack"))

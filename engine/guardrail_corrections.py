@@ -37,7 +37,7 @@ def _heard(record):
 
 def _which(said):
     """Tell one answer from another. Every new answer has other words, another state or another time."""
-    return said and digest([said[k] for k in _WORDS])
+    return said and digest([said.get(k) for k in _WORDS])
 
 
 def _spoken(record, heard=(), last=None):
@@ -120,29 +120,43 @@ def recall(c, record):
     """Put back what a person said when a version that does not look in the history has written over it.
 
     1.40.46 and older leave out what they do not know, and 1.40.48 takes such an answer to mean that nobody spoke.
-    Neither writes `recalled`, so any answer without it is held against its history once. The person's last word
-    is the latest one there, also when it took an answer back. Everything recorded since is taken in again on top.
-    Nobody told those authors what the person said. What they found still counts, but finding nothing is no look at
-    the correction.
+    Neither writes `recalled`, so any answer without it is held against its history once, in the order it was
+    written. What a person said directly counts from then on, also when they took an answer back. A statement that
+    an agent cites counts only when it is newer than that.
     """
     if not record or record.get("recalled"):
         return record
     history = "from events where kind='guardrail_answer' and id=? and seq>?"
     start = c.db.execute("select max(seq) " + history + " and json_extract(data, '$.body.deleted')",
                          (record["id"], 0)).fetchone()[0] or 0
-    last = c.db.execute("select seq, data " + history + " and json_extract(data, '$.body.said.at') is not null "
-                        "order by json_extract(data, '$.body.said.at') desc, seq desc limit 1",
-                        (record["id"], start)).fetchone()
-    held = json.loads(last["data"])["body"] if last else record
+    # Everything up to the last answer that was held against its history is in that answer already.
+    first = c.db.execute(
+        "select coalesce(max(case when json_extract(data, '$.body.recalled') then seq end), min(seq)) " + history
+        + " and (json_extract(data, '$.body.recalled') or json_extract(data, '$.body.said.at') is not null)",
+        (record["id"], start)).fetchone()[0]
+    held = before = None
     for row in c.db.execute("select data " + history + " order by seq",
-                            (record["id"], last["seq"])).fetchall() if last else ():
+                            (record["id"], first - 1)).fetchall() if first else ():
         later = json.loads(row["data"])["body"]
-        taken = carry(held, later)[0]
-        if later["state"] not in ("covered", "partial"):
-            looked = {k: held[k] for k in ("seen", "seen_risks") if k in held}
-            taken = {k: v for k, v in taken.items() if k not in ("seen", "seen_risks")} | looked
-        held = taken
-    return dict(held, recalled=True)
+        held, before = _taken_in(held, before, later) if held else later, later
+    return dict(held or record, recalled=True)
+
+
+def _taken_in(held, before, later):
+    """Add the next answer in the history to what is known so far. `before` is the one written just before it."""
+    said, last = later.get("said"), _held(held)
+    quoted = {(i["note"], i["at"]) for i in (*_statements(before), *_statements(later))}
+    told = said and _which(said) != _which(before.get("said")) and (said.get("note"), said["at"]) not in quoted
+    # Its author either knew the person's last word or wrote down a new one.
+    if said and _which(said) == _which(last) or told and (not last or said["at"] >= last["at"]):
+        return dict(later, checks=sorted(cited(held, later)),
+                    heard=sorted(_heard(held) | _heard(later))[-HEARD:])
+    taken = carry(held, later)[0]
+    if later["state"] in ("covered", "partial"):
+        return taken
+    # Nobody told this author what the person said. Finding nothing is no look at the correction.
+    return {k: v for k, v in taken.items() if k not in ("seen", "seen_risks")} | {
+        k: held[k] for k in ("seen", "seen_risks") if k in held}
 
 
 def _kept(record, said):
