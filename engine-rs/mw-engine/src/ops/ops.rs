@@ -16,8 +16,8 @@
 //!   `ops_retirement` is known only after `age` has decrypted the archive, an effect no fallback
 //!   may follow.
 //!
-//! `capture_workspaces`, `relocate_workspaces`, `seal_snapshot`, `pending_publications` and
-//! `invalidate` serve only those paths and stay Python's with them.
+//! `capture_workspaces`, `relocate_workspaces`, `seal_snapshot` and `invalidate` serve only those
+//! paths and stay Python's with them. `pending_publications` is ported for `ops_health`.
 //!
 //! Python draws invitation codes and worker credentials from `secrets.token_hex(32)`, not
 //! `core.uid`, so they are never reproducible; comparison fixtures avoid depending on them.
@@ -1416,6 +1416,21 @@ fn restore(c: &mut Store, a: &Value, checked: bool) -> Result<Value, Error> {
 }
 
 /// Python's `sys.executable`: the `python3` the controller runs on.
+/// `ops.pending_publications(c)`: unresolved git and GitHub effects, kept in the original effect
+/// namespace beside publication-specific receipts.
+pub fn pending_publications(c: &Store) -> Result<Vec<Value>, Error> {
+    let mut out = Vec::new();
+    for (kind, state) in [("git_effect", "pending"), ("github_effect", "uncertain")] {
+        for r in c.all(kind)? {
+            if r.get("state").and_then(Value::as_str) == Some(state) {
+                let id = r.get("id").cloned().ok_or_else(|| Error::raised("KeyError"))?;
+                out.push(json!({"kind": kind, "id": id}));
+            }
+        }
+    }
+    Ok(out)
+}
+
 fn executable() -> String {
     which("python3").unwrap_or_else(|| "python3".into())
 }

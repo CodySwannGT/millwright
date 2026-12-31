@@ -4,11 +4,11 @@
 //! `admission_held`, `unchanged` and `limits`, and `worker_chunks` and `worker_capacity` call
 //! `pressure`.
 //!
-//! `ops.pending_publications` (every `investigate`, so `health.refresh`) stays `pending`: the `ops`
-//! port leaves it with the export and restore paths it serves. `sample` takes the host sample
-//! before writing the telemetry file, where Python takes it just after, so a sample that falls
-//! back to Python leaves no file behind; the fixed comparison clock cannot tell them apart.
-//! Directory walks use descriptors (`openat`, `fdopendir`, `fstatat`) as Python's `dir_fd` calls.
+//! `investigate` reads unresolved effects through `ops::pending_publications`. `sample` takes the
+//! host sample before writing the telemetry file, where Python takes it just after, so a sample
+//! that falls back to Python leaves no file behind; the fixed comparison clock cannot tell them
+//! apart. Directory walks use descriptors (`openat`, `fdopendir`, `fstatat`) as Python's `dir_fd`
+//! calls.
 
 // libc's stat and statvfs field types differ between macOS and Linux.
 #![allow(clippy::unnecessary_cast)]
@@ -1014,17 +1014,6 @@ pub fn investigate(
     policy: &Map<String, Value>,
     deep: &Value,
 ) -> Result<Map<String, Value>, Error> {
-    investigate_with(c, policy, deep, pending_publications)
-}
-
-/// `investigate` with `ops.pending_publications` supplied, so tests can compare the rest with
-/// Python before `ops` moves to Rust.
-pub fn investigate_with(
-    c: &mut Store,
-    policy: &Map<String, Value>,
-    deep: &Value,
-    publications: fn(&Store) -> Result<Vec<Value>, Error>,
-) -> Result<Map<String, Value>, Error> {
     let mut alerts: Vec<Value> = Vec::new();
     let stamp = now();
     // Order only row IDs before fetching the payloads. The primary key orders random job IDs,
@@ -1229,7 +1218,7 @@ pub fn investigate_with(
             ]));
         }
     }
-    for publication in publications(c)? {
+    for publication in super::ops::pending_publications(c)? {
         alerts.push(json!([
             "publication_reconciliation",
             py::item(&publication, "kind")?,
@@ -1330,16 +1319,6 @@ fn keys_within(a: &Value, allowed: &[&str]) -> bool {
 
 /// `monitor(c, op, a)`: `schedule.record`, `health.configure`, `health.refresh` and `health`.
 pub fn monitor(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
-    monitor_with(c, op, a, pending_publications)
-}
-
-/// `monitor` with `ops.pending_publications` supplied (see `investigate_with`).
-pub fn monitor_with(
-    c: &mut Store,
-    op: &str,
-    a: &Value,
-    publications: fn(&Store) -> Result<Vec<Value>, Error>,
-) -> Result<Value, Error> {
     if op == "schedule.record" {
         return schedule(c, a);
     }
@@ -1377,7 +1356,7 @@ pub fn monitor_with(
     }
     let mut space = pressure(c, &policy, op == "health.refresh", true, measured)?;
     let deep = py::get(a, "deep", &json!(false))?.clone();
-    let mut report = investigate_with(c, &policy, &deep, publications)?;
+    let mut report = investigate(c, &policy, &deep)?;
     let extra = space.shift_remove("alerts").unwrap_or(json!([]));
     if let Some(Value::Array(alerts)) = report.get_mut("alerts") {
         alerts.extend(extra.as_array().cloned().unwrap_or_default());
@@ -1422,13 +1401,6 @@ pub fn monitor_with(
         write(&path, text.as_bytes(), false)?;
     }
     Ok(Value::Object(report))
-}
-
-// Calls into modules that are not in Rust yet.
-
-/// `ops.pending_publications(c)`.
-fn pending_publications(_c: &Store) -> Result<Vec<Value>, Error> {
-    Err(crate::pending("ops.pending_publications"))
 }
 
 #[cfg(test)]

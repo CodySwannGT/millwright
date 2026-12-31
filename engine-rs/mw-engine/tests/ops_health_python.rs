@@ -4,9 +4,8 @@
 //! the database itself differ between twins and runs, so those fields are masked; the scheduler
 //! ring and heartbeat files are compared byte for byte. Synthetic data only.
 //!
-//! `ops.pending_publications` is not in Rust: Rust steps pass a copy of it (`investigate_with`),
-//! and Python's own runs on the other twin. Calls Rust leaves to Python (`pause`, a host sample)
-//! are patched in Python to raise what Rust returns.
+//! Calls Rust leaves to Python (`pause`, a host sample) are patched in Python to raise what Rust
+//! returns.
 //!
 //! One test function, so this process sets MW_SHADOW_CLOCK once before any thread reads it.
 
@@ -161,19 +160,6 @@ fn mask(v: &mut Value) {
         Value::Array(a) => a.iter_mut().for_each(mask),
         _ => {}
     }
-}
-
-/// `ops.pending_publications`, which Python keeps.
-fn publications(c: &Store) -> Result<Vec<Value>, Error> {
-    let mut out = Vec::new();
-    for (kind, state) in [("git_effect", "pending"), ("github_effect", "uncertain")] {
-        for r in c.all(kind)? {
-            if r.get("state") == Some(&json!(state)) {
-                out.push(json!({"kind": kind, "id": r["id"]}));
-            }
-        }
-    }
-    Ok(out)
 }
 
 struct Twins {
@@ -446,7 +432,7 @@ fn ops_health_matches_python() {
     }
 
     // health and its refresh: every alert above, deep and shallow, with and without a heartbeat.
-    let publish = |c: &mut Store, op: &str, a: &Value| health::monitor_with(c, op, a, publications);
+    let publish = |c: &mut Store, op: &str, a: &Value| health::monitor(c, op, a);
     for a in [
         json!({}),
         json!({"deep": true}),
