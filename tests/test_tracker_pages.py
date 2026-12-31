@@ -52,6 +52,21 @@ class Pages(unittest.TestCase):
         self.assertEqual(self.sync(linear([self.issue], True, "next"), linear([new]))["count"], 2)
         self.assertEqual(len(self.c.all("ticket")), 2)
 
+    def test_one_title_stops_no_other_ticket(self):
+        self.register("linear")
+        token = "sk" + "-" + "a1" * 20
+        titles = ["Offer a risk-free trial", "Fix the task-list", "Rotate " + token, "Reset password: the link is broken", "Record a visit"]
+        rows = [dict(self.issue, id=str(n), title=title) for n, title in enumerate(titles)]
+        self.assertTrue(self.sync(linear(rows))["complete"])
+        found = {t["external"].rsplit("/", 1)[1]: t["title"] for t in self.c.all("ticket")}
+        self.assertEqual([found[k] for k in "014"], [titles[0], titles[1], titles[4]])
+        for key in "23":
+            self.assertRegex(found[key], r"^\[title left out, it seems to hold a credential [0-9a-f]{12}\]$")
+        self.assertNotIn(token, str(self.c.all("ticket")) + str([tuple(r) for r in self.c.db.execute("SELECT data FROM events")]))
+        # Another title is another text, also when both are left out.
+        self.assertTrue(self.sync(linear([dict(row, title=row["title"] + " again", updatedAt="2026-01-02") for row in rows]))["complete"])
+        self.assertTrue(all(t["source_changed"] for t in self.c.all("ticket")))
+
     def test_missing_or_repeated_cursor_drops_the_entire_snapshot(self):
         self.register("linear")
         first = linear([self.issue], True, "A")
