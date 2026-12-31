@@ -1133,7 +1133,10 @@ fn list_concat(a: &Value, b: &Value) -> Result<Value, Error> {
 
 /// `getattr(c, "qualifying_ticket", None)`.
 fn qualifying(c: &Store) -> Value {
-    c.attrs.get("qualifying_ticket").cloned().unwrap_or(Value::Null)
+    c.attrs
+        .get("qualifying_ticket")
+        .cloned()
+        .unwrap_or(Value::Null)
 }
 
 /// `current(c, ticket)`: the active lease of a ticket, still valid for its policy and intent.

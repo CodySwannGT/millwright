@@ -159,7 +159,13 @@ fn github_pull(c: &mut Store, app: &Value, number: &Value) -> Result<Value, Erro
 fn work_finish_review(c: &mut Store, ticket: &Value, receipt: &Value) -> Result<(), Error> {
     let slot = super::work::current(c, ticket)?;
     let fields = json!({"hold": true, "authorized": false, "review_handoff": receipt});
-    super::work::finish(c, &slot, "observing", &json!("awaiting external review"), fields)?;
+    super::work::finish(
+        c,
+        &slot,
+        "observing",
+        &json!("awaiting external review"),
+        fields,
+    )?;
     Ok(())
 }
 
