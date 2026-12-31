@@ -156,7 +156,7 @@ class Watch(shared.Case):
         self.assertEqual(self.question("running.alarms")["state"], "covered")
         self.assertEqual(self.tick(), [])
 
-    def test_one_correction_starts_one_look_however_it_goes(self):
+    def test_one_correction_never_uses_up_the_limit(self):
         self.autonomous()
         self.grant(limit=10)
         self.tick()
@@ -166,8 +166,12 @@ class Watch(shared.Case):
         self.tick()
         self.finish([self.row("running.alarms", "covered", evidence=[self.ran()])])
         self.assertEqual(self.closed["examined"]["refused"], 1)
-        self.assertEqual([self.tick(), self.tick(), self.tick(DAY)], [[], [], []])
-        self.assertEqual(self.view()["examination"]["approved"]["left"], 8)
+        self.assertEqual([self.tick(), self.tick()], [[], []])
+        # The next day one more agent may try, then the question is left alone.
+        self.assertEqual(len(self.tick(DAY)), 1)
+        self.finish([self.row("running.alarms", "covered", evidence=[self.ran()])])
+        self.assertEqual([self.tick(), self.tick(DAY), self.tick(9 * DAY)], [[], [], []])
+        self.assertEqual(self.view()["examination"]["approved"]["left"], 7)
         self.assertEqual(self.question("running.alarms")["said"]["standing"], "unchecked")
         # Newer source is a reason to look again, but no longer an urgent one.
         self.commit(**{"new.yml": "steps:\n  - run: something else\n"})
@@ -175,6 +179,51 @@ class Watch(shared.Case):
         self.finish([self.row("load.speed")])
         self.commit(**{"newer.yml": "steps:\n  - run: another thing\n"})
         self.assertEqual(self.tick(), [])
+
+    def test_one_bad_report_does_not_end_the_looks_and_the_report_says_what_happened(self):
+        self.autonomous()
+        self.grant(limit=10)
+        everything = len(shared.QUESTIONS)
+        self.tick()
+        self.finish([dict(row, why="x" * 601) for row in self.rows()])
+        shown = self.view()["examination"]
+        self.assertEqual(shown["due"], everything)
+        self.assertEqual(shown["problem"],
+                         f"{everything} questions got no answer that could be recorded, invalid_answer")
+        self.assertEqual((self.tick(), len(self.tick(DAY))), ([], 1))
+        self.finish([self.row("load.speed")])
+        self.assertEqual([self.tick(DAY), self.tick(9 * DAY)], [[], []])
+        shown = self.view()["examination"]
+        self.assertEqual((shown["due"], shown["approved"]["left"]), (0, 8))
+        self.assertIn(f"{everything - 1} questions got no answer", shown["problem"])
+        self.commit(**{"new.yml": "steps:\n  - run: something else\n"})
+        self.assertEqual(len(self.tick()), 1)
+
+    def test_sending_a_corrected_report_again_is_still_the_same_look(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hand = Path(folder).resolve() / "look"
+            look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+            for _ in range(2):
+                (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[self.row("load.speed")])))
+                self.c.call("guardrail.record", dict(project="p", report=str(hand / "report.json")))
+        self.assertEqual(self.view()["examination"]["due"], len(shared.QUESTIONS) - 1)
+
+    def test_a_look_begun_before_the_update_can_still_be_handed_in(self):
+        with tempfile.TemporaryDirectory() as folder:
+            hand = Path(folder).resolve() / "look"
+            look = self.c.call("guardrail.look", dict(project="p", output=str(hand)))["look"]
+            held = self.c.need("guardrail_look", "p")
+            self.c.put("guardrail_look", "p", {k: held[k] for k in (
+                "project", "look", "pins", "done", "asked", "expected")})
+            for key in ("at", "last", "seen", "tried"):
+                self.c.db.execute("UPDATE records SET data=json_remove(data, ?) WHERE kind='guardrail_look'",
+                                  ("$." + key,))
+            self.assertNotIn("seen", self.c.need("guardrail_look", "p"))
+            self.view()
+            (hand / "report.json").write_text(json.dumps(dict(look=look, answers=[self.row("load.speed")])))
+            self.assertEqual(len(self.c.call("guardrail.record", dict(
+                project="p", report=str(hand / "report.json")))["recorded"]), 1)
+        self.assertEqual(self.view()["examination"]["due"], len(shared.QUESTIONS) - 1)
 
     def test_a_correction_made_while_an_agent_looks_gets_its_own_look(self):
         self.autonomous()
@@ -212,14 +261,18 @@ class Watch(shared.Case):
     def test_limits_on_changing_a_project_do_not_stop_a_look(self):
         self.autonomous()
         project = self.project()
-        # Changes here are limited to one folder and have to come from the client's issue tracker.
-        self.c.put("route", "issues", dict(enabled=True, project="p", actions=["sync"]))
-        self.c.put("sync", "issues", dict(complete=True, updated=self.clock[0] + guardrail_look.CHECK))
+        # Changes here are limited to one folder, have to come from the client's issue tracker and are held against
+        # a recorded decision. The tracker has not been read for a while.
+        checks = [dict(check, argv=[*check["argv"], dict(decision="retention")])
+                  for check in project["policy"]["checks"]]
         self.c.put("project", "p", dict(project, tracker="issues", policy=dict(
-            project["policy"], allowed_scope=["src/docs/**"])))
+            project["policy"], allowed_scope=["src/docs/**"], checks=checks, required=[checks[0]["id"]])))
         self.grant()
         task, = self.tick()
         self.assertEqual(work.blockers(self.c, task, False), [])
+        ordinary = {k: v for k, v in task.items() if k != "consultation"}
+        self.assertLessEqual({"tracker_incomplete", "scope_denied", "unbound_intent:retention"},
+                             set(work.blockers(self.c, ordinary, False)))
 
     def test_a_look_that_can_never_run_is_not_counted_and_the_report_says_why(self):
         self.autonomous()
@@ -249,6 +302,16 @@ class Watch(shared.Case):
         task, = self.tick(DAY)
         self.tick(2 * DAY)
         self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+
+    def test_a_failed_ticket_is_closed_even_when_the_next_look_is_blocked(self):
+        self.autonomous()
+        self.grant()
+        task, = self.tick()
+        work.transition(self.c, task, "suspended", "agent_timeout")
+        with patch.object(work, "blockers", return_value=["incomplete_inventory"]):
+            self.tick(DAY)
+        self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+        self.assertEqual(self.view()["examination"]["problem"], "incomplete_inventory")
 
     def test_an_approval_given_again_does_not_cover_work_from_the_one_before(self):
         self.autonomous()

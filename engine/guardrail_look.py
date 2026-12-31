@@ -184,6 +184,7 @@ def look(c, p, a, state, view, alone=False):
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
+                                         tried=before.get("open", {}) if before.get("pins") == pins else {},
                                          asked=[q["id"] for q in asked],
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
@@ -311,11 +312,18 @@ def record(c, p, a, context, alone=False):
         except Error as e:
             refused.append(dict(question=name and _plain(name, 80), code=e.code,
                                 **({"detail": _plain(e.message, 300)} if e.message != e.code else {})))
-    # Whatever was asked has been looked at, answered or not. A question that somebody changed meanwhile has not.
-    rows = _questions(guardrails.coverage(c, p))
-    looked = {q: _mark(rows[q]) for q in {*held["asked"], *done} if q in rows
-              and (q in done or rows[q]["revision"] == held["expected"].get(q, 0))}
-    c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**held.get("seen", {}), **looked}))
+    # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
+    # report would end every look, or a question nobody can answer would use them all up.
+    rows, looked, still_open = _questions(guardrails.coverage(c, p)), {}, {}
+    seen, tried = held.get("seen", {}), held.get("tried", {})
+    for q in {*held["asked"], *done} & set(rows):
+        revision = rows[q]["revision"]
+        if q in done or tried.get(q) == revision:
+            looked[q] = _mark(rows[q])
+        elif revision == held["expected"].get(q, 0):
+            still_open[q] = revision
+    c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},
+                              open={**tried, **still_open}))
     return dict(recorded=recorded, refused=refused, already=already,
                 unanswered=[q for q in held["asked"] if q not in done])
 
@@ -386,20 +394,25 @@ def schedule(c):
     c.wake_by(w["due"])
     if w["due"] > now():
         return
-    w, blocked = c.put(WATCH, w["id"], dict(w, due=now() + CHECK)), None
-    c.db.execute("SAVEPOINT guardrail_watch")
-    try:
-        _start(c, c.need("project", w["project"]), w)
-    except (Error, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as e:
-        c.db.execute("ROLLBACK TO guardrail_watch")
-        blocked = e.message if isinstance(e, Error) else type(e).__name__
-    finally:
-        c.db.execute("RELEASE guardrail_watch")
+    c.put(WATCH, w["id"], dict(w, due=now() + CHECK))
+    blocked = _attempt(c, _tidy, w["project"]) or _attempt(c, _start, w["project"])
     w = c.get(WATCH, w["id"])
     if w and w.get("blocked") != blocked:
         c.put(WATCH, w["id"], dict(w, blocked=blocked))
         if blocked:
             c.event("guardrail.deferred", w["project"], dict(reason=blocked))
+
+
+def _attempt(c, step, project):
+    """Take one step. A failure undoes only that step and is returned as the reason."""
+    c.db.execute("SAVEPOINT guardrail_watch")
+    try:
+        step(c, project)
+    except (Error, OSError, ValueError, TypeError, KeyError, subprocess.TimeoutExpired) as e:
+        c.db.execute("ROLLBACK TO guardrail_watch")
+        return e.message if isinstance(e, Error) else type(e).__name__
+    finally:
+        c.db.execute("RELEASE guardrail_watch")
 
 
 def _clear(c, project):
@@ -419,19 +432,24 @@ def _clear(c, project):
     return busy, failed
 
 
-def _start(c, p, w):
+def _tidy(c, project):
+    busy, failed = _clear(c, project)
+    w = c.need(WATCH, project)
+    if w.get("stopped") and not busy:
+        c.delete(WATCH, project)
+    elif failed:
+        c.put(WATCH, project, dict(w, failed=failed))
+
+
+def _start(c, project):
     import guardrails
     import standing
     import work
 
-    busy, failed = _clear(c, p["id"])
-    if w.get("stopped") and not busy:
-        c.delete(WATCH, w["id"])
+    w = c.get(WATCH, project)
+    if not w or _clear(c, project)[0] or w["used"] >= w["limit"] or not standing.granted(c, project, w):
         return
-    if failed:
-        w = c.put(WATCH, w["id"], dict(w, failed=failed))
-    if busy or w["used"] >= w["limit"] or not standing.granted(c, p["id"], w):
-        return
+    p = c.need("project", project)
     require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
     due, waited_for = _due(c, p, guardrails.coverage(c, p))
     held, started = c.get(KIND, p["id"], {}), w.get("started", 0)
@@ -479,5 +497,8 @@ def examine(c, t, slot):
         result = record(c, p, dict(project=p["id"], report=str(path / "report.json")),
                         (state, records, guardrails._risks(records, hints)), alone=True)
     counts = {k: len(result[k]) for k in ("recorded", "refused", "unanswered")}
-    return work.finish(c, slot, "completed", "project examined", examined=dict(
-        counts, refusals=sorted({r["code"] for r in result["refused"]})))
+    refusals = sorted({r["code"] for r in result["refused"]})
+    if counts["unanswered"]:
+        why = ", ".join([f"{counts['unanswered']} questions got no answer that could be recorded", *refusals])
+        c.put(WATCH, p["id"], dict(c.need(WATCH, p["id"]), failed=why))
+    return work.finish(c, slot, "completed", "project examined", examined=dict(counts, refusals=refusals))

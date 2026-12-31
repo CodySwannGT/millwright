@@ -224,15 +224,18 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if p.get("tracker"):
+    # An examination changes nothing in the project. What limits or judges a change does not apply to it.
+    # Like the markers below, it cannot be set through ticket submission.
+    examines = standing.examines(t)
+    if p.get("tracker") and not examines:
         sync = c.get("sync", p["tracker"], {})
-        # Controller comparisons, owner-pinned releases and approved examinations have no
-        # source issue. No internal marker can be set through ticket submission.
+        # Controller comparisons and owner-pinned releases have no source
+        # issue. Neither internal marker can be set through ticket submission.
         route = c.get("route", p["tracker"], {})
         current = (route.get("enabled") and route.get("project") == p["id"]
                    and "sync" in route["actions"] and sync.get("complete")
                    and 0 <= now() - sync.get("updated", 0) <= 300)
-        linked = protected or bool(request) or standing.examines(t)
+        linked = protected or bool(request)
         if not linked and t.get("external"):
             link = c.get("source", digest([p["id"], t["external"]]), {})
             linked = (link.get("route") == p["tracker"] and link.get("ticket") == t["id"]
@@ -273,8 +276,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("prd_revision")
         if any(c.call("prd.coverage", {"id": t["prd"]}).values()):
             reasons.append("prd_coverage")
-    # An examination writes one report outside the project, so the limits on changing it do not apply.
-    if p["policy"].get("allowed_scope") and not standing.examines(t) and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
+    if p["policy"].get("allowed_scope") and not examines and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
         reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
@@ -284,11 +286,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None):
             reasons.append("decision:" + rule)
     # Use the same applicability decision at admission and during verification.
     policy = p["policy"]
-    commands = policy.get("checks", [])
+    commands = [] if examines else policy.get("checks", [])
     applicable = [cmd for cmd in commands if intent.applicable(policy, t, cmd)]
     for rule in sorted({key for cmd in applicable for key in intent.check_rules(cmd)} - set(t["rules"])):
         reasons.append("unbound_intent:" + rule)
-    if (commands and not applicable and not standing.examines(t) and not intent.document_scope(t["scope"]) and not
+    if (commands and not applicable and not intent.document_scope(t["scope"]) and not
             (policy.get("product") or policy.get("remote_checks") or policy.get("static_only") is True
              or t.get("prd"))):
         reasons.append("missing_check")
