@@ -1,7 +1,7 @@
 //! Port of `engine/review_study.py`: compare independent reviews on the same frozen examples,
 //! outside live routing. Helper only: `scripts/reviewer.py` calls `historical` and `compare`.
 //!
-//! Not in Rust yet (`pending`): `delivery.git`, `code_review.material` and `code_review.text`.
+//! Not in Rust yet (`pending`): `delivery.git` (here and inside `code_review.material`).
 
 use super::review_protocol::{EFFORTS, packet, validate};
 use crate::py;
@@ -29,19 +29,19 @@ fn git_text(repo: &Path, args: &[&str]) -> Result<String, Error> {
     Ok(py::strip(py::decode(&out)?).to_string())
 }
 
-/// `code_review.text(content)`: not in Rust yet.
-fn text(_content: &[u8]) -> Result<String, Error> {
-    Err(crate::pending("code_review.text"))
+/// `code_review.text(content)`.
+fn text(content: &[u8]) -> Result<String, Error> {
+    super::code_review::text(content)
 }
 
-/// `code_review.material(project, bases, pins, changed)`: not in Rust yet.
+/// `code_review.material(project, bases, pins, changed)`.
 fn material(
-    _project: &Value,
-    _bases: &Value,
-    _pins: &Value,
-    _changed: &Value,
+    project: &Value,
+    bases: &Value,
+    pins: &Value,
+    changed: &Value,
 ) -> Result<(Value, Value), Error> {
-    Err(crate::pending("code_review.material"))
+    super::code_review::material(project, bases, pins, changed)
 }
 
 /// `core.safe(value)` for any JSON value.

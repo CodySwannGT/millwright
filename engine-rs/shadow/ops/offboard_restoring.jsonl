@@ -1,0 +1,3 @@
+{"op": "health.configure", "schema": 1, "args": {"disk_floor": 0}, "request": "cfg"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1767000100}, "request": "restoring-1"}
+{"op": "offboard", "schema": 1, "args": {"recipient": "age1synthetic", "output": "/tmp/mw-shadow-ops/retire.age", "instance": "<<0:instance>>", "retain_until": 1767000100}, "request": "restoring-1"}

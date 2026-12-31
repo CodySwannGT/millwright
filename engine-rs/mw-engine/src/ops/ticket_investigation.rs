@@ -112,9 +112,9 @@ pub fn mapped_outcomes(review: &Value, signals: &[Value]) -> Result<Vec<Value>, 
     Ok(out)
 }
 
-/// `scopes.within`, not in Rust yet.
-fn scopes_within(_paths: &[Value], _allowed: &Value) -> Result<bool, Error> {
-    Err(crate::pending("scopes.within"))
+/// `scopes.within(paths, allowed)`.
+fn scopes_within(paths: &[Value], allowed: &Value) -> Result<bool, Error> {
+    super::scopes::within(&Value::Array(paths.to_vec()), allowed)
 }
 
 /// `str.isprintable()`.
