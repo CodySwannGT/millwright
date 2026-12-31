@@ -559,19 +559,11 @@ pub(crate) fn redirect_allowed(location: &str) -> Result<bool, Error> {
     Ok(matches!(url.scheme.as_str(), "http" | "https" | "ftp" | ""))
 }
 
-/// The broker's GET as `urllib.request` sends it: no proxy, no redirects, a 10 second socket
-/// timeout, and at most the first MiB of the body.
-fn fetch(url: &str, token: &str) -> Fetched {
-    // http.client encodes header values as Latin-1.
-    if token.chars().any(|ch| u32::from(ch) > 0xff) {
-        return Fetched::Invalid;
-    }
-    let mut header = b"Bearer ".to_vec();
-    header.extend(token.chars().map(|ch| u32::from(ch) as u8));
-    // Python sends control characters too; the HTTP crate refuses them (see the module header).
-    let Ok(header) = ureq::http::HeaderValue::from_bytes(&header) else {
-        return Fetched::Failed("BROKER_UNAVAILABLE", Value::Null);
-    };
+/// A client sending what `urllib.request` sends through `ProxyHandler({})` and a handler that
+/// refuses redirects: no proxy, a redirect returned rather than followed, every status returned,
+/// urllib's User-Agent, no Accept unless the request sets one, identity encoding, the platform's
+/// roots, and `timeout` for each socket step.
+pub(crate) fn urllib_agent(timeout: Duration) -> ureq::Agent {
     let mut roots = Vec::new();
     for cert in rustls_native_certs::load_native_certs().certs {
         roots.push(ureq::tls::Certificate::from_der(cert.as_ref()).to_owned());
@@ -579,8 +571,8 @@ fn fetch(url: &str, token: &str) -> Fetched {
     let tls = ureq::tls::TlsConfig::builder()
         .root_certs(ureq::tls::RootCerts::Specific(std::sync::Arc::new(roots)))
         .build();
-    let ten = Some(Duration::from_secs(10));
-    let agent: ureq::Agent = ureq::Agent::config_builder()
+    let step = Some(timeout);
+    ureq::Agent::config_builder()
         .tls_config(tls)
         .proxy(None)
         .max_redirects(0)
@@ -589,13 +581,46 @@ fn fetch(url: &str, token: &str) -> Fetched {
         .user_agent("Python-urllib/3.14")
         .accept("")
         .accept_encoding("identity")
-        .timeout_resolve(ten)
-        .timeout_connect(ten)
-        .timeout_send_request(ten)
-        .timeout_recv_response(ten)
-        .timeout_recv_body(ten)
+        .timeout_resolve(step)
+        .timeout_connect(step)
+        .timeout_send_request(step)
+        .timeout_recv_response(step)
+        .timeout_recv_body(step)
         .build()
-        .into();
+        .into()
+}
+
+/// A header value as http.client sends it, encoded as Latin-1: `Err(true)` where Python raises
+/// ValueError (a character past U+00FF, or CR or LF not starting a continuation line), `Err(false)`
+/// where Python sends a control character the HTTP crate refuses (see the module header).
+pub(crate) fn latin1_header(value: &str) -> Result<ureq::http::HeaderValue, bool> {
+    if value.chars().any(|ch| u32::from(ch) > 0xff) {
+        return Err(true);
+    }
+    let bytes: Vec<u8> = value.chars().map(|ch| u32::from(ch) as u8).collect();
+    // http.client's `_is_illegal_header_value`: rb'\n(?![ \t])|\r(?![ \t\n])'.
+    let illegal = bytes.iter().enumerate().any(|(i, &b)| {
+        let next = bytes.get(i + 1).copied();
+        (b == b'\n' && !matches!(next, Some(b' ' | b'\t')))
+            || (b == b'\r' && !matches!(next, Some(b' ' | b'\t' | b'\n')))
+    });
+    if illegal {
+        return Err(true);
+    }
+    ureq::http::HeaderValue::from_bytes(&bytes).map_err(|_| false)
+}
+
+/// The broker's GET as `urllib.request` sends it: no proxy, no redirects, a 10 second socket
+/// timeout, and at most the first MiB of the body.
+fn fetch(url: &str, token: &str) -> Fetched {
+    let header = match latin1_header(&format!("Bearer {token}")) {
+        Ok(header) => header,
+        // http.client cannot encode it (UnicodeEncodeError, a ValueError).
+        Err(true) if token.chars().any(|ch| u32::from(ch) > 0xff) => return Fetched::Invalid,
+        // Python sends control characters too; the HTTP crate refuses them (see the module header).
+        Err(_) => return Fetched::Failed("BROKER_UNAVAILABLE", Value::Null),
+    };
+    let agent = urllib_agent(Duration::from_secs(10));
     let sent = agent
         .get(url)
         .header("Authorization", header)

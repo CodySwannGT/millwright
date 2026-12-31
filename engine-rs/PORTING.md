@@ -63,9 +63,9 @@ links `mw-engine`, and `cargo test -p mw-engine` resolves the same versions the 
 Python modules import each other inside functions, so a module often calls code that is not in
 Rust yet. Call `crate::pending("module.function")` there (it returns an error that sends the whole
 request to Python) and keep porting. Replace each `pending` when its module lands. A `pending`
-must be reached before any effect outside the database; where it cannot be (an operation that
-touches files or runs Git first), add the operation to `PENDING_ROUTES` in `src/engine.rs` so the
-binary sends it to Python from the start, and remove it when the call is ported.
+must be reached before any effect outside the database (files, Git, the network, a credential
+use): the binary then hands the request to Python, which repeats it from the start. Where that
+cannot hold, port the call instead; the same rule applies to `FALLBACK` errors.
 
 ## How the binary serves requests
 

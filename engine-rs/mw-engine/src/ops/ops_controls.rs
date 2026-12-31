@@ -1,10 +1,14 @@
 //! `engine/ops_controls.py`: the migration control plane, bound either to a local registry file or
 //! to a conditional HTTP authority. Helper only: `ops_lisa` reads and swaps controls through it.
 //!
-//! `ops.secret` is not in Rust yet (`pending`), so a remote authority never sends a request. Its
-//! HTTPS transport is also pending, as in `github_app`: `Authority::request` builds the exact
-//! request urllib sends (method, URL, headers with urllib's capitalization, body, timeout) and
-//! `finish` applies Python's handling of the reply.
+//! A remote authority: `Authority::build` makes the request urllib sends (method, URL, headers,
+//! body, timeout), `transport` sends it with the client `ops.rs` uses for the credential broker
+//! (`urllib_agent`: no proxy, no redirects, urllib's User-Agent and encoding) and reports the reply
+//! in urllib's terms, and `finish` applies Python's handling of it. Header names go out in
+//! lowercase, which HTTP treats as the same names. An authority URL that urllib and the Rust client
+//! might read differently (`ops::simple_url`) is Python's, decided in `Authority::new` before the
+//! credential is used. As for the broker, a credential holding a control character other than tab
+//! is sent by Python but refused by the HTTP crate; Rust then reports the authority unavailable.
 
 use super::ops_writer;
 use crate::py;
@@ -13,8 +17,10 @@ use mw_core::{canonical, digest};
 use mw_store::{Error, FALLBACK, Store, require};
 use serde_json::{Value, json};
 use std::fs::File;
+use std::io::Read;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 pub const FIELDS: &[&str] = &[
     "writer",
@@ -204,6 +210,12 @@ impl Authority {
         let drift = !py::truthy(&url)
             || digest(&url).map_err(|_| Error::raised("ValueError"))? != spec["endpoint"];
         require(!drift, "ENDPOINT_DRIFT", "")?;
+        if !url.as_str().is_some_and(super::ops::simple_url) {
+            return Err(Error::new(
+                FALLBACK,
+                "authority URL outside what urllib and Rust read alike",
+            ));
+        }
         Ok(Authority {
             spec: spec.clone(),
             local,
@@ -398,9 +410,213 @@ fn ops_secret(
     super::ops::secret(c, reference, &json!(action), project, &Value::Null, false)
 }
 
-/// urllib's `build_opener(NoRedirect, ProxyHandler({})).open(req, timeout=12)`.
-fn transport(_request: &Request) -> Result<Reply, Error> {
-    Err(crate::pending(
-        "ops_controls.Authority.request HTTPS transport",
-    ))
+/// urllib's `build_opener(NoRedirect, ProxyHandler({})).open(req, timeout=12)`, reported as
+/// `Authority.request` sees it.
+pub fn transport(request: &Request) -> Result<Reply, Error> {
+    let agent = super::ops::urllib_agent(Duration::from_secs(request.timeout_seconds));
+    let mut builder = ureq::http::Request::builder()
+        .method(request.method.as_str())
+        .uri(request.url.as_str());
+    for (name, value) in &request.headers {
+        // Err: http.client raises ValueError, or Python sends what the HTTP crate refuses.
+        let Ok(value) = super::ops::latin1_header(value) else {
+            return Ok(Reply::Failed);
+        };
+        builder = builder.header(name.as_str(), value);
+    }
+    builder = builder.header("Connection", "close");
+    let sent = match &request.body {
+        Some(body) => builder.body(body.clone()).map(|r| agent.run(r)),
+        None => builder.body(()).map(|r| agent.run(r)),
+    };
+    let Ok(Ok(mut response)) = sent else {
+        return Ok(Reply::Failed);
+    };
+    // http.client reads header values as Latin-1.
+    let latin1 = |v: &ureq::http::HeaderValue| -> String {
+        v.as_bytes().iter().map(|&b| char::from(b)).collect()
+    };
+    let status = response.status().as_u16();
+    if !(200..300).contains(&status) {
+        if matches!(status, 301 | 302 | 303 | 307 | 308) {
+            let headers = response.headers();
+            if let Some(location) = headers.get("location").or_else(|| headers.get("uri")) {
+                // `http_error_302`: a followable scheme reaches `NoRedirect`; another is an
+                // HTTPError with this status; a malformed location is urlsplit's ValueError.
+                return Ok(match super::ops::redirect_allowed(&latin1(location)) {
+                    Ok(true) => Reply::Redirect,
+                    Ok(false) => Reply::Status(status),
+                    Err(_) => Reply::Failed,
+                });
+            }
+        }
+        return Ok(Reply::Status(status));
+    }
+    let headers = response
+        .headers()
+        .iter()
+        .map(|(k, v)| (k.as_str().to_string(), latin1(v)))
+        .collect();
+    let mut body = Vec::new();
+    if request.method == "GET" {
+        let read = response
+            .body_mut()
+            .with_config()
+            .limit(u64::MAX)
+            .reader()
+            .take(1024 * 1024)
+            .read_to_end(&mut body);
+        if read.is_err() {
+            // Python reads the body only after the fence headers pass, and then a failed read
+            // is AUTHORITY_UNAVAILABLE: an empty body gives `finish` that same order and answer.
+            body.clear();
+        }
+    }
+    Ok(Reply::Ok { headers, body })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    /// One HTTP exchange on 127.0.0.1: the URL to call, and the raw request the server read.
+    fn serve(reply: &'static [u8]) -> (String, std::thread::JoinHandle<Vec<u8>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!(
+            "http://127.0.0.1:{}/control",
+            listener.local_addr().unwrap().port()
+        );
+        let handle = std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut buf = [0u8; 4096];
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                seen.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&seen).to_lowercase();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let length = text
+                        .lines()
+                        .find_map(|l| l.strip_prefix("content-length:"))
+                        .map_or(0, |v| v.trim().parse::<usize>().unwrap());
+                    if seen.len() >= end + 4 + length {
+                        break;
+                    }
+                }
+                if n == 0 {
+                    break;
+                }
+            }
+            stream.write_all(reply).unwrap();
+            seen
+        });
+        (url, handle)
+    }
+
+    fn request(url: &str, method: &str, body: Option<&[u8]>) -> Request {
+        Request {
+            method: method.into(),
+            url: url.into(),
+            headers: vec![
+                ("Authorization".into(), "Bearer t0ken".into()),
+                ("Cache-control".into(), "no-cache".into()),
+                ("Accept".into(), "application/json".into()),
+            ],
+            body: body.map(<[u8]>::to_vec),
+            timeout_seconds: 12,
+        }
+    }
+
+    #[test]
+    fn get_returns_headers_and_body() {
+        let (url, server) = serve(
+            b"HTTP/1.1 200 OK\r\nETag: \"g1\"\r\nMillwright-Fence: generation\r\nContent-Length: 7\r\n\r\n{\"a\":1}",
+        );
+        let reply = transport(&request(&url, "GET", None)).unwrap();
+        let sent = String::from_utf8(server.join().unwrap())
+            .unwrap()
+            .to_lowercase();
+        assert!(sent.starts_with("get /control http/1.1\r\n"), "{sent}");
+        for header in [
+            "authorization: bearer t0ken",
+            "cache-control: no-cache",
+            "accept: application/json",
+            "accept-encoding: identity",
+            "user-agent: python-urllib/3.14",
+            "connection: close",
+        ] {
+            assert!(sent.contains(header), "{header} in {sent}");
+        }
+        let Reply::Ok { headers, body } = reply else {
+            panic!("{reply:?}");
+        };
+        assert_eq!(body, b"{\"a\":1}");
+        assert!(headers.iter().any(|(k, v)| k == "etag" && v == "\"g1\""));
+        let mut authority = Authority {
+            spec: json!({}),
+            local: false,
+            path: PathBuf::new(),
+            url: json!(url),
+            etag: None,
+        };
+        let state = authority
+            .finish("GET", Reply::Ok { headers, body })
+            .unwrap();
+        assert_eq!(state, json!({"a": 1}));
+        assert_eq!(authority.etag.as_deref(), Some("\"g1\""));
+    }
+
+    #[test]
+    fn put_sends_the_body_and_ignores_the_reply_body() {
+        let (url, server) = serve(b"HTTP/1.1 204 No Content\r\n\r\n");
+        let mut q = request(&url, "PUT", Some(b"{\"b\":2}"));
+        q.headers.push(("If-match".into(), "\"g1\"".into()));
+        let reply = transport(&q).unwrap();
+        let sent = String::from_utf8(server.join().unwrap()).unwrap();
+        assert!(sent.starts_with("PUT /control HTTP/1.1\r\n"), "{sent}");
+        assert!(sent.to_lowercase().contains("content-length: 7"), "{sent}");
+        assert!(sent.ends_with("\r\n\r\n{\"b\":2}"), "{sent}");
+        assert_eq!(
+            reply,
+            Reply::Ok {
+                headers: vec![],
+                body: vec![]
+            }
+        );
+    }
+
+    #[test]
+    fn statuses_redirects_and_failures_in_urllib_terms() {
+        let cases: [(&'static [u8], Reply); 4] = [
+            (b"HTTP/1.1 412 Precondition Failed\r\nContent-Length: 0\r\n\r\n", Reply::Status(412)),
+            (
+                b"HTTP/1.1 302 Found\r\nLocation: https://elsewhere.example/x\r\nContent-Length: 0\r\n\r\n",
+                Reply::Redirect,
+            ),
+            (
+                b"HTTP/1.1 302 Found\r\nLocation: javascript:alert(1)\r\nContent-Length: 0\r\n\r\n",
+                Reply::Status(302),
+            ),
+            (b"HTTP/1.1 302 Found\r\nContent-Length: 0\r\n\r\n", Reply::Status(302)),
+        ];
+        for (raw, want) in cases {
+            let (url, server) = serve(raw);
+            assert_eq!(transport(&request(&url, "GET", None)).unwrap(), want);
+            server.join().unwrap();
+        }
+        // Nothing listening: urllib's URLError, an OSError.
+        let closed = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://127.0.0.1:{}/", closed.local_addr().unwrap().port());
+        drop(closed);
+        assert_eq!(
+            transport(&request(&url, "GET", None)).unwrap(),
+            Reply::Failed
+        );
+        // A header http.client refuses (ValueError) is never sent.
+        let mut q = request(&url, "GET", None);
+        q.headers[0].1 = "Bearer a\r\nX-Injected: 1".into();
+        assert_eq!(transport(&q).unwrap(), Reply::Failed);
+    }
 }

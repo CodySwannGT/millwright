@@ -29,14 +29,6 @@ pub const FALLBACKS: &str = ".engine-fallbacks.jsonl";
 /// Past this size the record moves to `HOME_NAME.engine-fallbacks.1.jsonl` (one older copy).
 const ROTATE: u64 = 1 << 20;
 
-/// Operations that can reach a `pending(...)` call only after an effect outside the database
-/// (mw-engine's `pending` contract is "before any effect"), so the binary sends them to Python
-/// from the start. `project.migrate` reaches `ops_controls::transport`, the migration authority's
-/// HTTPS request, after observing the checkout; served in Rust first, a remote authority's apply
-/// then failed differently under Python (tests/test_ops_boundary.py `test_effect_fence`). The
-/// shadow tool still runs these in Rust. Remove an entry when its pending call is ported.
-const PENDING_ROUTES: &[&str] = &["project.migrate"];
-
 /// Which engine serves requests: `MW_ENGINE=python` forces the Python controller.
 pub fn rust_enabled() -> bool {
     env::var_os("MW_ENGINE").is_none_or(|v| v != "python")
@@ -126,10 +118,6 @@ pub fn serve(
             note(home, op, why)
         }
     };
-    if PENDING_ROUTES.contains(&op) {
-        note(home, op, &mw_engine::Decline::Pending.code());
-        return python(&q, root, home, timer);
-    }
     match catch_unwind(AssertUnwindSafe(|| {
         mw_engine::dispatch(&q, root, home, timer)
     })) {

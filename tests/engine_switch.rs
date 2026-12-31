@@ -538,19 +538,24 @@ fn worker_requests_fall_back_unrecorded() {
     assert_eq!(state(&python), state(&rust));
 }
 
-/// `project.migrate` can reach an unported HTTPS call after touching the checkout, so the binary
-/// sends it to Python from the start and records that.
+/// `project.migrate` is served in Rust (its migration authority's HTTPS request is ported), with
+/// Python's answer and no fallback.
 #[test]
-fn migrate_goes_to_python_first() {
+fn migrate_is_served_in_process() {
     let dir = Scratch::new("migrate");
-    let home = base(&dir.0, None);
+    let base = base(&dir.0, None);
+    let python = twin(&base, "python");
+    let rust = twin(&base, "rust");
     let q = json!({"op": "project.migrate", "schema": 1, "args": {"from": "lisa", "paths": []}, "request": "m-1"});
-    let out: Value = serde_json::from_slice(&rpc(&home, &q, false)).unwrap();
-    assert_eq!(out["target"], "project.migrate");
-    let lines = fallbacks(&home);
-    assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0]["op"], "project.migrate");
-    assert_eq!(lines[0]["reason"], "pending");
+    let (p, r) = (rpc(&python, &q, true), rpc(&rust, &q, false));
+    let reply: Value = serde_json::from_slice(&r).unwrap();
+    assert_eq!(reply["target"], "project.migrate");
+    assert_eq!(
+        masked(&String::from_utf8_lossy(&p)),
+        masked(&String::from_utf8_lossy(&r))
+    );
+    assert!(fallbacks(&rust).is_empty(), "Rust served it");
+    assert_eq!(masked(&state(&python)), masked(&state(&rust)));
 }
 
 /// One checkout file's bytes and permission bits, if it exists.
