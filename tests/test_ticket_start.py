@@ -629,7 +629,7 @@ class Tracker(Start):
 
     def test_an_issue_somebody_opens_again_counts_as_new(self):
         self.connect("linear")
-        for key, who in (("1", "MEMBER"), ("2", "customer"), ("3", "MEMBER")):
+        for key, who in (("1", "MEMBER"), ("2", "customer")):
             self.issue(key, closed=True, who=who)
         self.sync()
         self.set()
@@ -641,13 +641,60 @@ class Tracker(Start):
             self.sync()
             self.assertEqual((self.waits("1"), self.waits("2")), ([], ["authorization", "start_outside"]))
         self.assertFalse(self.of("1")["source_changed"])
-        # Opened again while every ticket needed its own approval: it was there before.
-        self.set("ask")
-        self.issue("3", closed=False)
+
+    def test_an_issue_that_may_have_been_open_before_the_owners_word_waits(self):
+        waiting = ["authorization", "start_waiting"]
+        self.connect("linear")
+        for key in "1234":
+            self.issue(key, closed=True)
         self.sync()
+        # Opened again under `ask`. One is read before the setting changes and one is not. Both were there before.
+        self.issue("1", closed=False)
+        self.sync()
+        self.issue("2", closed=False)
         self.set()
+        for _ in range(2):
+            self.sync()
+            self.assertEqual((self.waits("1"), self.waits("2")), (waiting, waiting))
+        # The owner was shown a list without this one, which was open again by then.
+        self.issue("3", closed=False)
+        self.assertNotIn(self.of("3")["id"], self.set(waiting="include")["included"])
+        for _ in range(2):
+            self.sync()
+            self.assertEqual((self.waits("1"), self.waits("3")), ([], waiting))
+        # This one was seen closed after the owner's last word.
+        self.issue("4", closed=False)
         self.sync()
-        self.assertEqual((self.waits("1"), self.waits("3")), (["authorization", "start_waiting"],) * 2)
+        self.assertEqual(self.waits("4"), [])
+
+    def test_an_issue_opened_again_after_the_first_read_of_a_new_tracker(self):
+        self.set()
+        self.connect("linear")
+        for key in "12":
+            self.issue(key, closed=True)
+        self.sync()
+        self.issue("1", closed=False)
+        self.sync()
+        self.issue("2", closed=False)
+        self.sync()
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_waiting"], []))
+
+    def test_opening_an_issue_again_chooses_nothing(self):
+        self.set("chosen", ready=["Ready"])
+        self.connect("linear")
+        for key in "123":
+            self.issue(key, closed=True)
+        self.sync()
+        self.sync()
+        self.issue("1", closed=False)
+        self.issue("2", "Ready", closed=False)
+        self.sync()
+        self.assertEqual((self.waits("1"), self.waits("2")), (["authorization", "start_not_chosen"], []))
+        self.issue("3", closed=False)
+        self.set(ready=["Ready"])
+        self.sync()
+        self.assertEqual((self.waits("1"), self.waits("2"), self.waits("3")),
+                         (["authorization", "start_waiting"], [], ["authorization", "start_waiting"]))
 
     def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
         self.set(hold=["Later"])

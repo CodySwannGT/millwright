@@ -491,7 +491,7 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], again)) if rule else {}
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], closed, again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
                                              external=ext, body_hash=body_hash, **noted))
