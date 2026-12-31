@@ -934,6 +934,16 @@ pub fn ingest(
         None,
     )?;
     if py::truthy(&controls["packs"]) {
+        // Inventory can describe opaque Git names, but a partial sample
+        // cannot establish allowances, scan coverage or learning evidence.
+        // Preserve any previous baseline until refresh has a complete tree.
+        for v in report_map.values() {
+            for row in py::iterate(py::item(v, "skipped")?)? {
+                if py::item(&row, "path")?.is_null() {
+                    return Ok(());
+                }
+            }
+        }
         let prior = c.get("quality_baseline", &id)?;
         let same = match &prior {
             Some(prior) if py::truthy(prior) => {

@@ -46,7 +46,10 @@ pub const TOOLS: &[(&str, &str)] = &[
     ),
     (
         "unused",
-        "knip depcheck no-unused-vars unused-imports no-unused-modules",
+        concat!(
+            "knip depcheck no-unused-vars unused-imports no-unused-modules vulture deadcode periphery ",
+            "machete cargo-machete udeps cargo-udeps dead_code unused"
+        ),
     ),
     ("tests", "test pytest unittest rspec jest vitest"),
     ("effectiveness", "mutant stryker mutation mutmut"),
@@ -92,7 +95,8 @@ static BY_NAME: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(||
 
 static EXEC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::icase(concat!(
-        r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo|bundle exec|",
+        r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|",
+        r"(?:uv|poetry|pipx|swift|mint|go) run|uvx|go tool|",
         r"python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+)?(?:[.\w/-]+/)?([a-z0-9][\w.-]*)",
         r"(?![\w.-]|\s+(?:install|init|--version)\b)"
     ))
@@ -179,6 +183,9 @@ fn properties(row: &Value) -> Result<BTreeSet<&'static str>, Error> {
     let kind = py::at(row, "kind")?;
     if py::eq(kind, &json!("threshold")) && THRESHOLD.is_match(&key) {
         return Ok(BTreeSet::from(["coverage"]));
+    }
+    if row.get("value").is_some_and(|v| py::eq(v, &json!("allow"))) {
+        return Ok(BTreeSet::new());
     }
     let last = key.rsplit('/').next().unwrap_or(&key).to_string();
     let first = key.split('/').next().unwrap_or(&key).to_string();

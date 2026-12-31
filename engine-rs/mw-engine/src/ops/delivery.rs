@@ -508,6 +508,12 @@ fn prepare(c: &mut Store, a: &Value) -> Result<Value, Error> {
             })?;
             check_transfer_size(&sizes)?;
         }
+    } else {
+        // Local and restored workspaces skip transfer preflight. Check every
+        // repository before creating the first worktree, including on macOS.
+        for (name, root) in mirror_items(&p)? {
+            delivery_inputs::paths(&root, item(&bases, &name)?, &mut git_fn)?;
+        }
     }
     let root = c.home.join("workspaces").join(&attempt);
     std::fs::create_dir_all(&root).map_err(|e| os_err(&e))?;
@@ -745,7 +751,7 @@ fn changed_paths(base: &str, root: &str) -> Result<Vec<String>, Error> {
         ],
         None,
     )?;
-    let text = py::decode(&out)?;
+    let text = delivery_inputs::path_text(&out)?;
     let mut parts: Vec<String> = text.split('\0').map(str::to_string).collect();
     parts.pop();
     Ok(parts)
@@ -772,10 +778,12 @@ pub fn validate(w: &Value, pins: Option<&Value>) -> Result<(), Error> {
             require(same(&json!(current), branch), "branch_changed", "")?;
             continue;
         };
-        // One fresh worktree observation per preflight. Keep filenames as bytes.
+        // Backup also validates workspaces. A status refresh can write the
+        // linked index after backup has recorded its file generations.
         let raw = git_bytes(
             path_s,
             &[
+                "--no-optional-locks",
                 "status",
                 "--porcelain=v2",
                 "--branch",
@@ -788,7 +796,11 @@ pub fn validate(w: &Value, pins: Option<&Value>) -> Result<(), Error> {
         let rows: Vec<&[u8]> = raw.split(|b| *b == 0).collect();
         let mut head = b"# branch.head ".to_vec();
         head.extend_from_slice(text(branch)?.as_bytes());
-        require(rows.contains(&head.as_slice()), "branch_changed", "")?;
+        require(
+            rows.iter().take(2).any(|r| *r == head.as_slice()),
+            "branch_changed",
+            "",
+        )?;
         let mut oid = b"# branch.oid ".to_vec();
         oid.extend_from_slice(text(item(pins, n)?)?.as_bytes());
         let clean = rows.last() == Some(&&b""[..])
@@ -808,6 +820,22 @@ fn commit(c: &mut Store, a: &Value) -> Result<Value, Error> {
     )?;
     let t = guard(c, item(&w, "ticket")?, item(&w, "id")?)?;
     validate(&w, None)?;
+    // Check every component before staging any of them. Automatic staging
+    // can erase an index-only path that the filesystem cannot represent.
+    for path in dict(item(&w, "paths")?)?.values() {
+        let names = git_bytes(
+            text(path)?,
+            &[
+                "ls-files",
+                "-z",
+                "--cached",
+                "--others",
+                "--exclude-standard",
+            ],
+            None,
+        )?;
+        delivery_inputs::path_text(&names)?;
+    }
     let bases = item(&w, "bases")?.clone();
     let mut changed = Map::new();
     let mut pins = dict(&bases)?.clone();
@@ -832,6 +860,8 @@ fn commit(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 &[
                     "log",
                     "--format=",
+                    // Include changes made by merges themselves, even if a later merge undoes them.
+                    "--diff-merges=first-parent",
                     "--name-only",
                     "--no-renames",
                     "-z",
@@ -840,7 +870,7 @@ fn commit(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 ],
                 None,
             )?;
-            for name in py::decode(&history)?.split('\0') {
+            for name in delivery_inputs::path_text(&history)?.split('\0') {
                 if !name.is_empty() {
                     names.insert(name.to_string());
                 }
@@ -1638,7 +1668,7 @@ pub fn reconcile(
             ],
             None,
         )?;
-        for s in py::decode(&paths)?.split('\0') {
+        for s in delivery_inputs::path_text(&paths)?.split('\0') {
             if !s.is_empty() {
                 material.insert(format!("{n}/{s}"));
             }
@@ -1996,11 +2026,8 @@ pub fn inventory_controls(p: &Value, mut spec: Value) -> Result<Value, Error> {
     for (repo, pin) in &pins {
         let mirror = text(item(mirrors(p)?, repo)?)?.to_string();
         let pin_s = text(pin)?;
-        let listing = git_bytes(&mirror, &["ls-tree", "--name-only", "-rz", pin_s], None)?;
-        let decoded = py::decode(&listing)?;
-        let mut files: Vec<&str> = decoded.split('\0').collect();
-        files.pop();
-        for name in files {
+        let files = delivery_inputs::paths(&json!(mirror), &json!(pin_s), &mut git_fn)?;
+        for name in files.iter().map(String::as_str) {
             let copilot_hook = name.starts_with(".github/hooks/")
                 && name.ends_with(".json")
                 && name.matches('/').count() == 2;
@@ -5426,7 +5453,8 @@ fn check_edit(c: &mut Store, a: &Value) -> Result<Value, Error> {
             for entry in rglob(&root) {
                 if is_file(&entry) && !is_symlink(&entry) && file_name(&entry) != ".git" {
                     let relative = entry.strip_prefix(&root).unwrap_or(&entry);
-                    let name = format!("{n}/{}", path_text(relative));
+                    let relative = std::os::unix::ffi::OsStrExt::as_bytes(relative.as_os_str());
+                    let name = format!("{n}/{}", delivery_inputs::path_text(relative)?);
                     let data = read_bytes(&entry)?;
                     set_file(&mut files, &name, 0o644, data);
                 }

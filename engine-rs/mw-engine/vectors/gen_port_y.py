@@ -30,7 +30,7 @@ def questions_vectors():
         questions=[[n, q["area"], q["ask"], q["examples"]] for n, q in gq.QUESTIONS.items()],
         leads=[[q, list(p)] for q, p in gq.LEADS.items()],
         controls=[[p, q] for p, q in gq.CONTROLS.items()],
-        rules=[[r, gq.RULES.get(r)] for r in ("ui.fixture-import", "ui.native-boundary", "ui.view-hook")],
+        rules=[[r, gq.RULES.get(r)] for r in ("ui.fixture-import", "ui.native-boundary", "ui.raw-color", "ui.view-hook")],
         risks=[[r, sorted(a)] for r, a in gq.RISKS.items()],
     )])
 

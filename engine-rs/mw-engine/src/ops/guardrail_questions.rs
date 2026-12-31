@@ -86,6 +86,16 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "Would we notice people quietly switching rules off?",
                 &["checks on ignores and exceptions"],
             ),
+            (
+                "parts",
+                "Are screens built from the same parts, and would we notice when somebody makes up their own?",
+                &[
+                    "shared components that agents hear about before they start",
+                    "named colors and sizes",
+                    "a check for made-up ones",
+                    "a known way to add a missing part",
+                ],
+            ),
         ],
     ),
     (
@@ -138,6 +148,16 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "attack",
                 "Has anyone tried to break in?",
                 &["a penetration test", "scanning the running product"],
+            ),
+            (
+                "entry",
+                "Who can get into the live system, and can that access be taken away?",
+                &[
+                    "named accounts",
+                    "short-lived access",
+                    "a record of who connected",
+                    "a rehearsed removal",
+                ],
             ),
         ],
     ),
@@ -203,6 +223,16 @@ pub const AREAS: &[(&str, &str, &[Item])] = &[
                 "alarms",
                 "Would we know if it broke in production?",
                 &["monitoring", "alerting"],
+            ),
+            (
+                "cause",
+                "When it breaks, can we find out why?",
+                &[
+                    "logs",
+                    "error tracking",
+                    "tracing one request through the system",
+                    "a safe look at the running system",
+                ],
             ),
             (
                 "recovery",
@@ -310,6 +340,7 @@ pub const LEADS: &[(&str, &[&str])] = &[
     ("access.accessible", &["accessibility"]),
     ("shipping.undo", &["recovery"]),
     ("running.alarms", &["monitoring"]),
+    ("running.cause", &["monitoring"]),
     ("running.recovery", &["recovery"]),
     ("context.intent", &["comments"]),
 ];
@@ -338,13 +369,13 @@ pub fn control(prop: &str) -> Option<&'static str> {
     CONTROLS.iter().find(|(p, _)| *p == prop).map(|(_, q)| *q)
 }
 
-/// `RULES.get(rule)`: rules that speak to `code.tangled`.
+/// `RULES.get(rule)`: the question a rule speaks to.
 pub fn rule(rule: &str) -> Option<&'static str> {
-    matches!(
-        rule,
-        "ui.view-hook" | "ui.native-boundary" | "ui.fixture-import"
-    )
-    .then_some("code.tangled")
+    match rule {
+        "ui.view-hook" | "ui.native-boundary" | "ui.fixture-import" => Some("code.tangled"),
+        "ui.raw-color" => Some("code.parts"),
+        _ => None,
+    }
 }
 
 /// `RISKS`: order the first look by what the project touches. This never sets an answer.
@@ -374,10 +405,15 @@ mod tests {
     #[test]
     fn tables_match_python() {
         let want = &crate::ops::testkit::vectors("guardrail_questions")[0];
-        let rules: Vec<_> = ["ui.fixture-import", "ui.native-boundary", "ui.view-hook"]
-            .iter()
-            .map(|r| json!([r, rule(r)]))
-            .collect();
+        let rules: Vec<_> = [
+            "ui.fixture-import",
+            "ui.native-boundary",
+            "ui.raw-color",
+            "ui.view-hook",
+        ]
+        .iter()
+        .map(|r| json!([r, rule(r)]))
+        .collect();
         let got = json!({
             "areas": AREAS.iter().map(|(a, ask, items)| {
                 json!([a, ask, items.iter().map(|(k, q, e)| json!([k, q, e])).collect::<Vec<_>>()])

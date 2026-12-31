@@ -224,7 +224,15 @@ pub fn snapshot_limited(
             return Err(Error::raised("ValueError"));
         }
         let (mode, kind, oid, length) = (parts[0], parts[1], parts[2], parts[3]);
-        let path = py::decode(path)?.to_string();
+        let Ok(path) = std::str::from_utf8(path).map(str::to_string) else {
+            // Git paths are bytes. Keep the original identity outside the text
+            // namespace, even when a real filename contains U+FFFD.
+            count += 1;
+            require(count <= 100_000, "quality_source_budget", "")?;
+            let hex: String = path.iter().map(|b| format!("{b:02x}")).collect();
+            skipped.push(json!({"path": null, "path_hex": hex, "reason": "non-UTF-8 path"}));
+            continue;
+        };
         if let Some(at) = missing.iter().position(|m| *m == path) {
             let expected = &preserved.expect("preserved")[&path];
             quality_assets::pinned(mode, kind, oid, expected)?;

@@ -143,14 +143,14 @@ pub fn verify(path: &Value, reference: &Value, files: &Value, git: &mut Git) -> 
             return Err(Error::raised("ValueError"));
         };
         let (meta, name) = (&row[..tab], &row[tab + 1..]);
-        let key = std::str::from_utf8(name).map_err(|_| Error::raised("UnicodeDecodeError"))?;
-        if let Some(at) = missing.iter().position(|m| m == key) {
+        // Git names are bytes: compare them as bytes, so a non-UTF-8 name is simply not a pinned one.
+        if let Some(at) = missing.iter().position(|m| m.as_bytes() == name) {
             let parts = split_bytes(meta);
             if parts.len() != 3 {
                 return Err(Error::raised("TypeError"));
             }
-            pinned(parts[0], parts[1], parts[2], &files[key])?;
-            missing.remove(at);
+            let key = missing.remove(at);
+            pinned(parts[0], parts[1], parts[2], &files[&key])?;
         }
     }
     require(missing.is_empty(), "preserved_asset_changed", "")

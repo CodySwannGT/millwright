@@ -1,0 +1,28 @@
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "x", "extra": 1}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "Fine.", "look_for": ["Bad Name"]}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "Fine.", "unrelated": ["lint"]}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "Fine.", "until": 5}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "weather.rain", "state": "covered", "said": "Fine."}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "load.speed", "state": "unknown", "said": "Never mind."}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "fine", "said": "Fine."}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "Fine.", "shared": "yes"}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "covered", "said": "The sweeper covers the rest.", "unrelated": ["unit"], "shared": true, "look_for": ["knip", "sweeper 2.0"], "expected": 2}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "code.unused", "state": "missing", "why": "Nothing runs on the Python code.", "respondent_kind": "agent", "expected": 3}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "running.recovery", "state": "covered", "why": "The client restores monthly.", "respondent_kind": "agent", "expected": 3, "evidence": [{"kind": "statement", "from": "client", "note": "We restored last week.", "at": 1767000050, "until": 1769592000}]}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "running.recovery", "state": "covered", "why": "Too many.", "evidence": [{"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}, {"kind": "check", "id": "unit"}]}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "running.recovery", "state": "covered", "why": "Bad run.", "evidence": [{"kind": "run", "ref": "ci/1?x", "caught": "nothing", "at": 1767000000, "until": 1767086400}]}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "running.recovery", "state": "covered", "why": "Bad dates.", "evidence": [{"kind": "run", "ref": "ci/1", "caught": "nothing", "at": 1767000000, "until": 1766999999}]}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "review.peer", "state": "covered", "why": "Bad replacement.", "ask": "Does a second person read each change?", "replaces": "code.unused", "evidence": [{"kind": "check", "id": "unit"}]}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "kept", "question": "code.unused", "option": "none", "expected": 4}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "kept", "question": "review.peer", "state": "partial", "why": "A second person reads most changes.", "ask": "Does a second person read each change?", "replaces": "review.independent", "respondent_kind": "human", "evidence": [{"kind": "check", "id": "unit"}]}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "running.recovery", "state": "unknown", "said": "We stopped the drills.", "expected": 4}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "security.entry", "state": "missing", "said": "Contractors share one login.", "expected": 1}}
+{"op": "guardrail.correct", "schema": 1, "args": {"project": "kept", "question": "review.independent", "state": "covered", "said": "Replaced."}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}
+{"op": "mission.status", "schema": 1, "args": {"project": "kept", "guardrails": true}}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "kept", "question": "security.entry", "option": "none", "expected": 2}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "kept"}}

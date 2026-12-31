@@ -57,6 +57,7 @@ pub mod github_app;
 pub mod github_attempt;
 pub mod github_reports;
 pub mod guardrail_answers;
+pub mod guardrail_corrections;
 pub mod guardrail_history;
 pub mod guardrail_inventory;
 pub mod guardrail_questions;

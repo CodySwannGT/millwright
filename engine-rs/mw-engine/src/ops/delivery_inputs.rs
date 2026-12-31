@@ -30,6 +30,34 @@ static PRIVATE: LazyLock<Regex> = LazyLock::new(|| {
 });
 static OID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9a-f]{40}(?:[0-9a-f]{24})?"));
 
+/// `path_text(raw)`: decode a byte path or NUL-delimited list without aliasing any Git name.
+pub fn path_text(raw: &[u8]) -> Result<&str, Error> {
+    std::str::from_utf8(raw).map_err(|_| {
+        Error::new(
+            "unsupported_path_encoding",
+            "Git path is not UTF-8. See quality.inventory for skipped paths.",
+        )
+    })
+}
+
+/// `paths(root, pin, git)`: every name in the pinned tree, as text.
+pub fn paths(root: &Value, pin: &Value, git: &mut Git) -> Result<Vec<String>, Error> {
+    let raw = git(
+        root,
+        &[
+            json!("ls-tree"),
+            json!("--name-only"),
+            json!("-rz"),
+            pin.clone(),
+        ],
+        None,
+    )?;
+    let text = path_text(&raw)?;
+    let mut names: Vec<String> = text.split('\0').map(str::to_string).collect();
+    names.pop();
+    Ok(names)
+}
+
 /// `limits(policy)`: source bytes, check memory MiB and scratch MiB.
 pub fn limits(policy: &Value) -> Result<(i64, i64, i64), Error> {
     let number = |key: &str, default: i64, maximum: i64| -> Result<i64, Error> {
@@ -171,7 +199,7 @@ pub fn entries(
             let [mode, kind, oid, size] = fields[..] else {
                 return Err(Error::raised("ValueError"));
             };
-            let path = py::decode(path)?.to_string();
+            let path = path_text(path)?.to_string();
             if let Some(expected) = preserved.shift_remove(&path) {
                 quality_assets::pinned(mode, kind, oid, &expected)?;
                 continue;
@@ -412,7 +440,7 @@ pub fn identities(
                 return Err(Error::raised("ValueError"));
             };
             let (entry, path) = (&row[..tab], &row[tab + 1..]);
-            let key = py::decode(path)?.to_string();
+            let key = path_text(path)?.to_string();
             let fresh = batch.contains(&key) && result[position[&key]].1.is_none();
             require(fresh, "invalid_source", &key)?;
             result[position[&key]].1 = Some(entry.to_vec());

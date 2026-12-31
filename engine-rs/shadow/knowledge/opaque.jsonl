@@ -1,0 +1,9 @@
+{"op": "project.adopt", "schema": 1, "args": {"id": "q", "repos": {"app": "/tmp/mw-shadow-opaque/knowledge/legacy"}, "policy": {"static_only": true, "quality": {"packs": ["python"]}}}}
+{"op": "quality.inventory", "schema": 1, "args": {"project": "q"}}
+{"op": "quality.inventory", "schema": 1, "args": {"path": "/tmp/mw-shadow-opaque/knowledge/legacy"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "q", "query": "visiblemarker"}}
+{"op": "ontology.search", "schema": 1, "args": {"project": "q", "query": "omittedmarker"}}
+{"op": "quality.scan", "schema": 1, "args": {"project": "q"}}
+{"op": "list", "schema": 1, "args": {"kind": "quality_baseline"}}
+{"op": "project.refresh", "schema": 1, "args": {"project": "q", "expected": "<<0:result.rev>>"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "q"}}

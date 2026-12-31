@@ -85,6 +85,11 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   not recorded. Count them with
   `jq -r '"\(.op) \(.reason)"' ~/.millwright.engine-fallbacks.jsonl | sort | uniq -c`.
 - `tests/engine_switch.rs` compares the built binary with `MW_ENGINE=python` on twin homes.
+- A new operation stays with Python (reason `unported`) until its owner lists it. After a merge
+  from main, `tools/pin-sources.py` names each port whose Python changed: port the change or keep
+  the affected operations out of `OWNER.ops` before the binary ships. Since 1.40.49,
+  `guardrail.look` and `guardrail.record` (engine/guardrail_look.py) are served by Python this way;
+  `guardrail.correct` and the kept-corrections logic (engine/guardrail_corrections.py) are ported.
 
 ## What stays Python
 

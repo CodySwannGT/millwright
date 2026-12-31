@@ -3,6 +3,7 @@
 //! `guardrail.choose`; `readiness` calls `coverage` and `mission`.
 
 use super::guardrail_answers::{self as answers, Context};
+use super::guardrail_corrections as corrections;
 use super::guardrail_history::breakages;
 use super::guardrail_inventory as inventory;
 use super::readiness_operations::result;
@@ -15,7 +16,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const OWNER: Owner = Owner {
     module: "guardrails",
-    ops: &["quality.guardrails", "guardrail.assess", "guardrail.choose"],
+    ops: &[
+        "quality.guardrails",
+        "guardrail.assess",
+        "guardrail.correct",
+        "guardrail.choose",
+    ],
     calls: &[],
     handle,
 };
@@ -960,7 +966,8 @@ pub fn report(c: &mut Store, p: &Value) -> Result<Value, Error> {
     }
     let mut out = json!({
         "schema": 1, "project": project, "index": state, "pins": pins, "advisory": true,
-        "areas": areas, "next": steps, "history": history, "changes": changes,
+        "areas": areas, "next": steps, "people": corrections::people(&areas)?,
+        "history": history, "changes": changes,
     });
     if let (Value::Object(out), Value::Object(rest)) = (&mut out, result) {
         for (k, v) in rest {
@@ -990,7 +997,12 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let (state, records, _, hints) = context(c, &p)?;
     let risks = risks(&records, &hints)?;
     if op == "guardrail.choose" {
-        return answers::choose(c, &p, a, &risks);
+        let areas = coverage(c, &p)?.0;
+        return answers::choose(c, &p, a, &risks, &areas);
+    }
+    if op == "guardrail.correct" {
+        let current = matches!(state.as_str(), "current" | "partial");
+        return corrections::correct(c, &p, a, current.then_some(&risks));
     }
     answers::assess(
         c,

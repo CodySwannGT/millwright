@@ -313,14 +313,16 @@ pub fn context(root: &Path, query: &Value) -> Result<Value, Error> {
         let [mode, _, oid, size] = fields.as_slice() else {
             return Err(Error::raised("ValueError"));
         };
-        let path = String::from_utf8_lossy(name).into_owned();
+        let Ok(path) = std::str::from_utf8(name).map(str::to_string) else {
+            skipped += 1;
+            continue;
+        };
         let Some(kind) = _kind(&path) else {
             continue;
         };
         let refused = !matches!(*mode, b"100644" | b"100755")
             || name.len() > 240
             || !path.chars().all(printable)
-            || path.contains('\u{fffd}')
             || QUALITY_PRIVATE.is_match(&path)
             || PRIVATE.is_match(&path)
             || int(size)? > MAX_FILE;
@@ -491,7 +493,13 @@ mod tests {
     }
 
     /// Build a git repository from `files` (path, bytes, executable) in one commit.
-    fn repository(dir: &Path, files: &[(String, Vec<u8>, bool)], links: &[(&str, &str)]) {
+    /// `raw` entries are staged by their Git name bytes, which the filesystem may not be able to hold.
+    fn repository(
+        dir: &Path,
+        files: &[(String, Vec<u8>, bool)],
+        links: &[(&str, &str)],
+        raw: &[(&[u8], &[u8])],
+    ) {
         use std::os::unix::fs::PermissionsExt;
         let git = |args: &[&str]| {
             let ok = Command::new("git")
@@ -531,6 +539,34 @@ mod tests {
             std::os::unix::fs::symlink(target, dir.join(name)).expect("symlink");
         }
         git(&["add", "-A"]);
+        for (name, data) in raw {
+            let blob = std::fs::write(dir.join(".raw"), data);
+            blob.expect("write");
+            let oid = Command::new("git")
+                .args(["hash-object", "-w", ".raw"])
+                .current_dir(dir)
+                .output()
+                .expect("git");
+            std::fs::remove_file(dir.join(".raw")).expect("remove");
+            let mut entry = b"100644 ".to_vec();
+            entry.extend_from_slice(oid.stdout.trim_ascii());
+            entry.push(b'\t');
+            entry.extend_from_slice(name);
+            entry.push(0);
+            let mut child = Command::new("git")
+                .args(["update-index", "--add", "-z", "--index-info"])
+                .current_dir(dir)
+                .stdin(Stdio::piped())
+                .spawn()
+                .expect("git");
+            child
+                .stdin
+                .take()
+                .expect("stdin")
+                .write_all(&entry)
+                .expect("entry");
+            assert!(child.wait().expect("git").success(), "index-info");
+        }
         git(&["commit", "-q", "-m", "fixture"]);
     }
 
@@ -583,6 +619,8 @@ mod tests {
             ),
             ("docs/bad\u{1}.md".into(), b"build".to_vec(), false),
             ("docs/latin.md".into(), b"caf\xe9 build\n".to_vec(), false),
+            // A real name with U+FFFD is a name like any other since 1.40.49.
+            file("docs/caf\u{fffd}.md", "replacement build\n"),
         ];
         for i in 0..50 {
             files.push(file(
@@ -593,13 +631,19 @@ mod tests {
         let work = Scratch::new("embed-context");
         let repo = work.0.join("repo");
         std::fs::create_dir_all(&repo).expect("dir");
-        repository(&repo, &files, &[("docs/link.md", "guide.md")]);
+        // A Git name that is not UTF-8 is skipped before it is read.
+        repository(
+            &repo,
+            &files,
+            &[("docs/link.md", "guide.md")],
+            &[(b"docs/caf\xe9 build.md", b"latin build\n")],
+        );
         let small = work.0.join("small");
         std::fs::create_dir_all(&small).expect("dir");
-        repository(&small, &[file("AGENTS.md", "Only rules.\n")], &[]);
+        repository(&small, &[file("AGENTS.md", "Only rules.\n")], &[], &[]);
         let empty = work.0.join("empty");
         std::fs::create_dir_all(&empty).expect("dir");
-        repository(&empty, &[file("src/lib.rs", "x\n")], &[]);
+        repository(&empty, &[file("src/lib.rs", "x\n")], &[], &[]);
         let fresh = work.0.join("fresh");
         std::fs::create_dir_all(fresh.join(".git")).expect("dir");
         let package = root();

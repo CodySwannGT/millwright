@@ -1565,9 +1565,13 @@ fn listing(p: &Value, repo: &str, revision: &str) -> Result<Listing, Error> {
         let [mode, kind, oid, size] = fields[..] else {
             return Err(Error::raised("ValueError"));
         };
-        let path = std::str::from_utf8(path)
-            .map_err(|_| Error::new(FALLBACK, "a path that is not UTF-8"))?
-            .to_string();
+        let Ok(path) = std::str::from_utf8(path).map(str::to_string) else {
+            // A packet travels between filesystems. List the exact name
+            // before opening the blob or trying a lossy filesystem path.
+            let hex: String = path.iter().map(|b| format!("{b:02x}")).collect();
+            skipped.push(format!("non-UTF-8 path (hex) {hex}"));
+            continue;
+        };
         let odd = path
             .split('/')
             .any(|part| matches!(part, "" | "." | ".." | ".git"));

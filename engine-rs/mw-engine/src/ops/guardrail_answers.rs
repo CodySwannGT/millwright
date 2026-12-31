@@ -5,6 +5,7 @@
 //! again on every read and adds what it enforces itself. It never infers an answer from a tool
 //! name, and no answer changes policy or readiness.
 
+use super::guardrail_corrections as corrections;
 use super::guardrail_questions::{self as questions, AREAS};
 use super::{assurance, delivery_cases, delivery_checks, quality, quality_inventory};
 use crate::py;
@@ -18,7 +19,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::LazyLock;
 
 pub const KIND: &str = "guardrail_answer";
-const STATES: [&str; 5] = ["covered", "partial", "missing", "unknown", "not_needed"];
+pub(crate) const STATES: [&str; 5] = ["covered", "partial", "missing", "unknown", "not_needed"];
 const IMPORTANCE: [&str; 3] = ["high", "medium", "low"];
 /// Seen by the factory, seen and reported by someone, written in the source, or only said.
 const GRADES: [&str; 4] = ["verified", "observed", "declared", "stated"];
@@ -27,9 +28,10 @@ const STEPS: [&str; 8] = [
 ];
 const PEOPLE: [&str; 3] = ["human", "agent", "unknown"];
 const CLOSED: [&str; 3] = ["cancelled", "rejected", "superseded"];
-const YEAR: i64 = 400 * 86400;
+pub(crate) const YEAR: i64 = 400 * 86400;
 const FILE: u64 = 1 << 20;
 const CUSTOM: usize = 64;
+pub const ITEMS: usize = 8;
 
 static QUESTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[a-z]+\.[a-z][a-z0-9-]{0,47}"));
 static REF: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\s@?#]"));
@@ -55,7 +57,7 @@ fn one_of(v: &Value, options: &[&str]) -> bool {
     options.iter().any(|o| is(v, o))
 }
 
-fn is_int(v: &Value) -> bool {
+pub(crate) fn is_int(v: &Value) -> bool {
     matches!(v, Value::Number(n) if n.is_i64() || n.is_u64())
 }
 
@@ -79,7 +81,7 @@ fn safe(v: &Value) -> Result<&str, Error> {
 }
 
 /// `_text(value, limit, code)`.
-fn text_value<'a>(value: &'a Value, limit: usize, code: &str) -> Result<&'a str, Error> {
+pub(crate) fn text_value<'a>(value: &'a Value, limit: usize, code: &str) -> Result<&'a str, Error> {
     let ok = match value {
         Value::String(s) => {
             text::strip(s) == s
@@ -398,128 +400,222 @@ fn member(set: &[Value], x: &Value) -> bool {
     set.iter().any(|y| py::eq(x, y))
 }
 
-/// `_survivors(c, p)`: checks with a planted fault that no later measurement has caught, on any
-/// revision. A later commit ends the credit for a pass. It does not repair a check that missed.
-/// Each case answers for itself, so one case passing cannot excuse another.
-fn survivors(c: &Store, p: &Value) -> Result<Vec<String>, Error> {
-    let mut required: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let empty = json!([]);
-    for (name, spec) in assurance::local_checks(py::at(p, "policy")?)? {
-        let cases = py::iterate(py::get(&spec, "cases", &empty)?)?;
-        required.insert(name, set_of(&cases)?);
-    }
-    let mut pending: BTreeSet<String> = required.keys().cloned().collect();
-    let mut outcomes: HashMap<String, Vec<(Value, Value)>> = HashMap::new();
-    let mut missed: BTreeSet<String> = BTreeSet::new();
+/// `_survivors(c, p, names)`: which of these checks missed a planted fault that no later
+/// measurement has caught, on any revision. A later commit ends the credit for a pass. It does not
+/// repair a check that missed. Each case answers for itself, so one case passing cannot excuse
+/// another. Renaming a check or taking it out of the policy does not repair it either.
+pub fn survivors(c: &Store, p: &Value, names: &BTreeSet<String>) -> Result<Vec<String>, Error> {
+    let specs = assurance::local_checks(py::at(p, "policy")?)?;
     let project = py::sql_param(py::at(p, "id")?)?;
-    let ids: Vec<String> = {
-        let mut stmt = c
-            .db()
-            .prepare(
-                "SELECT id FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?
-                               AND (data LIKE '%\"survived\"%' OR data LIKE '%\"detected\"%')
-                               ORDER BY rowid DESC LIMIT 24",
-            )
-            .map_err(py::sql_error)?;
-        let rows = stmt
-            .query_map(rusqlite::params![project], |r| r.get::<_, String>(0))
-            .map_err(py::sql_error)?;
-        rows.collect::<Result<_, _>>().map_err(py::sql_error)?
+    const KEPT: &str =
+        "FROM records WHERE kind='check_baseline' AND json_extract(data,'$.project')=?";
+    let recent: Vec<String> = if names.is_empty() {
+        Vec::new()
+    } else {
+        ids(
+            c,
+            &format!(
+                "SELECT id {KEPT} AND (instr(data,'\"survived\"') OR instr(data,'\"detected\"')) \
+                 ORDER BY rowid DESC LIMIT 24"
+            ),
+            std::slice::from_ref(&project),
+        )?
     };
-    for id in ids {
-        if pending.is_empty() {
-            break;
+    let mut loaded: HashMap<String, Value> = HashMap::new();
+    let mut results: BTreeMap<String, Vec<(Value, Value)>> =
+        names.iter().map(|n| (n.clone(), Vec::new())).collect();
+    let empty = json!({});
+    let none = json!([]);
+    let mut required: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+    for name in names {
+        let spec = specs.get(name).unwrap_or(&empty);
+        let cases = py::iterate(py::get(spec, "cases", &none)?)?;
+        required.insert(name.clone(), set_of(&cases)?);
+    }
+    let mut open_: BTreeSet<String> = BTreeSet::new();
+    for name in names {
+        let known = results.get_mut(name).expect("name");
+        if !measured(c, &recent, name, &required[name], known, &mut loaded)? {
+            open_.insert(name.clone());
         }
-        let baseline = c.need("check_baseline", &id)?;
-        let names: Vec<String> = pending.iter().cloned().collect();
-        for name in names {
-            let test = delivery_cases::single(&baseline, &json!(name))?;
-            if !py::truthy(&test) || py::truthy(py::get(&test, "cached", &Value::Null)?) {
-                continue;
-            }
-            let attempt = (|| -> Result<(Vec<Value>, Vec<Value>), Error> {
-                let measured = set_of(&py::iterate(py::get(&test, "expected", &empty)?)?)?;
-                let mut cases = required[&name].clone();
-                for m in &measured {
-                    if !member(&cases, m) {
-                        cases.push(m.clone());
-                    }
-                }
-                let mut failed = false;
-                cases.sort_by(|a, b| {
-                    py::cmp(a, b).unwrap_or_else(|| {
-                        failed = true;
-                        std::cmp::Ordering::Equal
-                    })
-                });
-                if failed {
-                    return Err(Error::raised("TypeError"));
-                }
-                let seen =
-                    delivery_cases::observe(&baseline, &json!({"check": name, "cases": cases}))?;
-                Ok((measured, seen))
-            })();
-            let (measured, seen) = match attempt {
-                Ok(v) => v,
-                Err(e) if caught_lookup(&e) => continue,
-                Err(e) => return Err(e),
-            };
-            let known = outcomes.entry(name.clone()).or_default();
-            for item in &seen {
-                let mutation = py::at(item, "mutation")?;
-                if one_of(mutation, &["survived", "detected"]) {
-                    let case = py::at(item, "case")?.clone();
-                    py::hashable(&case)?;
-                    if !known.iter().any(|(k, _)| py::eq(k, &case)) {
-                        known.push((case, mutation.clone()));
-                    }
-                }
-            }
-            let req = &required[&name];
-            let lookup = |case: &Value| known.iter().find(|(k, _)| py::eq(k, case)).map(|(_, v)| v);
-            if !req.is_empty() && req.iter().all(|r| lookup(r).is_some()) {
-                pending.remove(&name);
-                if req
-                    .iter()
-                    .any(|r| lookup(r).is_some_and(|v| is(v, "survived")))
+    }
+    // Recent runs may not have measured a check, so its last results can be further back. Only a
+    // miss matters there.
+    let mut owed: BTreeSet<String> = BTreeSet::new();
+    if !open_.is_empty() {
+        let sql = format!("SELECT data {KEPT} AND instr(data,'\"survived\"')");
+        let mut stmt = c.db().prepare(&sql).map_err(py::sql_error)?;
+        let mut rows = stmt
+            .query(rusqlite::params![project.clone()])
+            .map_err(py::sql_error)?;
+        while let Some(row) = rows.next().map_err(py::sql_error)? {
+            let data: String = row.get(0).map_err(py::sql_error)?;
+            for name in &open_ {
+                if !owed.contains(name)
+                    && data.contains(&py::dumps(&json!(name), &py::Dumps::default()))
                 {
-                    missed.insert(name.clone());
-                }
-            } else if !measured.is_empty() && {
-                let mut all = true;
-                for i in &seen {
-                    let case = py::at(i, "case")?;
-                    py::hashable(case)?;
-                    if member(&measured, case) && !is(py::at(i, "mutation")?, "detected") {
-                        all = false;
-                        break;
-                    }
-                }
-                all
-            } {
-                // Every case caught its fault here, so nothing older is still owed.
-                pending.remove(&name);
-                if known.iter().any(|(_, v)| is(v, "survived")) {
-                    missed.insert(name.clone());
+                    owed.insert(name.clone());
                 }
             }
+            if owed == open_ {
+                break;
+            }
         }
+    }
+    for name in &owed {
+        let quoted = py::dumps(&json!(name), &py::Dumps::default());
+        let older = ids(
+            c,
+            &format!("SELECT id {KEPT} AND instr(data,?) ORDER BY rowid DESC LIMIT 200"),
+            &[project.clone(), rusqlite::types::Value::Text(quoted)],
+        )?;
+        let older: Vec<String> = older.into_iter().filter(|i| !recent.contains(i)).collect();
+        let known = results.get_mut(name).expect("name");
+        measured(c, &older, name, &required[name], known, &mut loaded)?;
     }
     // A renamed or removed case has yet to prove anything. Until it does, the earlier miss stands.
-    for name in &pending {
-        if outcomes
-            .get(name)
-            .is_some_and(|known| known.iter().any(|(_, v)| is(v, "survived")))
-        {
-            missed.insert(name.clone());
+    let mut missed = Vec::new();
+    for (name, known) in &results {
+        let req = &required[name];
+        let lookup = |case: &Value| known.iter().find(|(k, _)| py::eq(k, case)).map(|(_, v)| v);
+        let survived = if !req.is_empty() && req.iter().all(|r| lookup(r).is_some()) {
+            req.iter()
+                .any(|r| lookup(r).is_some_and(|v| is(v, "survived")))
+        } else {
+            known.iter().any(|(_, v)| is(v, "survived"))
+        };
+        if survived {
+            missed.push(name.clone());
         }
     }
-    Ok(missed.into_iter().collect())
+    Ok(missed)
+}
+
+/// The `id` column of a query on `records`.
+fn ids(c: &Store, sql: &str, params: &[rusqlite::types::Value]) -> Result<Vec<String>, Error> {
+    let mut stmt = c.db().prepare(sql).map_err(py::sql_error)?;
+    let rows = stmt
+        .query_map(rusqlite::params_from_iter(params.iter()), |r| {
+            r.get::<_, String>(0)
+        })
+        .map_err(py::sql_error)?;
+    rows.collect::<Result<_, _>>().map_err(py::sql_error)
+}
+
+/// `_measured(c, baselines, name, required, known, loaded)`: collect each case's latest result,
+/// newest first. Say when nothing older could still matter.
+fn measured(
+    c: &Store,
+    baselines: &[String],
+    name: &str,
+    required: &[Value],
+    known: &mut Vec<(Value, Value)>,
+    loaded: &mut HashMap<String, Value>,
+) -> Result<bool, Error> {
+    let empty = json!([]);
+    for id in baselines {
+        if !loaded.contains_key(id) {
+            let baseline = c.need("check_baseline", id)?;
+            loaded.insert(id.clone(), baseline);
+        }
+        let baseline = &loaded[id];
+        let test = delivery_cases::single(baseline, &json!(name))?;
+        if !py::truthy(&test) || py::truthy(py::get(&test, "cached", &Value::Null)?) {
+            continue;
+        }
+        let attempt = (|| -> Result<(Vec<Value>, Vec<Value>), Error> {
+            let measured = set_of(&py::iterate(py::get(&test, "expected", &empty)?)?)?;
+            let mut cases = required.to_vec();
+            for m in &measured {
+                if !member(&cases, m) {
+                    cases.push(m.clone());
+                }
+            }
+            let mut failed = false;
+            cases.sort_by(|a, b| {
+                py::cmp(a, b).unwrap_or_else(|| {
+                    failed = true;
+                    std::cmp::Ordering::Equal
+                })
+            });
+            if failed {
+                return Err(Error::raised("TypeError"));
+            }
+            let seen = delivery_cases::observe(baseline, &json!({"check": name, "cases": cases}))?;
+            Ok((measured, seen))
+        })();
+        let (measured, seen) = match attempt {
+            Ok(v) => v,
+            Err(e) if caught_lookup(&e) => continue,
+            Err(e) => return Err(e),
+        };
+        for item in &seen {
+            let mutation = py::at(item, "mutation")?;
+            if one_of(mutation, &["survived", "detected"]) {
+                let case = py::at(item, "case")?.clone();
+                py::hashable(&case)?;
+                if !known.iter().any(|(k, _)| py::eq(k, &case)) {
+                    known.push((case, mutation.clone()));
+                }
+            }
+        }
+        if !required.is_empty()
+            && required
+                .iter()
+                .all(|r| known.iter().any(|(k, _)| py::eq(k, r)))
+        {
+            return Ok(true);
+        }
+        if !measured.is_empty() {
+            let mut all = true;
+            for i in &seen {
+                let case = py::at(i, "case")?;
+                py::hashable(case)?;
+                if member(&measured, case) && !is(py::at(i, "mutation")?, "detected") {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                // Every case caught its fault here, so nothing older is still owed.
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 /// `_private(path)`.
 pub fn private(path: &str) -> bool {
     delivery_checks::PRIVATE.is_match(path) || quality_inventory::PRIVATE.is_match(path)
+}
+
+/// `_citable(p, item)`: refuse a place that can never be evidence, before anything is read from it.
+pub fn citable(p: &Value, item: &Value) -> Result<(), Error> {
+    let path = text_value(
+        item.get("path").unwrap_or(&Value::Null),
+        400,
+        "invalid_evidence",
+    )?;
+    let repo = item.get("repo").unwrap_or(&Value::Null);
+    let line = item.get("line").unwrap_or(&Value::Null);
+    let ok = repo.is_string()
+        && py::within(py::at(p, "mirrors")?, repo)?
+        && is_int(line)
+        && py::lt(&json!(0), line)?
+        && !path.starts_with('/')
+        && !path
+            .split('/')
+            .any(|part| matches!(part, "" | "." | ".." | ".git"));
+    require(ok, "invalid_evidence", "")?;
+    let repo = repo.as_str().unwrap_or_default();
+    let empty = json!({});
+    let omitted = py::get(py::at(p, "policy")?, "omit_private", &empty)?;
+    require(
+        !private(path) && !py::within(omitted, &json!(format!("{repo}/{path}")))?,
+        "private_file",
+        "",
+    )
 }
 
 const SOURCE_FIELDS: [&str; 5] = ["kind", "line", "path", "repo", "revision"];
@@ -545,10 +641,11 @@ pub fn evidence(
     pins: &Map<String, Value>,
     items: &Value,
 ) -> Result<Vec<Value>, Error> {
+    let most = format!("Give at most {ITEMS} items.");
     let Value::Array(items) = items else {
-        return Err(Error::new("invalid_evidence", ""));
+        return Err(Error::new("invalid_evidence", most));
     };
-    require(items.len() <= 8, "invalid_evidence", "")?;
+    require(items.len() <= ITEMS, "invalid_evidence", &most)?;
     for item in items {
         let shape = match item {
             Value::Object(m) => match m.get("kind") {
@@ -562,26 +659,8 @@ pub fn evidence(
         require(shape, "invalid_evidence", "")?;
         let kind = item["kind"].as_str().unwrap_or_default();
         if kind == "source" {
-            let path = text_value(&item["path"], 400, "invalid_evidence")?;
-            let repo = &item["repo"];
-            let line = &item["line"];
-            let ok = repo.is_string()
-                && py::within(py::at(p, "mirrors")?, repo)?
-                && is_int(line)
-                && py::lt(&json!(0), line)?
-                && !path.starts_with('/')
-                && !path
-                    .split('/')
-                    .any(|part| matches!(part, "" | "." | ".." | ".git"));
-            require(ok, "invalid_evidence", "")?;
-            let repo = repo.as_str().unwrap_or_default();
-            let empty = json!({});
-            let omitted = py::get(py::at(p, "policy")?, "omit_private", &empty)?;
-            require(
-                !private(path) && !py::within(omitted, &json!(format!("{repo}/{path}")))?,
-                "private_file",
-                "",
-            )?;
+            citable(p, item)?;
+            let repo = item["repo"].as_str().unwrap_or_default();
             require(
                 py::eq(&item["revision"], pins.get(repo).unwrap_or(&Value::Null)),
                 "stale_source",
@@ -599,14 +678,18 @@ pub fn evidence(
                 && py::le(at, &json!(t + 30))?
                 && py::lt(&json!(t), until)?
                 && py::le(until, &py::add(at, &json!(YEAR))?)?;
-            require(ok, "invalid_evidence_dates", "")?;
+            require(
+                ok,
+                "invalid_evidence_dates",
+                "at is when it happened. until is still ahead and at most 400 days after at.",
+            )?;
             if kind == "run" {
                 let reference = text_value(&item["ref"], 300, "invalid_evidence")?;
                 require(
                     !REF.is_match(reference)
                         && one_of(&item["caught"], &["planted", "real", "nothing"]),
                     "invalid_evidence",
-                    "",
+                    "ref has no spaces, @, ? or #. caught is planted, real or nothing.",
                 )?;
             } else {
                 text_value(&item["note"], 300, "invalid_evidence")?;
@@ -634,11 +717,12 @@ pub fn evidence(
         })
         .collect();
     let (found, _) = lines(p, pins, &cited)?;
-    let missed = if items.iter().any(|i| is(&i["kind"], "check")) {
-        survivors(c, p)?
-    } else {
-        Vec::new()
-    };
+    let names: BTreeSet<String> = items
+        .iter()
+        .filter(|i| is(&i["kind"], "check"))
+        .map(|i| i["id"].as_str().unwrap_or_default().to_string())
+        .collect();
+    let missed = survivors(c, p, &names)?;
     let mut result = Vec::new();
     for item in items {
         let mut item = item.clone();
@@ -1025,7 +1109,11 @@ fn tools(records: &Value) -> Result<Tools, Error> {
 
 /// `_exposed(area, risks, since)`: whether the project took on a risk that bears on this area
 /// after the given time.
-fn exposed(area: &Value, risks: &BTreeSet<String>, since: &Value) -> Result<bool, Error> {
+pub(crate) fn exposed(
+    area: &Value,
+    risks: &BTreeSet<String>,
+    since: &Value,
+) -> Result<bool, Error> {
     let before = py::iterate(since)?;
     for risk in risks {
         if member(&before, &json!(risk)) {
@@ -1178,8 +1266,12 @@ pub fn view(
 ) -> Result<(Value, Vec<Value>), Error> {
     let pins = pins(p)?;
     let project = py::at(p, "id")?;
-    let mut rows: Vec<(String, Value)> = Vec::new();
+    let mut everyone = Vec::new();
     for r in c.all(KIND)? {
+        everyone.push(corrections::recall(c, Some(r))?.unwrap_or(Value::Null));
+    }
+    let mut rows: Vec<(String, Value)> = Vec::new();
+    for r in everyone.iter().cloned() {
         if !py::eq(py::at(&r, "project")?, project) {
             continue;
         }
@@ -1200,8 +1292,8 @@ pub fn view(
             replaced.push(v.clone());
         }
     }
+    let known = corrections::terms(&everyone, project)?;
     let mut cited: BTreeSet<Cited> = BTreeSet::new();
-    let mut checks = false;
     for (_, r) in &rows {
         for i in py::iterate(py::at(r, "evidence")?)? {
             if is(py::at(&i, "kind")?, "source") {
@@ -1213,17 +1305,6 @@ pub fn view(
                     _ => return Err(Error::new(FALLBACK, "citation is not text")),
                 }
             }
-        }
-    }
-    for (_, r) in &rows {
-        for i in py::iterate(py::at(r, "evidence")?)? {
-            if is(py::at(&i, "kind")?, "check") {
-                checks = true;
-                break;
-            }
-        }
-        if checks {
-            break;
         }
     }
     let (found, unreadable) = lines(p, &pins, &cited)?;
@@ -1238,8 +1319,10 @@ pub fn view(
         }
         places.found.insert(name, marks);
     }
+    let all_rows: Vec<Option<&Value>> = rows.iter().map(|(_, r)| Some(r)).collect();
+    let checks = corrections::cited(&all_rows)?;
     let registered = registered(p)?;
-    let missed = if checks { survivors(c, p)? } else { Vec::new() };
+    let missed = survivors(c, p, &checks)?;
     let mut controls: HashMap<String, Vec<Value>> = HashMap::new();
     for (_, row) in verified {
         let rule = py::at(row, "rule")?
@@ -1275,16 +1358,7 @@ pub fn view(
             let record = rows.iter().find(|(q, _)| *q == name).map(|(_, r)| r);
             let fixed = questions::question(&name);
             let empty = json!({});
-            let source = match record
-                .map(|r| py::get(r, "replaces", &Value::Null))
-                .transpose()?
-            {
-                Some(v) if py::truthy(v) => v
-                    .as_str()
-                    .ok_or_else(|| Error::new(FALLBACK, "replaced question is not text"))?
-                    .to_string(),
-                _ => name.clone(),
-            };
+            let source = corrections::subject(&name, record)?;
             let mut items = Vec::new();
             let none = json!([]);
             for i in py::iterate(py::get(record.unwrap_or(&empty), "evidence", &none)?)? {
@@ -1303,8 +1377,39 @@ pub fn view(
                 .map(|(_, rows)| rows.clone())
                 .unwrap_or_default();
             let leads = leads(&source, &tools);
-            let (state, mut reason, recheck) =
+            let (mut state, mut reason, recheck) =
                 settle(record, &items, !own.is_empty(), &leads, risks, current)?;
+            let found_state = state.clone();
+            let mut weighed = corrections::Weighed {
+                state: state.clone(),
+                standing: None,
+                said: Value::Null,
+                checked: true,
+            };
+            if let Some(r) = record {
+                let other = py::get(r, "replaces", &Value::Null)?;
+                let replaced = match other {
+                    Value::String(q) => rows.iter().find(|(n, _)| n == q).map(|(_, r)| r),
+                    _ => {
+                        py::hashable(other)?;
+                        None
+                    }
+                };
+                let area_value = json!(area);
+                let exposed_since = |since: &Value| -> Result<bool, Error> {
+                    Ok(current && exposed(&area_value, risks, since)?)
+                };
+                weighed = corrections::weigh(
+                    r,
+                    replaced,
+                    &items,
+                    &state,
+                    !own.is_empty(),
+                    &missed,
+                    &exposed_since,
+                )?;
+                state = weighed.state.clone();
+            }
             let choice = py::get(record.unwrap_or(&empty), "choice", &Value::Null)?.clone();
             let ticket = choice_ticket(c, &choice)?;
             let next = step(record, &state, &recheck, ticket.as_ref())?;
@@ -1312,6 +1417,7 @@ pub fn view(
                 reason = "work_finished".into();
             }
             let mut todo: Vec<&str> = next.into_iter().collect();
+            let standing = weighed.standing;
             // An open ticket needs an answer from a person even after the gap changed.
             let choice_or_empty = if py::truthy(&choice) { &choice } else { &empty };
             if next != Some("approve") && open(c, choice_or_empty)? {
@@ -1323,6 +1429,15 @@ pub fn view(
                     todo.push("approve");
                 }
             }
+            if !matches!(standing, None | Some("agrees" | "limited" | "unsupported")) {
+                let s = standing.unwrap_or_default();
+                reason = if corrections::ASK.contains(&s) {
+                    format!("person_{s}")
+                } else {
+                    "person_said".into()
+                };
+            }
+            let todo = corrections::steps(standing, weighed.checked, todo);
             let mut evidence = items.clone();
             evidence.extend(own.iter().cloned());
             // The factory's own partial cover cannot prove a wider claim that somebody only stated.
@@ -1331,13 +1446,24 @@ pub fn view(
             } else {
                 &evidence
             };
-            let seen_working = proof
-                .iter()
-                .any(|r| is(&r["status"], "holds") && one_of(&r["grade"], &GRADES[..2]));
-            let shown_ask = match (record, &fixed) {
-                (Some(r), None) => py::get(r, "ask", &Value::Null)?.clone(),
-                (_, Some(q)) => json!(q.ask),
-                (None, None) => return Err(Error::raised("KeyError")),
+            // What a person said is not proof, whatever else the agent saw working.
+            let seen_working = py::eq(&state, &found_state)
+                && proof
+                    .iter()
+                    .any(|r| is(&r["status"], "holds") && one_of(&r["grade"], &GRADES[..2]));
+            // An answer stands under the words it was given to, also when a built-in question now
+            // has its name.
+            let recorded_ask = match record {
+                Some(r) => py::get(r, "ask", &Value::Null)?.clone(),
+                None => Value::Null,
+            };
+            let shown_ask = if py::truthy(&recorded_ask) {
+                recorded_ask
+            } else {
+                match &fixed {
+                    Some(q) => json!(q.ask),
+                    None => return Err(Error::raised("KeyError")),
+                }
             };
             let mut question = json!({
                 "id": name, "ask": shown_ask, "state": state, "reason": reason,
@@ -1362,9 +1488,17 @@ pub fn view(
                 }
                 question["recorded"] = py::at(r, "state")?.clone();
                 question["at"] = py::at(r, "updated")?.clone();
+                if py::truthy(&weighed.said) {
+                    let mut said = weighed.said.clone();
+                    said["standing"] = json!(standing);
+                    question["said"] = said;
+                }
             } else {
                 let q = fixed.as_ref().ok_or_else(|| Error::raised("KeyError"))?;
                 question["examples"] = json!(q.examples);
+            }
+            if let Some(names) = known.get(&source).filter(|n| !n.is_empty()) {
+                question["look_for"] = json!(names);
             }
             list.push(question);
             for s in todo {
@@ -1532,7 +1666,12 @@ fn open(c: &Store, choice: &Value) -> Result<bool, Error> {
 }
 
 /// `_replacing(c, p, name, besides)`.
-fn replacing(c: &Store, p: &Value, name: &Value, besides: Option<&Value>) -> Result<bool, Error> {
+pub(crate) fn replacing(
+    c: &Store,
+    p: &Value,
+    name: &Value,
+    besides: Option<&Value>,
+) -> Result<bool, Error> {
     let none = Value::Null;
     let besides = besides.unwrap_or(&none);
     for r in c.all(KIND)? {
@@ -1653,7 +1792,7 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
     require(questions::is_area(&area), "unknown_area", &area)?;
     let state = &args["state"];
     let project = py::at(p, "id")?;
-    let prior = c.get(KIND, &key(project, name_value)?)?;
+    let prior = corrections::stored_answer(c, project, name_value)?;
     let empty = json!({});
     let prior_or = prior.as_ref().unwrap_or(&empty);
     let medium = json!("medium");
@@ -1671,16 +1810,18 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         "invalid_answer",
         "",
     )?;
-    let fixed = questions::question(&name).is_some();
-    let mut ask: Option<String> = None;
+    let starting = corrections::starting(&name, prior.as_ref());
+    let ask: Option<String>;
     let mut starter: Option<Value> = None;
-    if fixed {
+    if starting {
         require(
             !args.contains_key("ask") && !args.contains_key("replaces"),
             "fixed_question",
             "",
         )?;
         require(!replacing(c, p, name_value, None)?, "question_replaced", "")?;
+        // An older version that does not have this question needs its text to show the report at all.
+        ask = questions::question(&name).map(|q| q.ask.to_string());
     } else {
         let text = match args.get("ask") {
             Some(v) => v.clone(),
@@ -1695,10 +1836,20 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         };
         let valid = match &value {
             Value::Null => true,
-            Value::String(s) => questions::question(s).is_some_and(|q| q.area == area),
+            Value::String(s) => {
+                questions::question(s).is_some_and(|q| q.area == area)
+                    && corrections::starting(
+                        s,
+                        corrections::stored_answer(c, project, &value)?.as_ref(),
+                    )
+            }
             _ => false,
         };
-        require(valid, "invalid_replacement", "")?;
+        require(
+            valid,
+            "invalid_replacement",
+            "Only a starting question in the same area can be replaced.",
+        )?;
         require(
             value.is_null() || !replacing(c, p, &value, Some(name_value))?,
             "question_replaced",
@@ -1744,17 +1895,19 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         text_value(note, 300, "invalid_answer")?;
     }
     let why = text_value(&args["why"], 600, "invalid_answer")?;
-    let source = starter
-        .as_ref()
-        .and_then(Value::as_str)
-        .unwrap_or(&name)
-        .to_string();
+    let source = match starter.as_ref().and_then(Value::as_str) {
+        Some(s) => s.to_string(),
+        None => corrections::subject(&name, prior.as_ref())?,
+    };
     let mut data = json!({
         "project": project, "area": area, "question": name, "state": state, "why": why,
         "importance": importance, "evidence": evidence, "respondent_kind": respondent,
         "pins": pins, "risks": context.risks,
         "signals": signals(&leads(&source, &tools(context.records)?)),
     });
+    if starting {
+        data["starting"] = json!(true);
+    }
     if let Some(ask) = &ask {
         data["ask"] = json!(ask);
     }
@@ -1779,7 +1932,7 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
     let starter_value = starter.clone().unwrap_or(Value::Null);
     let fetch = |q: &Value| -> Result<Option<Value>, Error> {
         if py::truthy(q) && !py::eq(&starter_value, &before) {
-            c.get(KIND, &key(project, q)?)
+            corrections::stored_answer(c, project, q)
         } else {
             Ok(None)
         }
@@ -1802,10 +1955,24 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
     if let Some(choice) = decision(c, &area, state, context.risks, &[own, new.as_ref()])? {
         data["choice"] = choice;
     }
+    // What a person said about a starting question also speaks to the one that takes its place.
+    let replaced = match &starter {
+        Some(q) if py::truthy(q) => corrections::stored_answer(c, project, q)?,
+        _ => None,
+    };
+    let (data, spoken) = corrections::carry(prior.as_ref(), &data, replaced.as_ref())?;
     let Value::Object(data) = data else {
         return Err(Error::raised("TypeError"));
     };
-    c.put(KIND, &key(project, name_value)?, &data, expected(a)?)
+    let saved = c.put(KIND, &key(project, name_value)?, &data, expected(a)?)?;
+    if py::truthy(&spoken) {
+        corrections::pass_on(c, replaced.as_ref(), &|record: &Value| {
+            let mut out = record.clone();
+            out["said"] = corrections::kept(Some(record), &spoken)?;
+            Ok(out)
+        })?;
+    }
+    Ok(saved)
 }
 
 /// `work.submit(c, a)`.
@@ -1820,6 +1987,7 @@ pub fn choose(
     p: &Value,
     a: &Value,
     risks: &BTreeSet<String>,
+    areas: &Value,
 ) -> Result<Value, Error> {
     let Value::Object(args) = a else {
         return Err(Error::raised("TypeError"));
@@ -1847,6 +2015,7 @@ pub fn choose(
     require(args["question"].is_string(), "invalid_question", "")?;
     let project = py::at(p, "id")?;
     let record = c.need(KIND, &key(project, &args["question"])?)?;
+    let record = corrections::recall(c, Some(record))?.unwrap_or(Value::Null);
     require(
         py::eq(py::at(&record, "rev")?, &args["expected"]),
         "stale_revision",
@@ -1857,8 +2026,22 @@ pub fn choose(
         "question_replaced",
         "",
     )?;
+    // Go by what the report shows, which includes what a person said since.
+    let mut shown = None;
+    for q in py::iterate(py::at(
+        py::value::getitem_value(areas, py::at(&record, "area")?)?,
+        "questions",
+    )?)? {
+        if py::eq(py::at(&q, "id")?, py::at(&record, "question")?) {
+            shown = Some(py::at(&q, "state")?.clone());
+            break;
+        }
+    }
+    // `next(...)` without a default.
+    let shown = shown.ok_or_else(|| Error::raised("StopIteration"))?;
     require(
-        one_of(py::at(&record, "state")?, &["missing", "partial"]),
+        one_of(py::at(&record, "state")?, &["missing", "partial"])
+            && !one_of(&shown, &["covered", "not_needed"]),
         "no_open_gap",
         "",
     )?;

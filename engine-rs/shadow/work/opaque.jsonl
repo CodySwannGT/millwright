@@ -1,0 +1,5 @@
+{"op": "record", "schema": 1, "args": {"kind": "fixture", "id": "ids"}}
+{"op": "claim", "schema": 1, "args": {"ticket": "<<0:result.ticket>>", "expected": "<<0:result.rev>>"}}
+{"op": "list", "schema": 1, "args": {"kind": "reservation"}}
+{"op": "list", "schema": 1, "args": {"kind": "attempt"}}
+{"op": "explain", "schema": 1, "args": {"ticket": "<<0:result.ticket>>"}}

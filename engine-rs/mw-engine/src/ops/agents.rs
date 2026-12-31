@@ -24,7 +24,7 @@ use super::Owner;
 use super::delivery_checks as checks;
 use super::github_app::{pure_path, realpath};
 use super::replay_bundle::b64encode;
-use super::{economy, knowledge, response_edits, scopes, worker_io};
+use super::{delivery_inputs, economy, knowledge, response_edits, scopes, worker_io};
 use crate::py::{self, Dumps};
 use mw_core::{canonical, digest, sha256_hex};
 use mw_store::{Error, FALLBACK, Store, now, require, uid};
@@ -187,23 +187,24 @@ fn exact_limit(v: &Value) -> Result<i128, Error> {
 // ---- Files ----------------------------------------------------------------------------------
 
 /// One path `Path(root).rglob("*")` yields, with its POSIX path relative to the root.
+/// `utf8` is false when this name, or a folder above it, is not UTF-8 (`rel` is then lossy).
 struct Entry {
     path: PathBuf,
     rel: String,
+    utf8: bool,
 }
 
 /// `os.scandir(path)`, materialized as Python's globber does; an unreadable folder has no entries.
-fn scandir(dir: &Path, rel: &str) -> Result<Vec<(Entry, bool)>, Error> {
+fn scandir(dir: &Path, rel: &str, utf8: bool) -> Result<Vec<(Entry, bool)>, Error> {
     let Ok(reader) = fs::read_dir(dir) else {
         return Ok(Vec::new());
     };
     let mut out = Vec::new();
     for entry in reader {
         let Ok(entry) = entry else { continue };
-        let name = entry.file_name();
-        let Some(name) = name.to_str() else {
-            return Err(Error::new(FALLBACK, "file name that is not UTF-8"));
-        };
+        let os_name = entry.file_name();
+        let name = os_name.to_string_lossy();
+        let utf8 = utf8 && os_name.to_str().is_some();
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
         let rel = if rel.is_empty() {
             name.to_string()
@@ -214,6 +215,7 @@ fn scandir(dir: &Path, rel: &str) -> Result<Vec<(Entry, bool)>, Error> {
             Entry {
                 path: entry.path(),
                 rel,
+                utf8,
             },
             is_dir,
         ));
@@ -225,15 +227,18 @@ fn scandir(dir: &Path, rel: &str) -> Result<Vec<(Entry, bool)>, Error> {
 /// each folder taken from the stack lists the entries of each subfolder in turn and pushes it.
 struct Walk {
     queue: VecDeque<Entry>,
-    stack: Vec<(PathBuf, String)>,
+    stack: Vec<(PathBuf, String, bool)>,
 }
 
 impl Walk {
     fn new(root: &Path) -> Result<Walk, Error> {
-        let queue = scandir(root, "")?.into_iter().map(|(e, _)| e).collect();
+        let queue = scandir(root, "", true)?
+            .into_iter()
+            .map(|(e, _)| e)
+            .collect();
         Ok(Walk {
             queue,
-            stack: vec![(root.to_path_buf(), String::new())],
+            stack: vec![(root.to_path_buf(), String::new(), true)],
         })
     }
 
@@ -242,14 +247,14 @@ impl Walk {
             if let Some(e) = self.queue.pop_front() {
                 return Ok(Some(e));
             }
-            let Some((dir, rel)) = self.stack.pop() else {
+            let Some((dir, rel, utf8)) = self.stack.pop() else {
                 return Ok(None);
             };
-            for (entry, is_dir) in scandir(&dir, &rel)? {
+            for (entry, is_dir) in scandir(&dir, &rel, utf8)? {
                 if is_dir {
-                    let children = scandir(&entry.path, &entry.rel)?;
+                    let children = scandir(&entry.path, &entry.rel, entry.utf8)?;
                     self.queue.extend(children.into_iter().map(|(e, _)| e));
-                    self.stack.push((entry.path, entry.rel));
+                    self.stack.push((entry.path, entry.rel, entry.utf8));
                 }
             }
         }
@@ -280,6 +285,10 @@ pub fn tree(paths: &Value, c: Option<&Store>, limit: &Value) -> Result<Value, Er
         let root = folder(dir)?;
         let mut walk = Walk::new(&root)?;
         while let Some(e) = walk.next()? {
+            // `delivery_inputs.path_text(os.fsencode(...))`: no lossy name stands in for a real one.
+            if !e.utf8 {
+                delivery_inputs::path_text(e.path.as_os_str().as_bytes())?;
+            }
             let rel = &e.rel;
             if rel == ".git" {
                 continue;
@@ -1897,6 +1906,9 @@ fn transfer_files(ws: &Value) -> Result<Map<String, Value>, Error> {
     for (n, path) in items(at(ws, "paths")?)? {
         let mut walk = Walk::new(&folder(path)?)?;
         while let Some(e) = walk.next()? {
+            if !e.utf8 {
+                return Err(Error::new(FALLBACK, "file name that is not UTF-8"));
+            }
             let name = e.path.file_name().map(|s| s.as_bytes() == b".git");
             if fs::metadata(&e.path).is_ok_and(|m| m.is_file()) && name != Some(true) {
                 let data = fs::read(&e.path).map_err(os)?;

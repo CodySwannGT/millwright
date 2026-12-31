@@ -699,7 +699,12 @@ fn checkout_floor(c: &Store, t: &Value) -> Result<Value, Error> {
             if line.is_empty() {
                 continue;
             }
-            let head = line.split(|b| *b == b'\t').next().unwrap_or(line);
+            let Some(tab) = line.iter().position(|b| *b == b'\t') else {
+                return Err(Error::raised("ValueError"));
+            };
+            let (head, path) = (&line[..tab], &line[tab + 1..]);
+            // A reservation is only useful if checkout can represent the whole tree.
+            super::delivery_inputs::path_text(path)?;
             let length = head
                 .split(|b| b.is_ascii_whitespace() || *b == 0x0b)
                 .rfind(|w| !w.is_empty())
