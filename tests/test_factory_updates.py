@@ -2259,11 +2259,15 @@ class SignedFeed(unittest.TestCase):
         vars(args).update(kw)
         return self.installer.reconcile(args, self.prefix)
 
-    def feed(self, sequence, *, family="millwright 1.40", source=b"step", dirty=False, windows=False):
+    def feed(self, sequence, *, family="millwright 1.40", source=b"step", dirty=False, windows=False, lanes=False):
         import tarfile
         release = self.installer
         data = {"engine/work.py": source, "scripts/supervise.py": b"watch", "docs/changes": str(sequence).encode(),
                 "bin/millwright": b"launcher"}
+        if lanes:
+            for name in ("core", "lanes", "ops", "backup_snapshot"):
+                source_path = "engine/" + name + ".py"
+                data[source_path] = (ROOT / source_path).read_bytes()
         if windows:
             for name in ("scripts/release.py", "scripts/update_host.py"):
                 data[name] = (ROOT / name).read_bytes()

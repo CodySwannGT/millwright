@@ -198,6 +198,19 @@ class Answers(Case):
         with self.code("invalid_replacement"):
             self.answer(area + ".other", "missing", ask="Do all apps share parts?", replaces=name)
 
+    def test_a_question_somebody_added_under_a_name_that_is_now_built_in_keeps_its_answer(self):
+        # Kept from 1.40.49 under its released name. Since #280 the question also stays the project's own
+        # after a later answer, instead of turning into the built-in one.
+        self.start()
+        with patch.dict(QUESTIONS):
+            del QUESTIONS["running.cause"]
+            self.answer("running.cause", "covered", ask="Can we tell what went wrong?", evidence=[self.ran()])
+        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
+                         ("covered", "Can we tell what went wrong?"))
+        self.answer("running.cause", "missing", expected=1)
+        self.assertEqual((self.question("running.cause")["state"], self.question("running.cause")["ask"]),
+                         ("missing", "Can we tell what went wrong?"))
+
     def test_a_projects_own_question_stays_that_question_when_its_name_becomes_a_built_in_one(self):
         self.taken("code.parts", "code", "code.unused")
 
