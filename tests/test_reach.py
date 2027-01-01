@@ -419,6 +419,7 @@ class Out(Sending):
         place = lambda: work.placement(self.c, self.c.need("project", "one"), t)
         self.resting()
         self.assertEqual(place(), ([], None))
+        self.assertEqual(self.c.call("explain", dict(ticket="one-1", preview=True))["route"]["profile"], "second")
         self.resting("writer", "second")
         self.assertEqual((place()[0], place()[1]["id"]), (["agent_limit"], "far"))
 
