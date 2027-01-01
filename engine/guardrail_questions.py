@@ -73,6 +73,8 @@ AREAS = {
                   ["logs", "error tracking", "tracing one request through the system",
                    "a safe look at the running system"]),
         "recovery": ("Could we get the data back, and has anyone tried?", ["backups", "restore drills"]),
+        "outcome": ("Would we know if a change made things better or worse for the people who use it?",
+                    ["how many finish what they came for", "support requests", "sales", "a regular survey"]),
     }),
     "context": ("Would an agent new to this project know what it needs to?", {
         "newcomer": ("Could someone new finish real work here without guessing wrong?",

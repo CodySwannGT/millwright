@@ -12,6 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
+import guardrail_outcome as outcome
 from guardrail_questions import AREAS, CONTROLS, EFFECTS, HISTORY, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
 import host_settings
 import quality_inventory
@@ -32,9 +33,10 @@ FILE = 1 << 20
 CUSTOM = 64
 
 
-def _text(value, limit, code="invalid_answer"):
+def _text(value, limit, code="invalid_answer", name="A text here"):
     require(isinstance(value, str) and value.strip() == value and 0 < len(value) <= limit
-            and value.isprintable() and not delivery_checks.SECRET.search(value.encode()), code)
+            and value.isprintable() and not delivery_checks.SECRET.search(value.encode()), code,
+            f"{name} takes 1 to {limit} characters on one line, without a credential.")
     return value
 
 
@@ -476,9 +478,13 @@ def view(c, p, index, records, verified, risks):
             source = corrections.subject(name, record)
             items = [_observe(i, pins, lines, registered, controls, missed, settings) for i in (record or {}).get("evidence", [])]
             own = factory.get(source, [])
+            measured = outcome.rows(c, p, record) if record and source == outcome.QUESTION else []
             leads = _leads(source, tools, hosted)
             state, reason, recheck = _settle(record, items, own, leads, risks, current,
                                              p.get("joined", {}).keys() & pins.keys())
+            if measured and state != "not_needed":
+                state, reason = outcome.settle(state, measured)
+            own = [*own, *measured]
             found_, standing, said, checked = state, None, None, True
             if record:
                 state, standing, said, checked = corrections.weigh(
@@ -486,7 +492,8 @@ def view(c, p, index, records, verified, risks):
                     lambda since: current and _exposed(area, risks, since))
             choice = (record or {}).get("choice")
             ticket = c.get("ticket", choice["ticket"]) if choice and choice.get("ticket") else None
-            step = _step(record, state, recheck, ticket)
+            # mission.status already says what an objective needs. Asking here as well would be the same work twice.
+            step = _step(record, state, recheck, ticket) if not measured or ticket else None
             if step == "recheck" and not recheck:
                 reason = "work_finished"
             todo = [step] if step else []
@@ -506,7 +513,7 @@ def view(c, p, index, records, verified, risks):
                 when=_when(evidence),
                 # What a person said is not proof, whatever else the agent saw working.
                 seen_working=state == found_ and any(
-                    r["status"] == "holds" and r["grade"] in GRADES[:2] for r in proof),
+                    r["status"] == "holds" and r["grade"] in GRADES[:2] for r in [*proof, *measured]),
                 revision=record["rev"] if record else 0)
             if record:
                 question.update({k: record[k] for k in ("why", "importance", "respondent_kind", "options", "ask_client",
@@ -572,17 +579,21 @@ def _places(rows):
     return places
 
 
-def _options(items, pipeline=False):
+def _options(p, items, about):
     require(isinstance(items, list) and 1 <= len(items) <= 5, "invalid_options")
     for item in items:
-        require(not pipeline or isinstance(item, dict) and item.get("effect") in tuple(EFFECTS), "invalid_options",
+        require(about not in RESULTS or isinstance(item, dict) and item.get("effect") in tuple(EFFECTS), "invalid_options",
                 "effect says what happens to the checks before a release: " + ", ".join(EFFECTS) + ".")
-        require(isinstance(item, dict)
-                and set(item) == {"id", "title", "tradeoffs", "spending"} | ({"effect"} if pipeline else set())
+        more = ({"effect"} if about in RESULTS else
+                {"measure"} if about == outcome.QUESTION and isinstance(item, dict) and "measure" in item else set())
+        require(isinstance(item, dict) and set(item) == {"id", "title", "tradeoffs", "spending"} | more
                 and item["spending"] in ("none", "required", "unknown") and safe(item["id"]) != "none",
-                "invalid_options")
-        _text(item["title"], 120, "invalid_options")
-        _text(item["tradeoffs"], 400, "invalid_options")
+                "invalid_options", "An option has id, title, tradeoffs and spending (none, required or unknown)"
+                + "".join(f", and {name}" for name in sorted(more)) + ". Its id is not none.")
+        for field, limit in (("title", 120), ("tradeoffs", 600)):
+            _text(item[field], limit, "invalid_options", field)
+        if "measure" in more:
+            outcome.check(p, item, _text)
     require(len({item["id"] for item in items}) == len(items), "invalid_options")
     return items
 
@@ -615,7 +626,7 @@ def assess(c, p, a, context, shown=None, repos=None):
     `repos` names the repositories it was given. The answer says nothing about one that joined the project meanwhile.
     """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
-                       "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
+                       "ask_client", "respondent_kind", "expected", "objectives"} and {"question", "state", "why"} <= set(a),
             "invalid_answer")
     name = a["question"]
     require(isinstance(name, str) and re.fullmatch(r"[a-z]+\.[a-z][a-z0-9-]{0,47}", name), "invalid_question")
@@ -663,13 +674,15 @@ def assess(c, p, a, context, shown=None, repos=None):
         state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
-        _options(a["options"], (name if starting else starter) in RESULTS)
+        _options(p, a["options"], name if starting else starter)
+    about = starter or corrections.subject(name, prior)
+    require("objectives" not in a or about == outcome.QUESTION, "invalid_answer", "objectives goes with " + outcome.QUESTION + ".")
     if "ask_client" in a:
-        _text(a["ask_client"], 300)
-    data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
+        _text(a["ask_client"], 300, name="ask_client")
+    data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600, name="why"),
                 importance=importance, evidence=evidence, respondent_kind=a.get("respondent_kind", "unknown"),
                 pins=pins, risks=sorted(risks),
-                signals=_signals(_leads(starter or corrections.subject(name, prior), _tools(records),
+                signals=_signals(_leads(about, _tools(records),
                                         host_settings.leads(host_settings.current(c, p) if shown is None else shown))))
     if starting:
         data["starting"] = True
@@ -680,6 +693,11 @@ def assess(c, p, a, context, shown=None, repos=None):
         options = a.get("options", (prior or {}).get("options"))
         if options:
             data["options"] = options
+    objectives = outcome.listed(c, p, a["objectives"]) if "objectives" in a else (prior or {}).get("objectives")
+    # What the owner picked stays, whoever looks again.
+    for field, value in (("objectives", objectives), ("picked", (prior or {}).get("picked"))):
+        if value:
+            data[field] = value
     before = (prior or {}).get("replaces")
     old, new = (stored(c, p, q) if q and starter != before else None for q in (before, starter))
     # A starting question that comes back takes its own decision with it.
@@ -728,7 +746,7 @@ def _pipeline(c, p, offer, checks):
 
 
 def choose(c, p, a, risks, areas):
-    """Record the client's pick. It opens unapproved work and changes nothing else."""
+    """Record the client's pick. A measure with today's value becomes an objective. Anything else opens unapproved work."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
                                                             "respondent_kind"}
             and type(a["expected"]) is int and a.get("respondent_kind", "unknown") in PEOPLE, "invalid_choice")
@@ -745,15 +763,20 @@ def choose(c, p, a, risks, areas):
                   risks=sorted({*record["risks"], *risks}))
     if "why" in a:
         choice["why"] = _text(a["why"], 600, "invalid_choice")
-    if a["option"] != "none":
+    offer = next((o for o in record.get("options", []) if o["id"] == a["option"]), None)
+    require(offer or a["option"] == "none", "unknown_option")
+    if offer and "baseline" in offer.get("measure", {}):
+        choice.update(offer=offer, objective=outcome.accept(c, p, offer))
+        record = dict(record, picked=[*record.get("picked", []), choice["objective"]])
+    elif offer:
         import work
 
-        offer = next((o for o in record.get("options", []) if o["id"] == a["option"]), None)
-        require(offer, "unknown_option")
         checks = corrections.subject(record["question"], record) in RESULTS
         extra, shows = _pipeline(c, p, offer, checks)
         if not checks:
             shows = ["Show the result on this project, including a bad case that is stopped where one applies", *shows]
+        if "measure" in offer:
+            extra += " Find today's value first. Then offer this measure again with it as baseline: " + canonical(offer["measure"])
         ask = record.get("ask") or QUESTIONS[record["question"]]["ask"]
         spending = {"required": " This option needs spending. Get that approved separately before any cost.",
                     "unknown": " Establish the cost first. Get any spending approved separately."}

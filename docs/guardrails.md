@@ -175,7 +175,7 @@ Version 1.40.46 and older do not know corrections. When an update is rolled back
 
 **Report.** Lead with the gaps that matter to this project. Say what is covered and whether anyone has seen it work. Do not read the client the whole list. Formal verification can suit a payments ledger and waste money on a brochure site.
 
-**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
+**Offer.** For a gap the client cares about, record up to five `options` with the next `guardrail.assess`. Each has an `id`, `title`, `tradeoffs` (at most 600 characters) and `spending` (`none`, `required` or `unknown`). Then record the client's pick:
 
 ```sh
 millwright guardrail.choose '{"project":"portal","question":"load.capacity","option":"nightly","expected":2,"respondent_kind":"human"}'
@@ -184,6 +184,33 @@ millwright guardrail.choose '{"project":"portal","question":"load.capacity","opt
 A pick opens one unapproved ticket. `next` shows `approve` until someone authorizes or cancels it, then `wait`. Recording the pick does not approve the work, change policy or permit spending. Use `none` when the client declines. The gap stays visible and stops asking for attention. Low-importance gaps are counted and stay out of `next` unless the client picks an option.
 
 Looking again keeps the client's decision. An open ticket stays attached until it closes, even if the options are reworded or the question is replaced. A decline lasts until the client picks something else, the need is covered or the project takes on a new risk that bears on it.
+
+### Would we know if a change made things better?
+
+A project can have every safeguard and still nothing to improve against. `running.outcome` asks whether anyone would notice that a change made the product better or worse for the people who use it. Product analytics, support requests, sales or a regular survey can all answer it.
+
+The agent looks first and does the work. It says what is measured already, and proposes one to three measures that fit what the product is for. A number that is only collected, with nothing to compare it with or nobody looking, is `partial`. `not_needed` is a fine answer, for example for a tool that three colleagues use.
+
+A proposal is one of the `options` and also has a `measure`:
+
+```json
+{"id":"finished-bookings","title":"More people finish the booking they started",
+ "tradeoffs":"Fits what the product is for. The events exist since May.","spending":"none",
+ "measure":{"metric":"booked","denominator":"started","cohort":"web","source":"events table, src/track.py",
+  "window":86400,"min_sample":200,"baseline":0.31,"guardrails":{"cancelled":20},
+  "privacy":"Counts only, no names","stop":"More cancellations than allowed"}}
+```
+
+`guardrails` is the counterweight: what must not get worse meanwhile. A measure without one is refused, because one number alone can always be made to look good. The limit is a number of counted cases and not a share, so it has to fit `min_sample`. `baseline` is today's value. The agent leaves it out when it could not read it.
+
+The owner only says which measure matters, with `guardrail.choose`:
+
+- **With a baseline,** the measure becomes the [objective](economy.md#objectives-and-local-feedback) `PROJECT-ID`, for example `portal-finished-bookings`. Nobody enters it again. Change it later with `objective.set`.
+- **Without one,** the pick opens a ticket to find today's value first.
+
+From then on the objective answers the question: `partial` while there are too few numbers, and `covered` once it is measured, also when the result is worse than wanted. `mission status` says the same and names what is still missing. If the project already has an objective that says how people are doing, list its ID in `objectives` with the answer. One about the code or its checks does not count.
+
+None of this lets anyone read a client's numbers or add tracking to a product. That needs the client's permission.
 
 ### Questions are open
 
