@@ -772,7 +772,8 @@ fn stat_tuple(st: &libc::stat) -> [i64; 10] {
         i64::from(st.st_mode),
         st.st_ino as i64,
         st.st_dev as i64,
-        i64::from(st.st_nlink),
+        // u16 on macOS, u64 on Linux.
+        st.st_nlink as i64,
         i64::from(st.st_uid),
         i64::from(st.st_gid),
         st.st_size,
