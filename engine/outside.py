@@ -18,7 +18,7 @@ import known
 import ticket_notice
 import ticket_start
 import trackers
-from core import digest, now, require, safe
+from core import Error, digest, now, require, safe
 from operations import OUTSIDE as OPS
 
 SOURCE, USED = "outside", "outside_used"
@@ -136,8 +136,8 @@ def used(c):
         c.put(USED, c.place["outside"], dict(at=now()))
         if c.snapshot:
             c.unlock()
-    except sqlite3.OperationalError:
-        pass
+    except (sqlite3.OperationalError, Error):
+        pass  # Another controller may have taken over in the meantime. The answer is still good.
 
 
 def _project(c, a):
