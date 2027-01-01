@@ -69,6 +69,9 @@ def invoke(q, *, timer=False):
             return dict(r, result=pressure, next="Free unprotected storage and run health again.")
     storage_preview = op == "workspace.storage" and "approve" not in a
     snapshot = not restricted and "request" not in q and (op in ("record", "list", "backup.receipt") or storage_preview)
+    # Somebody outside may ask long questions. They read beside the factory's work and never hold it up.
+    outsider = restricted and str(q.get("token", "")).startswith("outside:")
+    snapshot = snapshot or outsider and "request" not in q and op in ("outside.ask", "outside.projects", "outside.tickets")
     c = Context(home, req, op == "setup", snapshot=snapshot)
     r.update(instance=c.instance)
     try:
@@ -77,7 +80,7 @@ def invoke(q, *, timer=False):
             import access
 
             access.authorize(c, q["token"], op, a)
-        elif restricted and str(q.get("token", "")).startswith("outside:"):
+        elif outsider:
             import outside
 
             outside.authorize(c, q["token"], op)
@@ -137,6 +140,8 @@ def invoke(q, *, timer=False):
         )
         if isinstance(result, dict):
             r["evidence"] = result.get("evidence", [])
+        if outsider:
+            outside.used(c)
         if c.db.in_transaction and not c.snapshot:
             if (
                 op
