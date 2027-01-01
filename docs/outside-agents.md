@@ -19,7 +19,7 @@ A ticket from a key is an ordinary ticket of the team. It starts by itself when 
 
 No key approves anything, answers for a person, changes a setting or sees another project. The owner's own operations are refused.
 
-What an agent reads here leaves the factory and may stay with its tool. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. So are signs that nobody can see, because whoever approves a ticket must see all that an agent will read. `left_out` in the answer says so. A ticket's text, its budget and who works on it are not shown.
+What an agent reads here leaves the factory and may stay with its tool. Every key shows the titles of all tickets in its projects, also of those that fix a security hole. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. So are signs that nobody can see, because whoever approves a ticket must see all that an agent will read. `left_out` in the answer says so. A ticket's text, its budget and who works on it are not shown.
 
 ## 1. Make a key
 
