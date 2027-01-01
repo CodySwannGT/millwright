@@ -39,6 +39,8 @@ To change the approval, send it again with `expected` set to the current revisio
 
 `examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. `waits_until` is there while the agent rests at its limit, and says when it is tried again. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
+**How credentials are looked after.** Two questions under `secrets` ask whether a leaked credential would be caught. A third asks whether anyone knows where each credential is kept, who or what can use it, and how to replace it. A project can stop every leak and still share one key between its pipeline and its agents that never ends and that nobody knows how to replace. No product is required. A vault, a gateway or access that ends by itself can each be enough. Much of this leaves no trace in the source, so expect one plain question for a person. The report never holds a credential, its name or its address.
+
 **How the project's own checks really ran.** The source shows which checks exist. It does not show that one takes hours, or that one has failed for weeks while changes kept merging. Two questions ask about that: whether the checks finish quickly enough to keep up with the work, and whether somebody acts when one fails. Without a result to go by, both stay `unknown`.
 
 When the project's [GitHub App](operator.md) may already read checks, the factory reads the last eight weeks by itself before an examination, at most once a day. `guardrail.history` does it now. Otherwise use your own GitHub login. The command shows the summary first and keeps it only with `--record`:
