@@ -32,9 +32,20 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 
 - An agent counts when it is enrolled, authorized, not expired, may do `implementation`, and is not limited to other projects. If the project's policy lists `profiles`, only those count.
 - An agent that costs money for each run counts only when the ticket's own budget covers it.
-- If one has used up its quota, the next one takes over.
+- If one has used up its quota, the next one takes over. If all have, the tickets [wait and go on by themselves](#when-an-agent-reaches-its-limit).
 - If there is none, the ticket waits with `no_agent`. It goes on by itself as soon as there is one. A [worker on another machine](control.md) that the project's policy lists under `workers` can take it in the meantime. If the project has an agent, such a worker is refused this ticket.
 - A `profile` or `profiles` on the ticket decides instead. So does a change that the ticket brings along in `edits`. A ticket that the owner approved on its own is given to nobody by this rule.
+
+## When an agent reaches its limit
+
+A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
+
+- The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again. `status` lists the agents that rest under `agents_at_limit`.
+- Work that already runs with this agent goes on.
+- When you change the agent, for example with another sign-in, it is tried at once.
+- After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
+- Two cases still wait for a person with the state `suspended`: the draft could not be saved, or it was advice that somebody asked for.
 
 ## Limits
 
@@ -43,7 +54,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 | `ticket_seconds` | 3600 | The most work one ticket may ask for |
 | `ticket_cash` | 0 | The most money one ticket may ask for |
 | `day_tickets` | 20 | Tickets started in any 24 hours |
-| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them |
+| `day_seconds` | 28800 | Work in any 24 hours, with the time reserved for running work. Work that began earlier counts with the part that falls into them. Time in which a ticket [waits for others](execution.md#several-tickets-at-once) is no work and does not count |
 | `day_cash` | 0 | Money in any 24 hours, counted in full while any part of the work falls into them |
 | `chain` | 3 | How many tickets may come out of one another |
 
