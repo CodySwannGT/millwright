@@ -53,12 +53,12 @@ class Case(shared.Case):
         root = Path(r["output"])
         return {str(f.relative_to(root)): f.read_text() for f in root.rglob("*") if f.is_file()}
 
-    def finished(self, message, older=False, **files):
+    def finished(self, message, older=False, at=None, **files):
         for name, text in files.items():
             (self.src / name).write_text(text)
         git(self.src, "add", ".")
         self.minutes = getattr(self, "minutes", 0) + 1
-        with patch.dict(os.environ, GIT_COMMITTER_DATE=f"2026-01-01T00:{60 - self.minutes}:00Z" if older else ""):
+        with patch.dict(os.environ, GIT_COMMITTER_DATE=at or f"2026-01-01T0{'0' if older else '1'}:{59 - self.minutes if older else self.minutes:02}:00Z"):
             git(self.src, "commit", "-qm", message)
         self.refresh()
         self.done.append(git(self.src, "rev-parse", "HEAD"))
@@ -150,8 +150,17 @@ class Past(Case):
             return [(row["names"][0], row.get("task")) for row in found], named, total
         with patch.multiple(intake_past, COMMITS=1, OF_ONE=2):
             self.assertEqual(seen(tasks), ([("#8", "merge"), ("#7", "merge"), ("#1", "old")], 3, 1))
+            self.assertEqual(seen(tasks[:2])[0], seen(tasks)[0])
             self.assertEqual(seen([dict(id="gone", repo="src", done="1" * 40)]), ([("#8", None)], 1, 1))
             self.assertEqual(seen([dict(id="other", repo="else", done=old)]), ([("#8", None)], 1, 1))
+        # Many commits can have one and the same time. Then they stay in the order of the history.
+        for n in range(20, 26):
+            self.finished(f"At once {n} (#{n})", at="2026-02-01T00:00:00Z", **{"b" + str(n): "1"})
+        last = self.done[-6:][::-1]
+        with patch.multiple(intake_past, COMMITS=1, OF_ONE=6):
+            self.assertEqual(seen([dict(id="all", repo="src", done=last[0], holds=last)])[0], [(f"#{n}", "all") for n in range(25, 19, -1)])
+        p = dict(p, branch="before")
+        git(Path(p["mirrors"]["src"]), "update-ref", "refs/heads/before", steps[0])
         with patch.multiple(intake_past, CHANGES=4, OF_ONE=2):
             self.assertEqual(seen(tasks[1:2])[0], [("#8", "merge"), ("#7", "merge"), ("#6", None), ("#5", None)])
 

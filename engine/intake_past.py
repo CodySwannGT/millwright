@@ -90,7 +90,8 @@ def changes(p, tasks=()):
             unreadable.append(repo)
             continue
         total += len(found)
-        if older := sorted(first.keys() - {revision for revision, _, _ in found}):
+        seen = {revision for revision, _, _ in found}
+        if older := [revision for revision in first if revision not in seen]:
             try:
                 found += _log(mirror, "--no-walk", *older)
             except UNREADABLE:
