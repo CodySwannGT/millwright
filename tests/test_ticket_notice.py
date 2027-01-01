@@ -127,7 +127,7 @@ class Notice(shared.Local.__mro__[1]):
         for text, left in (("pass" "word: swordfish is in config.js", "password: [left out] is in config.js"),
                            ('DB_PASS' 'WORD="letmein"', 'DB_PASSWORD="[left out]"'), ("Reset password: the link is broken", None),
                            ("The password field has no label", None), ("pass" "code=0000", "passcode=[left out]")):
-            self.assertEqual(ticket_notice._hidden(text), left or text)
+            self.assertEqual(ticket_notice.hidden(text), left or text)
 
     def test_what_a_strangers_ticket_led_to_waits_for_its_own_yes(self):
         self.set()

@@ -26,6 +26,8 @@ An agent-first software factory that takes work from a ticket to a verified rele
 
 **[Enroll a workload](docs/operator.md#enroll-a-workload).** Preview `millwright enroll OWNER/REPO --factory NAME`. The preview helps to decide whether the project [needs its own factory](docs/operator.md#one-factory-or-several). Choose who triages GitHub issues for an existing project. The factory takes all by default, or you can share triage using a label. Approve the pinned plan to set up private checkouts, mirrors, project knowledge and source inventory. Use `--check` to verify the result. [Connect GitHub](docs/factory-github.md) separately.
 
+**[Let other agents ask](docs/outside-agents.md).** Agents in a chat channel, an editor or a planning tool can ask what the factory knows and open tickets, over MCP or plain HTTPS. Each place has its own key. Off until you start it.
+
 **[Deploy independent AWS components](docs/aws-deployment.md).** Choose existing infrastructure or provision a Control Tower member, private network, factory or Linux CI host separately. Use `millwright ci baseline OWNER/REPO` to compare GitHub Actions performance before changing runners. Hosted CI remains supported. Add [private factory access](docs/factory-access.md) with optional Rex and Tailscale independently of CI.
 
 **[Work directly in your editor or terminal](docs/embedded.md).** Start `claude`, `codex` or `agy` in this checkout or a newly created project. The local Millwright skill and project instructions travel with Git. No daemon or Millwright installation is needed for ordinary coding. For an existing project, preview the integration with `millwright embed plan`.

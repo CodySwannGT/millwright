@@ -57,7 +57,8 @@ _HIDDEN = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u
                      "\U000e0000-\U000e007f]")
 # Common shapes only. A person still has to keep credentials out of what they write.
 _KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY|\bxox[abeoprs]-[A-Za-z0-9-]{10,}|\bgithub_pat_\w{20,}"
-                  r"|\bgh[opsur]_\w{30,}|\bglpat-[\w-]{16,}|\bAIza[\w-]{30,}|\b[rs]k_live_\w{10,}")
+                  r"|\bgh[opsur]_\w{30,}|\bglpat-[\w-]{16,}|\bAIza[\w-]{30,}|\b[rs]k_live_\w{10,}"
+                  r"|\b(?:outside|inspect):[0-9a-f]{64}")
 # Ordinary code and its fixtures hold these too, so a patch may. What someone writes down may not.
 _CREDENTIAL = re.compile(
     r"(?i)(?<![a-z0-9])((?:pass(?:word|wd|phrase|code)|pwd|token|secret|(?:api|access|secret|private|signing)[ _-]?key)"
