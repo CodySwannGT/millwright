@@ -84,12 +84,16 @@ class Recovery(Case):
             self.lose(name)
 
     def recover(self, later=0, how=work.recover):
-        """As the service does it: each pass is a process of its own, and the one before has ended. `later` seconds have
-        passed since then."""
+        """As the service does it: each pass is a process of its own, and the one before has ended. For a ticket that rests,
+        `later` seconds have passed since then."""
         for x in self.c.all("attempt"):
             if x["state"] == "active":
                 gone = dict(driver=self.gone) if x["driver"] == os.getpid() else {}
-                past = dict(waiting=x["waiting"] - later, faults=dict(x["faults"], again=x["faults"]["again"] - later)) if "faults" in x else {}
+                past = {}
+                if x.get("faults", {}).get("again"):
+                    past = {k: x[k] - later for k in ("started", "expires", "reserved_until", "waiting")}
+                    past.update(waits=[[a - later, b - later] for a, b in x.get("waits", [])],
+                                faults=dict(x["faults"], again=x["faults"]["again"] - later))
                 self.c.put("attempt", x["id"], dict(x, **gone, **past))
         return how(self.c)
 
@@ -150,7 +154,54 @@ class Recovery(Case):
         shown = lambda: self.c.call("explain", dict(ticket="one-1"))["waits_until"]
         self.assertEqual(shown(), self.x()["faults"]["again"])
         self.recover(60, lambda c: work.recover(c, drive=False))
-        self.assertEqual((work._lost(self.c), shown(), full()), (True, None, True))
+        self.assertEqual((work._lost(self.c), shown()), (True, None))
+
+    def test_after_a_pause_it_waits_for_a_place_like_any_other_ticket(self):
+        """However long that takes, and also when somebody asks. Nothing runs beyond the places."""
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=1))
+        x = self.x("two")
+        self.c.put("attempt", x["id"], dict(x, driver=os.getppid()))  # Its process works on and has the only place.
+        with self.failing(delivery, "reconcile", KeyError("x"), times=1):
+            self.recover()
+        end = lambda: work.ends(self.x(), work.now()) - work.now()
+        left, seen = end(), self.x()["faults"]
+        for later, how in ((60, work.recover), (86400, work.recover), (0, lambda c: work.recover(c, early=True))):
+            self.assertEqual(self.recover(later, how), [])
+            self.assertEqual((self.states(), self.x()["faults"]["times"]), (["verifying", "verifying"], 1))
+            self.assertFalse(work._lost(self.c))  # The service starts no process for it either.
+            self.assertAlmostEqual(end(), left, delta=5)
+        self.assertLess(self.x()["faults"]["again"], seen["again"])
+        # Another ticket cannot have the place that it takes now.
+        self.c.put("attempt", x["id"], dict(self.x("two"), driver=self.gone, state="suspended"))
+        self.assertTrue(work._lost(self.c))
+        taken = []
+        real = delivery.reconcile
+        with patch.object(delivery, "reconcile", lambda *a, **k: taken.append(work.placement(
+                self.c, self.c.need("project", "two"), self.t("two"))[0]) or real(*a, **k)):
+            self.recover()
+        self.assertEqual((self.t("one")["state"], "capacity" in taken[0]), ("completed", True))
+
+    def test_another_process_may_have_taken_it_up_meanwhile(self):
+        """Going on with one ticket takes long, and the list of this pass is old by then."""
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=3))
+        self.c.put("worker", "local", dict(self.c.need("worker", "local"), slots=3))
+        x = self.x()
+        self.c.put("attempt", x["id"], dict(x, faults=dict(state="verifying", times=1, again=1), waiting=1))
+        first, real = [], work.settle
+
+        def settle(c, key, drive):
+            if not first:
+                first.append(key)
+                for id in {self.x()["id"], self.x("two")["id"]} - {key}:
+                    other = c.need("attempt", id)
+                    c.put("attempt", id, dict(other, driver=os.getppid(), **({"faults": dict(other["faults"], again=None)} if "faults" in other else {})))
+                return []
+            return real(c, key, drive)
+        with patch.object(work, "settle", settle), patch.object(self.c, "all", lambda kind, real=self.c.all: sorted(
+                real(kind), key=lambda r: "faults" in r) if kind == "attempt" else real(kind)):
+            work.recover(self.c)
+        self.assertEqual((self.x()["state"], self.x()["driver"], self.x()["faults"]["again"]), ("active", os.getppid(), None))
+        self.assertEqual(self.c.all("fault"), [])
 
     def test_the_service_starts_another_ticket_during_a_pause(self):
         repo(self.root / "three", {"page": "old\n"})
@@ -164,7 +215,7 @@ class Recovery(Case):
         with patch.object(work, "recover"):
             self.assertEqual(self.c.call("tick", {}), dict(state="working", start=True))
             x = self.x()
-            self.c.put("attempt", x["id"], dict(x, driver=os.getppid(), faults=dict(x["faults"], again=0)))
+            self.c.put("attempt", x["id"], dict(x, driver=os.getppid(), faults=dict(x["faults"], again=None)))
             self.assertEqual(self.c.call("tick", {})["start"], False)
 
     def test_a_changed_rule_ends_it_also_during_a_pause(self):

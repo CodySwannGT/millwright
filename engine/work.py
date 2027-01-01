@@ -294,7 +294,7 @@ def placement(c, p, t, worker="local", reads=None, moves=None):
     """What keeps this machine from one more session, and the other machine that takes it instead."""
     reads = reads or _QueueReads(c)
     s, w = c.need("system", "instance"), c.need("worker", worker)
-    here = [a for a in reads.active if not reach.out(a) and not faults.paused(a)]
+    here = [a for a in reads.active if not reach.out(a) and not faults.rests(a)]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
     full = [name for name, yes in (
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
@@ -1152,10 +1152,18 @@ def follow(c, t):
         require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
 
 
+def returns(c, x, early=False):
+    """Whether an attempt that rests takes a place again. After its pause it waits for a free one like any other ticket."""
+    if faults.until(x) and not early:
+        return False
+    t = c.need("ticket", x["ticket"])
+    return not placement(c, c.need("project", t["project"]), t, moves=False)[0]
+
+
 def _lost(c):
     """Whether a ticket's process ended in the middle of its work."""
     for x in c.all("attempt"):
-        if x["state"] == "active" and x.get("automatic") and not working(x) and not faults.paused(x):
+        if x["state"] == "active" and x.get("automatic") and not working(x) and (not faults.rests(x) or returns(c, x)):
             t = c.need("ticket", x["ticket"])
             # There the process has done its part. Only the owner's publication goes on from it.
             if not (t["state"] == "integrating" and t.get("review_target")):
@@ -1340,14 +1348,14 @@ def settle(c, key, drive):
 
 def recover(c, *, drive=True, early=False):
     """Settle what was interrupted. Without `drive`, leave the work that can go on to `dispatch`. A ticket that failed in a
-    way nobody expected gets its next try after a pause, or now with `early`."""
+    way nobody expected gets its next try after a pause, or now with `early`, as soon as a place is free."""
     import economy_trials
 
     # Reconcile lost comparisons even when paused or dispatch has first use of the slot.
     faults.step(c, economy_trials.reconcile_parents)
     recovered = []
     gone = {x["id"]: x for x in c.all("attempt") if x["state"] == "active" and x.get("automatic")
-            and not x.get("launching") and not alive(x["driver"]) and (early or not faults.paused(x))} if drive else {}
+            and not x.get("launching") and not alive(x["driver"])} if drive else {}
     # Of several, first end every check. Otherwise one ticket of a project waits for the check of another one,
     # and that only ends when its own turn to recover comes.
     for proof in checking(c, now()) if len(gone) > 1 else ():
@@ -1358,8 +1366,12 @@ def recover(c, *, drive=True, early=False):
     for x in c.all("attempt"):
         if x["state"] != "active":
             continue
-        # During the pause it does not go on, but a hold or a changed rule still ends it at once.
-        rests = faults.paused(x) and not early
+        with faults.apart(c, "ticket", x["ticket"]) as failed:
+            x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
+            if drive and faults.rests(x) and not alive(x["driver"]) and returns(c, x, early):
+                x = c.put("attempt", x["id"], dict(x, faults=dict(x["faults"], again=None)))
+        # While it rests it does not go on, but a hold or a changed rule still ends it at once.
+        rests = bool(failed) or faults.rests(x)
         with faults.apart(c, "ticket", x["ticket"]) as failed:
             recovered += settle(c, x["id"], drive and not rests)
         x = c.need("attempt", x["id"])
@@ -1687,7 +1699,7 @@ def handle(c, op, a):
             faults.step(c, ticket_voice.schedule)
             eligible = []
             reads = _QueueReads(c)
-            here = [a for a in reads.active if a["worker"] == "local" and not faults.paused(a)]
+            here = [a for a in reads.active if a["worker"] == "local" and not faults.rests(a)]
             busy = service and any(map(working, here))
             full = (busy and sum(not reach.out(a) for a in here) >= min(s["slots"], c.need("worker", "local")["slots"])
                     and not reach.waiting(c, reads.active))

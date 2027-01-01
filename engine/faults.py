@@ -39,13 +39,14 @@ def pause(x, state):
 
 
 def until(x):
-    """When this attempt gets its next try, if it waits for one. It takes no place from others meanwhile."""
-    again = x.get("faults", {}).get("again", 0)
+    """When the pause of this attempt ends. None when it has none, or when it is over."""
+    again = x.get("faults", {}).get("again") or 0
     return again if x.get("state") == "active" and again > now() else None
 
 
-def paused(x):
-    return until(x) is not None
+def rests(x):
+    """Whether this attempt gave its place to others after an error. That lasts until it takes one again."""
+    return x["state"] == "active" and bool(x.get("faults", {}).get("again"))
 
 
 def reason(e):
