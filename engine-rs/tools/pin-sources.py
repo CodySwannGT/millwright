@@ -24,6 +24,9 @@ CLI = {
     "src/gateway.rs": ["scripts/gateway.py", "scripts/gateway_remote.py"],
     "src/mcp.rs": ["examples/product/mcp_stdio.py"],
     "src/operator.rs": ["scripts/operator_agent.py"],
+    "src/enroll.rs": ["scripts/enroll.py", "scripts/factory_common.py", "scripts/factory_login.py"],
+    "src/enroll/github.rs": ["scripts/enroll_github.py"],
+    "src/enroll/placement.rs": ["scripts/enroll_placement.py"],
 }
 
 

@@ -24,6 +24,7 @@ use std::{fs, thread};
 
 mod collect;
 pub use collect::main as collect_main;
+pub(crate) use collect::same;
 
 const MAX_RUNS: i128 = 100;
 const RUN: &str = "id,run_attempt,status,conclusion,path,updated_at,repository_id:.repository.id,repo:.repository.full_name";
@@ -40,7 +41,7 @@ const BASELINE_JOB: &str = concat!(
 
 /// How a Python exception would leave the script.
 #[derive(Debug)]
-enum Fail {
+pub(crate) enum Fail {
     /// `factory_common.Invalid(reason)`.
     Invalid(String),
     /// `ci_outcomes.CoverageGap`.
@@ -51,7 +52,7 @@ enum Fail {
     Raised(&'static str),
 }
 
-type R<T> = Result<T, Fail>;
+pub(crate) type R<T> = Result<T, Fail>;
 
 impl From<mw_store::Error> for Fail {
     fn from(e: mw_store::Error) -> Self {
@@ -96,7 +97,7 @@ fn dumps(v: &Value) -> String {
 }
 
 /// `factory_common.encode`: sorted keys, no spaces, ASCII.
-fn encode(v: &Value) -> Vec<u8> {
+pub(crate) fn encode(v: &Value) -> Vec<u8> {
     py::dumps(
         v,
         &Dumps {
@@ -108,7 +109,7 @@ fn encode(v: &Value) -> Vec<u8> {
     .into_bytes()
 }
 
-fn sha(data: &[u8]) -> String {
+pub(crate) fn sha(data: &[u8]) -> String {
     Sha256::digest(data)
         .iter()
         .map(|b| format!("{b:02x}"))
@@ -1094,7 +1095,7 @@ fn sample(a: &Args, o: &Value, cache: &Value) -> R<Sample> {
 }
 
 /// `factory_common.directory()`: the private operator home.
-fn directory() -> R<PathBuf> {
+pub(crate) fn directory() -> R<PathBuf> {
     let path = match std::env::var_os("MW_OPERATOR_HOME") {
         Some(p) => PathBuf::from(p),
         None => home().join(".millwright-operator"),
@@ -1106,7 +1107,7 @@ fn directory() -> R<PathBuf> {
 }
 
 /// `Path.home()`: `HOME`, else the password database.
-fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     if let Some(h) = std::env::var_os("HOME") {
         return PathBuf::from(h);
     }
@@ -1122,7 +1123,7 @@ fn home() -> PathBuf {
 }
 
 /// `Path.mkdir(mode, parents=parents, exist_ok=True)`.
-fn mkdir(path: &Path, mode: u32, parents: bool) -> R<()> {
+pub(crate) fn mkdir(path: &Path, mode: u32, parents: bool) -> R<()> {
     match fs::DirBuilder::new().mode(mode).create(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound && parents => {
@@ -1138,7 +1139,7 @@ fn mkdir(path: &Path, mode: u32, parents: bool) -> R<()> {
 }
 
 /// `factory_common.private(path)`.
-fn private(path: &Path) -> R<()> {
+pub(crate) fn private(path: &Path) -> R<()> {
     let s = fs::symlink_metadata(path).map_err(|_| raised("OSError"))?;
     // SAFETY: getuid cannot fail.
     let uid = unsafe { libc::getuid() };
@@ -1149,7 +1150,7 @@ fn private(path: &Path) -> R<()> {
 }
 
 /// `factory_common.lock(path)`: an exclusive `flock` on the folder, held until dropped.
-fn lock(path: &Path) -> R<fs::File> {
+pub(crate) fn lock(path: &Path) -> R<fs::File> {
     let f = fs::OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
@@ -1164,7 +1165,7 @@ fn lock(path: &Path) -> R<fs::File> {
 }
 
 /// Any object in the tree that repeats a key: `object_pairs_hook=unique` refuses it.
-fn repeats(j: &pyjson::J) -> bool {
+pub(crate) fn repeats(j: &pyjson::J) -> bool {
     let mut stack = vec![j];
     while let Some(j) = stack.pop() {
         match j {
@@ -1200,7 +1201,7 @@ fn read(path: &Path) -> R<Value> {
 
 /// `factory_common.save(path, data)`: a private temporary file in the same folder, synced, then
 /// renamed over the path.
-fn save(path: &Path, data: &[u8]) -> R<()> {
+pub(crate) fn save(path: &Path, data: &[u8]) -> R<()> {
     let folder = path.parent().ok_or(raised("OSError"))?;
     for n in 0..100u32 {
         let nanos = SystemTime::now()

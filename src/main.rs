@@ -19,6 +19,7 @@ use std::{
 mod argparse;
 mod ci;
 mod engine;
+mod enroll;
 mod evidence;
 mod gateway;
 mod mcp;
@@ -348,6 +349,18 @@ fn run() -> Result<bool> {
                     }
                     return Ok(code == 0);
                 }
+                // A value Rust cannot hold exactly goes to the script before any effect.
+                "enroll.py" => match enroll::main(&root()?, &words[skip..]) {
+                    Ok(code) => {
+                        // Python exits 2 on a refusal or a usage error, as the script does.
+                        if code > 1 {
+                            std::io::stdout().flush()?;
+                            std::process::exit(code.into());
+                        }
+                        return Ok(code == 0);
+                    }
+                    Err(why) => engine::record(&home(), "enroll", why),
+                },
                 // A command line Rust does not reproduce goes to the script before any effect.
                 "session.py" => match session::main(&words[skip..]) {
                     Ok(ok) => return Ok(ok),
@@ -381,6 +394,18 @@ fn run() -> Result<bool> {
             ))
         {
             cmd.env_remove("MW_HOME");
+        }
+        if matches!(script, "enroll.py" | "ci_collect.py") {
+            // Their Rust ports exit 2 on a refusal or a usage error, as the scripts do: so does
+            // the script itself here, under MW_ENGINE=python or after a fallback.
+            let status = cmd.status()?;
+            match status.code() {
+                Some(code) if code > 1 => {
+                    std::io::stdout().flush()?;
+                    std::process::exit(code);
+                }
+                _ => return Ok(status.success()),
+            }
         }
         if words[0] == "gateway" {
             // Stop the actual socket owner when an operator terminates the service.

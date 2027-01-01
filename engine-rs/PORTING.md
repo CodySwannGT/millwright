@@ -132,6 +132,12 @@ that removes the Python engine. That release's entry must tell auditors and oper
 - `ci collect` trusts only `SSL_CERT_FILE` when it is set; OpenSSL also read its default
   directory then. It refuses a GitHub page holding an integer past 64 bits, NaN, a lone surrogate or
   nesting deeper than 512, which the script read, and keeps a `Retry-After` past 2**63 as 2**63 - 1.
+- `millwright enroll` and `millwright ci collect` exit 2 on a refusal or a usage error, as their
+  scripts do; through the CLI they exited 1 before the port. A usage error of `enroll` prints
+  the usage line with a message that names no argument.
+- `millwright enroll --create-private`: a creation reply holding a value past 64 bits, NaN or a
+  lone surrogate leaves the receipt pending (`github_creation_unknown_check_github`), so the next
+  approval reconciles with GitHub; the script recorded the repository. GitHub sends no such reply.
 - Where the two engines still differ in refusal order or error text, the Rust behaviour is the
   specification from that release on.
 
@@ -219,7 +225,31 @@ that removes the Python engine. That release's entry must tell auditors and oper
   `MW_DEBUG_CONNECT`, which only debug builds read, so the test runs the debug binary: it builds
   one with `cargo build --locked` in the checkout, or fails saying how. A package has no
   target/debug, so the file is not named test_*: installed acceptance, which discovers test_*.py,
-  never collects it, and CI runs it by name in the smoke list. Differentials run the scripts on Python
+  never collects it, and CI runs it by name in the smoke list. `millwright enroll` runs
+  `src/enroll.rs`, `src/enroll/github.rs` and `src/enroll/placement.rs` (from `scripts/enroll.py`,
+  `enroll_github.py`, `enroll_placement.py` and the parts of `factory_common.py` and
+  `factory_login.py` they use; `MW_ENGINE=python` still runs the script): the registered factory's
+  configuration, sources from paths or GitHub (`gh api --include`, with its header and status
+  rules), placement advice, the packet bundles, `--branch-rules`, `--create-private` with its
+  receipt, and preview, approval and replay through `scripts/enroll_host.py`, which stays Python
+  and runs on the host as before (`python3 -IB`, over `ssh` for a registered factory). Values are
+  read as exact JSON. Before any effect (the creation receipt, the host's apply or recovery), a
+  file, `gh` reply or host reply that serde cannot hold exactly (an integer past 64 bits, NaN, a
+  lone surrogate, a reason that is not text) sends the command to the script, with a line in the
+  fallback record. After one, the same reply is refused: a creation reply becomes
+  `github_creation_unknown_check_github` with the receipt left pending, so the next approval
+  reconciles with GitHub, where Python kept the repository; a host reply becomes
+  `operator_input_or_transport_error`. Host replies to apply and recovery are printed as the host
+  wrote them. `src/argparse.rs` gains choices, a `nargs="*"` positional and textwrap's hyphen
+  breaks for this parser's help. Refusals and usage errors exit 2 under either engine, as the
+  script does; through the CLI they exited 1 before. `tests/test_enroll_engines.py` rebuilds each
+  state at one path for both engines, with a stand-in `gh` (a scripted GitHub), a `git` that maps
+  GitHub URLs to local bare repositories, and an `ssh` that runs the host script here, and
+  compares output, exit, every `gh`, `git` and `ssh` call with what `ssh` was sent, and the files
+  left in the operator home, on help, usage errors, each refusal, registrations, local and `ssh`
+  preview, approval, replay and check, GitHub sources and placement, branch rules, private
+  creation, preserved assets, issue ownership (the terminal question included), reference
+  recovery and the fallbacks. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.
