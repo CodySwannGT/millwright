@@ -143,12 +143,12 @@ class Room(shared.Case):
         self.assertEqual(self.short(), [("processor", 3, 3, 30), ("disk", 3, 3, 48)])
 
     def test_other_work_for_a_day_or_two_changes_nothing_and_what_comes_back_does(self):
-        for bad in ((3,), (0, 6)):
-            with self.subTest(bad):
+        for days, bad in ((7, (3,)), (7, (0, 6)), (3, (1,)), (3, (0, 2)), (4, (2, 3))):
+            with self.subTest(days=days, bad=bad):
                 self.c.delete("telemetry", "machine")
-                for n in range(7):
+                for n in range(days):
                     self.day(processor=.9 if n in bad else 0)
-                self.assertEqual(self.report()["state"], "ready")
+                self.assertEqual(self.report(), dict(state="ready", days=days))
         self.c.delete("telemetry", "machine")
         for n in range(7):
             self.day(processor=.5 if n in (0, 3, 6) else 0)
@@ -169,6 +169,7 @@ class Room(shared.Case):
         self.day(disk=.9)
         found = self.report()
         self.assertEqual((found["state"], found["days"], "short" in found, "3 days" in found["next"]), ("unknown", 2, False, True))
+        self.assertNotIn("not_shown", found)  # The system shows all of it. Only the days are missing.
         self.day(disk=.9)
         self.assertEqual(self.report()["state"], "short")
         # A day with hardly any work says nothing either.
@@ -197,6 +198,18 @@ class Room(shared.Case):
         found = self.report()
         self.assertEqual((found["state"], found["not_shown"]), ("unknown", ["processor", "memory", "disk"]))
 
+    def test_what_was_measured_on_too_few_days_is_not_covered_by_ready(self):
+        full = self.show
+        self.show = lambda: (full(), (self.proc / "pressure/io").unlink())
+        self.day()
+        self.show = full
+        self.show()
+        self.day(disk=.9)
+        self.day(disk=.9)
+        self.assertEqual(self.report(), dict(state="ready", days=3, not_shown=["disk"]))
+        self.day(disk=.9)
+        self.assertEqual(self.short(), [("disk", 3, 3, 108)])
+
     def test_a_mac_shows_its_load_and_says_what_is_missing(self):
         with patch.object(machine_room.sys, "platform", "darwin"), patch.object(machine_room.os, "cpu_count", lambda: 10):
             for load, state in ((8, "ready"), (20, "short")):
@@ -207,6 +220,14 @@ class Room(shared.Case):
                     found = self.report()
                     self.assertEqual((found["state"], found["not_shown"]), (state, ["memory", "disk"]))
             self.assertEqual(self.short(), [("processor", 3, 3, 60)])  # Twice as much as fits: everything takes twice as long.
+            # It shows only what is now, so the time between two looks gets what lies between them.
+            self.c.delete("telemetry", "machine")
+            self.busy = True
+            for load in (20, 0, 0):
+                with patch.object(machine_room.os, "getloadavg", lambda: (load, 0, 0)):
+                    self.step()
+            day, = self.c.need("telemetry", "machine")["days"].values()
+            self.assertEqual((day["worked"], day["processor"]), (2 * STEP, STEP / 4))
 
     def test_only_time_in_which_the_factory_works_counts(self):
         for _ in range(4):
@@ -247,6 +268,9 @@ class Room(shared.Case):
         for _ in range(12):
             self.day()
         self.assertEqual(len(self.c.need("telemetry", "machine")["days"]), 7)
+        self.assertEqual(self.report()["days"], 7)
+        self.at += DAY  # Without work nobody takes the oldest day off. It does not count all the same.
+        self.assertEqual(self.report()["days"], 6)
         before = self.c.need("telemetry", "machine")["rev"]
         self.step()
         self.assertEqual(self.c.need("telemetry", "machine")["rev"], before)
@@ -269,6 +293,14 @@ class Room(shared.Case):
                     for stage in ("expected", "started", "empty"):
                         self.c.call("schedule.record", dict(id=job, stage=stage, time=self.at, **({"due": self.at} if stage == "expected" else {})))
                 self.assertEqual(self.c.db.execute("select id from events where kind='telemetry' order by seq desc").fetchone()[0], "scheduler")
+                before = self.c.need("telemetry", "machine")["rev"]
+                for later in (1, STEP - 2, 1):  # Rounds come every few seconds. Only every five minutes one measures.
+                    self.at += later
+                    job = f"scheduler-{self.at}"
+                    self.c.put("proof", "one", running)
+                    for stage in ("expected", "started", "empty"):
+                        self.c.call("schedule.record", dict(id=job, stage=stage, time=self.at, **({"due": self.at} if stage == "expected" else {})))
+                    self.assertEqual(self.c.need("telemetry", "machine")["rev"], before + (self.at - start == 6 * STEP))
                 self.at = start + DAY
             self.at -= DAY - 5 * STEP
             self.c.delete("attempt", "s")

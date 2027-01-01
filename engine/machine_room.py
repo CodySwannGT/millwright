@@ -15,7 +15,7 @@ DAY, WEEK = 86400, 7
 GAP = 900  # Seconds between two looks. After more than that the machine slept or the factory stood still.
 WORKED = 900  # Seconds of work that make a day count.
 LOST = 0.2  # The part of its working time a day has to lose before it counts as short.
-ENOUGH = 3  # Days with work that an answer needs. Fewer say nothing about what keeps coming back.
+ENOUGH = 3  # Days that an answer needs, and bad days that make it `short`. Fewer say nothing about what keeps coming back.
 WHAT = ("processor", "memory", "disk")
 
 
@@ -93,9 +93,9 @@ def report(c):
     for what in WHAT:
         known = [v for v in days if what in v]
         bad = [v for v in known if v[what] >= LOST * v["worked"]]
-        if len(days) >= ENOUGH and not known:
+        if len(days) >= ENOUGH > len(known):
             hidden.append(what)
-        elif len(known) >= ENOUGH and len(bad) >= min(ENOUGH, len(known) // 2 + 1):
+        elif len(bad) >= ENOUGH:
             minutes = lambda key: round(sum(v.get(key, 0) for v in bad) / len(bad) / 60)
             host = minutes("host") if what == "processor" else 0
             say = f"Work waited for the {what} on {len(bad)} of {len(known)} days, about {minutes(what)} minutes a day."

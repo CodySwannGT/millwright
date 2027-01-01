@@ -82,10 +82,10 @@ The number is the most the factory may run, not what it always runs. One ticket 
 `health` answers this under `machine`, once for the whole factory. If something is short, `mission status` and the guardrail report of each project point to it. The factory measures it by itself while it works, and looks at the last seven days:
 
 - **`ready`:** there was enough room.
-- **`short`:** work lost at least a fifth of its time waiting for a processor, for memory or for the disk, and that on three days. With fewer than five days of work, more than half of them are enough. `short` says which of the three it was, on how many days, about how many minutes a day, and what can help.
-- **`unknown`:** the factory has not worked here on three days yet.
+- **`short`:** work lost at least a fifth of its time waiting for a processor, for memory or for the disk, and that on three days. `short` says which of the three it was, on how many days, about how many minutes a day, and what can help.
+- **`unknown`:** the factory has not worked here on three days yet, or the system shows none of this.
 
-A busy day or two changes nothing, and neither does other work on the machine while the factory has none. Whether the machine is shared does not matter as long as there is room. On a machine with a new name or another number of processors it starts anew.
+One or two busy days change nothing, and neither does other work on the machine while the factory has none. Whether the machine is shared does not matter as long as there is room. On a machine with a new name or another number of processors it starts anew.
 
 It is no alert and blocks nothing. A busy machine is a reason to wait or to send work elsewhere, never to skip a check. The console shows the sentence, because someone may want to do something about it. `options` names what can help, the cheapest first: keep temporary files in memory, work on fewer tickets at once, [use another machine as well](other-machines.md), limit the other programs, or [give the factory a machine of its own](operator.md#where-to-put-it). Whatever costs money is the owner's decision.
 
@@ -96,6 +96,9 @@ What it cannot see:
 - It measures the whole machine. It cannot tell whose work waited, and work with a low priority counts as well.
 - For memory and the disk it only counts time in which nothing at all could go on. Beside other busy work it rather says too little.
 - A Mac only shows how much wants to run. Then `not_shown` names memory and the disk, and `ready` does not cover them.
+- `not_shown` also names what was measured on fewer than three days, for example because the system shows it only since an update.
+- In a container it sees the whole machine and not the limits of the container.
+- It does not look at free disk space. A full disk cannot wait for three days: the alert `low_disk` reports it at once, and the factory pauses by itself until there is space again.
 - It is about this machine only, not about [the others](other-machines.md) that the factory reaches.
 
 More slots help while writing takes longer than checking. Once finished tickets are waiting for their checks, another slot adds cost and no speed.
