@@ -4,7 +4,26 @@ A worker should see the applicable decision even if the search term never appear
 
 ## Find evidence
 
-`ontology search` ranks eligible facts and indexed excerpts before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
+`ontology search` ranks eligible facts, paragraphs from the project's documents and excerpts from its code before applying the result limit. Ticket context takes six of each. Exact phrases and direct word coverage come first. Equally relevant decisions take priority over other facts. A directly matching glossary term can expand the search once within its scope. Changing storage order alone cannot promote a result. A scope filter applies to facts and alias expansion. Indexed repository excerpts remain project-wide. Search results cannot authorize work.
+
+Words such as "the", "is" or "where" count only when a question has no others. So a question about something that nobody wrote down finds nothing. When a paragraph has only some of the words, `missing` lists the others: "What are the hours for canoe rentals?" finds "The greenhouse opens at sunrise" below the heading "Hours", with `canoe` and `rentals` missing. Such a paragraph is close to the question and often no answer to it.
+
+A name in capitals counts even when the same small word does not: US, IT, WHO, CAN. It finds only the same capitals, so "Expand US delivery" does not find "tell us". A question all in capitals has no such names. Other names that are also such words do not count, for example the month May in "Schedule May reminders". Search for the word alone, `May`, or for the other words of the rule. Decisions that are linked to a ticket arrive anyway.
+
+Search compares words. It does not know that "helpers" are "volunteers", and a question in Japanese does not find an English rule. Languages that write without spaces are found only by the same run of characters. When a search finds nothing, ask again in the words that the project may have used. Finding nothing does not prove that there is no rule.
+
+`documents` holds whole paragraphs, list items and table rows from Markdown, reStructuredText and AsciiDoc files anywhere in the project, with the headings above them. They are ranked by themselves, so many lines of code cannot push out one sentence. A rare word counts more than a common one. Blocks of commands are found too.
+
+The index keeps likely credentials out. Where a section of a document names a password, token or key, or a file of code or settings does within a few lines, only ordinary words are stored. Ordinary are common English words, short words and numbers, and words that the project uses in at least five places where no credential is near. A place is a heading, a list item, a table row, a paragraph (a very long one counts once per thousand characters) or a file of code. A word that is neither of these is never stored there, whatever the sentence says about it. "Never record a password on paper" stays whole, and "Keep the password behind the trellis" loses its last word. The reader then looks in the file. Everyday things and people, seasons and weekdays may be a password themselves. They stay only as a place, a time or the people a rule is about: "in the drawer", "every Monday", "never give it to visitors". So "the token window is an hour" loses "window", unless the project speaks of windows in five other places. Every other word becomes `[…]`: "The password for the desk is […]". Right after "password:" or "password is", more is hidden, also well-known passwords such as "admin". A rule such as "Passwords mustn't be written to the log" stays whole. Where more than a third of a paragraph, list item or table row would be missing, only the name is left, for example `password`. `withheld` on the result says to read the rest in the file, and the reply of `ontology index` counts these places.
+
+This has limits. A value can get through when nothing near it names a credential, when the name only stands in the introduction of a page and the value in a longer sentence further down, when it is an ordinary word that says little by itself ("required", "daily"), or when it also stands in five places without such a name. In a small project that is not in English, more is hidden than necessary. Passwords do not belong in a repository.
+
+Two cases are known and stay visible:
+
+- An everyday word right after a word for a place or a time ("behind window", "until October"), after "for" or "of" and the name ("the password for window"), or right before the name ("the window password").
+- A word that the project itself uses in five places or more where no credential is near. It is hidden only right after "is", a colon or an equals sign. In "use swordfish as the password", "password swordfish" or "changed to swordfish" it is shown. So never take a word of the project as a password: no product, code name or place.
+
+An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 
 ## Compare before limiting
 
