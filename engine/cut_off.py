@@ -14,6 +14,7 @@ import threading
 import time
 
 from core import now
+import faults
 
 CUT = ("launch_reconcile", "stale_attempt", "stale_intent", "stale_policy", "profile_changed")
 BEAT = 10  # Seconds between two signs of life.
@@ -105,16 +106,19 @@ def resume(c):
     import work
 
     for t in c.all("ticket"):
-        # An examination and the filling in of a ticket start anew by their own rules. So does a comparison of agents.
-        if (t["state"] != "suspended" or t["cause"] not in CUT or t["role"] != "implementation" or t.get("experiment")
-                or why(c, t) or readiness.qualification_project(c, c.need("project", t["project"]))):
+        if t["state"] != "suspended":
             continue
-        last = c.need("attempt", t["last_attempt"])
-        if last.get("launching"):
-            c.put("attempt", last["id"], dict(last, launching=False))  # Its container is gone, so its folder is free.
-        # A change that was already being checked is finished work. It needs no agent again, unless what it had to keep to
-        # has changed since.
-        draft = c.get("checkpoint", t.get("checkpoint") or "", {})
-        finished = (draft.get("candidate") and draft["candidate"] == t.get("candidate")
-                    and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
-        work.transition(c, t, "ready", "it was cut off and goes on", **({"drafted": t["checkpoint"]} if finished else {}))
+        with faults.apart(c, "ticket", t["id"]):
+            # An examination and the filling in of a ticket start anew by their own rules. So does a comparison of agents.
+            if (t["cause"] not in CUT or t["role"] != "implementation" or t.get("experiment")
+                    or why(c, t) or readiness.qualification_project(c, c.need("project", t["project"]))):
+                continue
+            last = c.need("attempt", t["last_attempt"])
+            if last.get("launching"):
+                c.put("attempt", last["id"], dict(last, launching=False))  # Its container is gone, so its folder is free.
+            # A change that was already being checked is finished work. It needs no agent again, unless what it had to keep to
+            # has changed since.
+            draft = c.get("checkpoint", t.get("checkpoint") or "", {})
+            finished = (draft.get("candidate") and draft["candidate"] == t.get("candidate")
+                        and last["version"] == t.get("version", 0) and last["intent"] == knowledge.pins(c, t))
+            work.transition(c, t, "ready", "it was cut off and goes on", **({"drafted": t["checkpoint"]} if finished else {}))
