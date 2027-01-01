@@ -293,21 +293,42 @@ def tracker_ready(c, p, t, *, internal=False):
     return trackers.ready(c, p, t, internal=internal, at=now())
 
 
-def placement(c, p, t, worker="local", reads=None, moves=None):
-    """What keeps this machine from one more session, and the other machine that takes it instead."""
+def goes_out(t, worker="local", moves=None):
+    """Whether this may run on another machine at all. A finished draft needs no session, and only `run` starts one by itself."""
+    return worker == "local" and moves is not False and not drafted(t)
+
+
+def occupied(c, t, worker="local", reads=None):
+    """Which limits of this machine leave no place. Work that has begun and needs no agent any more asks only for these."""
     reads = reads or _QueueReads(c)
     s, w = c.need("system", "instance"), c.need("worker", worker)
     here = [a for a in reads.active if not reach.out(a) and not faults.rests(a)]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
-    full = [name for name, yes in (
+    return [name for name, yes in (
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
         ("capacity", len(here) >= s["slots"] - reserve),
         ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
-    # A finished draft needs no session, and only `run` starts one by itself.
-    if not full or worker != "local" or moves is False or drafted(t):
-        return full, None
+
+
+def placement(c, p, t, worker="local", reads=None, moves=None):
+    """What keeps this machine from one more session, and the other machine that takes it instead."""
+    reads = reads or _QueueReads(c)
     agents = ticket_start.workers(c, p, t)
-    return full, reach.free(c, p, t, economy._options(t) if agents is None else agents, reads.active)
+    names = economy._options(t) if agents is None else agents
+    # The limit belongs to the login of this machine. Another one has its own.
+    rest = agent_limit.waiting(c, names, reads.active) if worker == "local" else None
+    full = ([rest["reason"]] if rest else []) + occupied(c, t, worker, reads)
+    return full, reach.free(c, p, t, names, reads.active) if full and goes_out(t, worker, moves) else None
+
+
+def staffed(c, t, place):
+    """The ticket as the router gets it: only the agents that can work where it goes."""
+    crew = ticket_start.staffed(c, t)
+    if not place:
+        return crew
+    able = [x for x in economy._options(crew) if reach.takes(c, place, x)]
+    require(able, "no_agent")  # Without a list the router would take the agent that the ticket names.
+    return dict(crew, place=place["id"], profiles=able)
 
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
@@ -465,8 +486,6 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
-    if crew != [] and worker == "local" and (rest := agent_limit.waiting(c, crew or economy._options(t), active)):
-        reasons.append(rest["reason"])
     crowded, place = placement(c, p, t, worker, reads, moves)
     if not place:
         reasons.extend(crowded)
@@ -552,19 +571,23 @@ def order(c):
     return queue
 
 
-def agents_resting(c, t, attempts=None):
-    crew = ticket_start.workers(c, c.need("project", t["project"]), t)
-    return agent_limit.waiting(c, crew or economy._options(t), attempts) if crew != [] else None
+def rested(c, t):
+    """When an agent of this ticket is tried again, here or on a machine that has its pause."""
+    p = c.need("project", t["project"])
+    crew = ticket_start.workers(c, p, t)
+    names = economy._options(t) if crew is None else crew
+    times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names) if goes_out(t) else None
+    return min((x for x in times if x), default=None)
 
 
 def explain(c, t, preview=False, *, reads=None):
     reasons = blockers(c, t, reads=reads)
-    route = None
+    route, place = None, None if reasons else placement(c, c.need("project", t["project"]), t, reads=reads)[1]
     if not reasons and preview:
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, ticket_start.staffed(c, t), uid())
+            booked = economy.reserve(c, staffed(c, t, place), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -627,10 +650,12 @@ def explain(c, t, preview=False, *, reads=None):
         eligible=not reasons,
         reasons=reasons,
         at=now(),
-        route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
+        route=route, next=("run" if drafted(t) or place else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
         # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
-        next_reason="finished_draft" if drafted(t) and not reasons else None,
-        waits_until=((agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons)
+        # Only `run` sends a session to another machine. A claim keeps it here and would be refused.
+        next_reason=None if reasons else "finished_draft" if drafted(t) else "another_machine" if place else None,
+        place=place["id"] if place and not reasons else None,
+        waits_until=(rested(c, t) if {"agent_limit", "agent_stuck"} & set(reasons)
                      else faults.until(c.get("attempt", t.get("attempt") or "", {}))),
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
@@ -659,10 +684,7 @@ def claim(c, a, *, comparison=False, moves=False):
     id = uid()
     place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    crew = ticket_start.staffed(c, t) if worker == "local" else t
-    if place:
-        crew = dict(crew, profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)])
-    route = economy.reserve(c, crew, id)
+    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
@@ -1170,8 +1192,7 @@ def returns(c, x, early=False):
     """Whether an attempt that rests takes a place again. After its pause it waits for a free one like any other ticket."""
     if faults.until(x) and not early:
         return False
-    t = c.need("ticket", x["ticket"])
-    return not placement(c, c.need("project", t["project"]), t, moves=False)[0]
+    return not occupied(c, c.need("ticket", x["ticket"]))
 
 
 def _lost(c):

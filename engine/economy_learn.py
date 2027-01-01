@@ -187,8 +187,15 @@ def objective(c, op, a):
         result = outcome(c, o, trial, as_of=at)
         if a.get("history") and o.get("standing") and not trial:
             result["history"] = outcome(c, o, history=True, as_of=at)
+        seen = c.get("objective_reading", oid)
+        if seen and seen["revision"] == o["rev"] and not trial:
+            result["observation"] = {k: seen[k] for k in (
+                "state", "reason", "at", "complete", "gaps", "newest_could_not_start") if k in seen}
         return result
     require(a["revision"] == o["rev"], "stale_objective")
+    if a.get("observation") is not None:
+        require(not trial, "measurement_schema")
+        observed(c, o, a["observation"], a["events"])
     for row in a["events"]:
         require(
             set(row) <= {"id", "subject", "cohort", "kind", "at", "release", "amount", "source"}
@@ -243,6 +250,25 @@ def objective(c, op, a):
               and gain(o, result["estimate"], o["baseline"]) < o["grant"].get("minimum", .05)):
             reverse(c, trial, "benefit reversed")
     return result
+
+
+def observed(c, o, seen, events):
+    """Keep how the last reading of the source went. One that failed or missed something must not look like a quiet time."""
+    fields = dict(complete=set(), gap={"after", "before"}, failed={"reason"})
+    require(isinstance(seen, dict) and seen.get("state") in fields, "measurement_schema")
+    needed, failed = {"state", *fields[seen["state"]]}, seen["state"] == "failed"
+    require(needed <= set(seen) <= needed | (set() if failed else {"newest_could_not_start"})
+            and not (failed and events), "measurement_schema")
+    for name in set(seen) - {"state"}:
+        safe(str(seen[name]))
+    before = c.get("objective_reading", o["id"], {})
+    before = before if before.get("revision") == o["rev"] else {}
+    gaps = before.get("gaps", [])
+    if seen["state"] == "gap":
+        gaps = [*gaps, dict(after=seen["after"], before=seen["before"], at=now())][-20:]
+    c.put("objective_reading", o["id"], dict(
+        seen, project=o["project"], revision=o["rev"], at=now(), gaps=gaps,
+        complete=now() if seen["state"] == "complete" else before.get("complete")))
 
 
 def protect_exposure(c, project):

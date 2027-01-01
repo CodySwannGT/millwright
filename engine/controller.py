@@ -40,6 +40,7 @@ def invoke(q, *, timer=False):
                     "project migrate --from lisa": "Plan a Lisa transfer for explicit root paths",
                     "gateway --help": "Separate credential gateway, local client and MCP tools",
                     "ci collect --help": "Collect scoped CI timing evidence without starting a workflow",
+                    "ci history --help": "Summarize how a project's own checks really ran, for its readiness report",
                     "ci observe --help": "Inspect GitHub Actions timing or append a bounded observation",
                     "enroll --help": "Preview, enroll or verify a project from GitHub or local Git sources",
                     "login --help": "Sign in to OpenAI or Anthropic on a factory or check both logins",
