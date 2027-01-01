@@ -94,6 +94,7 @@ QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
 
 # The source says which checks exist. Only their results can answer these.
 RESULTS = {"shipping.keeps-up", "shipping.acted-on"}
+HISTORY = "check-history:"  # How the summary of those results begins where an answer cites it.
 
 # When a safeguard can run, earliest first. The report says when one does. An agent judges whether that is in time.
 MOMENTS = {

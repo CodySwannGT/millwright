@@ -282,6 +282,35 @@ class Report(watched.Watch):
             self.answer(name, "not_needed")
             self.assertEqual(self.question(name)["state"], "not_needed")
 
+    def test_the_history_is_no_evidence_for_anything_else(self):
+        self.record(repositories=self.slow())
+        ref = self.folder()[2]["ref"]
+        for name in ("shipping.undo", "running.alarms", "security.attack"):
+            with self.subTest(name), self.assertRaisesRegex(core.Error, "nothing else") as caught:
+                self.answer(name, "covered", evidence=[self.ran(ref=ref, caught="nothing")])
+            self.assertEqual(caught.exception.code, "invalid_evidence")
+        # A question that the project asks in place of one of the two is about the same thing.
+        own = dict(ask="Do the checks end before lunch?", evidence=[self.ran(ref=ref, caught="nothing")])
+        with self.assertRaises(core.Error):
+            self.answer("shipping.by-lunch", "partial", **own)
+        self.answer("shipping.by-lunch", "partial", replaces="shipping.keeps-up", **own)
+        # An agent that works alone may cite what it was given, but not for everything.
+        self.autonomous()
+        self.grant()
+        self.tick(DAY + 1)
+        rows = [self.row("shipping.undo", "covered", evidence=[dict(kind="run", ref=ref)])]
+        self.finish(rows)
+        self.assertEqual(self.closed["examined"]["refusals"], ["invalid_evidence"])
+        self.assertEqual(self.question("shipping.undo")["state"], "unknown")
+
+    def test_options_without_a_result_are_refused_with_the_reason(self):
+        for name in sorted(history.RESULTS):
+            for state in ("partial", "missing"):
+                with self.subTest(name, state=state), self.assertRaisesRegex(core.Error, "only a result") as caught:
+                    self.answer(name, state, evidence=[self.cite()], options=[
+                        dict(id="split", title="Split the tests", tradeoffs="More machines", spending="none")])
+                self.assertEqual(caught.exception.code, "result_required")
+
     def test_an_agent_that_works_alone_can_cite_the_history_it_was_given(self):
         self.record(repositories=self.slow())
         self.autonomous()
@@ -395,6 +424,19 @@ class Access(watched.Watch):
         self.app(actions=("fetch",))
         self.assertEqual(self.c.call("guardrail.history", dict(project="p"))["src"]["state"], "read")
         self.assertEqual(len(self.wanted), 16)
+
+    def test_no_agent_starts_when_the_approval_ends_while_the_history_is_read(self):
+        def stopped(c, app, query, variables, permissions):
+            if not self.wanted:
+                self.c.call("guardrail.watch", dict(project="p", stop=True))
+            return self.graphql(c, app, query, variables, permissions)
+        self.autonomous()
+        self.grant()
+        self.tick()
+        started = []
+        with patch.object(github_app, "graphql", stopped), self.assertRaisesRegex(core.Error, "look_not_approved"):
+            self.finish(self.rows(), check=started.append)
+        self.assertEqual((len(self.wanted), started), (8, []))
 
     def test_a_refusal_does_not_stop_the_examination(self):
         def refuse(*args):
