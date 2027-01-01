@@ -60,7 +60,7 @@ Whoever controls the factory can use the login on that machine, because its sess
 | What happens | What the factory does |
 |---|---|
 | The machine does not answer, is full, or its login or allowance has run out | The ticket goes back in line with the reason `worker_lost` and loses no try. The machine gets a pause of one minute, which doubles with each failure up to an hour. |
-| The connection is cut in the middle of a session | The same. The session over there is stopped. |
+| The connection is cut in the middle of a session, or that machine shuts down | The same. The session over there is stopped. |
 | The agent fails, runs out of time or changes something outside the scope | The same as for a session here. It counts as a try. |
 | The factory's process dies | The session over there is stopped. The ticket is recovered as usual. |
 

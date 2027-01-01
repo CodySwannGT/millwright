@@ -59,6 +59,7 @@ if does == "slow": time.sleep(60)
 if does == "quota": sys.exit("usage limit reached")
 if does == "signed out": sys.exit("authentication failed")
 if does == "fail": sys.exit("no idea")
+if does == "crash": sys.exit(3)
 if does == "renew": login.write_text("login 2")
 for page in pathlib.Path("site").glob("f*"):
     if page.name in given["work"]["title"]: page.write_text("two\n")
@@ -301,8 +302,41 @@ class Out(Machine):
         self.assertEqual(self.row()["failed"], 4)
         self.assertNotIn("exhausted", self.c.need("ticket", "one-1"))  # The agent here still has its own allowance.
 
+    def test_a_machine_that_shuts_down_is_no_failure_of_the_ticket(self):
+        """The connection still stands then. Only what the other machine answers tells the two apart."""
+        self.ticket()
+        self.does("slow")
+        started, real = [], subprocess.Popen
+
+        def popen(cmd, *a, **k):
+            p = real(cmd, *a, **k)
+            if "worker_host.py" in str(cmd) and k.get("stdin") == subprocess.PIPE:
+                started.append(p)
+            return p
+
+        def program():
+            started[-1].send_signal(signal.SIGTERM)
+
+        def container():
+            os.killpg(int(next((self.far / "names").iterdir()).read_text()), signal.SIGKILL)
+
+        def when_it_runs(stop):
+            until = time.monotonic() + 30
+            while not (self.far / "began").exists() and time.monotonic() < until:
+                time.sleep(.02)
+            stop()
+
+        for stop in (program, container):
+            with self.subTest(stop.__name__), mock.object(subprocess, "Popen", side_effect=popen):
+                (self.far / "began").unlink(missing_ok=True)
+                self.c.put("reach", "far", dict(self.row(), away=0))
+                other = threading.Thread(target=when_it_runs, args=(stop,))
+                other.start()
+                self.lost("worker_lost")
+                other.join()
+
     def test_a_session_that_fails_counts_as_it_does_here(self):
-        for n, (does, code) in enumerate((("fail", "agent_failed"), ("elsewhere", "scope")), 1):
+        for n, (does, code) in enumerate((("fail", "agent_failed"), ("crash", "agent_failed"), ("elsewhere", "scope")), 1):
             with self.subTest(does):
                 self.ticket(n=n)
                 self.does(does)

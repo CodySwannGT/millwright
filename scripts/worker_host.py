@@ -49,7 +49,8 @@ rc=0
 for f in $keep; do if [ -s "/tmp/home/$f" ] && [ "$(cat "/tmp/home/$f")" != "$(cat "/tmp/was/$f" 2>/dev/null)" ]; then
   umask 077; mkdir -p "/login/$(dirname "$f")"; cp "/tmp/home/$f" "/login/$f.new" && mv "/login/$f.new" "/login/$f"
 fi; done
-exit "$rc"
+# Any other code means that the container was ended from outside.
+[ "$rc" = 0 ] || exit 1
 """
 
 
@@ -150,7 +151,7 @@ def run(s, head):
     docker("rm", "-f", name)
     shutil.rmtree(work, ignore_errors=True)
     for sign in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-        signal.signal(sign, lambda *_: sys.exit(1))
+        signal.signal(sign, lambda *_: stop(75, "stopped on this machine"))
     gone = threading.Event()
     try:
         work.mkdir(mode=0o700)
@@ -183,9 +184,9 @@ def run(s, head):
             stop(1, "timeout")
         if gone.is_set():
             stop(1, "the connection ended")
-        if rc == 125:
-            stop(75, "the container did not start")
-        return 1 if rc else 0
+        if rc not in (0, 1):
+            stop(75, "the container did not start or was ended on this machine")
+        return rc
     finally:
         # A container that had no name yet when the connection ended may have one now.
         for _ in range(3):
