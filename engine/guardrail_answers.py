@@ -387,7 +387,7 @@ def _exposed(area, risks, since):
     return any(area in RISKS[risk] for risk in set(risks) - set(since))
 
 
-def _settle(record, items, factory, leads, risks, current):
+def _settle(record, items, factory, leads, risks, current, joined=()):
     """Reduce the recorded answer to what the evidence still supports."""
     state = record["state"] if record else "unknown"
     reason = "recorded" if record else "not_examined"
@@ -405,6 +405,11 @@ def _settle(record, items, factory, leads, risks, current):
         recheck = "missed_fault" if "new" in missed else None
         if state == "covered":
             state, reason = "partial", "missed_fault"
+    if record and not recheck and set(joined) - record.get("pins", {}).keys():
+        # Nobody has asked this about the repository that came later. What holds for the others still does.
+        recheck = "new_repository"
+        if state == "covered":
+            state = "partial"
     if factory and state in ("unknown", "missing"):
         state = "partial"
         reason = "factory_only"
@@ -472,7 +477,8 @@ def view(c, p, index, records, verified, risks):
             items = [_observe(i, pins, lines, registered, controls, missed, settings) for i in (record or {}).get("evidence", [])]
             own = factory.get(source, [])
             leads = _leads(source, tools, hosted)
-            state, reason, recheck = _settle(record, items, own, leads, risks, current)
+            state, reason, recheck = _settle(record, items, own, leads, risks, current,
+                                             p.get("joined", {}).keys() & pins.keys())
             found_, standing, said, checked = state, None, None, True
             if record:
                 state, standing, said, checked = corrections.weigh(
@@ -602,10 +608,11 @@ def _decision(c, area, state, risks, *records):
     return next(iter(live.values()), None) or (declined[0] if declined and state != "covered" else None)
 
 
-def assess(c, p, a, context, shown=None):
+def assess(c, p, a, context, shown=None, repos=None):
     """Record one answer. Evidence must hold now. The result grants no authority.
 
     `shown` holds the host's settings as the agent saw them. One that was switched on since then is news to it.
+    `repos` names the repositories it was given. The answer says nothing about one that joined the project meanwhile.
     """
     require(set(a) <= {"project", "question", "state", "why", "ask", "replaces", "importance", "evidence", "options",
                        "ask_client", "respondent_kind", "expected"} and {"question", "state", "why"} <= set(a),
@@ -640,7 +647,7 @@ def assess(c, p, a, context, shown=None):
     # Without a current scan, the next refresh would look like news and a new tool would go unnoticed.
     require(index in ("current", "partial"), "index_not_current",
             "Run ontology.index for this project, then record the answer. Use project.refresh to fetch newer source.")
-    pins = _pins(p)
+    pins = {name: pin for name, pin in _pins(p).items() if repos is None or name in repos}
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
     require((name if starting else starter) in RESULTS or not any(

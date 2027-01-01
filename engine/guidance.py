@@ -7,6 +7,7 @@ from pathlib import Path
 from core import digest, now, require
 import guidance_facts
 import guidance_patterns
+import project_extend
 import quality_git
 
 
@@ -142,7 +143,7 @@ def audit(c, args):
     platform = readiness_inventory.platform_digest(c.root)
     return dict(
         schema=1, project=project["id"], advisory=True, pins=pins, intake_pins=intake["pins"],
-        gaps=project.get("gaps", {}), repositories=repos,
+        gaps=project_extend.unread(project), repositories=repos,
         analyzer=digest([digest(Path(__file__).read_bytes()), *analyzers, platform]), embedded_platform=platform,
         mandate_sha256=digest(charter), observed=observations(c, project["id"]),
         mandate_bytes=len(charter), maintenance=maintenance(c, project["id"]),

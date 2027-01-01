@@ -139,6 +139,8 @@ Cite one as `{"kind":"host","repo":"web","setting":"merge.checks","value":["buil
 
 An answer that cites a setting is looked at again when the setting changes, and so is one that did not know of a setting when it is switched on. A report is held against what its look showed: an answer that cites a setting which changed in between is refused (`stale_source`). A reading counts for seven days. After that, or when the connection may not see a setting, it is `unreadable` with the reason, never off. On GitHub the connection needs `contents` to read, which `checks` and `fetch` include. It sees the required checks. It sees who can skip them, and how many must approve, except where GitHub shows those only to administrators. GitHub also shows the last three settings only to administrators. The factory does not take that access, so for these look yourself or ask the client. Alerts and their content are never read.
 
+When the project takes in another repository, every answer is looked at again with the reason `new_repository`. What was `covered` is `partial` until then, because nobody has looked there yet.
+
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
 The factory adds what it does itself, such as the credential scan on every candidate, a bound [independent review](code-review.md), controls that caught a planted fault and new sessions that finished [intake](intake.md) cleanly. These cover only changes the factory delivers, so on their own they make an answer `partial`.

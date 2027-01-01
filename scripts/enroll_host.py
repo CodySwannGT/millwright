@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -170,12 +171,87 @@ def neighbors(rpc, project):
             for p in rpc("list", kind="project", workloads=True) if p["id"] != project}
 
 
-def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
+def unread(record):
+    """Repositories that could not be read. One that was added later is only marked for versions that cannot handle that."""
+    return [name for name, why in record["gaps"].items() if why != "needs_a_newer_version"]
+
+
+TOLD = ("tickets", "elsewhere", "by_hand", "releases", "answers", "open")
+
+
+def extend(rpc, home, ctl, project, record, repos, apply, policy, approved):
+    """Add one repository to an enrolled project. The engine says whether that fits and keeps everything else."""
+    require(record, "project_not_here")
+    (name, spec), = repos.items()
+    sources = record["dependencies"].get("sources") or {}
+    require(sources and set(sources) == set(record["repos"]), "enrolled_project_required")
+    require("project.extend" in rpc("help")["operations"], "update_controller")
+    about = dict(controller=ctl, project=project, branch=record["branch"],
+                 issue_ownership=record.get("issue_ownership", "factory"))
+    root, intel = home / "projects" / project, home / "intelligence"
+    ref = safe(root / name)
+    empty = not ref.exists() or not any(ref.iterdir())
+
+    def readback():
+        """The source that was approved, and the project as a whole with it. Its mirrors may have moved on since."""
+        record = rpc("record", kind="project", id=project)
+        mirrors = {k: str(home / "repos" / project / (k + ".git")) for k in record["repos"]}
+        require(all(safe(Path(path)).is_dir() for path in mirrors.values()), "mirror_changed")
+        require(record["repos"][name] == str(ref) and safe(ref / ".git").is_dir()
+                and git(ref, "rev-parse", "HEAD") == spec["commit"] and not git(ref, "status", "--porcelain"), "reference_changed")
+        tips = {k: git(path, "rev-parse", "refs/heads/" + record["branch"] + "^{commit}") for k, path in mirrors.items()}
+        require(not git(mirrors[name], "rev-list", "-1", spec["commit"], "^" + tips[name]), "mirror_changed")
+        return dict(enroll_readback(rpc, ctl, project, record, intel, intel / project / "project" / (project + ".md"), tips, mirrors),
+                    repositories=sorted(record["repos"]))
+
+    if name in sources:
+        where = lambda s: {k: v for k, v in s.items() if k != "commit"}
+        require(where(sources[name]) == where(spec), "repository_name_taken")
+        # It was added with another commit. What came after that reaches the project by reading its source again.
+        require(sources[name] == spec, "reference_changed")
+        # The list of required checks gets one of the factory's own.
+        rules = lambda p: {k: v for k, v in p.items() if k != "required"}
+        require(policy is None or rules(policy) == rules(record["policy"]), "policy_differs")
+        if not empty:
+            return readback()
+        if apply:
+            receive(root, repos, record["branch"], [name])
+            return readback()
+        return dict(about, state="incomplete", missing=[name], repositories=sorted(sources))
+    asked = dict(project=project, expected=record["rev"], name=name, source=spec, **({} if policy is None else {"policy": policy}))
+    seen = rpc("project.extend", **asked)
+    if not apply:
+        return dict(about, state="new", **{k: seen[k] for k in ("repositories", *TOLD, "effect")},
+                    others=dict(neighbors(rpc, project), **{project: [
+                        dict(repo=s["repo"], private=s.get("private")) if "url" in s else None for s in sources.values()]}))
+    # Tickets start and end all the time. What somebody does by hand, and what tickets may change, was part of the decision.
+    require(seen["open"] == approved["open"] and all(set(seen[k]) <= set(approved[k]) for k in ("by_hand", "releases")),
+            "project_changed")
+    if not empty:
+        # Left by a request that was cut off. The project never knew it, and what is asked for now may be newer.
+        ref.rename(Path(tempfile.mkdtemp(dir=root, prefix=".interrupted-")) / name)
+    asked["path"] = str(ref)
+    try:
+        receive(root, repos, record["branch"], [name])
+        seen = rpc("project.extend", **asked)
+        if "approve" in seen:
+            rpc("project.extend", approve=seen["approve"], **asked)
+    finally:
+        if ref.exists() and name not in rpc("record", kind="project", id=project)["repos"]:
+            shutil.rmtree(ref)  # Made above. Nothing else knows it.
+    if "approve" not in seen:
+        return dict(about, state="refused", repositories=seen["repositories"], stops=seen["stops"], count=seen["count"],
+                    effect=seen["effect"])
+    return readback()
+
+
+def enroll(target, mode, project, repos, issue_ownership=None, recovery=None, policy=None, approved=None):
     home = Path(target["home"])
     require(home.is_absolute() and home == home.resolve(), "unsafe_factory_home")
     os.environ["MW_HOME"] = str(home)
     ctl = target.get("controller")
-    apply = mode == "apply"
+    adding = mode in ("extend", "inspect-extend")
+    apply = mode in ("apply", "extend")
     repairing = mode == "recover"
 
     def rpc(op, *, request=None, **args):
@@ -196,6 +272,7 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     fresh = not (home / "state.db").is_file()
     if fresh:
         require(not repairing, "paused_restore_required")
+        require(not adding, "project_not_here")
         require(not ctl and target["name"] == "local" and (not home.exists() or not any(home.iterdir())),
                 "existing_controller_required")
         if not apply:
@@ -212,11 +289,13 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
     require(not apply or ctl == instance["uuid"] or fresh, "changed_controller")
     ctl = instance["uuid"]
     record = rpc("record", kind="project", id=project)
+    if adding:
+        return extend(rpc, home, ctl, project, record, repos, apply, policy, approved)
     if repairing:
         restores = rpc("list", kind="restore")
         require(restores and restores[-1]["instance"] == ctl and instance["paused"]
                 and not instance["autonomous"], "paused_restore_required")
-        require(record and not record["managed"] and record["id"] == project and not record["gaps"],
+        require(record and not record["managed"] and record["id"] == project and not unread(record),
                 "managed_references_required")
         repos = record["dependencies"].get("sources")
         require(isinstance(repos, dict) and repos and set(repos) == set(record["repos"]),
@@ -359,7 +438,7 @@ def enroll(target, mode, project, repos, issue_ownership=None, recovery=None):
 
 
 def enroll_readback(rpc, ctl, project, record, intel, page, pins, mirrors, *, missing=()):
-    require(record["mirrors"] == mirrors and not record["gaps"], "adoption_incomplete")
+    require(record["mirrors"] == mirrors and not unread(record), "adoption_incomplete")
     assets = record.get("preserved_assets", {})
     summary = assets_match(record["dependencies"]["sources"], assets)
     for key, files in assets.items():

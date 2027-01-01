@@ -324,6 +324,28 @@ class Choice(Lists):
         self.refused("route_repository", "integrations.plan", project="shop3", id="new", provider="linear", hosted=True, target="new",
                      origin="https://example.invalid", actions=["sync"], repo="elsewhere")
 
+    def test_a_repository_that_joined_later_brings_its_own_list(self):
+        for name in self.rows:
+            self.issue(name)
+        self.sync()
+        before = {t["id"]: t for t in self.c.all("ticket")}
+        root = self.c.home / "source/lab"
+        repo(root, {"hours.txt": "Friday 9-17\n"})
+        p = self.project()
+        asked = dict(project="shop3", expected=p["rev"], name="lab", path=str(root),
+                     source=dict(repo="Team/lab", commit=knowledge.git(root, "rev-parse", "HEAD")))
+        self.c.call("project.extend", dict(asked, approve=self.c.call("project.extend", asked)["approve"]))
+        self.assertEqual(trackers.of(self.project()), ["web", "api", "ops"])
+        self.assertEqual([self.waits(name) for name in self.rows], [False] * 3)
+        self.rows["lab"] = {}
+        self.connect("lab")
+        self.issue("lab")
+        self.sync()
+        self.assertEqual(trackers.of(self.project()), ["web", "api", "ops", "lab"])
+        new, = (t for t in self.c.all("ticket") if t["id"] not in before)
+        self.assertEqual((new["title"], self.waits("lab")), ("Hours in lab", False))
+        self.assertEqual({k: self.c.need("ticket", k)["title"] for k in before}, {k: t["title"] for k, t in before.items()})
+
     def test_taking_a_list_away_leaves_the_others(self):
         for name in self.rows:
             self.issue(name)

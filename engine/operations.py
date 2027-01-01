@@ -419,6 +419,11 @@ CODE_REVIEW = {
     "review.record": "Verify and retain one signed review {candidate,data,signature}",
 }
 
+PROJECT_EXTEND = {
+    "project.extend": "Add one repository to a project. Without approve it only shows what will happen "
+                      "{project,expected,name,path?,source?,policy?,approve?}",
+}
+
 TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits, what the others wait for and how often people were needed {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
@@ -441,6 +446,7 @@ LANES = {
 
 
 HANDLERS = {
+    "project_extend": PROJECT_EXTEND,
     "ticket_start": TICKET_START,
     "lanes": LANES,
     "assurance": ASSURANCE,

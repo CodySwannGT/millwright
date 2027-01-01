@@ -417,7 +417,7 @@ def record(c, p, a, context, alone=False):
                         "The question it replaces was answered since the look began.")
             given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])])
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
-                                              expected=held["expected"].get(name, 0)), context, saw)
+                                              expected=held["expected"].get(name, 0)), context, saw, held["pins"])
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
