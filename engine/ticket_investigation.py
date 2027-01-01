@@ -231,7 +231,7 @@ def current(c, p, t):
     elif t.get("external"):
         signals, more = tracker_signals(c, p, t)
     signals = [s for s in signals if s["project"] == p["id"] and s.get("ticket") == t["id"]]
-    result = draft(p, t, signals, summary, kinds=kinds, steady=ticket_start.steady(c, p, t))
+    result = draft(p, t, signals, summary, kinds=kinds, steady=bool(episode) and ticket_start.steady(c, p, t))
     if episode:
         # Say when the bounded review leaves observations out, instead of implying it is complete.
         result["evidence"] = dict(cited=len(result["signals"]), observed=episode["count"],

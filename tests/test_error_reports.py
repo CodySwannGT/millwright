@@ -15,7 +15,8 @@ class Reports(shared.Case):
 
     def setUp(self):
         super().setUp()
-        check = dict(cwd="site", argv=["python3", "-c", "assert 'Saturday' in open('hours.html').read()"], compare_paths=["site/hours.html"])
+        check = dict(cwd="site", cases=["open on Saturday"], compare_paths=["site/hours.html"], argv=[
+            "python3", "-ISc", "report_case('open on Saturday', 'Saturday' in open('hours.html').read())"])
         self.c.call("project.policy", dict(project="docs", expected=self.c.need("project", "docs")["rev"], policy=dict(
             static_only=True, checks=[dict(check, id="saturday"), dict(check, id="phone")],
             review=dict(bindings={CLAIM: ["saturday"], OTHER: ["phone"]}, signals=[
