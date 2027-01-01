@@ -345,12 +345,12 @@ class Sentences(unittest.TestCase):
                 f"Log in as admin with swordfish. This {word} is the same everywhere.", f"The {word} of the swordfish service must be long.")
         for times in range(7):
             # Often in one place is not often: one paragraph can say a word many times.
-            usual = credential_text.Ordinary(["The swordfish service sends swordfish, swordfish and swordfish to swordfish."] * times)
+            usual = credential_text.Ordinary(f"The swordfish service sends swordfish, swordfish and swordfish to swordfish {n}." for n in range(times))
             for text in said:
                 self.assertEqual(usual.hide(text), text if times >= 5 else text.replace("swordfish.", gap).replace("swordfish", gap), (times, text))
             for text, shown in ((f"The {word} is swordfish.", f"The {word} is {gap}"), (f"{word.title()}: swordfish", None)):
                 self.assertEqual(usual.hide(text), shown, times)
-            everyday = credential_text.Ordinary(["The window opens at nine."] * times)
+            everyday = credential_text.Ordinary(f"The window opens at {n}." for n in range(times))
             self.assertEqual(everyday.hide("The token window is an hour."), f"The token {'window' if times >= 5 else gap} is an hour.", times)
         for places, root in ((1, self.root / "1"), (4, self.root / "4"), (5, self.root / "5")):
             self.root = root
@@ -362,6 +362,21 @@ class Sentences(unittest.TestCase):
             c = self.project(**dict(texts), docs__staging_md=f"# Staging\n\nThe staging {word} was changed to swordfish last week.\n\nThe old {word} for swordfish is gone.\n")
             kept = [row for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["path"] == "docs/staging.md" and "changed" in row["text"]]
             self.assertEqual([(row["text"], "withheld" in row) for row in kept], [(f"The staging {word} was changed to {'swordfish' if places == 5 else gap} last week.", places != 5)])
+
+    def test_the_same_text_again_is_no_other_place(self):
+        word, gap = "pass" + "word", "[\u2026]"
+        base, long = self.root, "## The swordfish service sends " + "the receipts of every day to all of the people " * 6
+        for n, (shown, files) in enumerate((
+            (False, dict(docs__one_md="# Shop\n\n" + "- Ask the swordfish service.\n" * 9 + "\n## Swordfish\n\nIt opens.\n" * 5)),
+            (False, {f"docs__page{i}_md": "# Help\n\nLog in as admin with swordfish.\n" for i in range(6)}),
+            (False, dict(docs__one_md=long + "\n\nThe swordfish desk.\n\nAsk swordfish.\n\nNo swordfish today.\n")),
+            (True, dict(docs__one_md=long + "\n\nThe swordfish desk.\n\nAsk swordfish.\n\nNo swordfish today.\n\nMore swordfish.\n")),
+        )):
+            with self.subTest(n):
+                self.root = base / f"same{n}"
+                c = self.project(**files, docs__staging_md=f"# Staging\n\nThe staging {word} was changed to swordfish last week.\n")
+                kept = [row["text"] for row in json.loads(c.read(c.need("index", "p")["blob"])) if row["path"] == "docs/staging.md" and "changed" in row["text"]]
+                self.assertEqual(kept, [f"The staging {word} was changed to {'swordfish' if shown else gap} last week."])
 
     def test_no_way_to_say_a_password_shows_it(self):
         import credential_text
