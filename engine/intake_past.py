@@ -6,29 +6,35 @@ from pathlib import Path
 import re
 from urllib.parse import urlsplit
 
-from core import Error
-import delivery_checks
+import credential_text
 import trackers
 
-COMMITS, CHANGES = 3000, 200
-_NUMBER = re.compile(r"(?<![\w&/#])(?:(?P<repo>[\w.-]{1,80}/[\w.-]{1,80})?#(?P<no>[1-9]\d{0,6})"
-                     r"|!(?P<merge>[1-9]\d{0,6})|(?P<team>[A-Z][A-Z0-9]{1,9})-(?P<key>[1-9]\d{0,6}))\b(?!\.\d)")
+COMMITS, CHANGES, OF_ONE = 3000, 200, 20
+_NUMBER = re.compile(
+    r"(?<![\w&/#])(?:(?:[\w.-]{1,80}(?:/[\w.-]{1,80}){1,5})?[#!][1-9]\d{0,6}"
+    r"|(?:PR|MR|[Pp]ull [Rr]equest|[Mm]erge [Rr]equest) [1-9]\d{0,6}|(?P<team>[A-Z][A-Z0-9]{1,9})-[1-9]\d{0,6})\b(?!\.\d)"
+    # In a link, the word before the number says what it is.
+    r"|(?<=/)(?:pull|pulls|pull-requests|pullrequest|merge_requests|issues|issue|work_items|browse)/"
+    r"(?:[1-9]\d{0,6}|(?P<linked>[A-Z][A-Z0-9]{1,9}-[1-9]\d{0,6}))\b")
 # Written like a ticket of a team, and never one.
-_NO_TEAM = frozenset("AES CVE CWE EC ES GPT HTTP IEC IEEE ISO KB MD PEP RFC RS RSA SHA SLA TLS UTF WCAG".split())
+_NO_TEAM = re.compile("AES|COVID|CVE|CWE|EC|ES|FY[0-9]*|GPT|H[12]|HTTP|IEC|IEEE|ISO|KB|MD|PEP|Q[1-4]|RFC|RS|RSA|SHA|SLA|TLS|UTF|WCAG")
 
 
 def numbers(message):
-    """Tickets and pull requests that a commit message names, in any of the common ways. A hint, not a link."""
-    return list(dict.fromkeys(m[0] for m in _NUMBER.finditer(message) if m["team"] not in _NO_TEAM))[:10]
+    """Tickets and pull requests that a commit message names, in the common ways. A hint, not a link."""
+    return list(dict.fromkeys(m["linked"] or m[0] for m in _NUMBER.finditer(message)
+                              if not _NO_TEAM.fullmatch(m["team"] or "")))[:10]
 
 
 def address(path):
     """Where people find this repository. The mirror often comes from a checkout, and that one knows the address."""
     from delivery import git
+    from guardrail_answers import UNREADABLE
+
     for _ in range(4):
         try:
             found = git(path, "config", "--local", "--get", "remote.origin.url")
-        except Error:
+        except UNREADABLE:
             return None
         if "://" not in found and (short := re.fullmatch(r"(?:[\w.-]+@)?([\w.-]+\.[a-z]+):(?!//)([^\s:]+)", found)):
             return _tidy(short[1] + "/" + short[2])
@@ -44,36 +50,64 @@ def address(path):
 
 def _tidy(text):
     text = text.strip("/").removesuffix(".git")
-    return text if re.fullmatch(r"[\w./~+-]{3,300}", text) and not delivery_checks.SECRET.search(text.encode()) else None
+    return text if re.fullmatch(r"[\w./~+-]{3,300}", text) and not _leaks(text) else None
+
+
+def _leaks(text):
+    return next(credential_text.values(text), None) is not None
+
+
+def _log(mirror, *which):
+    """Each commit, its time and what its message says."""
+    from delivery import git
+
+    log = git(mirror, "log", "-z", "--format=%H %ct %B", *which, binary=True)
+    for entry in log.decode(errors="replace").split("\0"):
+        revision, at, message = [*entry.split(" ", 2), "", ""][:3]
+        if at.isdigit():
+            yield revision, int(at), message
+
+
+def _title(message):
+    import intake
+
+    title = " ".join(intake._HIDDEN.sub("", message.split("\n", 1)[0][:2000]).split())
+    return "" if _leaks(title) else title[:200]
 
 
 def changes(p, tasks=()):
     """Finished changes that name a ticket or a pull request: those of the given tasks first, then the newest."""
-    from delivery import git
-    first = {revision: task["id"] for task in tasks for revision in task.get("holds", [task["done"]]) if "did" not in task}
-    rows, total = [], 0
+    from guardrail_answers import UNREADABLE
+
+    rows, total, unreadable = [], 0, []
     for repo, mirror in sorted(p["mirrors"].items()):
+        # A merge can hold hundreds of commits. Its own and the last few lead to where people talked about it.
+        first = {revision: task["id"] for task in tasks if "did" not in task and task["repo"] == repo
+                 for revision in [task["done"], *task.get("holds", [])[:OF_ONE]]}
         try:
-            log = git(mirror, "log", "-n", str(COMMITS), "-z", "--format=%H %ct %B", "refs/heads/" + p["branch"], binary=True)
-        except Error:
+            found = list(_log(mirror, "-n", str(COMMITS), "refs/heads/" + p["branch"]))
+        except UNREADABLE:
+            unreadable.append(repo)
             continue
-        for entry in log.decode(errors="replace").split("\0"):
-            revision, at, message = [*entry.split(" ", 2), "", ""][:3]
-            if not at.isdigit():
-                continue
-            total += 1
+        total += len(found)
+        if older := sorted(first.keys() - {revision for revision, _, _ in found}):
+            try:
+                found += _log(mirror, "--no-walk", *older)
+            except UNREADABLE:
+                pass  # A rewritten history no longer has them. The rest still helps.
+        for revision, at, message in found:
             if named := numbers(message):
-                title = " ".join(message.split("\n", 1)[0].split())[:200]
-                rows.append(dict(repo=repo, commit=revision, at=int(at), names=named, **(dict(task=first[revision]) if revision in first else {}),
-                                 title="" if delivery_checks.SECRET.search(title.encode()) else title))
+                rows.append(dict(repo=repo, commit=revision, at=at, names=named, title=_title(message),
+                                 **(dict(task=first[revision]) if revision in first else {})))
     rows.sort(key=lambda row: ("task" not in row, -row["at"]))
-    return rows[:CHANGES], len(rows), total
+    return rows[:CHANGES], len(rows), total, unreadable
 
 
 def view(c, p, tasks=()):
-    found, named, total = changes(p, tasks)
+    found, named, total, unreadable = changes(p, tasks)
     lists = [dict(id=key, provider=route["provider"], where=route["target"]) for key in trackers.of(p)
              if (route := c.get("route", key)) and isinstance(route.get("target"), str)]
     return dict(repositories=[dict(repo=repo, **({"address": where} if (where := address(mirror)) else {}))
                               for repo, mirror in sorted(p["mirrors"].items())],
-                issues=lists, changes=found, named=named, looked_through=total)
+                issues=lists, changes=found, named=named, looked_through=total,
+                **(dict(unreadable=unreadable) if unreadable else {}))

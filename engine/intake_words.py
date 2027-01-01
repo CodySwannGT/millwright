@@ -110,6 +110,9 @@ LIMITS = ("Session names are what the caller says they are. Use a session with n
 
 CREDENTIAL = "Say where the credential is kept. Never record the credential."
 
+# Whoever answers has to see that a yes is more than an answer.
+A_YES = dict(access="(After a yes, this access is set up, and nothing more.)", tool="(After a yes, this is set up, and nothing more.)")
+
 STEPS = dict(
     attempt="A session is trying a task. Record the attempt when it stops.",
     next="Record the attempt, or call intake.begin again with the same session for its next task.",
@@ -123,7 +126,7 @@ STEPS = dict(
           "ticket has the words somebody first asked in. intake.past lists the changes that name one. Include work that "
           "was no change to files, such as a release or a monthly job.",
     arrange="A person answered what a session may read or use. Set up what they allowed and nothing more, before the next "
-            "round. Keep credentials out of the answers.",
+            "round. After a no there is nothing to set up. Keep credentials out of the answers.",
     round="Give a new session untried work and see what it gets wrong.",
     ingest="A person answered an important question. Have a new session write it down and test it.",
     old="What was true at the last round may not be now. Ask a new session.",
@@ -186,6 +189,7 @@ def _past(before, asked):
     if before["changes"]:
         shown = f", the newest {len(before['changes'])} of {before['named']}" if before["named"] > len(before["changes"]) else ""
         lines += [f"- `past.json` lists finished changes that name a ticket or a pull request{shown}. Those of the tasks you tried come first."]
+    lines += [f"- The history of `{name}` could not be read. Say so under `not_read`." for name in before.get("unreadable", [])]
     return [*lines, "", USE_PAST, *([] if any(q["key"] == "elsewhere" for q in asked) else [ELSEWHERE])]
 
 

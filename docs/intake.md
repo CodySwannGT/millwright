@@ -58,7 +58,7 @@ millwright intake.compare '{"round":"ROUND","output":"/private/work/2"}'
 millwright intake.grade '{"round":"ROUND","expected":3,"session":"grader-1","report":"/private/work/2/report.json"}'
 ```
 
-**Repair.** Give this folder to the session that tried. It holds the grade, the pages and the answers, and says where the full project is. The session may also read any docs, tickets, pull requests and logs it is authorized to see. `past.json` lists the finished changes that name a ticket or a pull request, those of the tried tasks first. The factory only points there. The session reads with the tools that whoever runs it has approved. It reports pages to write, change or remove, and questions only a person can answer. Every page cites a source: a line, a commit, a link, an answer, or a ticket, review or message named in words (`said`). Pages are Markdown and stay in the factory as drafts.
+**Repair.** Give this folder to the session that tried. It holds the grade, the pages and the answers, and says where the full project is. The session may also read any docs, tickets, pull requests and logs it is authorized to see. `past.json` lists the finished changes that name a ticket or a pull request: those of the tried tasks first, up to 20 for a merge, then the newest. It finds the usual forms, such as `#12`, `!34`, `APP-7`, `PR 1234` and links, and misses others. A title that seems to hold a credential is left out. The factory only points there. The session reads with the tools that whoever runs it has approved. It reports pages to write, change or remove, and questions only a person can answer. Every page cites a source: a line, a commit, a link, an answer, or a ticket, review or message named in words (`said`). Pages are Markdown and stay in the factory as drafts.
 
 The report also says which places it read (`read`) and which it could not (`not_read`, with the reason). `past` in `intake.status` shows both. The first session that repairs also asks a person, once, where else people write about the project: a chat channel, meeting notes, support requests, contracts.
 
@@ -67,7 +67,7 @@ A question can ask for more than a fact. Its `kind` says so:
 - `access`: the session could not read or try something. It names the work that failed and the least access that would do.
 - `tool`: the work needs something that nobody has set up.
 
-A person answers these on the same sheet. Then `next` says `arrange`: set up what they allowed and nothing more, before the next round. An answer grants nothing by itself.
+A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself, and it stays what the person was asked for: asking again cannot turn it from a fact into a permission.
 
 Reports are read as they are. Extra fields are dropped and listed in `ignored`. Questions the session may not ask or close are listed in `set_aside` with the reason, and the rest of the report is kept.
 

@@ -1,7 +1,10 @@
 """Learn from a project's tickets, pull requests and work that left no change. Offline, synthetic projects."""
+import csv
+import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import time
 import unittest
@@ -25,12 +28,16 @@ class Names(unittest.TestCase):
         for text, found in (
                 ("Charge late (#12)", ["#12"]), ("Merge pull request #7 from a/late", ["#7"]), ("PORTAL-31: charge late", ["PORTAL-31"]),
                 ("See !34 and example/app#5", ["!34", "example/app#5"]), ("Charge late\n\nCloses #9.\nRefs #9, #10", ["#9", "#10"]),
+                ("See merge request clinic/app!34", ["clinic/app!34"]), ("See merge request clinic/team/app!35", ["clinic/team/app!35"]), ("Merged PR 1234: charge late", ["PR 1234"]),
+                ("https://example.invalid/clinic/app/pull/12#note", ["pull/12"]), ("https://example.invalid/clinic/app/-/merge_requests/34.", ["merge_requests/34"]),
+                ("https://example.invalid/clinic/issue/APP-7/charge-late https://example.invalid/browse/APP-8", ["APP-7", "APP-8"]),
+                ("Plan for Q3-2026 and H1-2027, FY26-1, COVID-19", []), ("src/issues/list.py and a/pulls/all", []),
                 ("Read UTF-8, SHA-256 and ISO-8601", []), ("Set &#123; and a colour #ff0000", []), ("Use PORT-1.2 and v1#3", []), ("No #0", [])):
             self.assertEqual(intake_past.numbers(text), found, text)
         self.assertEqual(len(intake_past.numbers(" ".join(f"#{n}" for n in range(1, 50)))), 10)
 
     def test_long_messages_take_no_time(self):
-        for text in ("A" * 200000, "a/" * 100000, "#" * 200000, "A-" * 100000):
+        for text in ("A" * 200000, "a/" * 100000, "#" * 200000, "A-" * 100000, "a/a-" * 50000, "/issues/" * 25000, "PR " * 70000, "a.b/" * 50000):
             began = time.monotonic()
             intake_past.numbers(text)
             self.assertLess(time.monotonic() - began, 2, text[:4])
@@ -98,12 +105,55 @@ class Past(Case):
             self.assertEqual(intake_past.address(self.project()["mirrors"]["src"]), seen, origin)
 
     def test_a_key_in_a_commit_title_goes_no_further(self):
-        leaked = "gh" + "p_" + "a1B2" * 9
-        self.finished(f"Use {leaked} (#3)", a="1")
+        leaked = ["gh" + "p_" + "a1B2" * 9, "gh" + "o_" + "a1B2" * 9, "github" + "_pat_" + "a1B2" * 9, "gl" + "pat-" + "a1B2" * 5, "xo" + "xb-" + "1234567890-abcdef",
+                  "sk" + "_live_" + "a1B2" * 6, "AI" + "za" + "a1B2" * 9, "pass" + "word: hunter" + "2345", "postgres" + "://user:" + "pw12345@db", "gh" + "p_a\U000e0041" + "a1B2" * 9]
+        for n, key in enumerate(leaked, 1):
+            self.finished(f"Use {key} (#{n})", a=str(n))
+        self.finished("Add a \u202epassword reset\U000e0041 (#99)", a="0")
         self.tasks(6, 0)
         _, files = self.repaired()
-        self.assertEqual(json.loads(files["past.json"])["changes"][0]["title"], "")
-        self.assertNotIn(leaked, "".join(files.values()))
+        self.assertEqual({row["names"][0]: row["title"] for row in json.loads(files["past.json"])["changes"]},
+                         dict({f"#{n}": "" for n in range(1, len(leaked) + 1)}, **{"#99": "Add a password reset (#99)"}))
+        for key in leaked:
+            self.assertNotIn(key, "".join(files.values()))
+        git(self.src, "config", "remote.origin.url", "https://example.invalid/" + leaked[3] + "/app")
+        self.assertIsNone(intake_past.address(self.project()["mirrors"]["src"]))
+
+    def test_what_git_cannot_say_stops_nothing(self):
+        self.finished("Charge late (#12)", a="1")
+        config = self.src / ".git/config"
+        config.write_bytes(config.read_bytes() + b'[remote "origin"]\n\turl = https://example.invalid/\xff/app\n')
+        self.assertIsNone(intake_past.address(self.project()["mirrors"]["src"]))
+        self.assertEqual(self.call("past", project="p")["repositories"], [dict(repo="src")])
+        self.tasks(0, 1)
+        r = self.graded("s1", WRONG)
+        import delivery
+        real = delivery.git
+        for error in (core.Error("git_failed"), subprocess.TimeoutExpired("git", 45)):
+            def git_(repo, *args, **kw):
+                if args[0] == "log":
+                    raise error
+                return real(repo, *args, **kw)
+            with patch.object(delivery, "git", git_):
+                files = self.files(self.call("repair", round=r["id"], output=self.out()))
+            self.assertEqual((json.loads(files["past.json"])["unreadable"], json.loads(files["past.json"])["changes"]), (["src"], []))
+            self.assertIn("The history of `src` could not be read", files["README.md"])
+
+    def test_the_tried_work_is_there_however_old_or_large_it_is(self):
+        for n in range(1, 9):
+            self.finished(f"Step {n} (#{n})", a=str(n))
+        p, old, steps = self.project(), self.done[6], self.done[7:14][::-1]
+        tasks = [dict(id="old", repo="src", done=old), dict(id="merge", repo="src", done=steps[0], holds=steps), dict(id="words", repo="src", done=self.done[7], did="Rang them.")]
+        def seen(tasks):
+            found, named, total, unreadable = intake_past.changes(p, tasks)
+            self.assertEqual(unreadable, [])
+            return [(row["names"][0], row.get("task")) for row in found], named, total
+        with patch.multiple(intake_past, COMMITS=1, OF_ONE=2):
+            self.assertEqual(seen(tasks), ([("#8", "merge"), ("#7", "merge"), ("#1", "old")], 3, 1))
+            self.assertEqual(seen([dict(id="gone", repo="src", done="1" * 40)]), ([("#8", None)], 1, 1))
+            self.assertEqual(seen([dict(id="other", repo="else", done=old)]), ([("#8", None)], 1, 1))
+        with patch.multiple(intake_past, CHANGES=4, OF_ONE=2):
+            self.assertEqual(seen(tasks[1:2])[0], [("#8", "merge"), ("#7", "merge"), ("#6", None), ("#5", None)])
 
     def test_the_report_says_what_was_read_and_what_was_not(self):
         self.tasks(0, 1, 2, 3)
@@ -151,6 +201,11 @@ class Past(Case):
         for wrong in (dict(read="all"), dict(read=["x"] * 41), dict(read=[7]), dict(not_read=["x"]), dict(not_read=[dict(place="x")]), dict(read=["password: " + shared.FAKE])):
             with self.assertRaises(core.Error, msg=str(wrong)):
                 self.finish(r, **wrong)
+        for wrong, said in ((dict(read=["Reviews", "x" * 301]), "read, entry 2: Keep this under 300 bytes."), (dict(read=[None]), "read, entry 1: Text is required."),
+                            (dict(not_read=[dict(place="Logs", why="w"), dict(place="Chat", why="y" * 601)]), "not_read, entry 2: Keep this under 600 bytes.")):
+            with self.assertRaises(core.Error) as caught:
+                self.finish(r, **wrong)
+            self.assertEqual(caught.exception.message, said)
 
     def test_it_is_asked_once_where_else_people_keep_what_they_know(self):
         self.tasks(0, 1, 2, 3)
@@ -191,10 +246,24 @@ class Past(Case):
         kinds = []
         for more in ({}, dict(kind="fact")):
             self.finish(r, questions=[self.ask("logs", "medium", **more)])
-            kinds.append(self.c.need("intake_question", intake._key("p", "logs")).get("kind"))
+            row = self.c.need("intake_question", intake._key("p", "logs"))
+            kinds.append((row.get("kind"), row["version"]))
             self.more(x=more.get("kind", "1")), self.more(y=more.get("kind", "1"))
             r, _ = self.repaired("s" + str(3 + len(kinds)))
-        self.assertEqual(kinds, ["access", None])
+        # A yes to the old sheet is no yes to what the question asks for now.
+        self.assertEqual(kinds, [("access", 1), (None, 2)])
+
+    def test_an_answer_stays_what_the_person_was_asked_for(self):
+        self.tasks(0, 1, 2, 3)
+        r, _ = self.repaired()
+        self.finish(r, questions=[self.ask("logs", "medium", kind="access"), self.ask("fee", "medium"), self.ask("runner", "low", kind="tool")])
+        rows = {row[0]: row[3] for row in csv.reader(io.StringIO(self.call("sheet", project="p")["csv"]))}
+        self.assertEqual([rows[k].count("After a yes, ") for k in ("logs", "fee", "runner")], [1, 0, 1])
+        self.reply("logs", "Yes, read only"), self.reply("fee", "Yes, always")
+        r, _ = self.repaired("s2")
+        self.finish(r, questions=[self.ask("logs", "medium", kind="fact", reopen="Is this still so?"), self.ask("fee", "medium", kind="access", reopen="Is this still so?")])
+        self.assertEqual([self.c.need("intake_question", intake._key("p", k)).get("kind") for k in ("logs", "fee")], ["access", None])
+        self.assertEqual([f["key"] for kind, f in known.facts(self.c, "p") if kind == "intake_question"], ["fee"])
 
 
 class OtherWork(Case):
@@ -221,7 +290,10 @@ class OtherWork(Case):
         self.assertEqual((rows["invoices"]["did"], rows["invoices"]["attempt"]["guesses"]), (self.job()["did"], ["Nobody checks the total"]))
         r = self.call("grade", round=r["id"], expected=r["rev"], session="grader", results=[
             dict(task=t, result="done", wrong=WRONG if t == "invoices" else []) for t in self.assigned(r)])
-        past = json.loads(self.files(self.call("repair", round=r["id"], output=self.out()))["past.json"])
+        files = self.files(self.call("repair", round=r["id"], output=self.out()))
+        # It stands in no history, so the session that tried reads it here.
+        self.assertEqual({row["task"]: row["did"] for row in json.loads(files["grade.json"])}, dict(invoices=self.job()["did"], release="Tag, wait for the checks, publish."))
+        past = json.loads(files["past.json"])
         self.assertEqual([(row["names"], "task" in row) for row in past["changes"]], [(["#8"], False)])  # That change was not the work.
         self.assertEqual(self.finish(r)["rounds"][0]["results"][0]["wrong"], 1)
 
@@ -236,6 +308,13 @@ class OtherWork(Case):
                             (self.job("key", did="password: " + shared.FAKE), "credential_text")):
             with self.code(code):
                 self.choose(wrong)
+
+    def test_a_finished_change_is_tried_before_work_that_starts_from_it(self):
+        self.choose(self.job(at=5))
+        self.tasks(5)
+        r = self.begin("s1")
+        self.assertEqual(self.assigned(r), ["t5", "invoices"])
+        self.assertNotIn("project/part5.py", self.files(r))
 
     def test_only_work_after_the_last_pages_counts_as_new(self):
         self.choose(self.job(), self.job("b", did="B."))

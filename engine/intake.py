@@ -516,8 +516,11 @@ def repair(c, a):
     require(r["state"] == "graded", "wrong_step", r["state"])
     with _folder(c, a["output"]) as root:
         kept = _pages(c, p, root, drafts=True)
-        _place(root, "grade.json", json.dumps(r["grade"]["results"], indent=1, ensure_ascii=False).encode())
-        before = past.view(c, p, [t for t in _record(c, p["id"])["tasks"] if t["id"] in r["tasks"]])
+        tried = {t["id"]: t for t in _record(c, p["id"])["tasks"] if t["id"] in r["tasks"]}
+        # The history shows a finished change. What else the team did stands nowhere but here.
+        results = [dict(row, did=tried[row["task"]]["did"]) if "did" in tried[row["task"]] else row for row in r["grade"]["results"]]
+        _place(root, "grade.json", json.dumps(results, indent=1, ensure_ascii=False).encode())
+        before = past.view(c, p, list(tried.values()))
         _place(root, "past.json", json.dumps(before, indent=1, ensure_ascii=False).encode())
         _place(root, "README.md", words.fix(p, questions(c, p["id"]), kept, before).encode())
     # Remember the version this session starts from, so a later change by the team is noticed and not lost.
@@ -781,8 +784,8 @@ def _fresh_work(p, rows, tasks):
 
 
 def _oldest_first(p, tasks):
-    """A commit always has more history behind it than anything it contains."""
-    return sorted(tasks, key=lambda t: int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"])))
+    """A commit always has more history behind it than anything it contains. Work without a change starts after its commit."""
+    return sorted(tasks, key=lambda t: (int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"])), "did" in t))
 
 
 def begin(c, p, a):
@@ -920,13 +923,15 @@ def _ask(c, p, r, row):
                 asked=prior["asked"] if prior else now(), ask=_prose(row["ask"], 600),
                 matters=_prose(row["matters"], 600))
     require(data["ask"].rstrip().endswith("?"), "invalid_question")
-    if (kind := row.get("kind") or prior and prior.get("kind") or "fact") != "fact":
+    # What somebody answered stays what it was asked for. Otherwise a yes could come to mean something else.
+    kind = not replied and row.get("kind") or prior and prior.get("kind") or "fact"
+    if kind != "fact":
         data["kind"] = kind
     for field in ("guess", "looked", "reopen"):
         if field in row:
             data[field] = _prose(row[field], 1000)
     # An answer belongs to the wording people saw. "Yes" to an older guess is not an answer to a new one.
-    same = prior and "reopen" not in row and all(prior.get(k) == data.get(k) for k in ("ask", "guess"))
+    same = prior and "reopen" not in row and all(prior.get(k) == data.get(k) for k in ("ask", "guess", "kind"))
     data["version"] = prior["version"] + (not same) if prior else 1
     return c.put("intake_question", key, data, prior["rev"] if prior else 0)
 
@@ -934,6 +939,16 @@ def _ask(c, p, r, row):
 def _list(value):
     require(isinstance(value, list) and len(value) <= 40, "invalid_intake", "Send a list of at most 40.")
     return value
+
+
+def _went(field, rows):
+    """Places that a session read or could not read. One that cannot be kept is named, so that it is easy to mend."""
+    for no, row in enumerate(rows, 1):
+        try:
+            _prose(row["place"], 300), _prose(row.get("why", "-"), 600)
+        except Error as e:
+            raise Error(e.code, f"{field}, entry {no}: {e.message}") from None
+    return rows
 
 
 def finish(c, a):
@@ -973,8 +988,8 @@ def finish(c, a):
     require(isinstance(items, list) and len(items) <= 100, "invalid_question")
     require(len({canonical(row.get("id") if isinstance(row, dict) else row) for row in items}) == len(items),
             "duplicate_question")
-    went = [dict(place=_prose(place, 300)) for place in _list(a.get("read", []))]
-    went += [dict(place=_prose(row["place"], 300), why=_prose(row["why"], 600)) for row in _items(a.get("not_read", []), 40, ("place", "why"))]
+    went = _went("read", [dict(place=place) for place in _list(a.get("read", []))])
+    went += _went("not_read", _items(a.get("not_read", []), 40, ("place", "why")))
     kept = [(row, _ask(c, p, r, row)) for row in items]
     asked = [row["id"] for row, saved in kept if isinstance(saved, dict)]
     aside = [dict(id=row["id"], why=saved) for row, saved in kept if isinstance(saved, str)]
@@ -1000,7 +1015,8 @@ def sheet(c, p, a):
         before = f"{q['by']}: {q['answer']}" if q.get("answer") else ""
         if before and "reopen" in q:
             before += "\nWe ask again because: " + q["reopen"]
-        cells = [_cell(q.get(k, "")) for k in ("ask", "matters", "guess", "looked")] + [_cell(before)]
+        asks = q["ask"] + ("\n" + words.A_YES[q["kind"]] if q.get("kind") in words.A_YES else "")
+        cells = [_cell(asks), *(_cell(q.get(k, "")) for k in ("matters", "guess", "looked")), _cell(before)]
         writer.writerow([q["key"], f"{q['version']}{q['importance'][0]}", q["importance"], *cells, "", ""])
     text = stream.getvalue()
     if "output" not in a:
