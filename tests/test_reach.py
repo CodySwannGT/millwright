@@ -15,6 +15,7 @@ from unittest.mock import patch as mock
 
 from helper import ROOT
 sys.path.insert(0, str(ROOT / "engine"))
+import agent_limit
 import agents
 import reach
 from core import Context, Error, now
@@ -351,6 +352,28 @@ class Out(Sending):
                 t = self.c.need("ticket", f"one-{n}")
                 self.assertEqual((t["state"], work.counted(t), self.row()["away"]), ("suspended", 1, 0))
                 self.nothing_left()
+
+    def rested(self):
+        """The agent here met its limit, and its rest is just over. Nobody has tried it since."""
+        self.c.put("attempt", "other", dict(self.c.need("attempt", "other"), route=dict(profile="another")))
+        p = self.c.need("profile", "writer")
+        row = self.c.put("agent_limit", "writer", dict(revision=p["rev"], since=now() - 700, times=0, until=now() - 1))
+        self.c.commit()
+        return p, row
+
+    def test_a_session_elsewhere_does_not_end_the_rest_of_the_agent_here(self):
+        """That machine has a login of its own, so its success says nothing about the limit here."""
+        _, row = self.rested()
+        self.ticket()
+        self.assertEqual(self.run_it()["state"], "completed")
+        self.assertEqual(self.c.need("attempt", self.c.need("ticket", "one-1")["last_attempt"])["place"], "far")
+        self.assertEqual(self.c.get("agent_limit", "writer"), row)
+
+    def test_a_session_elsewhere_is_no_try_of_the_agent_here(self):
+        p, _ = self.rested()
+        trying = dict(state="active", worker="local", ticket="one-1", started=now(), route=dict(profile="writer"))
+        self.assertIsNone(agent_limit.until(self.c, p, [dict(trying, place="far")]))
+        self.assertEqual(agent_limit.until(self.c, p, [trying]), trying["started"] + agent_limit.TRY)
 
     def test_the_factory_sends_it_by_itself(self):
         self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
