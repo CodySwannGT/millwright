@@ -105,7 +105,7 @@ def staffed(c, t):
 
 
 def origin(c, t):
-    if t.get("external"):
+    if t.get("external") and not t.get("own_issue"):
         return "outside" if link(c, t).get("seen", {}).get("outside") else "team"
     if t.get("episode"):
         return "alert"
@@ -476,7 +476,8 @@ def configure(c, a):
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
-                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else ""))
+                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
+                    (" It opens an issue for each of its own tickets, but never on a public list." if (rule.get("tell") or {}).get("open") else ""))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.

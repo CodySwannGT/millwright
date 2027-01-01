@@ -9,11 +9,12 @@ import re
 import cut_off
 import delivery_checks
 import signals
+import ticket_issue
 import ticket_start
 from core import Error, digest, now, require
 
 KIND = "ticket_voice"
-STATES = ("working", "person", "done")
+STATES, SWITCHES = ("working", "person", "done"), ("ask", "open")
 MARK = re.compile(r"mw-(?:comment-)?[0-9a-f]{64}")
 EACH, WAIT, LISTEN, SETTLED, CLOCKS = 5, 300, 120, 300, 120
 REFUSED = ("The answer seems to hold a password or a key, so it was not taken. Please take it out of the comment, replace that "
@@ -40,10 +41,10 @@ NOT_MOVED = re.compile(r"http_4(?!08|09|25|29)\d\d|unknown_status")
 
 
 def validate(c, project, rule, value):
-    require(isinstance(value, dict) and set(value) <= {"ask", *STATES} and value and type(value.get("ask", False)) is bool
+    require(isinstance(value, dict) and set(value) <= {*SWITCHES, *STATES} and value and all(type(value.get(k, False)) is bool for k in SWITCHES)
             and all(isinstance(value[k], str) and 0 < len(value[k].strip()) <= 100 for k in STATES if k in value),
-            "invalid_tell", "tell takes ask (true or false) and the names for working, person and done.")
-    value = {k: v if k == "ask" else v.strip() for k, v in value.items()}
+            "invalid_tell", "tell takes ask and open (true or false) and the names for working, person and done.")
+    value = {k: v if k in SWITCHES else v.strip() for k, v in value.items()}
     names = [value[k].casefold() for k in STATES if k in value]
     require(len(set(names)) == len(names) and not set(names) & {*rule["ready"], *rule["hold"]}, "status_conflict")
     require(any(r["project"] == project and {"sync", "issue"} <= set(r["actions"]) and r["enabled"] for r in c.all("route")),
@@ -152,7 +153,7 @@ def schedule(c):
     left, due = EACH, []
     rules = {r["project"]: r for r in c.all(ticket_start.KIND) if r.get("tell") and r["tickets"] != "ask"}
     for t in c.all("ticket") if rules else ():
-        if t["project"] in rules and t.get("external"):
+        if t["project"] in rules and (t.get("external") or ticket_issue.missing(t, rules[t["project"]])):
             at = c.get(KIND, t["id"], {}).get("next", t["created"])
             if at <= now():
                 due.append((at, t["id"]))
@@ -161,8 +162,8 @@ def schedule(c):
             return
         t = c.need("ticket", key)
         route = c.get("route", ticket_start.link(c, t).get("route") or "", {})
-        if (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
-                or t.get("external_closed") and route["provider"] != "github"):
+        if t.get("external") and (not route.get("enabled") or not {"sync", "issue"} <= set(route.get("actions", ()))
+                                  or t.get("external_closed") and route["provider"] != "github"):
             continue
         if ticket_start.held(c, t):
             # A person said not now. The ticket stays where it is. What there is to say comes after the hold.
@@ -171,7 +172,7 @@ def schedule(c):
                 c.put(KIND, key, dict(row, wanted=None))
             continue
         try:
-            left -= _one(c, t, rules[t["project"]], route)
+            left -= _one(c, t, rules[t["project"]], route) if t.get("external") else ticket_issue.open_one(c, t)
         except (Error, KeyError, TypeError, ValueError) as e:
             left -= 1
             row = c.get(KIND, key, {})
@@ -222,6 +223,9 @@ def _one(c, t, rule, route):
     news = wanted != row.get("wanted") or row.get("moving") or status and name and name != status
     if not news or row.get("move_after", 0) > now():
         return used
+    if wanted == "done" and t.get("own_issue") and route["provider"] == "github" and not t.get("external_closed"):
+        used += 1
+        ticket_issue.close(c, route, key)
     if name is not None and name != status and (name or status):
         used += 1
         try:

@@ -449,6 +449,12 @@ class GitHubWorkItem(unittest.TestCase):
                         dedup=digest(["shop", "source/42"]), tracker_revision="2026-02-01T00:00:00Z")
         self.publish(self.c.call("ticket.submit", proposed))
 
+    def test_an_issue_that_the_factory_opened_supplies_one_too(self):
+        ticket = dict(self.sync(), source="ticket.notice", dedup="n")
+        self.assertEqual(github_app.work_item(self.c, ticket, "web"), "")
+        self.assertTrue(github_app.work_item(self.c, dict(ticket, own_issue="e"), "web").endswith("#42"))
+        self.assertEqual(github_app.work_item(self.c, dict(ticket, own_issue="e", external="source/43"), "web"), "")
+
     def test_another_tracker_cannot_supply_a_github_work_item(self):
         c = self.c
         c.call("integrations.configure", dict(project="shop", id="backlog", target="docs",

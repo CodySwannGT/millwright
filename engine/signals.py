@@ -11,6 +11,7 @@ import urllib.request
 import delivery_checks
 import ops
 import ticket_investigation
+import ticket_issue
 import ticket_start
 import ticket_voice
 import trackers
@@ -525,7 +526,11 @@ def sync(c, r, *, open_only=False):
             source = digest([r["project"], ext])
             old = c.get("source", source, {})
             require(old.get("revision", "") <= rev, "stale_source")
-            if not old:
+            t, sent = (None, None) if old else ticket_issue.found(c, r, body)
+            edited = bool(t and ticket_issue.edited(r, body, sent))
+            if t:
+                t = ticket_issue.connect(c, t, sent, ext)
+            elif not old:
                 t = c.call(
                     "ticket.submit",
                     dict(
@@ -547,8 +552,8 @@ def sync(c, r, *, open_only=False):
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
             # reconciliation; text from the tracker cannot authorize work.
-            body_changed = bool(old and old.get("body_hash") != body_hash and
-                                ("body_hash" in old or body or old["revision"] != rev))
+            body_changed = edited or bool(old and old.get("body_hash") != body_hash and
+                                          ("body_hash" in old or body or old["revision"] != rev))
             if (
                 t["title"],
                 t["priority"],
@@ -571,12 +576,15 @@ def sync(c, r, *, open_only=False):
                         external_closed=closed,
                         tracker_revision=rev,
                         dispute=False,
-                        tracker_body_hash=body_hash,
-                        source_changed=bool(t.get("source_changed") or (old and changed)),
+                        # While an issue says what the factory wrote there, nobody has asked for anything else.
+                        **({} if t.get("own_issue") and not body_changed and "tracker_body_hash" not in t else {"tracker_body_hash": body_hash}),
+                        source_changed=bool(t.get("source_changed") or ((old or edited) and changed)),
                         version=t.get("version", 0) + int(changed),
                         authorized=False if changed else t["authorized"],
                     ),
                 )
+            if fact and t.get("own_issue"):
+                fact[0].update(outside=False)  # The factory's account may look like a stranger's. It opened this one.
             noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
@@ -644,6 +652,10 @@ def outbound(r, action, b, key):
     if action == "issue":
         title = clean(b["title"])
         detail = clean(b.get("body", "")) + " " + marker
+        if "text" in b:  # With its lines, as in a comment.
+            clean(b["text"])
+            require(len(b["text"]) <= 4500, "oversize")
+            detail = b["text"] + "\n\n" + marker
         if p == "github":
             data = dict(title=title, body=detail)
             if r.get("label"):
@@ -663,7 +675,7 @@ def outbound(r, action, b, key):
                     description=dict(
                         type="doc",
                         version=1,
-                        content=[dict(type="paragraph", content=[dict(type="text", text=detail)])],
+                        content=[dict(type="paragraph", content=[dict(type="text", text=line)]) for line in detail.splitlines() if line],
                     ),
                 )
             )
@@ -715,9 +727,14 @@ def outbound(r, action, b, key):
     raise Error("unsupported")
 
 
+def effect(c, r, action, key):
+    """What is sent is known by this from the beginning, also when nobody hears whether it arrived."""
+    return digest([c.instance, r["id"], action, key])
+
+
 def send(c, r, action, key, b, *, question=None):
     require({"comment": "issue"}.get(action, action) in r["actions"] and r["enabled"], "denied")
-    eid = digest([c.instance, r["id"], action, key])
+    eid = effect(c, r, action, key)
     fp = digest(b)
     old = c.get("effect", eid)
     if old:
