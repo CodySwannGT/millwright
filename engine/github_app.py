@@ -385,7 +385,7 @@ def binding(c, record):
 
 
 def tracker(c, route, path, body, method):
-    from urllib.parse import quote
+    from urllib.parse import quote, unquote
     app = binding(c, route)
     base = "/repos/" + app["repository"]
     require(route["target"] == app["repository"] and route["origin"] == ORIGIN
@@ -393,8 +393,11 @@ def tracker(c, route, path, body, method):
     suffix = path[len(base):]
     label = app.get("label")
     if method == "DELETE":
-        # One label the factory set. Nothing else can be deleted.
-        require(body is None and "issues" in app["actions"] and re.fullmatch(r"/issues/\d+/labels/[^/?#]+", suffix), "github_denied")
+        # A label that the factory put on this issue and wrote down before taking it off. Nothing else can be deleted.
+        one = re.fullmatch(r"/issues/(\d+)/labels/([^/?#]+)", suffix)
+        require(body is None and "issues" in app["actions"] and one, "github_denied")
+        ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
+        require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
     if body is None:
         one = re.fullmatch(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?", suffix)
