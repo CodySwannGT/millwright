@@ -96,6 +96,8 @@ jobs:
       - name: Exercise the installed CLI and loopback transports
         env:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
+          # Only test_ci_engines reads it, to run the ported scripts on the Python the port reproduces.
+          MW_PYTHON314: ${{ steps.python314.outputs.python-path }}
         working-directory: ${{ runner.temp }}/platform/current
         run: |
           cmp LICENSE "$GITHUB_WORKSPACE/LICENSE"

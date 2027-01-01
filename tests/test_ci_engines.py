@@ -5,6 +5,10 @@ home: once as the scripts (`MW_ENGINE=python`) and once in Rust. A stand-in `gh`
 same pages and logs every call. Output, exit status, the calls (with the `--jq` projection, byte for
 byte), the private cache and the recorded measurements must be identical. Only `cutoff`, which
 reads the clock, may differ by a few seconds.
+
+The port reproduces CPython 3.14 (argparse's messages and help among them), so both sides run with
+Python 3.14 first on PATH: MW_PYTHON314 names it, or python3 already is 3.14. Without one the test
+fails rather than compare with another version's text.
 """
 from datetime import datetime, timezone
 import json
@@ -21,6 +25,16 @@ from helper import BIN, Factory
 from test_control import repo
 
 SOURCE = "github-actions:sample/garden:checks.yml"
+
+
+def reproduced_python():
+    """The directory of the Python 3.14 the port reproduces, or None."""
+    exe = os.environ.get("MW_PYTHON314") or shutil.which("python3")
+    if not exe:
+        return None
+    p = subprocess.run([exe, "-I", "-c", "import sys; print(sys.version_info[:2] == (3, 14))"],
+                       capture_output=True, text=True, timeout=60)
+    return str(Path(exe).parent) if p.stdout.strip() == "True" else None
 FAKE_GH = r'''#!/usr/bin/env python3
 import json, os, re, sys
 world = json.loads(open(os.environ["FAKE_GH_WORLD"]).read())
@@ -98,7 +112,10 @@ class Twins(unittest.TestCase):
         bin_dir.mkdir()
         (bin_dir / "gh").write_text(FAKE_GH)
         (bin_dir / "gh").chmod(0o755)
-        self.path = f"{bin_dir}:{os.environ['PATH']}"
+        python = reproduced_python()
+        if python is None:
+            self.fail("needs Python 3.14, the version the port reproduces: set MW_PYTHON314")
+        self.path = f"{bin_dir}:{python}:{os.environ['PATH']}"
         self.state = self.root / "state"
         self.state.mkdir()
         (self.state / "operator").mkdir(mode=0o700)
