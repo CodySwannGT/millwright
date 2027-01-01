@@ -21,6 +21,8 @@ Start with `result.runs`, `jobs` and the coverage counts. A successful command c
 
 For a before-and-after comparison use comparable workloads and sample sizes. Check failure counts and missing coverage alongside timing. A few long jobs can dominate p95 in a small window. The report alone cannot establish whether changing hosts caused a difference.
 
+To see how checks changed over eight weeks, and whether anyone acts when they fail, use `millwright ci history` for an enrolled project. See [how the project's own checks really ran](guardrails.md#look-report-offer).
+
 ## Observe a standing job-duration objective
 
 `millwright ci observe` reads GitHub.com through the operator's authenticated GitHub CLI. A fine-grained token needs Actions read access to the selected repository. It never requests logs or job steps separately. The GitHub calls are GET only. Run it on the operator machine with `MW_HOME` pointing to an existing local controller and a private `MW_OPERATOR_HOME` for the cache.
