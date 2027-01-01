@@ -313,7 +313,11 @@ def placement(c, p, t, worker="local", reads=None, moves=None):
 def staffed(c, t, place):
     """The ticket as the router gets it: only the agents that can work where it goes."""
     crew = ticket_start.staffed(c, t)
-    return dict(crew, place=place["id"], profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)]) if place else crew
+    if not place:
+        return crew
+    able = [x for x in economy._options(crew) if reach.takes(c, place, x)]
+    require(able, "no_agent")  # Without a list the router would take the agent that the ticket names.
+    return dict(crew, place=place["id"], profiles=able)
 
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
@@ -556,19 +560,22 @@ def order(c):
     return queue
 
 
-def agents_resting(c, t, attempts=None):
-    crew = ticket_start.workers(c, c.need("project", t["project"]), t)
-    return agent_limit.waiting(c, crew or economy._options(t), attempts) if crew != [] else None
+def rested(c, t):
+    """When an agent of this ticket is tried again, here or on a machine that has its pause."""
+    p = c.need("project", t["project"])
+    crew = ticket_start.workers(c, p, t)
+    names = economy._options(t) if crew is None else crew
+    times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names)
+    return min((x for x in times if x), default=None)
 
 
 def explain(c, t, preview=False, *, reads=None):
     reasons = blockers(c, t, reads=reads)
-    route = None
+    route, place = None, None if reasons else placement(c, c.need("project", t["project"]), t, reads=reads)[1]
     if not reasons and preview:
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            place = placement(c, c.need("project", t["project"]), t, reads=reads)[1]
             booked = economy.reserve(c, staffed(c, t, place), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
@@ -621,10 +628,12 @@ def explain(c, t, preview=False, *, reads=None):
         eligible=not reasons,
         reasons=reasons,
         at=now(),
-        route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
+        route=route, next=("run" if drafted(t) or place else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
         # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
-        next_reason="finished_draft" if drafted(t) and not reasons else None,
-        waits_until=(agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons) else None,
+        # Only `run` sends a session to another machine. A claim keeps it here and would be refused.
+        next_reason=None if reasons else "finished_draft" if drafted(t) else "another_machine" if place else None,
+        place=place["id"] if place and not reasons else None,
+        waits_until=rested(c, t) if {"agent_limit", "agent_stuck"} & set(reasons) else None,
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),

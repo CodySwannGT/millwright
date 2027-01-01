@@ -21,6 +21,8 @@ If both machines are signed in to the same account, the allowance is used up the
 
 A session on another machine takes one of that machine's slots and none here. The attempt records the machine in `place`.
 
+`explain` names the machine in `place` before the ticket starts, and then says `run` under `next`. A `claim` never sends a ticket out.
+
 ## When a check goes out
 
 Also only when this machine has no slot left for it or is too busy. It goes to the least used machine that meets all of these:

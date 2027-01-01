@@ -41,7 +41,7 @@ Nobody has to name an agent. A ticket that names none goes to one of the [enroll
 A subscription limit, such as the one for five hours or for a week, resets by itself. Nobody has to do anything about it.
 
 - The agent rests for 10 minutes. After that, one ticket tries it. If the limit still holds, the next rest is twice as long, at most an hour. When the agent works again, the others follow.
-- Meanwhile a ticket goes to another agent that may do it. If there is none, it goes to [another machine](other-machines.md) with a login of its own, or else it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again. `status` lists the agents that rest under `agents_at_limit`.
+- Meanwhile a ticket goes to another agent that may do it. If there is none, it goes to [another machine](other-machines.md) with a login of its own, or else it waits with `agent_limit`. Its draft is kept, and the start does not count as an attempt. `explain` shows in `waits_until` when the agent is tried again, or the other machine if its pause ends first. `status` lists the agents that rest under `agents_at_limit`.
 - Work that already runs with this agent goes on.
 - When you change the agent, for example with another sign-in, it is tried at once.
 - After 8 days the reason is `agent_stuck`. No limit lasts that long, so somebody should look at the agent. It is still tried every hour.
