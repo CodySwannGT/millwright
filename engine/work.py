@@ -1551,6 +1551,8 @@ def handle(c, op, a):
                 return result
         assurance.schedule(c)
         s = c.need("system", "instance")
+        if not s["paused"]:
+            knowledge.renew(c)
         # Project observations only after dispatch has first use of the slot.
         import metrics
         progress = metrics.advance(c)

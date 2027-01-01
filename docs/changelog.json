@@ -2,6 +2,18 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.58", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-323", "title": "A used-up agent limit no longer suspends every waiting ticket", "body": "The agent rests (10 minutes, doubling up to an hour while the limit holds), one ticket tries it, and the others wait with agent_limit and go on by themselves after the reset; explain shows until when and status lists resting agents; after 8 days the reason becomes agent_stuck. Tickets an older version suspended at a limit go on if their draft was saved. After going back, waiting tickets are tried at once and suspended as before if the limit still holds."},
+        {"id": "pr-326", "title": "Requests for advice work in a project with a tracker", "body": "foreman consult and advice a standing goal asks for are no longer refused with tracker_incomplete; the tracker must still have been read in the last five minutes, and a local ticket without an issue is still refused."},
+        {"id": "pr-325", "title": "Checks of different projects run at the same time", "body": "Each further check needs another project, a free slot and processors that were idle over the last minute; checks of one project stay one at a time. With one slot nothing changes."},
+        {"id": "pr-334", "title": "The browser starts without D-Bus on Linux", "body": "Reports and delivery checks no longer crash at browser start on Linux; a crash during the start is named with its signal. A change checked before the update and not released yet gets its delivery check once more."},
+        {"id": "pr-332", "title": "The tests the hosted checks leave out run on demand", "body": "A manual workflow runs the left-out tests with a read-only token. No product code changes."},
+        {"id": "pr-302", "title": "Plain sentences in project documents are found", "body": "Paragraphs, list items and table rows of Markdown, reStructuredText and AsciiDoc are searchable in a new documents list. Near a password, token or key, words that are not ordinary become […]; a project word counts as ordinary only from five places. The new index is built once by itself after the update."}
+      ]
+    },
+    {
       "version":"1.40.56", "date":"2027-01-01",
       "audience":"operators",
       "changes":[
