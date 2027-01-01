@@ -405,7 +405,19 @@ def heading(title):
     try:
         return clean(title) or NO_TITLE
     except Error:
-        return LEFT_OUT + digest(title)[:12] + "]"
+        return _note(title)
+
+
+def _note(title):
+    return LEFT_OUT + digest(title)[:12] + "]"
+
+
+def same_title(kept, title):
+    """Whether an unchanged issue explains the title kept here. Which titles get a note depends on the rules of each version.
+
+    The digest in a note is short, so two titles can share one. This never keeps an approval.
+    """
+    return (kept or NO_TITLE) in (heading(title), _note(title), " ".join(title.split())[:500])
 
 
 def stands_in(title):
@@ -455,7 +467,7 @@ def handoff(c, r, a):
                 and link["id"] == digest([project, link["external"]]) == ticket["dedup"]
                 and ticket["external"] == link["external"] == prior["id"] + "/" + number
                 and revision == link["revision"] == ticket["tracker_revision"]
-                and heading(title) == (ticket["title"] or NO_TITLE) and closed == ticket["external_closed"]
+                and same_title(ticket["title"], title) and closed == ticket["external_closed"]
                 and priority == ticket["priority"] and digest(body) == link.get("body_hash"),
                 "handoff_mismatch")
         changes.append(dict(number=number, ticket=ticket["id"], ticket_rev=ticket["rev"],
@@ -504,7 +516,7 @@ def sync(c, r, *, open_only=False):
             require(not any(row[0] in taken for row in rows), "github_handoff_required")
         seen = set()
         for key, rev, title, closed, priority, body, *fact in rows:
-            title = heading(title)
+            title, given = heading(title), title
             require(isinstance(rev, str) and rev, "source_revision")
             ext = r["id"] + "/" + key
             seen.add(ext)
@@ -528,7 +540,7 @@ def sync(c, r, *, open_only=False):
                 t = c.need("ticket", old["ticket"])
             body_hash, again = digest(body), bool(old and t.get("external_closed") and not closed)
             if old and old["revision"] == rev:
-                require((t["title"] or NO_TITLE) == title and old.get("body_hash", body_hash) == body_hash
+                require(same_title(t["title"], given) and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
