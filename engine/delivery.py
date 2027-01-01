@@ -21,6 +21,7 @@ import delivery_review
 import delivery_rollout as rollout
 import code_review
 import delivery_scope
+import delivery_stack
 import ticket_refinement
 import quality
 import quality_assets
@@ -110,7 +111,8 @@ def prepare(c, a):
         require(existing["ticket"] == t["id"] and not existing.get("removed"), "wrong_workspace")
         return existing
     started = time.monotonic()
-    bases = heads(p)
+    below = t.get("on") if t.get("on") and delivery_stack.standing(c, t["on"]) else None
+    bases = c.need("candidate", below)["pins"] if below else heads(p)
     if c.role == "worker" and not t.get("checkpoint"):
         # A rejected pull rolls back SQLite, but cannot roll back a Git worktree.
         # Use the checkout's exact pins and exclusions. A restored draft may
@@ -157,6 +159,7 @@ def prepare(c, a):
             project=p["id"],
             branch=branch,
             bases=bases,
+            **({"on": below} if below else {}),
             metadata=metadata,
             created=now(),
         ),
@@ -340,6 +343,7 @@ def commit(c, a):
             ticket=t["id"],
             attempt=w["id"],
             bases=w["bases"],
+            **({"on": w["on"]} if w.get("on") else {}),
             pins=pins,
             changed=changed,
             # A diagnostic for repeated trees. Never substitute it for a signed proof.
@@ -960,10 +964,9 @@ def preflight(c, cand, *, review=False):
     elif p.get("lane_review"):
         import lane_policy
         lane_policy.check_boundary(c, p, cand["pins"])
-    spec, manifest, history = recipe(c, cand, p, t, review=review)
-    key = digest([assurance.keyed(spec), manifest, history, t.get("design"), t.get("scenario"),
-                  t.get("dependencies")])
-    return t, p, spec, manifest, history, key
+    with delivery_stack.assumed(c, cand):
+        spec, manifest, history = recipe(c, cand, p, t, review=review)
+    return t, p, spec, manifest, history, delivery_stack.key(t, spec, manifest, history)
 
 
 def report(c, candidate, key, landed=False):
@@ -1162,7 +1165,9 @@ def verify(c, a):
                 delivery_review.evaluate(c, path, p, run, spec["prd_checks"])
         finally:
             c.lock()
-        require(preflight(c, cand, review=True)[-1] == key, "superseded")
+        t2, _, spec2, manifest2, history2, latest = preflight(c, cand, review=True)
+        # A ticket below may have landed in the meantime, as foreseen.
+        require(key in (latest, delivery_stack.foreseen(c, cand, t2, spec2, manifest2, history2)), "superseded")
         delivery_review.record(c, p, t, run)
         if all(x["state"] == "passed" for x in run["tests"]):
             delivery_readiness.seal(c, run)
