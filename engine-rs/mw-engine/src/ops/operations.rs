@@ -1335,6 +1335,18 @@ pub const CODE_REVIEW: &[(&str, &str)] = &[
     ),
 ];
 
+/// `TICKET_START` in operations.py.
+pub const TICKET_START: &[(&str, &str)] = &[
+    (
+        "start.show",
+        "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
+    ),
+    (
+        "start.set",
+        "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+    ),
+];
+
 /// `LANES` in operations.py: delivery lanes (engine/lanes.py), served by Python.
 pub const LANES: &[(&str, &str)] = &[
     (
@@ -1381,6 +1393,7 @@ pub const LANES: &[(&str, &str)] = &[
 
 /// `HANDLERS`: owning module, then its operations and descriptions.
 pub const HANDLERS: &[(&str, &[(&str, &str)])] = &[
+    ("ticket_start", TICKET_START),
     ("lanes", LANES),
     ("assurance", ASSURANCE),
     ("code_review", CODE_REVIEW),

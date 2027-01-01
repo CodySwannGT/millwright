@@ -1299,14 +1299,22 @@ pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Vec<Value>, Error> {
         );
     }
     if py::eq(kind, &json!("intake")) {
+        let start = super::ticket_start::brief(c, py::at(p, "id")?)?;
         if py::truthy(py::get_default(p, "tracker", &Value::Null)?) {
-            return integration(c, p, py::at(p, "tracker")?, &json!("sync"));
+            let rows = integration(c, p, py::at(p, "tracker")?, &json!("sync"))?;
+            return Ok(rows
+                .into_iter()
+                .map(|row| py::merge(&row, json!({"ticket_start": start.clone()})))
+                .collect());
         }
-        return Ok(vec![bare(
+        let mut extra = Map::new();
+        extra.insert("ticket_start".into(), start);
+        return Ok(vec![res(
             "ready",
             "local_intake",
             "none",
             "Submit local work with ticket.submit.",
+            &extra,
         )]);
     }
     if py::eq(kind, &json!("worker")) {

@@ -1942,7 +1942,7 @@ pub fn remote(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         let none = json!([]);
         let ok = py::within(get_or(at(&project, "policy")?, "workers", &none)?, &actor)?
             && py::within(at(&w, "roles")?, at(&t, "role")?)?
-            && at(&t, "profile")? == "offline";
+            && super::ticket_start::portable(c, &project, &t)?;
         require(ok, "denied", "")?;
         let x = work_claim(
             c,

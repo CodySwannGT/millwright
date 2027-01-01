@@ -119,6 +119,7 @@ pub mod standing;
 #[cfg(test)]
 pub mod testkit;
 pub mod ticket_investigation;
+pub mod ticket_start;
 pub mod ticket_refinement;
 #[cfg(test)]
 pub mod twin;
@@ -145,6 +146,7 @@ pub const OWNERS: &[Owner] = &[
     operations::OWNER,
     execution::OWNER,
     friction::OWNER,
+    ticket_start::OWNER,
     github_app::OWNER,
     economy::OWNER,
     feedback::OWNER,

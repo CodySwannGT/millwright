@@ -30,11 +30,21 @@ const CATEGORIES: &[(&str, &[&str])] = &[
             "scope_denied",
             "profile_denied",
             "controller_advice_only",
+            "start_waiting",
+            "start_outside",
+            "start_not_chosen",
+            "start_ready_is_default",
+            "start_budget",
+            "start_risk",
+            "start_chain",
         ],
     ),
-    ("hold", &["held"]),
+    ("hold", &["held", "on_hold"]),
     ("inventory", &["incomplete_inventory"]),
-    ("tracker", &["tracker_incomplete", "reconciliation"]),
+    (
+        "tracker",
+        &["tracker_incomplete", "reconciliation", "start_unread"],
+    ),
     (
         "requirements",
         &[
@@ -52,8 +62,8 @@ const CATEGORIES: &[(&str, &[&str])] = &[
         ],
     ),
     ("attempt_limit", &["attempt_limit"]),
-    ("worker", &["revoked", "commission_required"]),
-    ("capacity", &["capacity", "worker_busy"]),
+    ("worker", &["revoked", "commission_required", "no_agent"]),
+    ("capacity", &["capacity", "worker_busy", "start_day"]),
     ("verification", &["ci_backpressure"]),
 ];
 

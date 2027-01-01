@@ -784,7 +784,8 @@ pub fn http(
     })
 }
 
-/// One tracker row: `(key, revision, title, closed, priority, body)`.
+/// One tracker row: `(key, revision, title, closed, priority, body, *fact)`. With facts, also its
+/// status or labels and whether somebody outside the team opened it.
 #[derive(Debug, Clone)]
 pub struct Row {
     pub key: Value,
@@ -793,18 +794,21 @@ pub struct Row {
     pub closed: bool,
     pub priority: Value,
     pub body: Value,
+    pub fact: Option<Value>,
 }
 
 impl Row {
     fn value(&self) -> Value {
-        json!([
-            self.key,
-            self.revision,
-            self.title,
-            self.closed,
-            self.priority,
-            self.body
-        ])
+        let mut row = vec![
+            self.key.clone(),
+            self.revision.clone(),
+            self.title.clone(),
+            json!(self.closed),
+            self.priority.clone(),
+            self.body.clone(),
+        ];
+        row.extend(self.fact.clone());
+        Value::Array(row)
     }
 }
 
@@ -818,7 +822,8 @@ fn get_or_default(x: &Value, key: &str, default: Value) -> Result<Value, Error> 
     Ok(if py::truthy(v) { v.clone() } else { default })
 }
 
-pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
+/// `tracked(c, r, facts=False)`: every issue.
+pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed> {
     let provider = at(r, "provider")?.clone();
     let target = at(r, "target")?.clone();
     let mut cursor = Value::Null;
@@ -869,25 +874,54 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
                         continue;
                     }
                 }
+                let key = json!(py::str(at(x, "number")?));
+                let revision = at(x, "updated_at")?.clone();
+                let title = at(x, "title")?.clone();
+                let closed = at(x, "state")? == "closed";
+                let body = get_or_default(x, "body", json!(""))?;
+                let fact = if facts {
+                    let mut marks = Vec::new();
+                    for item in py::iterate(at(x, "labels")?)? {
+                        marks.push(at(&item, "name")?.clone());
+                    }
+                    let user = get_or_default(x, "user", json!({}))?;
+                    let author = get(&user, "login")?.clone();
+                    let association = get(x, "author_association")?;
+                    let outside = !one_of(association, &["OWNER", "MEMBER", "COLLABORATOR"]);
+                    Some(json!({"marks": marks, "author": author, "default": false,
+                                "outside": outside}))
+                } else {
+                    None
+                };
                 rows.push(Row {
-                    key: json!(py::str(at(x, "number")?)),
-                    revision: at(x, "updated_at")?.clone(),
-                    title: at(x, "title")?.clone(),
-                    closed: at(x, "state")? == "closed",
+                    key,
+                    revision,
+                    title,
+                    closed,
                     priority: json!(0),
-                    body: get_or_default(x, "body", json!(""))?,
+                    body,
+                    fact,
                 });
             }
             if items.len() < 100 {
                 return Ok(rows);
             }
         } else if provider == "linear" {
-            let body = json!({
-                "query": "query($id:String!,$after:String){team(id:$id){issues(first:100,after:$after){nodes{id title description updatedAt priority state{type}} pageInfo{hasNextPage endCursor}}}}",
-                "variables": {"id": target, "after": cursor},
-            });
+            let query = format!(
+                "query($id:String!,$after:String){{team(id:$id){{{}issues(first:100,after:$after){{nodes{{id title description updatedAt priority {}}} pageInfo{{hasNextPage endCursor}}}}}}}}",
+                if facts { "defaultIssueState{name} " } else { "" },
+                if facts {
+                    "state{name type} externalUserCreator{id}"
+                } else {
+                    "state{type}"
+                },
+            );
+            let body = json!({"query": query, "variables": {"id": target, "after": cursor}});
             let answer = http(c, r, "/graphql", Some(&body), None, None)?;
-            let data = at(at(at(&answer, "data")?, "team")?, "issues")?.clone();
+            let team = at(at(&answer, "data")?, "team")?.clone();
+            let default = get(&get_or_default(&team, "defaultIssueState", json!({}))?, "name")?
+                .clone();
+            let data = at(&team, "issues")?.clone();
             let info = at(&data, "pageInfo")?.clone();
             require(
                 at(&data, "nodes")?.is_array() && at(&info, "hasNextPage")?.is_boolean(),
@@ -917,6 +951,15 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
                 let closed = one_of(&state, &["completed", "canceled"]);
                 let priority = py::sub(&json!(5), &get_or_default(&x, "priority", json!(5))?)?;
                 let body = get_or_default(&x, "description", json!(""))?;
+                let fact = if facts {
+                    let name = at(at(&x, "state")?, "name")?.clone();
+                    let outside = py::truthy(get(&x, "externalUserCreator")?);
+                    let default = py::eq(&name, &default);
+                    Some(json!({"marks": [name], "author": null, "outside": outside,
+                                "default": default}))
+                } else {
+                    None
+                };
                 rows.push(Row {
                     key,
                     revision,
@@ -924,6 +967,7 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
                     closed,
                     priority,
                     body,
+                    fact,
                 });
             }
             if !py::truthy(at(&info, "hasNextPage")?) {
@@ -933,7 +977,11 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
         } else {
             let mut query = json!({
                 "jql": format!("project = \"{}\" ORDER BY created ASC", py::str(&target)),
-                "fields": ["summary", "updated", "status", "priority", "description"],
+                "fields": if facts {
+                    json!(["summary", "updated", "status", "priority", "description", "creator", "reporter"])
+                } else {
+                    json!(["summary", "updated", "status", "priority", "description"])
+                },
                 "maxResults": 100,
             });
             if py::truthy(&cursor) {
@@ -967,6 +1015,21 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
                         .ok_or_else(|| Error::new(FALLBACK, "integer outside 64 bits"))?
                 );
                 let body = json!(canon(get(&f, "description")?)?);
+                let fact = if facts {
+                    let name = at(at(&f, "status")?, "name")?.clone();
+                    let mut outside = false;
+                    for who in ["creator", "reporter"] {
+                        let person = get_or_default(&f, who, json!({}))?;
+                        if py::eq(get(&person, "accountType")?, &json!("customer")) {
+                            outside = true;
+                            break;
+                        }
+                    }
+                    Some(json!({"marks": [name], "author": null, "default": null,
+                                "outside": outside}))
+                } else {
+                    None
+                };
                 rows.push(Row {
                     key,
                     revision,
@@ -974,6 +1037,7 @@ pub fn tracked(c: &mut Store, r: &Value) -> Result<Vec<Row>, Failed> {
                     closed,
                     priority,
                     body,
+                    fact,
                 });
             }
             if get(&data, "isLast")? == &json!(true) {
@@ -1147,7 +1211,7 @@ pub fn handoff(c: &mut Store, r: &Value, a: &Value) -> Result<Value, Error> {
         }
     }
     require(!moving.is_empty(), "no_issue_links", "")?;
-    let rows = tracked(c, r).map_err(|f| f.error)?;
+    let rows = tracked(c, r, false).map_err(|f| f.error)?;
     let mut current: Vec<(Value, Row)> = Vec::new();
     for row in &rows {
         py::hashable(&row.key)?;
@@ -1302,7 +1366,8 @@ pub fn sync(c: &mut Store, r: &Value, open_only: bool) -> Result<Value, Error> {
     needs(&["ticket.submit"])?;
     let rid = key_of(at(r, "id")?)?.to_string();
     let mut snapshot = false;
-    let outcome = sync_pages(c, r, &rid, open_only, &mut snapshot);
+    let rule = super::ticket_start::watched(c, at(r, "project")?)?;
+    let outcome = sync_pages(c, r, &rid, open_only, &mut snapshot, rule.as_ref());
     let (e, retry) = match outcome {
         Ok(v) => return Ok(v),
         Err(f) => (f.error, f.retry),
@@ -1339,8 +1404,9 @@ fn sync_pages(
     rid: &str,
     open_only: bool,
     snapshot: &mut bool,
+    rule: Option<&Value>,
 ) -> Result<Value, Failed> {
-    let mut rows = tracked(c, r)?;
+    let mut rows = tracked(c, r, rule.is_some())?;
     execute(c, "SAVEPOINT tracker_snapshot")?;
     *snapshot = true;
     let keys = distinct(rows.iter().map(|x| x.key.clone()).collect())?;
@@ -1419,6 +1485,7 @@ fn sync_pages(
             c.need_value("ticket", at(&old, "ticket")?)?
         };
         let body_hash = dig(&row.body)?;
+        let again = old_truthy && py::truthy(get(&t, "external_closed")?) && !row.closed;
         if old_truthy && py::eq(at(&old, "revision")?, rev) {
             let same = py::eq(&titled(&t)?, &json!(title))
                 && py::eq(
@@ -1489,16 +1556,36 @@ fn sync_pages(
                 None,
             )?;
         }
-        if !py::eq(get(&old, "revision")?, rev) || !has_hash {
-            put(
-                c,
-                "source",
-                &source,
-                &json!({"route": rid, "revision": rev, "ticket": at(&t, "id")?,
-                        "external": ext, "body_hash": body_hash}),
-                None,
-            )?;
+        let seen_now = match rule {
+            Some(rule) => {
+                let fact = row.fact.clone().ok_or_else(|| Error::raised("IndexError"))?;
+                Some(super::ticket_start::observe(
+                    rule,
+                    &old,
+                    &json!(title),
+                    &json!(body_hash),
+                    &fact,
+                    row.closed,
+                    again,
+                )?)
+            }
+            None => None,
+        };
+        let noted_changed = seen_now
+            .as_ref()
+            .is_some_and(|seen| !py::eq(get(&old, "seen").unwrap_or(&NONE), seen));
+        if !py::eq(get(&old, "revision")?, rev) || !has_hash || noted_changed {
+            let mut data = json!({"route": rid, "revision": rev, "ticket": at(&t, "id")?,
+                                  "external": ext, "body_hash": body_hash});
+            if let Some(seen) = &seen_now {
+                data["seen"] = seen.clone();
+            }
+            put(c, "source", &source, &data, None)?;
         }
+        let hold = seen_now
+            .as_ref()
+            .is_some_and(|seen| py::truthy(get(seen, "hold").unwrap_or(&NONE)));
+        super::ticket_start::mirror(c, &t, hold)?;
         let Value::String(body) = &row.body else {
             return Err(Error::raised("TypeError").into());
         };
@@ -1549,6 +1636,11 @@ fn sync_pages(
                 ticket_investigation::linked(c, saved)?;
             }
         }
+    }
+    if let Some(rule) = rule
+        && !py::eq(at(rule, "tickets")?, &json!("ask"))
+    {
+        super::ticket_start::first_read(c, rule, at(r, "id")?)?;
     }
     execute(c, "RELEASE tracker_snapshot")?;
     let mut record = json!({
@@ -3448,7 +3540,7 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     if op == "integrations.test" {
         let provider = at(&r, "provider")?;
         if in_set(provider, TRACKERS)? {
-            let rows = tracked(c, &r).map_err(|f| f.error)?;
+            let rows = tracked(c, &r, false).map_err(|f| f.error)?;
             return Ok(json!({"count": rows.len()}));
         }
         if in_set(provider, CHAT)? {

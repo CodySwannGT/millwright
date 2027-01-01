@@ -16,7 +16,7 @@
 use super::Owner;
 use super::{
     economy, economy_trials, execution, friction, intent, knowledge, ops_lisa, scopes, standing,
-    ticket_investigation, worker_policy,
+    ticket_investigation, ticket_start, worker_policy,
 };
 use crate::py;
 use mw_core::{canonical, digest};
@@ -223,7 +223,7 @@ fn id_of(id: &Value) -> Result<String, Error> {
 }
 
 /// `c.put(kind, id, data, expected)` with Python's `rev == expected`.
-fn put(
+pub(crate) fn put(
     c: &Store,
     kind: &str,
     id: &Value,
@@ -399,6 +399,13 @@ pub fn transition(
     fields: Value,
 ) -> Result<Value, Error> {
     let id = at(t, "id")?.clone();
+    let fields = if ticket_start::LANDED.contains(&state)
+        && eq(&get(t, "hold")?, &s(ticket_start::TRACKER))
+    {
+        py::merge(&json!({"hold": false}), fields)
+    } else {
+        fields
+    };
     let data = py::merge(&py::merge(t, fields), json!({"state": state, "cause": why}));
     put(c, "ticket", &id, &data, Some(at(t, "rev")?))
 }
@@ -412,6 +419,12 @@ pub fn check_attempt_limit(limit: &Value, used: &Value) -> Result<(), Error> {
     require(ok, "bounds", "")
 }
 
+/// `counted(t)`: the tries that count. A stop by the owner's setting or a status in the tracker is
+/// nobody's failure.
+pub fn counted(t: &Value) -> Result<Value, Error> {
+    py::sub(&get_or(t, "tries", json!(0))?, &get_or(t, "spared", json!(0))?)
+}
+
 /// The keyword arguments of `submit`; `consultation` is `c.consultation`.
 #[derive(Debug, Clone, Default)]
 pub struct Submit {
@@ -422,6 +435,8 @@ pub struct Submit {
     pub consultation: Value,
     /// `embedded_refresh=None`: a reviewed guidance refresh (`readiness_inventory`).
     pub embedded_refresh: Option<Value>,
+    /// `ask=False`: `ticket.submit` with `authorized` false while a standing yes is active.
+    pub ask: bool,
 }
 
 const SUBMIT_KEYS: &str = "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions execution edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions";
@@ -605,6 +620,9 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
     if truthy(&o.incident) {
         t["episode"] = identity.clone();
     }
+    if o.ask && ticket_start::active(c, at(a, "project")?)?.is_some() {
+        t["own_approval"] = json!(true);
+    }
     if truthy(&o.incident) || !truthy(at(&t, "scope")?) || !truthy(at(&t, "acceptance")?) {
         let signals: Vec<Value> = if truthy(&o.incident) {
             vec![o.incident.clone()]
@@ -672,6 +690,7 @@ pub struct QueueReads {
     questions: Option<Vec<Value>>,
     active: Option<Vec<Value>>,
     running: Option<Vec<Value>>,
+    usage: ticket_start::Usage,
 }
 
 impl QueueReads {
@@ -736,6 +755,11 @@ pub fn blockers(
     reads: Option<&mut QueueReads>,
 ) -> Result<Vec<String>, Error> {
     let mut reasons: Vec<String> = Vec::new();
+    let mut own = QueueReads::default();
+    let reads = match reads {
+        Some(r) => r,
+        None => &mut own,
+    };
     let p = need(c, "project", at(t, "project")?)?;
     let sys = c.need("system", "instance")?;
     let local = s("local");
@@ -767,11 +791,19 @@ pub fn blockers(
             reasons.push("controller_release".into());
         }
     }
-    if truthy(&get(t, "hold")?) {
+    let hold = get(t, "hold")?;
+    if truthy(&hold) && !eq(&hold, &s(ticket_start::TRACKER)) {
         reasons.push("held".into());
     }
     if !truthy(&get(t, "authorized")?) {
-        reasons.push("authorization".into());
+        let found = ticket_start::reasons(c, &p, t, admit, Some(&mut reads.usage), None)?;
+        reasons.extend(found);
+    }
+    if ticket_start::held(c, t)? {
+        reasons.push("on_hold".into());
+    }
+    if admit && !reasons.iter().any(|r| r == "start_unread") && ticket_start::unread(c, t)? {
+        reasons.push("start_unread".into());
     }
     if admit && truthy(&get(t, "review_submission")?) {
         reasons.push("review_submitted".into());
@@ -819,7 +851,7 @@ pub fn blockers(
                 let age = py::sub(&json!(now()), &get_or(&sync, "updated", json!(0))?)?;
                 py::le(&json!(0), &age)? && py::le(&age, &json!(300))?
             };
-        let mut linked = protected || truthy(&request);
+        let mut linked = protected || truthy(&request) || ticket_start::own(c, &p, t)?;
         if !linked && truthy(&get(t, "external")?) {
             let key = dig(&json!([at(&p, "id")?, at(t, "external")?]))?;
             let link = record_or(c, "source", &json!(key), json!({}))?;
@@ -1000,11 +1032,6 @@ pub fn blockers(
     {
         reasons.push("missing_check".into());
     }
-    let mut own = QueueReads::default();
-    let reads = match reads {
-        Some(r) => r,
-        None => &mut own,
-    };
     for q in reads.questions(c)? {
         if py::within(at(&q, "tickets")?, at(t, "id")?)? {
             reasons.push(concat("question:", at(&q, "id")?)?);
@@ -1025,10 +1052,7 @@ pub fn blockers(
     if !one_of(state, CLAIMABLE) {
         reasons.push(reason_text(state)?);
     }
-    if ge(
-        &get_or(t, "tries", json!(0))?,
-        &get_or(t, "max_attempts", json!(4))?,
-    )? {
+    if ge(&counted(t)?, &get_or(t, "max_attempts", json!(4))?)? {
         reasons.push("attempt_limit".into());
     }
     let w = need(c, "worker", worker)?;
@@ -1048,7 +1072,10 @@ pub fn blockers(
     {
         reasons.push("closed".into());
     }
-    if truthy(&get(&policy, "profiles")?) {
+    let crew = ticket_start::workers(c, &p, t)?;
+    if crew.as_ref().is_some_and(|w| w.is_empty()) && eq(worker, &local) {
+        reasons.push("no_agent".into());
+    } else if (crew.is_none() || !eq(worker, &local)) && truthy(&get(&policy, "profiles")?) {
         let mine = get(t, "profiles")?;
         let mine = if truthy(&mine) {
             mine
@@ -1297,7 +1324,10 @@ pub fn explain(
     if reasons.is_empty() && preview {
         // Evaluate the same admission transaction without retaining a reservation or learning updates.
         exec(c, "SAVEPOINT explain_route")?;
-        let booked = economy::reserve(c, t, &uid());
+        let booked = match ticket_start::staffed(c, t) {
+            Ok(staffed) => economy::reserve(c, &staffed, &uid()),
+            Err(e) => Err(e),
+        };
         exec(c, "ROLLBACK TO explain_route")?;
         exec(c, "RELEASE explain_route")?;
         match booked {
@@ -1313,10 +1343,13 @@ pub fn explain(
         }
     }
     let mut wake: Vec<&str> = Vec::new();
+    let sole = reasons.len() == 1;
     for reason in &reasons {
         let r = reason.as_str();
         let w = if r.starts_with("decision:") || r.starts_with("question:") {
             "governing answer"
+        } else if let Some(next) = ticket_start::next(r).filter(|_| r != "authorization" || sole) {
+            next
         } else if r == "missing_outcome_input" {
             "use ticket.refine to locate missing copy, supply approved text or bind a behavior check"
         } else if r.starts_with("unbound_intent:") {
@@ -1408,10 +1441,21 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool) -> Result<Value, Error>
         "stale_revision",
         "",
     )?;
+    let local = eq(&worker, &s("local"));
+    if !local {
+        let p = need(c, "project", at(&t, "project")?)?;
+        require(ticket_start::portable(c, &p, &t)?, "denied", "")?;
+    }
     let reasons = blockers(c, &t, true, &worker, comparison, None)?;
     require(reasons.is_empty(), "ineligible", &canon(&json!(reasons))?)?;
     let id = uid();
-    let route = economy::reserve(c, &t, &id)?;
+    // The route of a worker on another machine is the offline one: it was checked above.
+    let route = if local {
+        let staffed = ticket_start::staffed(c, &t)?;
+        economy::reserve(c, &staffed, &id)?
+    } else {
+        economy::reserve(c, &t, &id)?
+    };
     // Anchor to the reservation, not a fresh allowance after checkout. An expiring
     // client authorization can shorten the lease but never extends its ceiling.
     let start = at(&route, "at")?.clone();
@@ -1443,6 +1487,10 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool) -> Result<Value, Error>
     let brief = knowledge::brief(c, &t, at(&t, "role")?)?;
     data["context"] = json!(c.blob(canon(&brief)?.as_bytes())?);
     data["ticket_revision"] = rev;
+    let standing_yes = ticket_start::evidence(c, &t)?;
+    for (k, v) in standing_yes.as_object().into_iter().flatten() {
+        data[k] = v.clone();
+    }
     // Record the origin of a qualification independently of how its lease ends.
     if eq(&qualifying(c), at(&t, "id")?) {
         data["commission"] = json!(true);
@@ -1452,13 +1500,11 @@ pub fn claim(c: &mut Store, a: &Value, comparison: bool) -> Result<Value, Error>
     let tries = py::add(at(&t, "tries")?, &json!(1))?;
     let forecast = at(&route, "forecast")?.clone();
     let frozen = get_or(&t, "frozen", forecast)?;
-    transition(
-        c,
-        &t,
-        "planning",
-        &s("lease reserved"),
-        json!({"attempt": id, "tries": tries, "route": route, "frozen": frozen}),
-    )?;
+    let fields = py::merge(
+        &json!({"attempt": id, "tries": tries, "route": route, "frozen": frozen}),
+        standing_yes,
+    );
+    transition(c, &t, "planning", &s("lease reserved"), fields)?;
     Ok(slot)
 }
 
@@ -1843,7 +1889,8 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 };
                 interrupted(c, &latest, &slot, &e.code, &cp)?;
             } else if e.code == "quota" {
-                // Only the explicit candidate list can authorize another provider.
+                // Only the candidate list can authorize another provider: the ticket's own, or the
+                // project's agents.
                 let route = at(&slot, "route")?;
                 let mut exhausted = match get_or(&latest, "exhausted", json!({}))? {
                     Value::Object(m) => m,
@@ -1853,11 +1900,10 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                     id_of(at(route, "profile")?)?,
                     at(route, "profile_revision")?.clone(),
                 );
-                let profiles = get(&latest, "profiles")?;
-                let profiles = if truthy(&profiles) {
-                    profiles
-                } else {
-                    json!([at(&latest, "profile")?])
+                let project = need(c, "project", at(&latest, "project")?)?;
+                let profiles = match ticket_start::workers(c, &project, &latest)? {
+                    Some(crew) => Value::Array(crew),
+                    None => economy::options(&latest)?,
                 };
                 let used: Vec<Value> = exhausted.keys().map(|k| s(k)).collect();
                 let mut alternatives = Vec::new();
@@ -1892,7 +1938,7 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                     json!({"checkpoint": cp, "exhausted": exhausted}),
                 )?;
             } else {
-                finish(c, &slot, "suspended", &code, json!({}))?;
+                set_aside(c, &latest, &slot, &code, json!({}))?;
             }
             c.checkpoint()?;
             Err(e)
@@ -2083,8 +2129,42 @@ pub fn interrupted(
         && !truthy(&get(slot, "launching")?)
         && eq(at(slot, "version")?, &get_or(t, "version", json!(0))?)
         && !eq(at(slot, "intent")?, &knowledge::pins(c, t, None)?);
+    if !retry && !truthy(&get(slot, "launching")?) {
+        return set_aside(c, t, slot, &s(code), json!({"checkpoint": checkpoint}));
+    }
     let state = if retry { "ready" } else { "suspended" };
     finish(c, slot, state, &s(code), json!({"checkpoint": checkpoint}))
+}
+
+/// `paused_by_owner(c, t, code)`: the owner's setting or a status in the tracker stopped this. It
+/// goes on when that changes back.
+fn paused_by_owner(c: &mut Store, t: &Value, code: &Value) -> Result<bool, Error> {
+    let candidate = get(t, "candidate")?;
+    let candidate = if truthy(&candidate) { candidate } else { s("") };
+    if !eq(code, &s("ineligible"))
+        || !one_of(at(t, "state")?, &["planning", "implementing", "verifying"])
+        || record(c, "pr", &candidate)?.is_some_and(|v| truthy(&v))
+        || truthy(&get(t, "review_target")?)
+    {
+        return Ok(false);
+    }
+    let reasons = blockers(c, t, false, &s("local"), false, None)?;
+    Ok(!reasons.is_empty() && reasons.iter().all(|r| ticket_start::next(r).is_some()))
+}
+
+/// `set_aside(c, t, slot, code, **fields)`.
+fn set_aside(
+    c: &mut Store,
+    t: &Value,
+    slot: &Value,
+    code: &Value,
+    fields: Value,
+) -> Result<Value, Error> {
+    if paused_by_owner(c, t, code)? {
+        let spared = py::add(&get_or(t, "spared", json!(0))?, &json!(1))?;
+        return finish(c, slot, "ready", code, py::merge(&json!({"spared": spared}), fields));
+    }
+    finish(c, slot, "suspended", code, fields)
 }
 
 pub fn recover_checks(c: &mut Store) -> Result<(), Error> {
@@ -2269,7 +2349,10 @@ fn intent_names(project: &Value, rules: &[Value]) -> Result<Vec<Value>, Error> {
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     match op {
-        "ticket.submit" => return submit(c, a, &Submit::default()),
+        "ticket.submit" => {
+            let ask = matches!(get(a, "authorized")?, Value::Bool(false));
+            return submit(c, a, &Submit { ask, ..Submit::default() });
+        }
         "ticket.refine" => return ticket_refinement_inspect(c, a),
         "ticket.timeline" => return timeline(c, a),
         "ticket.hold" | "ticket.cancel" | "ticket.reject" | "ticket.revise" => {
@@ -2309,7 +2392,8 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             queue.push(explain(c, &t, false, Some(&mut reads))?);
         }
         return Ok(json!({
-            "instance": instance, "queue": queue, "workers": c.all("worker")?, "now": now(),
+            "instance": instance, "queue": queue, "workers": c.all("worker")?,
+            "ticket_start": ticket_start::summary(c)?, "now": now(),
         }));
     }
     if matches!(op, "pause" | "resume" | "configure") {
@@ -2417,7 +2501,7 @@ fn change(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let mut t = need(c, "ticket", at(a, "ticket")?)?;
     require(eq(at(&t, "rev")?, at(a, "expected")?), "stale_revision", "")?;
     if op == "ticket.hold" {
-        let hold = truthy(at(a, "hold")?);
+        let hold = ticket_start::own_hold(c, &t, at(a, "hold")?)?;
         return put(
             c,
             "ticket",
@@ -2536,7 +2620,7 @@ fn change(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     let allowed: Vec<Value> = allowed.into_iter().map(Value::String).collect();
     require(subset(&changes, &Value::Array(allowed))?, "protected", "")?;
     if py::within(&changes, &s("max_attempts"))? {
-        check_attempt_limit(at(&changes, "max_attempts")?, at(&t, "tries")?)?;
+        check_attempt_limit(at(&changes, "max_attempts")?, &counted(&t)?)?;
     }
     if py::within(&changes, &s("authorized"))? {
         require(
@@ -2544,6 +2628,14 @@ fn change(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
             "invalid_authority",
             "",
         )?;
+        if let Value::Object(m) = &mut t {
+            m.shift_remove("own_approval");
+        }
+        if !truthy(at(&changes, "authorized")?)
+            && ticket_start::active(c, at(&t, "project")?)?.is_some()
+        {
+            t["own_approval"] = json!(true);
+        }
     }
     ticket_refinement_amend(c, &mut t, &changes)?;
     let state = if eq(at(&t, "state")?, &s("integrated")) {
@@ -2855,6 +2947,8 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
             c.checkpoint()?;
             return Err(e);
         }
+        ticket_start::resume(c)?;
+        ticket_start::fill(c)?;
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         for t in order(c)? {

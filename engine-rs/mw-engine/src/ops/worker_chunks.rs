@@ -199,7 +199,7 @@ pub fn permitted(c: &mut Store, ticket: &Value) -> Result<Value, Error> {
             at(&c.need("worker", &c.actor)?, "roles")?,
             at(ticket, "role")?,
         )?
-        && eq(at(ticket, "profile")?, &json!("offline"));
+        && super::ticket_start::portable(c, &project, ticket)?;
     require(ok, "denied", "")?;
     require(
         !py::truthy(at(&c.need("system", "instance")?, "paused")?),
