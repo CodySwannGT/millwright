@@ -204,8 +204,11 @@ def http(c, r, path, body=None, key=None, method=None):
         raise Error("unavailable")
 
 
+FIXED = {"done", "fixed", "complete", "completed", "resolved", "closed", "released", "deployed", "shipped"}
+
+
 def tracked(c, r, *, facts=False):
-    """Every issue. With facts, also its status or labels and whether somebody outside the team opened it."""
+    """Every issue. With facts, also its status or labels, whether somebody outside opened it, and whether it was done."""
     provider = r["provider"]
     target = r["target"]
     cursor = None
@@ -235,7 +238,8 @@ def tracked(c, r, *, facts=False):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
-                        *([dict(marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
+                        *([dict(finished=x["state"] == "closed" and x.get("state_reason") not in ("not_planned", "duplicate"),
+                                marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
                                 outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
                           if facts else []),
                     )
@@ -271,7 +275,7 @@ def tracked(c, r, *, facts=False):
                         state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
-                        *([dict(marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
+                        *([dict(finished=state == "completed", marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
                                 default=x["state"]["name"] == default)] if facts else []),
                     )
                 )
@@ -281,7 +285,7 @@ def tracked(c, r, *, facts=False):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter"] if facts else [])],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter", "resolution"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -301,7 +305,11 @@ def tracked(c, r, *, facts=False):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
-                        *([dict(marks=[f["status"]["name"]], author=None, default=None,
+                        # "Won't Do" or "Canceled" says that somebody decided against it. Projects have names of their own, so an
+                        # unknown one counts as that too. Either of the two may be the only one that says it.
+                        *([dict(finished=state == "done" and {f["status"]["name"].casefold(),
+                                                              ((f.get("resolution") or {}).get("name") or "Done").casefold()} <= FIXED,
+                                marks=[f["status"]["name"]], author=None, default=None,
                                 outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
                           if facts else []),
                     )

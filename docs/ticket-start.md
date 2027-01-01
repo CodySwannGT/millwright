@@ -139,6 +139,20 @@ Leave out what you do not want. The tracker connection must be allowed to write 
 
 `start.show` lists under `on_the_tickets` how many tickets wait for an answer and what did not work, for example `unknown_status`. `null` turns it off.
 
+## When an agent notices something else
+
+An agent never widens its own ticket. While tickets start by themselves, it may end its work with a short list of faults it saw elsewhere. Each becomes a ticket of its own and follows the same rules as any other. An agent fills in what is missing if you allow that. Then the ticket starts as soon as there is room.
+
+- **At most three for each ticket**, however often it is tried. Only faults that would do harm, no wishes and no matters of taste.
+- **Nothing twice.** A fault with the same title as a ticket that is open, or that somebody cancelled, opens nothing. If it was fixed, or closed as done in the tracker, and is back, it does. A ticket that somebody closed there as "canceled", "not planned" or "won't do" is a no.
+- **A chain ends.** After `chain` tickets that came out of one another, the next one waits for the owner and says `start_chain`.
+- **It is not part of the first ticket.** It has its own budget and its own release note. `explain` shows where it was noticed under `noticed_in`.
+- **What came out of a stranger's ticket waits.** Somebody said yes to that ticket, not to what its text may lead an agent to.
+- **A key is not repeated.** A key or password in the source is worth a ticket. The ticket says where it is and leaves the value out.
+- **A bad list changes nothing** about the work it came with. What was wrong is in an event of kind `notice_ignored`.
+
+These tickets are in the factory only. They do not appear in Linear, Jira or GitHub.
+
 ## Turn it off
 
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. Such a stop does not count as a failed try. The same happens when a ticket gets a `hold` status and later leaves it.

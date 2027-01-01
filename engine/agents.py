@@ -21,6 +21,7 @@ import worker_io
 import reach
 import response_edits
 import scopes
+import ticket_notice
 import ticket_start
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import AGENTS as OPS
@@ -424,6 +425,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
             elif beside := known.put(c, t["project"], tmp):
                 spec["known"] = beside
+            spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))))
             cmd, name = native(c, p, spec, tmp, limit)
             if x.get("place"):
                 command = cmd[cmd.index(checks.image(p)) + 1:]
@@ -489,6 +491,7 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(not exhausted, "quota")
         if provider != "offline":
             guidance_delivery.confirm(c, t, sent, proposed, r.get("guidance_used", []))
+            ticket_notice.take(c, t, provider, raw)
         c.put("attempt", x["id"], dict(x, launched=True))
 
 
