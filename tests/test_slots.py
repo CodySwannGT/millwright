@@ -27,12 +27,15 @@ def call(op):
     q = dict(schema=1, op=op, args={})
     return controller.invoke(dict(q, poll=None) if op == "tick" else q, timer=op == "tick")
 with patch.object(agents, "qualified"), patch("metric_events.host_sample", return_value={}):
+    ends, more = map(int, sys.argv[3:])  # How many tickets come to an end, and how often to look again after that.
     for _ in range(400):
         reply = call(sys.argv[2])
         assert reply["ok"], reply
         tickets = controller.invoke(dict(schema=1, op="list", args=dict(kind="ticket")))["result"]
-        if all(t["state"] in ("completed", "suspended") for t in tickets):
-            break
+        if sum(t["state"] in ("completed", "suspended") for t in tickets) >= ends:
+            if not more:
+                break
+            more -= 1
         time.sleep(.05)
 """
 
@@ -68,12 +71,12 @@ class Slots(unittest.TestCase):
         self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True))
         self.c.commit()
 
-    def ticket(self, n, **extra):
+    def ticket(self, n, yes=True, **extra):
         name = f"f{n}"
         return self.c.call("ticket.submit", dict(dict(
-            id=f"T{n}", project="docs", title=f"Change {name}", authorized=True, scope=["site/" + name],
+            id=f"T{n}", project="docs", title=f"Change {name}", scope=["site/" + name],
             acceptance=[name], verification={name: dict(path="site/" + name, equals="two\n")},
-            edits=[dict(site=patch(name, "one\n", "two\n"))]), **extra))
+            edits=[dict(site=patch(name, "one\n", "two\n"))]), **(extra if yes is None else dict(extra, authorized=yes))))
 
     def at(self, n):
         return self.c.need("ticket", f"T{n}")
@@ -623,16 +626,34 @@ class Slots(unittest.TestCase):
     def test_separate_processes_finish_every_ticket_of_one_project(self):
         for n in range(4):
             self.ticket(n)
+        self.lanes(4)
+        self.assertEqual([self.at(n)["state"] for n in range(4)], ["completed"] * 4)
+        self.assertEqual([self.text(f"f{n}") for n in range(4)], ["two"] * 4)
+        self.assertGreater(self.c.call("audit.verify", {})["count"], 0)
+
+    def test_separate_processes_keep_to_the_tickets_of_a_day_together(self):
+        """Each of them could start every ticket. What one has started counts for the others at once."""
+        a = dict(project="docs", tickets="everything", limits=dict(day_tickets=2), expected=0)
+        self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+        time.sleep(1.1)  # Only what comes after the setting starts by itself.
+        for n in range(4):
+            self.ticket(n, yes=None)  # Nobody said yes to this one in particular.
+        self.c.commit()
+        self.lanes(2, more=20)
+        states = sorted(self.at(n)["state"] for n in range(4))
+        self.assertEqual(states, ["completed"] * 2 + ["submitted"] * 2)
+        self.assertEqual(len({x["ticket"] for x in self.c.all("attempt")}), 2)
+        self.assertEqual([work.blockers(self.c, self.at(n)) for n in range(4) if self.at(n)["state"] == "submitted"],
+                         [["authorization", "start_day"]] * 2)
+
+    def lanes(self, ends, more=0):
         self.c.unlock()
-        lanes = [subprocess.Popen([sys.executable, "-B", "-c", LANE, str(ROOT / "engine"), op],
+        lanes = [subprocess.Popen([sys.executable, "-B", "-c", LANE, str(ROOT / "engine"), op, str(ends), str(more)],
                                   env=dict(os.environ, MW_HOME=str(self.root / "home")), stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
                  for op in ("tick", "dispatch", "dispatch")]
         errors = [lane.communicate(timeout=180)[1] for lane in lanes]
         self.c.lock()
         self.assertEqual([lane.returncode for lane in lanes], [0, 0, 0], errors)
-        self.assertEqual([self.at(n)["state"] for n in range(4)], ["completed"] * 4)
-        self.assertEqual([self.text(f"f{n}") for n in range(4)], ["two"] * 4)
-        self.assertGreater(self.c.call("audit.verify", {})["count"], 0)
 
 
 if __name__ == "__main__":
