@@ -7,6 +7,7 @@ from fnmatch import fnmatchcase
 from functools import cached_property
 from pathlib import Path
 
+import agent_limit
 import economy
 import intent
 import knowledge
@@ -400,6 +401,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
+    if crew != [] and worker == "local" and (rest := agent_limit.waiting(c, crew or economy._options(t), active)):
+        reasons.append(rest["reason"])
     if sum(a["worker"] == worker for a in active) >= w["slots"]:
         reasons.append("worker_busy")
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
@@ -488,6 +491,11 @@ def order(c):
     return queue
 
 
+def agents_resting(c, t, attempts=None):
+    crew = ticket_start.workers(c, c.need("project", t["project"]), t)
+    return agent_limit.waiting(c, crew or economy._options(t), attempts) if crew != [] else None
+
+
 def explain(c, t, preview=False, *, reads=None):
     reasons = blockers(c, t, reads=reads)
     route = None
@@ -549,6 +557,7 @@ def explain(c, t, preview=False, *, reads=None):
         route=route, next=("run" if drafted(t) else "claim") if not reasons else ", ".join(dict.fromkeys(wake)),
         # Finished work only moves to the new base. `run` does that without a session, and a claim would pay for one.
         next_reason="finished_draft" if drafted(t) and not reasons else None,
+        waits_until=(agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons) else None,
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
     )
@@ -880,19 +889,15 @@ def run(c, a):
             interrupted(c, latest, slot, e.code, cp)
         else:
             if e.code == "quota":
-                # Only the candidate list can authorize another provider: the ticket's own, or the project's agents.
-                route = slot["route"]
-                exhausted = dict(latest.get("exhausted", {}))
-                exhausted[route["profile"]] = route["profile_revision"]
-                crew = ticket_start.workers(c, c.need("project", latest["project"]), latest)
-                alternatives = set(economy._options(latest) if crew is None else crew) - set(exhausted)
+                # The agent rests, not the ticket. It goes on with another agent of its own list, or later with this one.
+                agent_limit.hit(c, slot)
+                again = not agent_limit.asked(latest)
                 try:
                     cp = agents.snapshot(c, latest, slot) if c.get("workspace", slot["id"]) else None
                 except (Error, OSError):
-                    cp = None
-                    alternatives = set()
-                finish(c, slot, "ready" if alternatives else "suspended", e.code,
-                       checkpoint=cp, exhausted=exhausted)
+                    cp, again = None, False
+                finish(c, slot, "ready" if again else "suspended", e.code, checkpoint=cp,
+                       **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
                 set_aside(c, latest, slot, e.code)
         c.commit()
@@ -1311,6 +1316,7 @@ def handle(c, op, a):
             queue=[explain(c, t, reads=reads) for t in order(c)],
             workers=c.all("worker"),
             ticket_start=ticket_start.summary(c),
+            agents_at_limit=agent_limit.summary(c),
             now=now(),
         )
     if op in ("pause", "resume", "configure"):
@@ -1452,6 +1458,7 @@ def handle(c, op, a):
             import friction
 
             ticket_start.resume(c)
+            agent_limit.resume(c)
             ticket_start.fill(c)
             eligible = []
             reads = _QueueReads(c)
