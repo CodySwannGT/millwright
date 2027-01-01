@@ -572,6 +572,11 @@ fn header(name: &str, mode: i64, size: u64, kind: u8) -> Vec<u8> {
 
 /// `TarInfo.create_pax_header` with `tarfile.PAX_FORMAT` defaults for a regular file.
 fn pax_member(name: &str, mode: i64, size: u64) -> Vec<u8> {
+    pax_member_of(name, mode, size, b'0')
+}
+
+/// `pax_member` for a member of type `kind`.
+fn pax_member_of(name: &str, mode: i64, size: u64, kind: u8) -> Vec<u8> {
     let mut records: Vec<(&str, String)> = Vec::new();
     if !name.is_ascii() || name.chars().count() > 100 {
         records.push(("path", name.to_string()));
@@ -601,7 +606,7 @@ fn pax_member(name: &str, mode: i64, size: u64) -> Vec<u8> {
         payload.resize(padded, 0);
         out.extend(payload);
     }
-    out.extend(header(name, mode, stored, b'0'));
+    out.extend(header(name, mode, stored, kind));
     out
 }
 
@@ -627,6 +632,61 @@ pub fn tar(files: &Artifact) -> Result<Vec<u8>, Error> {
             "",
         )?;
         out.extend(pax_member(name, *mode, data.len() as u64));
+        out.extend(data);
+        out.resize(out.len().div_ceil(512) * 512, 0);
+    }
+    out.resize(out.len() + 1024, 0);
+    out.resize(out.len().div_ceil(10240) * 10240, 0);
+    Ok(out)
+}
+
+/// The archive of `reach.job`: every directory and file under `source` in the order
+/// `sorted(Path(source).rglob("*"))` gives, each a `TarInfo` with its permission bits and
+/// otherwise the defaults (zero owner and time), in pax format. A link or anything but a plain
+/// file or directory is `unsafe_file`.
+pub fn tar_tree(source: &Path) -> Result<Vec<u8>, Error> {
+    fn walk(dir: &Path, parts: &mut Vec<String>, found: &mut Vec<Vec<String>>) {
+        // `glob` passes over a directory it cannot read, and never into a link.
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            parts.push(name);
+            found.push(parts.clone());
+            let real_dir = entry.file_type().is_ok_and(|t| t.is_dir());
+            if real_dir {
+                walk(&entry.path(), parts, found);
+            }
+            parts.pop();
+        }
+    }
+    let mut found = Vec::new();
+    walk(source, &mut Vec::new(), &mut found);
+    found.sort();
+    let mut out = Vec::new();
+    for parts in found {
+        let path = parts.iter().fold(source.to_path_buf(), |p, x| p.join(x));
+        let meta = fs::symlink_metadata(&path).map_err(|e| os_error(&e, Some(&path)))?;
+        let kind = meta.file_type();
+        require(
+            !kind.is_symlink() && (kind.is_dir() || kind.is_file()),
+            "unsafe_file",
+            "",
+        )?;
+        let name = parts.join("/");
+        let mode = i64::from(meta.permissions().mode() & 0o777);
+        if kind.is_dir() {
+            out.extend(pax_member_of(&format!("{name}/"), mode, 0, b'5'));
+            continue;
+        }
+        let size = meta.len();
+        let mut data = fs::read(&path).map_err(|e| os_error(&e, Some(&path)))?;
+        if (data.len() as u64) < size {
+            return Err(Error::raised("OSError")); // "unexpected end of data"
+        }
+        data.truncate(size as usize);
+        out.extend(pax_member_of(&name, mode, size, b'0'));
         out.extend(data);
         out.resize(out.len().div_ceil(512) * 512, 0);
     }
@@ -1237,6 +1297,9 @@ pub struct Launch<'a> {
     #[allow(clippy::type_complexity)]
     pub guard: Option<&'a mut dyn FnMut(&str) -> Result<(), Error>>,
     pub diagnostics: Option<&'a mut Map<String, Value>>,
+    /// `there`: run the same command on another machine (`reach.check`).
+    #[allow(clippy::type_complexity)]
+    pub there: Option<&'a dyn Fn(&super::reach::There) -> Result<(i64, bool, Vec<u8>), Error>>,
 }
 
 /// `launch(artifact, policy, command, cwd, ...)`: run `command` in a fresh container on a
@@ -1328,6 +1391,38 @@ pub fn launch(
         cwd.to_string(),
     ];
     payload.extend(words);
+    if let Some(there) = options.there {
+        require(
+            !options.persistent && options.stdin.is_empty(),
+            "execution_requirements",
+            "",
+        )?;
+        let (_, memory, scratch) = super::delivery_inputs::limits(policy)?;
+        let timeout = py::get(policy, "timeout", &json!(90))?.clone();
+        let seconds = if py::lt(&timeout, &json!(300))? {
+            timeout
+        } else {
+            json!(300)
+        };
+        let executable = py::truthy(py::get(policy, "check_scratch_exec", &Value::Null)?);
+        let (rc, late, output) = there(&super::reach::There {
+            image: &payload[0],
+            command: &payload[1..],
+            memory,
+            scratch,
+            executable,
+            swap: !limited,
+            seconds,
+        })?;
+        require(!late, "executor_unavailable", "docker TimeoutExpired")?;
+        require(
+            output.len() <= 1024 * 1024,
+            "excess_output",
+            &output.len().to_string(),
+        )?;
+        let data = SECRET.redact(&output);
+        return Ok((rc, String::from_utf8_lossy(&data).into_owned()));
+    }
     // Linux preserves host UID and mode across bind mounts. Give the non-root workload a
     // readable copy inside a private directory. Never chmod the store.
     let directory = input_directory(&name)?;

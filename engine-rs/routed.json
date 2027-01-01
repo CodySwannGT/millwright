@@ -3,10 +3,6 @@
   "sha256": "sha256:5e04e06782f228ee00e1e6c9fcfec5500efc3af5f593c8163ae247bbf9c0c335",
   "what": "Approved agents that look at a project's guardrails: the look run, its schedule and its answers, with the host's settings they are shown and may cite. Rust routes run and dispatch for a ticket that looks, and tick when one is scheduled."
  },
- "engine/reach.py": {
-  "sha256": "sha256:292d17da87df1b5a245a4e0180d280c7c28507ddb61e2c9a71901e1cc1da292f",
-  "what": "Sessions and checks on another machine: launch, check, settle, connection and configure (worker.reach). Rust routes run, dispatch and tick while any reach row exists, and check.run when the check would run elsewhere."
- },
  "engine/ticket_prepare.py": {
   "sha256": "sha256:fc5dd8fea43953aee755894d4dd31dead872a56547c8ff65f957fbb217391436",
   "what": "Agents that examine a project and fill in tickets: the fill run, its schedule with each project's failure kept apart, and the repository a ticket was opened in. Rust routes run and dispatch for a ticket that prepares, and tick when one is scheduled or a project's last round failed."

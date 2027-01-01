@@ -1403,6 +1403,8 @@ pub fn launch(
             .1;
         copytree(&folder(path)?, target)?;
     }
+    // The command and storage limit of a session that runs on another machine.
+    let mut remote: Option<(Vec<Value>, Value)> = None;
     let (cmd, name, limit) = if provider == "offline" {
         // The enrolled worker computed a delta from the restored checkout. Only
         // scheduled transformations are eligible for checkpoint deduplication.
@@ -1442,12 +1444,23 @@ pub fn launch(
         for (k, v) in super::ticket_notice::offer(c, t, edits)? {
             spec[k.as_str()] = v;
         }
-        if truthy(get(x, "place")?) {
-            // A session on another machine (reach.launch). `run` routes those before any effect.
-            return Err(crate::routed(super::reach::ROUTE));
-        }
         let (cmd, name) = native(&p, &tmp, Some(&limit))?;
-        env.push(("DOCKER_HOST".into(), checks::private_docker()?));
+        let place = get(x, "place")?;
+        let cmd = if truthy(place) {
+            // A session on another machine (reach.launch): the same command, over its connection.
+            let image = json!(checks::image(&p)?);
+            let at_image = cmd
+                .iter()
+                .position(|a| eq(a, &image))
+                .ok_or_else(|| Error::raised("ValueError"))?;
+            remote = Some((cmd[at_image + 1..].to_vec(), limit.clone()));
+            let (there, reached) = super::reach::connection(c, place)?;
+            env = reached;
+            there
+        } else {
+            env.push(("DOCKER_HOST".into(), checks::private_docker()?));
+            cmd
+        };
         if truthy(get(&p, "metered")?) {
             let key = if provider == "claude" {
                 "ANTHROPIC_API_KEY"
@@ -1479,7 +1492,9 @@ pub fn launch(
         &xid,
         &with(
             x,
-            json!({"launching": true, "container": name, "guidance_selection": selection,
+            json!({"launching": true,
+                   "container": if truthy(get(x, "place")?) { None } else { name.clone() },
+                   "guidance_selection": selection,
                    "launch_budget": budget, "assignment": sha256_hex(&payload)}),
         )?,
         None,
@@ -1487,15 +1502,22 @@ pub fn launch(
     c.unlock()?;
     let started = Instant::now();
     let outcome = (|| -> Result<(Vec<u8>, Value, bool), Error> {
+        let sent_over = match &remote {
+            Some((command, storage)) => {
+                super::reach::job(&provider, command, &budget, storage, &tmp, &payload)?
+            }
+            None => payload.clone(),
+        };
         let args = argv(&cmd)?;
         let (mut raw, failure) = worker_io::exchange(
             &args,
             name.as_deref(),
             &env,
             &tmp,
-            &payload,
+            &sent_over,
             &budget,
             source_n,
+            remote.is_some(),
         )?;
         if name.is_some() {
             tmp = output_dir.0.clone();

@@ -2628,10 +2628,9 @@ fn verify_batch(c: &mut Store, p: &Value, candidate: &Value, run: &mut Value) ->
             append(run, "evidence", json!(artifact))?;
             append(run, "private_evidence", json!(artifact))?;
             let path = c.home.join("artifacts").join(&artifact);
-            if truthy(get(run, "place")?) {
-                return Err(crate::routed(super::reach::ROUTE));
-            }
-            let mut check = super::execution::run(c, &plan, &path, &policy, command, None)?;
+            let place = get(run, "place")?.clone();
+            let mut check =
+                super::execution::run_at(c, &plan, &path, &policy, command, None, &place)?;
             check["artifact"] = json!(artifact);
             let log = match check.as_object_mut().and_then(|m| m.shift_remove("log")) {
                 Some(Value::String(s)) => s,
@@ -2820,10 +2819,6 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
     };
     let place = super::work::check_where(c, &t, Some(&json!(now())), admitted.as_ref(), None)?;
     require(truthy(&place), "ci_capacity", "")?;
-    if !is(&place, "local") {
-        // A check on another machine (reach.check). `run` routes those before any effect.
-        return Err(crate::routed(super::reach::ROUTE));
-    }
     let started = monotonic();
     let mut run = json!({
         "state": "running", "passed": false, "verifier": c.instance, "key": key, "plan": spec,
@@ -2831,6 +2826,9 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "ticket_version": get_or(&t, "version", json!(0))?, "start": now(), "run": uid(),
         "cached": false, "evidence": [],
     });
+    if !is(&place, "local") {
+        run["place"] = place;
+    }
     let slot = c.need_value("attempt", item(&cand, "attempt")?)?;
     if running(&old) {
         let current = work_pending_check(c, &t, &slot, &cid)?;
@@ -2903,6 +2901,36 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
         run["state"] = json!(state);
         run["reason"] = json!(reason);
         run["message"] = json!(message);
+    }
+    let lost = is(get(&run, "reason")?, "worker_lost");
+    if truthy(get(&run, "place")?) {
+        let mut elsewhere = lost;
+        if !elsewhere {
+            for x in super::reach::results(&run)? {
+                if truthy(get(&x, "place")?) && !truthy(get(&x, "cached")?) {
+                    elsewhere = true;
+                    break;
+                }
+            }
+        }
+        if elsewhere {
+            let place = item(&run, "place")?.clone();
+            let (reason, message) = if lost {
+                (
+                    Some(text(item(&run, "reason")?)?.to_string()),
+                    py::str(item(&run, "message")?),
+                )
+            } else {
+                (None, String::new())
+            };
+            super::reach::settle(
+                c,
+                &place,
+                reason.as_deref(),
+                &message,
+                Some(item(&p, "id")?),
+            )?;
+        }
     }
     require(
         same(
