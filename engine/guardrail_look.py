@@ -14,11 +14,13 @@ import shutil
 import subprocess
 import tempfile
 
+import agent_limit
 from core import Error, now, require, uid
 import check_history
 import delivery_checks
 import guardrail_answers as answers
 from guardrail_questions import MOMENTS
+import host_settings
 import recommended_level
 from standing import WATCH
 
@@ -51,7 +53,9 @@ offers to its own users does not show that the project uses it.
 - Look past the obvious file: workflows, scripts, hooks, settings, deployment, runbooks, agent
   instructions and the documents beside the code.
 - Some answers are settings where the code is hosted, such as required checks, secret scanning and
-  dependency alerts. Check them there if you are allowed to read them. Otherwise say `unknown`.
+  dependency alerts. `host` has what the factory read there for each repository. Trust it over what a file says
+  should be set. `unreadable` names settings it may not see and why. That never means they are off. Check those
+  there if you are allowed to read them. Otherwise say `unknown`. Never ask a person for a setting that `host` shows.
 
 A question can come with more. `leads` are places to start, not answers. `look_for` names things people here
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
@@ -95,6 +99,8 @@ question:
 - `evidence` is required for `covered` and `partial` and welcome on any other row. Give at most eight items, each the
   line that does the work, not a heading or a brace. `path` starts inside the repository.
   When `checks` lists a check that does the work, cite `{"kind": "check", "id": "..."}`.
+  For a setting listed in `host`, cite `{"kind": "host", "repo": "NAME", "setting": "merge.checks"}`. That a check
+  must pass says nothing about what it looks at. Cite the line or the check that does the work as well.
 - For a result, a settings page or a commit you read yourself, cite `{"kind": "run", "ref": "ADDRESS or COMMIT",
   "at": SECONDS, "until": SECONDS, "caught": "nothing"}`. Leave out anything in the address from `?` or `#` on.
   `at` is when it happened and `until` is when somebody should look again, at most 400 days after `at`, so
@@ -141,10 +147,11 @@ for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HAND
 ALONE = """\
 ## What you can reach
 
-Only this folder. `source/` has no history and no private files, and you cannot read settings or results
-elsewhere. Cite source, checks and results that are already listed, never a new `run` or what a vendor says. The
-`ref` in `check_history.json` counts as listed.
-When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
+helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
+and no private files, and you cannot read settings or results elsewhere. Cite source, checks, settings in `host` and
+results that are already listed, never a new `run` or what a vendor says. The `ref` in `check_history.json` counts as
+listed. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -170,6 +177,28 @@ def _withhold(folder, skipped):
     return skipped
 
 
+def export(p, pins, root):
+    """Write the source an agent may read. Say which files were left out and which repositories cannot be read."""
+    import intake
+
+    left_out, unread = {}, {}
+    for repo in sorted(p["mirrors"]):
+        try:
+            require(repo in pins, "source_unavailable")
+            folder = root / "source" / repo
+            folder.mkdir(parents=True)
+            skipped = _withhold(folder, intake._export(p, repo, pins[repo], folder))
+        except (Error, subprocess.TimeoutExpired) as e:
+            # Half a repository looks like a whole one with files missing.
+            shutil.rmtree(root / "source" / repo, ignore_errors=True)
+            unread[repo] = getattr(e, "code", "source_unavailable")
+            continue
+        if skipped:
+            left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:20])
+    require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
+    return left_out, unread
+
+
 def _make_room(c, t):
     """Somebody examines the project by hand. A look that only waits is withdrawn and does not count."""
     import work
@@ -184,7 +213,7 @@ def _step_aside(c, p):
     import standing
 
     for t in c.all("ticket"):
-        if t["project"] != p["id"] or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+        if t["project"] != p["id"] or not standing.looks(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
         require(not t.get("attempt"), "look_running", "An agent is examining this project now. Wait for its report.")
         _make_room(c, t)
@@ -209,28 +238,15 @@ def look(c, p, a, state, view, alone=False):
     # A look that was never handed in passes on what it started with, so a failure in between is no fresh start.
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
-        left_out, unread = {}, {}
-        for repo in sorted(p["mirrors"]):
-            try:
-                require(repo in pins, "source_unavailable")
-                folder = root / "source" / repo
-                folder.mkdir(parents=True)
-                skipped = _withhold(folder, intake._export(p, repo, pins[repo], folder))
-            except (Error, subprocess.TimeoutExpired) as e:
-                # Half a repository looks like a whole one with files missing.
-                shutil.rmtree(root / "source" / repo, ignore_errors=True)
-                unread[repo] = getattr(e, "code", "source_unavailable")
-                continue
-            if skipped:
-                left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:20])
-        require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
-        look = uid()
+        left_out, unread = export(p, pins, root)
+        look, settings = uid(), host_settings.current(c, p)
         questions = dict(
             look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
-            left_out=left_out, unread_repositories=unread)
+            left_out=left_out, unread_repositories=unread,
+            host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         history, result = check_history.folder(c, p)
@@ -240,14 +256,14 @@ def look(c, p, a, state, view, alone=False):
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
                                          tried=tried, history=result,
-                                         asked=[q["id"] for q in asked],
+                                         asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
                 unread_repositories=unread)
 
 
-def _follow(p, rows, old, new):
+def _follow(p, rows, old, new, saw):
     """Find cited lines again when the project moved on during the look. A changed line has to be read again."""
     places = set()
     for row in rows:
@@ -263,6 +279,8 @@ def _follow(p, rows, old, new):
     before, after = (answers._lines(p, pins, places)[0] if places else {} for pins in (old, new))
 
     def current(item):
+        if item["kind"] == "host":
+            return host_settings.seen(saw, item)
         repo, path, line = item.get("repo"), item.get("path"), item.get("line")
         if not isinstance(repo, str) or not isinstance(path, str) or type(line) is not int:
             return item
@@ -304,10 +322,10 @@ def _row(row, current, alone, known):
     known = [{f: v for f, v in k.items() if f in ("kind", "runs") or f in answers.EVIDENCE[k["kind"]]} for k in known
              if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
     items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
-    listed = all(i.get("kind") in ("source", "check") or _kept(i, known) == i for i in items)
+    listed = all(i.get("kind") in ("source", "check", "host") or _kept(i, known) == i for i in items)
     require(listed or not alone, "not_seen_here",
-            "An agent that works alone can cite source, checks and results that are already recorded.")
-    return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
+            "An agent that works alone can cite source, checks, host settings and results that are already recorded.")
+    return dict(given, evidence=[current(i) if i.get("kind") in ("source", "host") else i for i in items])
 
 
 def _held(c, project):
@@ -368,7 +386,8 @@ def record(c, p, a, context, alone=False):
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
              for row in rows]
     count, done = Counter(names), dict(held["done"])
-    current = _follow(p, rows, held["pins"], answers._pins(p))
+    saw = host_settings.was(held["host"]) if "host" in held else host_settings.current(c, p)
+    current = _follow(p, rows, held["pins"], answers._pins(p), saw)
     recorded, refused, already = [], [], []
     for name, row in zip(names, rows):
         if name in held["done"]:
@@ -386,7 +405,7 @@ def record(c, p, a, context, alone=False):
                         "The question it replaces was answered since the look began.")
             given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])])
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
-                                              expected=held["expected"].get(name, 0)), context)
+                                              expected=held["expected"].get(name, 0)), context, saw)
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
@@ -474,7 +493,14 @@ def status(c, p, view):
                                             and not w.get("blocked") and standing.granted(c, p["id"], w)),
                       problem=w.get("blocked") or w.get("failed"),
                       approved={k: w[k] for k in ("profile", "until", "seconds")} | dict(left=left, revision=w["rev"]))
+        if result["starts_by_itself"] and (until := _resting(c, w)):
+            result["waits_until"] = until
     return result
+
+
+def _resting(c, w):
+    """When an agent at its limit may be tried again. None when it may start now."""
+    return agent_limit.until(c, c.get("profile", w["profile"], {}))
 
 
 def schedule(c):
@@ -488,7 +514,7 @@ def schedule(c):
     if w["due"] > now():
         return
     c.put(WATCH, w["id"], dict(w, due=now() + CHECK))
-    blocked = _attempt(c, _tidy, w["project"]) or _attempt(c, _start, w["project"])
+    blocked = attempt(c, _tidy, w["project"]) or attempt(c, _start, w["project"])
     w = c.get(WATCH, w["id"])
     if w and w.get("blocked") != blocked:
         c.put(WATCH, w["id"], dict(w, blocked=blocked))
@@ -496,7 +522,7 @@ def schedule(c):
             c.event("guardrail.deferred", w["project"], dict(reason=blocked))
 
 
-def _attempt(c, step, project):
+def attempt(c, step, project):
     """Take one step. A failure undoes only that step and is returned as the reason."""
     c.db.execute("SAVEPOINT guardrail_watch")
     try:
@@ -515,7 +541,7 @@ def _clear(c, project):
 
     busy, failed = False, None
     for t in c.all("ticket"):
-        if t["project"] != project or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+        if t["project"] != project or not standing.looks(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
         if t.get("attempt"):
             busy = True
@@ -545,7 +571,7 @@ def _start(c, project):
     import work
 
     busy, w = _clear(c, project)[0], c.get(WATCH, project)
-    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w):
+    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w) or _resting(c, w):
         return
     p = c.need("project", project)
     require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
@@ -587,9 +613,16 @@ def examine(c, t, slot):
     check_history.refresh(c, p)
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
-        look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
-             guardrails.coverage(c, p), alone=True)
-        agents.launch(c, t, dict(paths={"look": str(path)}, bases={}), slot)
+        host_settings.refresh(c, p)
+        begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
+                     guardrails.coverage(c, p), alone=True)
+        try:
+            agents.launch(c, t, dict(paths={"look": str(path)}, bases={}), slot)
+        except Error:
+            # The ticket may go on later. What it began itself must not count as somebody else's look then.
+            c.lock()
+            c.put("ticket", t["id"], dict(c.need("ticket", t["id"]), look=begun["look"]))
+            raise
         # Approval can end while the agent works. Its report is not used then.
         require(standing.look_approved(c, c.need("ticket", t["id"])), "look_not_approved")
         p = c.need("project", t["project"])

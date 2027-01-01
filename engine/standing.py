@@ -185,8 +185,17 @@ def granted(c, project, a):
 
 
 def examines(t):
-    """Whether this advisory work is an examination of the whole project. See guardrail_look."""
+    """Whether this advisory work only reads the project and reports: guardrail_look or ticket_prepare."""
     return isinstance(t.get("consultation"), dict)
+
+
+def prepares(t):
+    """Whether this advisory work gets one ticket ready. See ticket_prepare."""
+    return examines(t) and "prepares" in t["consultation"]
+
+
+def looks(t):
+    return examines(t) and not prepares(t)
 
 
 def look_approved(c, t):
@@ -200,7 +209,8 @@ def look_approved(c, t):
 
 def look_overtaken(c, t):
     """Somebody began or reported a look after this one was queued. A version without this feature cannot cancel it."""
-    return t["consultation"].get("after") != c.get("guardrail_look", t["project"], {}).get("rev", 0)
+    latest = c.get("guardrail_look", t["project"], {})
+    return t["consultation"].get("after") != latest.get("rev", 0) and (not t.get("look") or t["look"] != latest.get("look"))
 
 
 def queue_advice(c, gap, check):

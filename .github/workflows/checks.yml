@@ -35,10 +35,16 @@ jobs:
         env:
           OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
-  verify:
-    name: Build and smoke test
+  tests:
+    # Each part runs its share of the one list below. To get faster, add a number to `part`. Part 1 also runs every
+    # step that is needed once. Keep the name's beginning: the release finds the parts by it to measure their time.
+    name: Tests, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
     steps:
       - name: Record the runner's Chrome before using the checkout
         id: browser
@@ -49,6 +55,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Check source and locked dependencies
+        if: matrix.part == 1
         run: |
           cargo fmt --check
           cargo test --locked
@@ -56,6 +63,7 @@ jobs:
           python3 -m compileall -q engine scripts tests examples
       - name: Build and install a disposable local package
         run: |
+          cargo fetch --locked
           make build NPM_CACHE_MODE=--prefer-offline
           python3 -B scripts/release.py install --prefix "$RUNNER_TEMP/platform" --feed "$PWD/dist" --trust "$PWD/dist/trust.pem"
       - name: Prepare the worker image and check the runner's sandboxed Chrome
@@ -66,7 +74,8 @@ jobs:
               console.log(browser.version())
               await browser.close()
             })'
-      - name: Exercise the installed CLI and loopback transports
+      - name: Check the installed package and the change from the previous release
+        if: matrix.part == 1
         env:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
         working-directory: ${{ runner.temp }}/platform/current
@@ -75,6 +84,15 @@ jobs:
           python3 -IB scripts/quality_gate.py "$GITHUB_WORKSPACE"
           python3 -IB "$GITHUB_WORKSPACE/.github/test_smoke.py"
           python3 -IB "$GITHUB_WORKSPACE/.github/previous.py"
+      - name: Exercise the installed CLI and loopback transports
+        env:
+          MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
+          MW_SMOKE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          MW_SMOKE_TIMES: ${{ github.workspace }}/.github/smoke_times.json
+          MW_SMOKE_EXTRA: 80 # Seconds that only part 1 needs, for the steps that run once.
+          MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
+        working-directory: ${{ runner.temp }}/platform/current
+        run: |
           # Use the same age tools as installed Linux acceptance, without a system install.
           tools="$(mktemp -d "$RUNNER_TEMP/age.XXXXXXXX")"
           curl --fail --silent --show-error --retry 2 --max-time 30 \
@@ -99,19 +117,25 @@ jobs:
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_github test_gateway_aws test_checkpoint_layout \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
-            test_replay_outcomes test_ci_outcomes test_standing_outcomes test_outcome_samples test_discovery \
+            test_replay_outcomes test_ci_outcomes test_standing_outcomes test_standing_advisor test_outcome_samples test_discovery \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \
             test_ushr_host.UshrHost.test_private_session_observations test_operator_agent test_embedded \
-            test_checkpoint_context test_verification_browser test_history_ui test_transfer test_worker_capacity test_worker test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
+            test_checkpoint_context test_verification_browser test_replay_evidence test_history_ui test_transfer test_worker_capacity test_worker test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
             test_work_evidence.WorkEvidence.test_static_mixed_inventory \
             test_worker_constraints.WorkerConstraints.test_native_budget_and_identity \
             test_worker_constraints.WorkerConstraints.test_funding_intersection_and_parallelism \
+            test_worker_constraints.WorkerConstraints.test_quota_and_rejected_usage test_runtime.Runtime.test_external_and_faults \
             test_signals.Routes.test_thread_outage_and_fallback \
+            test_slots \
+            test_missing_tools \
+            test_checks_together \
+            test_reach \
+            test_checks_out \
             test_status_chronology test_signals.Routes.test_deployment_status_uses_deployment_order_and_ignores_associated_check \
             test_signals.Routes.test_recovery_precedes_the_delayed_opening_status \
             test_signals.Routes.test_deployment_identity_preserves_repository_and_explicit_group \
             test_signals.Routes.test_lost_snapshot_and_reopening \
-            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank \
+            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known test_outside test_host_settings \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
             test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \
@@ -125,14 +149,12 @@ jobs:
             test_quality.Quality.test_retirement_and_rollback test_quality_learning test_guidance test_readiness_inventory \
             test_guidance_facts test_guidance_patterns test_friction.Episodes test_quality_portfolio \
             test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources test_route_time \
-            test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_guardrail_look test_guardrail_watch.Watch test_intake test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
-            test_check_history \
-            test_recommended_level \
-            test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
+            test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_guardrail_look test_guardrail_watch.Watch test_intake test_intake_past test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
+            test_check_history test_recommended_level test_ticket_start test_ticket_agent test_ticket_prepare test_ticket_voice test_ticket_notice test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \
             test_runtime.Runtime.test_agent_ownership test_runtime.Runtime.test_delegated_authority \
             test_authority.Authority.test_rebuild_without_prior_checkout \
-            test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
+            test_trackers test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
             test_authority.Authority.test_effective test_authority.Authority.test_overlap \
             test_authority.Authority.test_narrow test_signals.Routes.test_reconcile_description \
             test_control.Control.test_claim_race_hold_and_evidence test_guided_setup test_signals.Routes.test_hosted \
@@ -140,21 +162,55 @@ jobs:
             test_signals.Routes.test_imported_alerts_do_not_hide_conflicts_behind_repeats test_tracker_history \
             test_signals.Routes.test_mappings test_signals.Routes.test_investigate_correlated_alerts_before_implementation
 
+      - name: Keep the names of the tests that ran
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: smoke-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
       - name: Verify optional infrastructure template offline after dependency installation
+        if: matrix.part == 1
         working-directory: scripts/aws
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
           npm test
       - name: Check archive upload requests against the pinned AWS SDK model
+        if: matrix.part == 1
         run: |
           python3 -m venv "$RUNNER_TEMP/sdk"
           "$RUNNER_TEMP/sdk/bin/pip" install --quiet --no-deps --only-binary :all: --require-hashes \
             -r .github/sdk-requirements.txt
           "$RUNNER_TEMP/sdk/bin/python" -m pip check
           cd tests && "$RUNNER_TEMP/sdk/bin/python" -B -m unittest -v sdk_requests
+  verify:
+    # main requires this name. It must also run, and fail, when a part failed, was cancelled or never ran:
+    # GitHub counts a required check that was skipped as passed.
+    name: Build and smoke test
+    needs: tests
+    if: ${{ always() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Require that every part has passed
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: |
+          echo "All parts together: $RESULT"
+          test "$RESULT" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: smoke-part-*
+          path: ${{ runner.temp }}/parts
+      - name: Require that the parts ran the whole list, every test once
+        run: python3 -IB .github/smoke_parts.py "$RUNNER_TEMP/parts"
       - name: Record release candidate
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           python3 -IB scripts/promotion.py candidate --repository "$GITHUB_REPOSITORY" \
-            --commit "$GITHUB_SHA" --version "$(./target/release/millwright --version | cut -d' ' -f2)" \
+            --commit "$GITHUB_SHA" --version "$(cargo metadata --no-deps --offline --format-version 1 | jq -er '.packages[0].version')" \
             | tee -a "$GITHUB_STEP_SUMMARY"

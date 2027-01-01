@@ -936,6 +936,10 @@ def handle(c, op, a):
         return ops_lisa.handle(c, op, a)
     if op in ("invite", "worker.revoke"):
         return enroll(c, op, a)
+    if op == "worker.reach":
+        import reach
+
+        return reach.configure(c, a)
     if op.startswith("credential."):
         return credential(c, op, a)
     if op in ("schedule.record", "health", "health.configure", "health.refresh"):

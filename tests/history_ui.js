@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const {readFileSync}=require('node:fs');
 const {chromium}=require('playwright');
+const env=process.platform==='linux' ? {...process.env,DBUS_SESSION_BUS_ADDRESS:'disabled:',DBUS_SYSTEM_BUS_ADDRESS:'disabled:',VK_ICD_FILENAMES:'/nonexistent'} : process.env; // See engine/delivery_ui.js.
 const {channel}=JSON.parse(readFileSync(0,'utf8'));
 const source=readFileSync('engine/delivery_history.js','utf8');
 const origin='https://history.invalid';
@@ -190,7 +191,7 @@ async function clipboard({page,open,button,enter,text,reply,dialog}){
 }
 
 (async()=>{
-  const browser=await chromium.launch({...(channel==='chrome'?{channel}:{}),chromiumSandbox:true,
+  const browser=await chromium.launch({...(channel==='chrome'?{channel}:{}),env,chromiumSandbox:true,
     args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND',
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp']});
   try{
