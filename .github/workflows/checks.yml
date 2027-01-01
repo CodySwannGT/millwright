@@ -201,6 +201,28 @@ jobs:
           if-no-files-found: error
           overwrite: true
           retention-days: 30
+      - name: Get the Python that the minimal Linux of a release has
+        if: matrix.part == 1
+        id: minimal
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          update-environment: false # Only the next step uses it.
+      - name: Run what has to pass on a minimal Linux without any optional tool
+        if: matrix.part == 1
+        working-directory: ${{ runner.temp }}/platform/current
+        env:
+          PYTHON: ${{ steps.minimal.outputs.python-path }}
+        run: |
+          # A release runs these two modules in a Linux that has only busybox, python3 and openssl. This runner has age,
+          # Docker and more, so nothing else here notices a test that cannot do without them.
+          bin="$(mktemp -d "$RUNNER_TEMP/minimal.XXXXXXXX")"
+          busybox --install -s "$bin"
+          ln -sf "$(readlink -f "$PYTHON")" "$bin/python3"
+          ln -sf "$(readlink -f "$(command -v openssl)")" "$bin/openssl"
+          for tool in age age-keygen bws docker git node; do test ! -e "$bin/$tool"; done
+          env -i PATH="$bin" HOME="$(mktemp -d)" MW_BIN="$PWD/bin/millwright" PYTHONPATH="$PWD/tests" \
+            python3 -B -m unittest -v test_operator_agent test_factory_access
       - name: Verify optional infrastructure template offline after dependency installation
         if: matrix.part == 1
         working-directory: scripts/aws
