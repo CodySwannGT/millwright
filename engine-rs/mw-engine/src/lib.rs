@@ -71,7 +71,6 @@ const PENDING: &str = "not ported yet: ";
 pub const ROUTED: &[&str] = &[
     "guardrail_look",
     "host_settings",
-    "outside",
     "reach",
     "ticket_prepare",
     "ticket_voice",
@@ -163,15 +162,21 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
         return Err(Decline::Unported);
     }
     // Restricted workers and enrollment tokens are still Python's; inspection tokens
-    // (`access.authorize`) are served here. `help` is answered before any of that, for every caller.
+    // (`access.authorize`) and the keys of places outside the factory (`outside.authorize`) are
+    // served here. `help` is answered before any of that, for every caller.
     let restricted =
         q.get("restricted").is_some_and(py::truthy) || q.get("token").is_some_and(|t| !t.is_null());
-    // `str(q.get("token", "")).startswith("inspect:")`: only a string can start that way.
-    let inspector = q
+    // `str(q.get("token", "")).startswith(...)`: only a string can start that way.
+    let token = q
         .get("token")
         .and_then(Value::as_str)
-        .filter(|t| restricted && t.starts_with("inspect:"));
-    if restricted && op != "help" && inspector.is_none() {
+        .filter(|_| restricted);
+    let caller = match token {
+        Some(t) if t.starts_with("inspect:") => Some(Caller::Inspector(t)),
+        Some(t) if t.starts_with(ops::outside::PREFIX) => Some(Caller::Outside(t)),
+        _ => None,
+    };
+    if restricted && op != "help" && caller.is_none() {
         return Err(Decline::Restricted);
     }
     if matches!(
@@ -215,9 +220,15 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
     }
     let has_request = q.get("request").is_some();
     let storage_preview = op == "workspace.storage" && a.get("approve").is_none();
-    let snapshot = !restricted
+    // Somebody outside may ask long questions. They read beside the factory's work and never hold
+    // it up.
+    let outsider = matches!(caller, Some(Caller::Outside(_)));
+    let snapshot = (!restricted
         && !has_request
-        && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview);
+        && (matches!(op, "record" | "list" | "backup.receipt") || storage_preview))
+        || (outsider
+            && !has_request
+            && matches!(op, "outside.ask" | "outside.projects" | "outside.tickets"));
     let mut store = match Store::open(home, root, &req, snapshot) {
         Open::Ready(s) => s,
         Open::Python(why) => return Err(Decline::Store(why)),
@@ -226,7 +237,7 @@ pub fn dispatch(q: &Value, root: &Path, home: &Path, timer: bool) -> Result<Valu
     };
     let mut r = base;
     r["instance"] = json!(store.instance);
-    let outcome = serve(&mut store, q, op, &a, &req, has_request, inspector, &mut r);
+    let outcome = serve(&mut store, q, op, &a, &req, has_request, caller, &mut r);
     match outcome {
         Ok(v) => Ok(v),
         Err(e) if e.code == FALLBACK => {
@@ -267,7 +278,7 @@ fn serve(
     a: &Value,
     req: &str,
     has_request: bool,
-    inspector: Option<&str>,
+    caller: Option<Caller>,
     r: &mut Value,
 ) -> Result<Value, Error> {
     let target = match q.get("target") {
@@ -276,13 +287,17 @@ fn serve(
     };
     require(target == json!(c.instance), "wrong_instance", "")?;
     let mut a = a.clone();
-    let grant = match inspector {
-        Some(token) => Some(ops::access::authorize(c, token, op, &mut a)?),
+    let grant = match caller {
+        Some(Caller::Inspector(token)) => Some(ops::access::authorize(c, token, op, &mut a)?),
+        Some(Caller::Outside(token)) => {
+            ops::outside::authorize(c, token, op)?;
+            None
+        }
         None => None,
     };
     let a = &a;
-    let key = match inspector {
-        Some(token) => {
+    let key = match caller {
+        Some(Caller::Inspector(token) | Caller::Outside(token)) => {
             let hashed = digest(&json!(token)).map_err(|_| Error::raised("ValueError"))?;
             format!("{}/{}/{}/{}", c.role, c.actor, hashed, req)
         }
@@ -320,6 +335,9 @@ fn serve(
     if let Value::Object(m) = &result {
         r["evidence"] = m.get("evidence").cloned().unwrap_or(json!([]));
     }
+    if matches!(caller, Some(Caller::Outside(_))) {
+        ops::outside::used(c)?;
+    }
     if c.in_transaction() && !c.snapshot {
         if FORGET.contains(&op) && !has_request {
             c.request_forget(&key)?;
@@ -330,6 +348,15 @@ fn serve(
         c.unlock()?;
     }
     Ok(r.clone())
+}
+
+/// Who a restricted request with a token Rust serves comes from.
+#[derive(Clone, Copy)]
+enum Caller<'a> {
+    /// An inspection token (`access.authorize`).
+    Inspector(&'a str),
+    /// The key of a place outside the factory (`outside.authorize`).
+    Outside(&'a str),
 }
 
 /// `controller.invoke`'s handled failure: `core.Error` inside the request.

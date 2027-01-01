@@ -3,6 +3,7 @@
 //! backups use (over the system zlib), each with Python's exact results.
 
 pub mod casefold;
+pub mod category;
 pub mod decimal;
 pub mod gzip;
 pub mod http_client;

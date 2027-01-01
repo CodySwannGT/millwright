@@ -51,6 +51,8 @@ def _pinned(module, **values):
 import cut_off  # noqa: E402
 import delivery  # noqa: E402
 import metric_events  # noqa: E402
+import outside  # noqa: E402
+import secrets  # noqa: E402
 import work  # noqa: E402
 
 # Idle processor time is never reproducible either: both sides read the comparison second, as
@@ -63,6 +65,9 @@ metric_events.idle_seconds = lambda: float(os.environ["MW_SHADOW_CLOCK"])
 work.os = _pinned(os, getpid=lambda: 4194302)
 cut_off.os = _pinned(os, getpid=lambda: 4194302)
 delivery.time = _pinned(time, monotonic=lambda: 0.0)
+# A place's key is never reproducible either: both sides draw it from two seeded IDs, as
+# mw_store::key_hex32 does in shadow builds, so both twins hold the same key.
+outside.secrets = _pinned(secrets, token_hex=lambda n=32: uid() + uid() if n == 32 else secrets.token_hex(n))
 # Git commit dates follow the same clock (mw_store::shadow_clock on the Rust side), so both twins
 # write identical commits: only for `git` commands run with an explicit environment.
 _run = subprocess.run

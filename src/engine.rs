@@ -109,7 +109,8 @@ pub fn serve(
     let op = q.get("op").and_then(Value::as_str).unwrap_or_default();
     // Only the owner's requests are recorded: a worker or token holder, authenticated or not,
     // must not be able to change a byte of the home (test_ops_boundary `test_two_factories`).
-    // Their requests are Python's by design anyway (`Decline::Restricted`).
+    // Rust serves inspectors and places outside the factory; other restricted callers are
+    // Python's by design (`Decline::Restricted`).
     let caller = q.get("token").is_some_and(|t| !t.is_null())
         || q.get("restricted")
             .is_some_and(|r| !matches!(r, Value::Null | Value::Bool(false)));
