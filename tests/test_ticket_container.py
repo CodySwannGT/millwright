@@ -1,0 +1,112 @@
+"""Tickets that start by themselves, with every agent in its real container. Needs Docker, so the hosted checks leave it out."""
+import json
+import unittest
+
+import test_ticket_agent as shared
+from test_ticket_agent import agents
+import test_ticket_prepare as prepare
+
+PREPARER = """import json, pathlib, sys
+data = json.load(sys.stdin)
+here = pathlib.Path("prepare")
+known = sys.argv[2:]  # The words that the test gave to the project. Without any there is no such file.
+assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md"] * bool(known) + ["prepare"]
+assert all(word in pathlib.Path("_known.md").read_text() for word in known) and "`_known.md`" in (here / "README.md").read_text()
+given = json.loads((here / "ticket.json").read_text())
+assert "report.json" in (here / "README.md").read_text() and "Friday" in (here / "source/site/hours.html").read_text()
+assert "Saturday is missing" in given["text"], given
+fill = {k: v for k, v in json.loads(sys.argv[1]).items() if k in given["fill_in"]}
+(here / "report.json").write_text(json.dumps(dict(ticket=given["ticket"], fill=fill)))
+print(json.dumps(dict(outcome="edited", model="local", usage=dict(input=0, output=0))))"""
+
+# It does what its ticket says, and the first time it also notices something else.
+NOTICER = """import json, pathlib, sys
+given = json.load(sys.stdin)
+work, found = given["work"], []
+if work["title"] == "Saturday hours":
+    page, line = pathlib.Path("site/hours.html"), "Saturday 9-13"
+    assert "does not belong to this ticket" in given["notice"]
+    found = [dict(title="Phone number is missing", problem="Saturday is missing here as well: no phone number.", where="site/about.html")]
+else:
+    page, line = pathlib.Path("site/about.html"), "Phone 555 0100"
+page.write_text(page.read_text() + line + "\\n")
+print(json.dumps(dict(outcome="edited", noticed=found)))"""
+PHONE = dict(value="Customers can call", scope=["site/about.html"], acceptance=["The page shows a phone number"],
+             verification={"The page shows a phone number": dict(path="site/about.html", contains="555 0100")}, instructions="Add one line.")
+
+
+class Container(shared.Case):
+    def contain(self):
+        self.assertTrue(self.c.call("commission", {})["qualified"])
+
+    def test_a_tracker_ticket_is_done_by_an_agent_in_its_container(self):
+        self.set()
+        self.sync()
+        self.agent(argv=["python3", "-ISc", shared.AGENT])
+        t = self.complete()
+        done = self.c.call("run", dict(ticket=t["id"]))
+        self.assertEqual(done["state"], "completed", done)
+        attempt = self.c.need("attempt", done["last_attempt"])
+        self.assertEqual((attempt["route"]["profile"], attempt["start"]["origin"]), ("writer", "team"))
+        self.assertFalse(self.of("1")["authorized"])
+
+
+class Prepared(prepare.Case):
+    launch = staticmethod(agents.launch)
+
+    def setUp(self):
+        super().setUp()
+        self.contain()
+        self.c.delete("profile", "anybody")
+
+    contain = Container.contain
+
+    def agent(self, key, role, *argv):
+        self.c.call("profile.put", dict(
+            id=key, provider="external", roles=[role], projects=["shop2"], image=shared.IMAGE, authorized=True,
+            argv=["python3", "-ISc", *argv], expires=shared.core.now() + 10**6, expected=self.c.get("profile", key, {}).get("rev", 0)))
+
+    def test_a_sentence_in_the_tracker_is_filled_in_and_done_in_two_containers(self):
+        self.c.call("ontology.put", dict(project="shop2", id="late-opening", scope="shop", aliases=[], meaning="After six in the evening", source="Plan"))
+        self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL), "late-opening", "After six in the evening")
+        self.agent("writer", "implementation", shared.AGENT)
+        self.turn_on(agent=dict(profile="reader", revision=2, until=shared.core.now() + 10**5, seconds=600))
+        self.new()
+        self.assertIn("missing_scope", self.gaps())
+        self.turn()
+        self.assertEqual((self.row()["state"], self.gaps()), ("filled", []), getattr(self, "error", None))
+        done = self.c.call("run", dict(ticket=self.of("1")["id"]))
+        self.assertEqual((done["state"], done["authorized"]), ("completed", False), done)
+        jobs = {t["kind"] if t.get("kind") else "work": self.c.need("attempt", t["last_attempt"])["route"]["profile"]
+                for t in self.c.all("ticket") if t.get("last_attempt")}
+        self.assertEqual(jobs, dict(prepare="reader", work="writer"))
+
+    def test_what_an_agent_notices_is_done_too_and_nobody_was_asked(self):
+        self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL))
+        self.agent("writer", "implementation", NOTICER)
+        self.turn_on(agent=dict(profile="reader", revision=2, until=shared.core.now() + 10**5, seconds=600))
+        self.new()
+        self.turn()
+        first = self.c.call("run", dict(ticket=self.of("1")["id"]))
+        self.assertEqual(first["state"], "completed", first)
+        new, = [t for t in self.c.all("ticket") if t.get("noticed_in") == first["id"]]
+        self.assertEqual((new["title"], new["state"], new["authorized"]), ("Phone number is missing", "submitted", False))
+        self.agent("reader", "foreman", PREPARER, json.dumps(PHONE))
+        self.turn_on(agent=dict(profile="reader", revision=3, until=shared.core.now() + 10**5, seconds=600))
+        self.turn()
+        self.assertEqual(self.c.get("ticket_fill", new["id"], {}).get("state"), "filled",
+                         (getattr(self, "error", None), self.c.get("ticket_fill", new["id"]), self.c.need("ticket", new["id"])["source"]))
+        done = self.c.call("run", dict(ticket=new["id"]))
+        self.assertEqual((done["state"], done["authorized"], done["scope"]), ("completed", False, ["site/about.html"]), done)
+        self.assertEqual([q for q in self.c.all("question") if q["state"] == "pending"], [])
+
+
+TESTS = (Container, Prepared)
+
+
+def load_tests(*_):
+    return unittest.TestSuite(case(name) for case in TESTS for name in vars(case) if name.startswith("test_"))
+
+
+if __name__ == "__main__":
+    unittest.main()

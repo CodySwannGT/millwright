@@ -6,7 +6,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +13,7 @@ import time
 import unittest
 from unittest.mock import Mock, patch
 
-from helper import ROOT
+from helper import ROOT, programs
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import aws_archive
@@ -79,7 +78,7 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(Invalid):
             recovery.verify_object(cfg, dict(self.record, version="null"), dict(obj, VersionId="null"))
 
-    @unittest.skipUnless(shutil.which("age-keygen"), "requires the optional operator age-keygen CLI")
+    @programs("age-keygen")
     def test_custody_and_local_isolation(self):
         subprocess.run(["age-keygen", "-o", self.key], check=True, capture_output=True)
         self.cfg["recipient"] = subprocess.check_output(["age-keygen", "-y", self.key], text=True).strip()

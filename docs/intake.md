@@ -30,6 +30,16 @@ Then start again with another new session. `next` names the step you are on.
 millwright intake.tasks '{"project":"portal","session":"operator","tasks":[{"id":"late-fee","repo":"app","done":"FULL_COMMIT","ask":"Charge for late cancellations."}]}'
 ```
 
+`intake.past` shows where the project's tickets and pull requests are, and which finished changes name one. A finished ticket has the words somebody first asked in, so look there first.
+
+Running a project is more than changing it. Also choose work that left no change: a release, an alert somebody looked into, the monthly job, a question from support. Say which version the project was at, and what the team really did and how it turned out:
+
+```sh
+millwright intake.tasks '{"project":"portal","session":"operator","expected":1,"tasks":[{"id":"november-invoices","repo":"app","at":"FULL_COMMIT","ask":"Send the invoices for November.","did":"We ran the export, compared the total with the bank and then sent them."}]}'
+```
+
+The session works that out on paper. It reaches no real service. Leave customers' names and details out of `did`.
+
 To add more later, pass `expected` with `tasks.rev` from `intake.status`. If a task gives its answer away, remove it with `"drop":["late-fee"]` before anyone tries it. The same work never counts twice, whether it arrives as a commit or as the merge that brought it in.
 
 **Try it.** The folder holds the instructions, one task, the project as it was before that change, the pages written so far and what people have said. Pages about other repositories are in `pages/`, as they were before the work began. If people changed a page as part of that same work, the session gets the earlier page. A draft that the repository disagrees with is left out, so nobody is tested on a page people turned down. It leaves out history, links and private files. A Git name outside UTF-8 stays out of the packet on every platform. The README counts omissions and lists up to 20, showing such names in hexadecimal. Put it outside any Git checkout. Start a new session and give it only that folder.
@@ -39,7 +49,7 @@ millwright intake.begin '{"project":"portal","session":"round-1","output":"/priv
 millwright intake.attempt '{"round":"ROUND","expected":1,"report":"/private/work/1/report.json"}'
 ```
 
-Use the round's `id` as `round` and its latest `rev` as `expected`. While `tasks_left` is above zero, call `intake.begin` again with the same session and a new `output`, and give that session the new folder. Tasks come one at a time, oldest first, because a later version of the project already contains the earlier answer. The same call replaces a lost folder. If the session dies, close the round with `intake.finish` and `abandoned`. Its tasks stay available if nothing was reported. If work was reported and never graded, the count of clean rounds starts again.
+Use the round's `id` as `round` and its latest `rev` as `expected`. While `tasks_left` is above zero, call `intake.begin` again with the same session and a new `output`, and give that session the new folder. Tasks come one at a time, oldest first, because a later version of the project already contains the earlier answer. Work that left no change comes last. The same call replaces a lost folder. If the session dies, close the round with `intake.finish` and `abandoned`. Its tasks stay available if nothing was reported. If work was reported and never graded, the count of clean rounds starts again.
 
 **Compare.** Give the grader's folder to a session that has not taken a round here. It shows each attempt beside the finished work. A different solution is fine. A wrong guess is something untrue about the product or project that the work relied on.
 
@@ -48,7 +58,16 @@ millwright intake.compare '{"round":"ROUND","output":"/private/work/2"}'
 millwright intake.grade '{"round":"ROUND","expected":3,"session":"grader-1","report":"/private/work/2/report.json"}'
 ```
 
-**Repair.** Give this folder to the session that tried. It holds the grade, the pages and the answers, and says where the full project is. The session may also read any docs, tickets and logs it is authorized to see. It reports pages to write, change or remove, and questions only a person can answer. Every page cites a source: a line, a commit, a link or an answer. Pages are Markdown and stay in the factory as drafts.
+**Repair.** Give this folder to the session that tried. It holds the grade, the pages and the answers, and says where the full project is. The session may also read any docs, tickets, pull requests and logs it is authorized to see. `past.json` lists the finished changes that name a ticket or a pull request: those of the tried tasks first, up to 20 for a merge, then the newest. It finds the usual forms, such as `#12`, `!34`, `APP-7`, `PR 1234` and links, and misses others. A title that seems to hold a credential is left out. The factory only points there. The session reads with the tools that whoever runs it has approved. It reports pages to write, change or remove, and questions only a person can answer. Every page cites a source: a line, a commit, a link, an answer, or a ticket, review or message named in words (`said`). Pages are Markdown and stay in the factory as drafts.
+
+The report also says which places it read (`read`) and which it could not (`not_read`, with the reason). `past` in `intake.status` shows both. The first session that repairs also asks a person, once, where else people write about the project: a chat channel, meeting notes, support requests, contracts.
+
+A question can ask for more than a fact. Its `kind` says so:
+
+- `access`: the session could not read or try something. It names the work that failed and the least access that would do.
+- `tool`: the work needs something that nobody has set up.
+
+A person answers these on the same sheet, which says what a yes leads to. Then `next` says `arrange`: read the answers and set up what they allowed and nothing more, before the next round. Once `state` is `ready`, this waits until another round is due. An answer grants nothing by itself. `by` says who gave it. An agent never acts on an answer of this kind that it entered itself. The answer stays what the person was asked for: asking again cannot turn it from a fact into a permission. A question that now asks for something else needs its own `id`, and `set_aside` says so with `needs_its_own_id`.
 
 Reports are read as they are. Extra fields are dropped and listed in `ignored`. Questions the session may not ask or close are listed in `set_aside` with the reason, and the rest of the report is kept.
 
@@ -103,19 +122,20 @@ If something the page cites has changed too, the call is refused with `source_ch
 ## Keep it true
 
 - **A source changed.** When a cited line or answer changes, or its repository cannot be read, `next` asks someone to `correct` that page. This still applies after people edit the page, unless they edited it with or after that change.
-- **Work finished.** Once intake has started, workers are reminded to check whether their change makes a page untrue. `next` lists finished tickets that touched no page. Record the outcome with `intake.note` as `updated` or `nothing`.
+- **Work finished.** Once intake has started, workers are reminded to check whether their change or its review makes a page untrue or settles something the code cannot show. That goes where the next person will look: a page, a comment beside the code or a decision. A remark that keeps coming back should become a check. `next` lists finished tickets that touched no page. Record the outcome with `intake.note` as `updated` or `nothing`.
 - **Time passed.** After 180 days `next` asks for another round. A round after a large change is worth more than a date.
 
 A new project starts with nothing written, on purpose. Pages filled in on day one mostly repeat the code. Record decisions as they are made, and start rounds once there is finished work to try.
 
 ## What belongs on a page
 
-What the code cannot say: what the product is for, what its words mean, what must never happen and why, how recurring jobs are done, how to check work and who to ask. Put each thing where someone doing that work would look. An instruction file, a skill, a folder note and a glossary are all places an answer can live. None is required. Say where credentials are kept, never what they are. Common credential shapes are refused, but only a person can catch the rest.
+What the code cannot say: what the product is for, what its words mean, what must never happen and why, how recurring jobs are done, how to check work and who to ask. Put the other names of a word next to it: "**Guardian**, also called surety: the person who signs for a minor." Search then finds the page by either name. Put each thing where someone doing that work would look. An instruction file, a skill, a folder note and a glossary are all places an answer can live. None is required. Say where credentials are kept, never what they are. Common credential shapes are refused, but only a person can catch the rest.
 
 ## What this does and does not prove
 
 - A clean round covers the kind of work it tried. Choose varied work.
 - The factory does not start the sessions. An operator does, with whatever agent and spending they have already approved. It cannot tell whether a session name is honest or whether a session looked outside its folder.
+- Tickets and pull requests are sources, not places to keep knowledge. They show what somebody wanted or said on one day, and in a public repository anybody can write one. A session checks them against the code and asks when the two disagree. They never become work or a decision by themselves.
 - Whoever repairs the pages reads the finished project, so a page can describe the very work a later task asks for. `new_work` on each round counts tasks finished after the last pages were written. The pages could not have described those, unless the work was squashed from a branch that was already there to read. The factory picks them first, so keep adding recent work.
 - Answers show up in the project's search and in the next folder. They are what someone said on a date. Only an [active decision](intent.md) governs work.
 

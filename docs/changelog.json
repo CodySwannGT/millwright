@@ -2,6 +2,69 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.60", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-305", "title": "An agent can look up what the factory knows while it works", "body": "Agents find _known.md beside the source with the decisions, words, goals, observations and answers of their project; outside agents ask the same facts with project_knowledge on the read-only MCP server and get no document or code text; the owner asks with millwright ontology ask. Goals and glossary are named in the sharing rule."},
+        {"id": "pr-344", "title": "Only processors that are really idle count as free", "body": "On Linux, time waiting for the disk no longer counts as idle; on a Mac each reading gives its system port reference back. This removes the two known limits of 1.40.58."},
+        {"id": "pr-338", "title": "Fewer wrong clues about a project's tools", "body": "A project's own programs, variables, option values and switched-off rules no longer count as a tool; tools behind options or a starter such as uv run, npx --yes or pnpm --filter are found."},
+        {"id": "pr-348", "title": "A settings file with thousands of rules on one line no longer holds up the factory", "body": "Each line is hashed once instead of once per rule; JSON nested more than 200 levels deep is reported as a gap."},
+        {"id": "pr-270", "title": "An approved agent can examine a project by itself", "body": "guardrail.watch names a profile, a number of looks, a time per look and an end; the agent writes only a report, and each answer is checked against the current source. Advice on a standing outcome now also requires the profile in policy.profiles when that list is set."},
+        {"id": "pr-289", "title": "An agent can fill in what a ticket leaves out", "body": "With agent in start.set, an agent adds the missing scope and checks to tickets that only lack details; what a person wrote stays unless the person says yes to the exact new words; at most three questions per ticket."},
+        {"id": "pr-290", "title": "The factory can ask on the ticket, take the answer there and show the status", "body": "With tell in start.set, questions become tracker comments answered by team members only, and the ticket status follows the work. Off by default."},
+        {"id": "pr-294", "title": "Short forms such as e2e no longer make a title look like a key", "body": "e2e, b2b, a11y, i18n, k8s and similar forms count as words in titles and source."},
+        {"id": "pr-372", "title": "An unchanged tracker issue is read even when another version kept its title differently", "body": "A title 1.40.58 stored as a note no longer stops the tracker with conflicting_revision; the ticket takes its real title and needs its approval again."},
+        {"id": "pr-335", "title": "When this machine is full, a session can run on another one", "body": "worker.reach adds a machine the owner names per project; only the closed session goes out, no credential of the factory; a lost machine returns the ticket without costing a try."},
+        {"id": "pr-339", "title": "When this machine has no room for a check, the check can run on another one", "body": "A separate permission with three yeses; the same commands in the same pinned container without network; taking the permission away makes the factory check again."},
+        {"id": "pr-353", "title": "On Linux, the browser of a check no longer loads the machine's graphics drivers", "body": "VK_ICD_FILENAMES keeps the machine's Vulkan drivers out; WebGL still works; nothing changes on a Mac."}
+      ]
+    },
+    {
+      "version":"1.40.58", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-323", "title": "A used-up agent limit no longer suspends every waiting ticket", "body": "The agent rests (10 minutes, doubling up to an hour while the limit holds), one ticket tries it, and the others wait with agent_limit and go on by themselves after the reset; explain shows until when and status lists resting agents; after 8 days the reason becomes agent_stuck. Tickets an older version suspended at a limit go on if their draft was saved. After going back, waiting tickets are tried at once and suspended as before if the limit still holds."},
+        {"id": "pr-326", "title": "Requests for advice work in a project with a tracker", "body": "foreman consult and advice a standing goal asks for are no longer refused with tracker_incomplete; the tracker must still have been read in the last five minutes, and a local ticket without an issue is still refused."},
+        {"id": "pr-325", "title": "Checks of different projects run at the same time", "body": "Each further check needs another project, a free slot and processors that were idle over the last minute; checks of one project stay one at a time. With one slot nothing changes."},
+        {"id": "pr-334", "title": "The browser starts without D-Bus on Linux", "body": "Reports and delivery checks no longer crash at browser start on Linux; a crash during the start is named with its signal. A change checked before the update and not released yet gets its delivery check once more."},
+        {"id": "pr-332", "title": "The tests the hosted checks leave out run on demand", "body": "A manual workflow runs the left-out tests with a read-only token. No product code changes."},
+        {"id": "pr-302", "title": "Plain sentences in project documents are found", "body": "Paragraphs, list items and table rows of Markdown, reStructuredText and AsciiDoc are searchable in a new documents list. Near a password, token or key, words that are not ordinary become […]; a project word counts as ordinary only from five places. The new index is built once by itself after the update."}
+      ]
+    },
+    {
+      "version":"1.40.56", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "correction-1.40.55", "title": "Corrects 1.40.55", "body": "1.40.55 was refused by its Linux release check because one test skipped where jq is missing; it was never distributed. This release carries the same product changes as 1.40.55 (#288, #316, #311, #319), and the page check moves into Python so that test runs on every host without jq (#327)."}
+      ]
+    },
+    {
+      "version":"1.40.55", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-288", "title": "Tickets start within limits the owner sets once", "body": "Off until the owner turns it on. start.set previews and sets who may start (everything, chosen or ask) with per-ticket and 24-hour limits on number, time, money and chained tickets; start.show says what waits and why. Old tickets, strangers' tickets, tickets in a hold status and tickets from an unreadable tracker do not start. It replaces only the approval: details, checks, budgets, paths, credentials and production rules stay. Projects with delivery lanes are refused. After going back, every ticket needs its own approval again."},
+        {"id": "pr-316", "title": "A ticket that starts by itself goes to an agent that may do it", "body": "A ticket started by the project's setting that names no agent goes to an enrolled, authorized agent allowed on the project (a paid one only when the ticket's budget covers it), or waits with no_agent and uses up no try. A worker on another machine no longer gets a ticket whose profiles name an agent while its profile is still the default."},
+        {"id": "pr-311", "title": "Several tickets at once, up to the slots", "body": "The service starts each ticket in its own process up to the factory's slots while the machine has room (machine_busy otherwise); finished work waits for its turn instead of being suspended, and a finished draft moves to a new base without a new session when that is certain. Only the factory's own run may go past the attempt limit; explain, status and a refused claim name run as the next step. day_seconds counts work, not waiting. A factory set up with more than one slot starts to use them."},
+        {"id": "pr-319", "title": "CI reads survive runs cancelled before any job", "body": "ci observe counts a completed run that GitHub cancelled before creating any job under excluded.cancelled_before_jobs instead of stopping with run_without_jobs; it adds no time and is never cached. Any other conclusion without jobs is still refused, and only a native array page is read as rows."}
+      ]
+    },
+    {
+      "version":"1.40.54", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "correction-1.40.53", "title": "Corrects 1.40.53", "body": "1.40.53 stopped in its private Mac acceptance on a test fixture that used the unresolved macOS temporary path; it was never distributed. This release carries the same product changes as 1.40.53 (#286, #292, #268) with the fixture fixed."}
+      ]
+    },
+    {
+      "version":"1.40.53", "date":"2026-12-31",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-286", "title": "Delivery through approved branches", "body": "An owner can configure delivery lanes with their own branch, policy, required follow-ups and authorization; a production lane always needs an owner decision. The original ticket stays incomplete until every required destination has the change or an owner records a waiver. Enabling lanes moves the home to reader 5 and archive format 6 and needs a healthy signed fallback that also supports lanes; 1.40.51 cannot open such a home."},
+        {"id": "pr-292", "title": "Ordinary words are no longer taken for keys", "body": "sk- inside a word (risk-, task-, desk-, disk-) is a key only when more than ordinary words and numbers follow; at a word start nothing changes. A ticket title that seems to hold a credential is left out with a short note and every other ticket is read; a blank title becomes [no title]. On 1.40.51 a replaced blank title gives conflicting_revision until the ticket changes, and a left-out title gives sensitive."},
+        {"id": "pr-268", "title": "Upgrades are checked against the published program", "body": "Every pull request installs the signed public release beside the candidate and checks that projects, tickets in all 13 unfinished states, a corrected readiness answer and half an intake round carry across in both directions."}
+      ]
+    },
+    {
       "version":"1.40.51", "date":"2026-12-31",
       "audience":"operators",
       "changes":[

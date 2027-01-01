@@ -212,15 +212,16 @@ class Runtime(unittest.TestCase):
             authorized=True,
             projects=["orchard"],
         )
-        for name, script, reason in [
-            ("quota", "import sys;sys.exit('quota')", "quota"),
-            ("reauth", "import sys;sys.exit('login')", "reauthenticate"),
-            ("broken", "print('not-json')", "invalid_output"),
+        for name, script, reason, state, waits in [
+            ("quota", "import sys;sys.exit('quota')", "quota", "ready", ["agent_limit"]),  # A limit resets by itself.
+            ("reauth", "import sys;sys.exit('login')", "reauthenticate", "suspended", []),
+            ("broken", "print('not-json')", "invalid_output", "suspended", []),
         ]:
             f("profile.put", id=name, argv=["python3", "-ISc", script], **profile)
             t = self.ticket(name, profile=name)
             self.assertEqual(f.fail("run", ticket=t["id"]), reason)
-            self.assertEqual(f("status", ticket=t["id"])["state"], "suspended")
+            self.assertEqual(f("status", ticket=t["id"])["state"], state)
+            self.assertEqual([r for r in f("explain", ticket=t["id"])["reasons"] if r.startswith("agent_")], waits)
         script = """import json,sys,os,pathlib
 assert 'MW_HOME' not in os.environ and not pathlib.Path('app/.git').exists()
 task=json.load(sys.stdin)
