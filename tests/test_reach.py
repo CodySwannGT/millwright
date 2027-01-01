@@ -37,10 +37,10 @@ if args[:2] == ["container", "inspect"]: sys.exit(not (names / args[2]).exists()
 if args[1] == "inspect": sys.exit((root / "missing").exists())
 assert args[0] == "run" and "--read-only" in args and "--cap-drop=ALL" in args
 if (root / "broken").exists(): sys.exit(125)
-mounts = dict(re.search("src=([^,]+),dst=(/[a-z]+)", a).groups()[::-1] for a in args if a.startswith("type="))
+mounts = dict(re.search("src=([^,]+),dst=(/[a-z.]+)", a).groups()[::-1] for a in args if a.startswith("type="))
 name, box = args[args.index("--name") + 1], Path(tempfile.mkdtemp(dir=root))
-places = {"/seed": mounts["/seed"], "/login": str(root / "volumes" / mounts["/login"]), "/tmp": str(box)}
-inside = [re.sub(r"/(seed|login|tmp)\b", lambda m: places[m[0]], a) for a in args[args.index("--entrypoint") + 3:]]
+places = dict(mounts, **{"/login": str(root / "volumes" / mounts.get("/login", "")), "/tmp": str(box)})
+inside = [re.sub(r"/(seed|login|tmp|input\.tar)\b", lambda m: places[m[0]], a) for a in args[args.index("--entrypoint") + 3:]]
 p = subprocess.Popen(["/bin/sh", *inside], cwd=box, start_new_session=True,
                      env=dict(PATH=os.environ["PATH"], HOME=str(box / "home"), MACHINE=str(root)))
 (names / name).write_text(str(p.pid))
@@ -103,7 +103,10 @@ class Machine(unittest.TestCase):
         self.assertEqual([x for x in (self.far / "volumes").rglob("*") if x.is_file()], [self.login])
 
 
-class Out(Machine):
+class Sending(Machine):
+    """A factory whose only slot is taken, and another machine it may use."""
+    FILES = {"f1": "one\n", "f2": "one\n", "f3": "one\n"}
+
     def setUp(self):
         super().setUp()
         self.c = c = Context(self.root / "home", "initial", True)
@@ -114,7 +117,7 @@ class Out(Machine):
         self.enterContext(mock.object(reach, "_command", side_effect=self.command))
         self.enterContext(mock.object(reach, "_environment", side_effect=self.environment))
         for name in ("one", "two"):
-            repo(self.root / name, {"f1": "one\n", "f2": "one\n", "f3": "one\n"})
+            repo(self.root / name, self.FILES)
             c.call("project.adopt", dict(id=name, repos={"site": str(self.root / name)},
                                          policy=dict(static_only=True, **({"workers": ["far"]} if name == "one" else {}))))
         c.call("profile.put", dict(id="writer", provider="claude", image=IMAGE, volume="here-login", network="agents",
@@ -145,6 +148,8 @@ class Out(Machine):
     def row(self):
         return self.c.need("reach", "far")
 
+
+class Out(Sending):
     def test_a_full_factory_sends_the_session_out_and_checks_what_comes_back(self):
         self.ticket()
         self.assertEqual(self.reasons(), [])
@@ -335,9 +340,10 @@ class Out(Machine):
         with self.assertRaises(Error) as raised:
             self.c.call("worker.reach", dict(id="far"))
         self.assertEqual(raised.exception.code, "no_agent")
-        with mock.object(reach, "_command", return_value=["false"]), self.assertRaises(Error) as raised:
+        silent = ["sh", "-c", "echo 'Host key verification failed.' >&2; exit 255"]
+        with mock.object(reach, "_command", return_value=silent), self.assertRaises(Error) as raised:
             self.c.call("worker.reach", dict(id="far"))
-        self.assertEqual(raised.exception.code, "worker_unreachable")
+        self.assertEqual((raised.exception.code, str(raised.exception)), ("worker_unreachable", "far: Host key verification failed."))
 
 
 class Host(Machine):

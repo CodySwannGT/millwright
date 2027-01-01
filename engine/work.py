@@ -215,10 +215,26 @@ def check_waits(c, project, at=None, admitted=False):
     up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
     `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
     at = now() if at is None else at
-    running = [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
-    return bool(running) and (any(x.get("project") in (None, project) for x in running)
-                              or len(running) >= c.need("system", "instance")["slots"]
-                              or not admitted and not room(c, [x.get("start", x["updated"]) for x in running]))
+    running = checking(c, at)
+    here = [x for x in running if not x.get("place")]
+    return (any(x.get("project") in (None, project) for x in running)
+            or bool(here) and (len(here) >= c.need("system", "instance")["slots"]
+                               or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
+
+
+def checking(c, at):
+    return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
+
+
+def check_where(c, t, at=None, admitted=None):
+    """Where a check of this ticket may start now: "local", another machine, or None while it has to wait."""
+    at = now() if at is None else at
+    if admitted in (None, "local") and not check_waits(c, t["project"], at, admitted == "local"):
+        return "local"
+    running = checking(c, at)
+    if any(x.get("project") in (None, t["project"]) for x in running):
+        return None
+    return reach.checker(c, c.need("project", t["project"]), t, running)
 
 
 class _QueueReads:
@@ -247,7 +263,7 @@ class _QueueReads:
 
     @cached_property
     def running(self):
-        return [x["updated"] for x in self.c.all("proof") if x["state"] == "running"]
+        return checking(self.c, now())
 
 
 def tracker_ready(c, p, t, *, internal=False):
@@ -435,8 +451,8 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
     crowded, place = placement(c, p, t, worker, reads, moves)
     if not place:
         reasons.extend(crowded)
-    if sum(now() - updated < 600 for updated in reads.running) >= s["slots"]:
-        reasons.append("ci_backpressure")
+    if sum(not x.get("place") for x in reads.running) >= s["slots"] and not reach.checker(c, p, t, reads.running):
+        reasons.append("ci_backpressure")  # Nowhere is there room to check one more.
     for x in active:
         o = c.need("ticket", x["ticket"])
         if o["project"] == t["project"] and (
@@ -847,10 +863,14 @@ def run(c, a):
         args = {"candidate": t["candidate"]}
         if t["state"] == "verifying":
             economy.replay_pending(c, t)
-            turn(c, t, slot, ("integrating", "staging"), checks=True)
-            if slot["automatic"]:
-                follow(c, t)
-            proof = c.call("check.run", args)
+            while True:
+                turn(c, t, slot, ("integrating", "staging"), checks=True)
+                if slot["automatic"]:
+                    follow(c, t)
+                proof = c.call("check.run", args)
+                if proof.get("reason") != "worker_lost":
+                    break
+                current(c, tid)  # Another machine did not finish it. That says nothing about the change.
             if not proof["passed"]:
                 return finish(
                     c,
@@ -953,9 +973,13 @@ def working(x):
 def _ahead(c, t, slot, states, checks):
     """Whether another ticket has to finish something first."""
     if checks and c.get("proof", t["candidate"], {}).get("state") == "running":
+        c.admitted = t["candidate"], "local"
         return False  # Its own check. Only check.run knows what to do about that.
-    if checks and check_waits(c, t["project"]):
-        return True
+    if checks:
+        where = check_where(c, t)
+        if not where:
+            return True
+        c.admitted = t["candidate"], where  # Holds for the check that follows in the same transaction.
     for x in c.all("attempt"):
         if x["id"] != slot["id"] and working(x):
             other = c.need("ticket", x["ticket"])
@@ -1009,8 +1033,6 @@ def turn(c, t, slot, states, checks=False):
                 current(c, t["id"])
         finally:
             waited(c, slot["id"])
-    if checks:
-        c.admitted = t["candidate"]  # Holds for the check that follows in the same transaction.
 
 
 def follow(c, t):
