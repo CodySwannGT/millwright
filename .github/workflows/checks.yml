@@ -88,6 +88,8 @@ jobs:
         env:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
           MW_SMOKE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          MW_SMOKE_TIMES: .github/smoke_times.json
+          MW_SMOKE_EXTRA: 80 # Seconds that only part 1 needs, for the steps that run once.
           MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
         working-directory: ${{ runner.temp }}/platform/current
         run: |
