@@ -242,11 +242,12 @@ class Adding(Case):
     def test_a_finding_in_its_files_stops_every_ticket_too(self):
         lock = '{"packages": {"node_modules/a": {"version": "1"}}}'
         self.policy(advisories=["a@1"], max_file_bytes=99)
-        self.stops(self.other(**{".env": "MODE=test\n", "package-lock.json": lock, "big": "x" * 100}),
-                   ("credentials", "other/.env:1 private material"), ("size", "other/big:1 100"), ("dependency", "other/package-lock.json:1 a@1"))
+        self.stops(self.other(**{".env": "MODE=test\n", "package-lock.json": lock, "big": "x" * 100, "requirements.txt": "a==\n"}),
+                   ("credentials", "other/.env:1 private material"), ("size", "other/big:1 100"), ("dependency", "other/package-lock.json:1 a@1"),
+                   ("manifest", "other/requirements.txt:1 invalid dependency metadata"))
         with mock.patch.object(project_extend, "SHOWN", 2):
             shown = self.extend(name="other", path=str(self.root / "other"))
-        self.assertEqual((len(shown["stops"]), shown["count"]), (2, 3))
+        self.assertEqual((len(shown["stops"]), shown["count"]), (2, 4))
 
     def test_old_mistakes_come_along_and_stop_nobody(self):
         asked = self.other(**{"a/app.js": "let a = 1; \nlet b = 2;\n", "b.py": "def b(:\n"})
