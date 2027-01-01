@@ -398,12 +398,17 @@ def voice_warnings(c, project, rule):
     return ticket_voice.warnings(c, project, rule.get("tell"))
 
 
+def people(c, project):
+    import ticket_people
+    return ticket_people.count(c, project)
+
+
 def show(c, a):
     require(set(a) <= {"project"}, "invalid_start")
     p = c.need("project", a["project"])
     rule = c.get(KIND, p["id"])
     if not rule:
-        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS,
+        return dict(project=p["id"], revision=0, tickets="ask", limits=LIMITS, people=people(c, p["id"]),
                     next="Every ticket waits for ticket.revise with authorized. Preview start.set to change that.")
     used = Usage(c).of(p["id"])
     return dict(project=p["id"], revision=rule["rev"], tickets=rule["tickets"], limits=rule["limits"],
@@ -411,7 +416,7 @@ def show(c, a):
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
                 stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]),
-                tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]),
+                tell=rule.get("tell"), on_the_tickets=voice(c, p["id"]), people=people(c, p["id"]),
                 warnings=voice_warnings(c, p["id"], rule), meaning=NEXT)
 
 
