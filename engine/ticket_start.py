@@ -113,10 +113,15 @@ def origin(c, t):
     return "agent" if t.get("parent") or t.get("source") in FACTORY else "team"
 
 
+def steady(c, p, t):
+    """Whether the standing yes holds for an alert that stops or returns. Its cause is usually still there."""
+    rule = ordinary(p, t) and active(c, p["id"])
+    return bool(rule and rule["tickets"] == "everything")
+
+
 def own(c, p, t):
     """The factory's own tickets have no issue in the tracker. The tracker must still be readable."""
-    rule = not t.get("external") and ordinary(p, t) and active(c, p["id"])
-    return bool(rule and rule["tickets"] == "everything")
+    return not t.get("external") and steady(c, p, t)
 
 
 def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=False, again=False):
@@ -304,10 +309,14 @@ def fill(c):
     import ticket_investigation
 
     for t in c.all("ticket"):
-        if t["state"] != "submitted":
+        if t["state"] != "submitted" and not t.get("source_changed"):
             continue
         with faults.apart(c, "ticket", t["id"]):
-            if (t.get("attempt") or t.get("authorized") or t.get("hold")
+            if (t.get("source_changed") and t.get("episode") and not t.get("external") and not t.get("attempt")
+                    and t["state"] not in FINISHED and steady(c, c.need("project", t["project"]), t)):
+                # Its alert stopped before the standing yes, or under a version that made that a reason to wait.
+                t = c.put("ticket", t["id"], {k: v for k, v in t.items() if k != "source_changed"})
+            if (t["state"] != "submitted" or t.get("attempt") or t.get("authorized") or t.get("hold")
                     or t["scope"] and t["acceptance"]):
                 continue
             p = c.need("project", t["project"])

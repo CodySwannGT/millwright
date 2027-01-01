@@ -7,6 +7,7 @@ import time
 import traceback
 import unittest
 
+import test_error_reports as reports
 import test_ticket_agent as shared
 from test_ticket_agent import agents
 import test_ticket_prepare as prepare
@@ -145,7 +146,28 @@ class Prepared(prepare.Case):
         self.assertEqual([q for q in self.c.all("question") if q["state"] == "pending"], [])
 
 
-TESTS = (Container, Prepared)
+class Reported(reports.Reports):
+    contain = Container.contain
+
+    def test_an_error_report_ends_in_a_finished_fix_and_nobody_was_asked(self):
+        self.set()
+        signal = [self.report() for _ in range(50)][0]
+        for action in ("resolved", "created"):
+            self.report(action)
+        self.assertEqual((self.tickets(), self.one(signal)["state"]), ([signal["ticket"]], "submitted"))
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.sync()
+        self.c.call("tick", {})
+        done = self.one(signal)
+        self.assertEqual((done["state"], done["tries"], done["authorized"], done["acceptance"]), ("completed", 1, False, [reports.CLAIM]), done)
+        self.assertEqual(self.c.need("attempt", done["last_attempt"])["start"]["origin"], "alert")
+        page = subprocess.run(["git", "-C", self.c.need("project", "docs")["mirrors"]["site"], "show", "main:hours.html"],
+                              capture_output=True, text=True, check=True).stdout
+        self.assertEqual(page, "Friday 9-17\nSaturday 9-13\n")
+        self.assertEqual(([q for q in self.c.all("question") if q["state"] == "pending"], len(self.tickets())), ([], 1))
+
+
+TESTS = (Container, Prepared, Reported)
 
 
 def load_tests(*_):

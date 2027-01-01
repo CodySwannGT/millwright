@@ -209,6 +209,20 @@ class Going(Case):
                     worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
                 self.assertEqual(e.exception.code, code)
 
+    def test_a_run_of_minutes_is_no_sleep_and_a_clock_set_back_gives_no_more_time(self):
+        """Both clocks move at the first wait in which nothing comes: the time of day, and the one that stands still during sleep."""
+        quick = [sys.executable, "-c", "import time; time.sleep(5)"]
+        real, steady = time.time, time.monotonic
+        for what, day, awake, until, left in (("it took its time", 40, 40, 35, 90), ("the clock was set back", -1000, 40, 35, 35)):
+            with self.subTest(what), patch.object(Brief, "slept", False), \
+                    patch.object(worker_io.selectors, "DefaultSelector", Brief):
+                budget = dict(expires=real() + until, remaining_seconds=left)
+                with patch.object(worker_io.time, "time", lambda: real() + day * Brief.slept), \
+                        patch.object(worker_io.time, "monotonic", lambda: steady() + awake * Brief.slept), \
+                        self.assertRaises(core.Error) as e:
+                    worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget)
+                self.assertEqual(e.exception.code, "agent_timeout")
+
     def test_a_step_by_hand_leaves_no_sign_of_life_and_a_strangers_process_counts_as_running(self):
         t = self.of("1")
         self.assertEqual(work.run(self.c, dict(ticket=t["id"], until="commit"))["state"], "verifying")

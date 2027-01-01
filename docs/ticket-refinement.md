@@ -35,7 +35,7 @@ If a project already knows the desired behavior, its owner can add a mapping und
 
 The match requires an exact route and service. Environment and metric are optional. A unique match can suggest a missing outcome, acceptance criterion and paths in `investigation.proposal`. An exact title matching a protected criterion or an explicit file content assertion can also supply a starting point. Conflicting outcomes leave the proposal empty. Compare paths describe inputs to a test and may cover only part of a fix. Review any suggested scope, dependencies and governing decisions. Preview the changes and use the current ticket revision for `ticket.revise`. Suggestions carry no approval.
 
-For an automatically created incident, replace the generated investigation title as the outcome by supplying a concrete `value`. An episode that recovers or reopens during work invalidates the previous authorization. Reconcile the new evidence and explicitly supply the relevant acceptance and verification again. A late observation cannot reverse a newer state.
+For an automatically created incident, replace the generated investigation title as the outcome by supplying a concrete `value`. Unless the owner lets [every ticket start](ticket-start.md#alerts), an episode that recovers or reopens during work invalidates the previous authorization. Reconcile the new evidence and explicitly supply the relevant acceptance and verification again. A late observation cannot reverse a newer state.
 
 ## A small change
 
