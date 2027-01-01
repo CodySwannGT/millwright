@@ -10,7 +10,8 @@ from unittest import mock
 
 from helper import ROOT
 sys.path.insert(0, str(ROOT / "engine"))
-from core import Context, Error
+from core import Context, Error, now
+import cut_off
 import delivery
 from review_protocol import OPERATION
 from test_checks_out import Checking
@@ -199,6 +200,41 @@ class Stacked(unittest.TestCase):
         self.assertEqual(self.result(2), "completed")
         self.assertEqual(self.checked(), ["t1", "t2", "t2"])
         self.assertEqual(self.landed(), (["one", "two", "one", "one"], 2))
+
+    def test_one_that_was_cut_off_on_top_of_another_goes_on_by_itself(self):
+        for lower_fails in (False, True):
+            with self.subTest(lower_fails=lower_fails):
+                self.doCleanups()
+                self.setUp()
+                self.begin(1)
+                self.at(1)
+                self.begin(2)
+                self.at(2)
+                self.assertEqual(self.candidate(2)["on"], self.candidate(1)["id"])
+                self.end(self.runs[2])
+                (self.gates / "at-t2").unlink()
+                self.c.lock()
+                x = self.c.need("attempt", self.c.need("ticket", "t2")["attempt"])
+                self.c.put("attempt", x["id"], dict(x, reserved_until=now() - 1, waits=[], waiting=None))  # The machine slept past its end.
+                self.c.commit()
+                self.c.call("recover", {})
+                t = self.c.need("ticket", "t2")
+                self.assertEqual((t["state"], t["cause"], t["on"]), ("suspended", "stale_attempt", None))
+                cut_off.resume(self.c)
+                self.c.commit()
+                self.c.unlock()
+                t = self.look("ticket", "t2")
+                self.assertEqual((t["state"], t["drafted"]), ("ready", t["checkpoint"]))  # Finished work needs no agent again.
+                self.begin(2)
+                self.at(2)
+                self.go(2)
+                self.go(1, fail=lower_fails)
+                self.assertEqual(self.result(1), "repair" if lower_fails else "completed")
+                if lower_fails:
+                    self.assertEqual(self.result(2), "stale_base")
+                    self.begin(2)
+                self.assertEqual(self.result(2), "completed")
+                self.assertEqual(self.landed(), (["one", "two", "one", "one"], 2) if lower_fails else (["two", "two", "one", "one"], 3))
 
     def test_a_failure_on_top_counts_only_once_the_lower_one_has_landed(self):
         for lower, state in ((False, "repair"), (True, "ready")):
