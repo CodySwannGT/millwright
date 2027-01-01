@@ -151,6 +151,16 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   Rust cannot hold (NaN, an integer beyond 64 bits) fails with `routed_after_effect`, because the
   check has run by then. Twin tests compare `configure`, `check`, `job` and `settle` with Python
   against a stand-in `ssh`; the shadow cannot, since it would reach a real machine.
+  `ticket_prepare` was ported in full after 1.40.64: `schedule` (in `tick`, through
+  `guardrail_look.attempt`), `prepare` (in `run`, with `guardrail_look.export` and
+  `signals.read_ticket`), `record` and the questions it asks. `guardrail_look` keeps its route.
+  A report with a constant (`NaN`, `Infinity`) fails as Python's `parse_constant` makes it fail;
+  one Rust cannot hold otherwise (another encoding, a lone surrogate, an integer beyond 64 bits)
+  fails with `routed_after_effect`, since the agent has run by then. `ticket_prepare`'s test runs
+  one scenario of 57 steps (thirteen tickets, each way a report can end, questions, a yes and a
+  no) in two homes with stand-ins for the agent and the tracker, Python's engine in one and this
+  port in the other, and compares every record after each step; its Rust side runs in a child
+  process with the comparison clock and IDs.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

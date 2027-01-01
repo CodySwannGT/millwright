@@ -1,13 +1,15 @@
 //! `engine/guardrail_look.py`, in part: an agent examines a whole project and hands back one
 //! report.
 //!
-//! Rust reports where looks stand (`status`, for `quality.guardrails`). Everything else (`look`,
-//! `record`, `watch`, `schedule` and the examination itself) runs in Python: a request that would
-//! reach it routes there before any effect (`ROUTE`, engine-rs/routed.json), or has no Rust owner.
+//! Rust reports where looks stand (`status`, for `quality.guardrails`) and has the two helpers that
+//! ticket_prepare shares (`attempt`, `export`). Everything else (`look`, `record`, `watch`,
+//! `schedule` and the examination itself) runs in Python: a request that would reach it routes
+//! there before any effect (`ROUTE`, engine-rs/routed.json), or has no Rust owner.
 
 use crate::py;
-use mw_store::{Error, Store};
+use mw_store::{Error, Store, require};
 use serde_json::{Map, Value, json};
+use std::path::Path;
 
 /// The name of this module's routed change.
 pub const ROUTE: &str = "guardrail_look";
@@ -178,4 +180,146 @@ pub fn scheduled(c: &Store) -> Result<bool, Error> {
         return Ok(false);
     }
     Ok(!c.all(super::standing::WATCH)?.is_empty())
+}
+
+/// `attempt(c, step, project)`: take one step. A failure undoes only that step and is returned as
+/// the reason.
+pub fn attempt(
+    c: &mut Store,
+    project: &Value,
+    step: impl FnOnce(&mut Store, &Value) -> Result<(), Error>,
+) -> Result<Option<String>, Error> {
+    let sql = |c: &Store, q: &str| c.db().execute_batch(q).map_err(py::sql_error);
+    sql(c, "SAVEPOINT guardrail_watch")?;
+    let outcome = match step(c, project) {
+        Ok(()) => Ok(None),
+        Err(e)
+            if py::is_error(&e)
+                || [
+                    "OSError",
+                    "ValueError",
+                    "TypeError",
+                    "KeyError",
+                    "TimeoutExpired",
+                ]
+                .iter()
+                .any(|cls| py::raised(&e, cls)) =>
+        {
+            sql(c, "ROLLBACK TO guardrail_watch").map(|()| {
+                Some(match &e.exception {
+                    Some(name) => name.clone(),
+                    None => e.text().to_string(),
+                })
+            })
+        }
+        Err(e) => Err(e),
+    };
+    let released = sql(c, "RELEASE guardrail_watch");
+    let outcome = outcome?;
+    released?;
+    Ok(outcome)
+}
+
+/// `_withhold(folder, skipped)`: leave out what an agent's container would refuse. One such file
+/// would stop every examination.
+fn withhold(folder: &Path, mut skipped: Vec<String>) -> Result<Vec<String>, Error> {
+    let mut files = Vec::new();
+    let mut stack = vec![folder.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).map_err(|e| py::os_error(&e))? {
+            let path = entry.map_err(|e| py::os_error(&e))?.path();
+            let kind = std::fs::symlink_metadata(&path).map_err(|e| py::os_error(&e))?;
+            if kind.is_dir() {
+                stack.push(path);
+            } else if std::fs::metadata(&path).is_ok_and(|m| m.is_file()) {
+                files.push(path);
+            }
+        }
+    }
+    files.sort();
+    for path in files {
+        let name = path
+            .strip_prefix(folder)
+            .map_err(|_| Error::raised("ValueError"))?
+            .to_string_lossy()
+            .into_owned();
+        let data = std::fs::read(&path).map_err(|e| py::os_error(&e))?;
+        if super::delivery_checks::PRIVATE.is_match(&name)
+            || super::delivery_checks::SECRET.is_match(&data)
+        {
+            std::fs::remove_file(&path).map_err(|e| py::os_error(&e))?;
+            skipped.push(name);
+        }
+    }
+    Ok(skipped)
+}
+
+/// What `export` says: which files were left out of each repository, and which repositories
+/// cannot be read and why.
+pub type Exported = (Map<String, Value>, Map<String, Value>);
+
+/// `export(p, pins, root)`: write the source an agent may read. Say which files were left out and
+/// which repositories cannot be read.
+pub fn export(p: &Value, pins: &Map<String, Value>, root: &Path) -> Result<Exported, Error> {
+    let mut left_out = Map::new();
+    let mut unread = Map::new();
+    let Value::Object(mirrors) = at(p, "mirrors")? else {
+        return Err(Error::raised("TypeError"));
+    };
+    let mut repos: Vec<&String> = mirrors.keys().collect();
+    repos.sort();
+    for repo in repos {
+        let here = root.join("source").join(repo);
+        let tried = (|| -> Result<Vec<String>, Error> {
+            require(pins.contains_key(repo), "source_unavailable", "")?;
+            std::fs::DirBuilder::new()
+                .recursive(false)
+                .create(root.join("source"))
+                .or_else(|e| {
+                    if e.kind() == std::io::ErrorKind::AlreadyExists {
+                        Ok(())
+                    } else {
+                        Err(e)
+                    }
+                })
+                .and_then(|()| std::fs::create_dir(&here))
+                .map_err(|e| py::os_error(&e))?;
+            let revision = match &pins[repo] {
+                Value::String(s) => s.clone(),
+                _ => return Err(Error::new(mw_store::FALLBACK, "a pin that is not text")),
+            };
+            let skipped = super::intake::export(p, repo, &revision, &here)?;
+            withhold(&here, skipped)
+        })();
+        let skipped = match tried {
+            Ok(s) => s,
+            Err(e) if py::is_error(&e) || py::raised(&e, "TimeoutExpired") => {
+                // Half a repository looks like a whole one with files missing.
+                let _ = std::fs::remove_dir_all(&here);
+                let code = if e.exception.is_none() {
+                    e.code.clone()
+                } else {
+                    "source_unavailable".to_string()
+                };
+                unread.insert(repo.clone(), json!(code));
+                continue;
+            }
+            Err(e) => return Err(e),
+        };
+        if !skipped.is_empty() {
+            let mut names = skipped.clone();
+            names.sort();
+            names.truncate(20);
+            left_out.insert(
+                repo.clone(),
+                json!({"count": skipped.len(), "names": names}),
+            );
+        }
+    }
+    require(
+        unread.len() < mirrors.len(),
+        "source_unavailable",
+        "None of this project's source can be read.",
+    )?;
+    Ok((left_out, unread))
 }

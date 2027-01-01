@@ -3,10 +3,6 @@
   "sha256": "sha256:5e04e06782f228ee00e1e6c9fcfec5500efc3af5f593c8163ae247bbf9c0c335",
   "what": "Approved agents that look at a project's guardrails: the look run, its schedule and its answers, with the host's settings they are shown and may cite. Rust routes run and dispatch for a ticket that looks, and tick when one is scheduled."
  },
- "engine/ticket_prepare.py": {
-  "sha256": "sha256:fc5dd8fea43953aee755894d4dd31dead872a56547c8ff65f957fbb217391436",
-  "what": "Agents that examine a project and fill in tickets: the fill run, its schedule with each project's failure kept apart, and the repository a ticket was opened in. Rust routes run and dispatch for a ticket that prepares, and tick when one is scheduled or a project's last round failed."
- },
  "engine/ticket_voice.py": {
   "sha256": "sha256:0ecb282a0074f00a6f6d5aca055a8f1cc861a347095983737087ffb176794fd7",
   "what": "Tickets moved on the tracker by what the agents say: the move, the labels it may take off again, the answers it reads and its schedule. Rust routes tick when one is scheduled or moving, and signal.sync when a tracker rule would move a ticket."

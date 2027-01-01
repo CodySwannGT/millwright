@@ -379,8 +379,8 @@ fn improvement_due(c: &mut Store) -> Result<bool, Error> {
 /// `run` commits before it reaches these. Until every one is in Rust the whole request stays with
 /// Python, before any effect: the operations `git.prepare`, `git.commit`, `check.run`, `git.land`
 /// and `release.run`.
-/// What `run` cannot do in Rust yet, found before any effect: the advice that only reads a project
-/// (`ticket_prepare`, `guardrail_look`). The request goes to Python instead.
+/// What `run` cannot do in Rust yet, found before any effect: an examination that only reads a
+/// project (`guardrail_look`). The request goes to Python instead.
 fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
     let given = get(a, "ticket")?;
     let tickets = if truthy(&given) {
@@ -391,9 +391,6 @@ fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
     for t in &tickets {
         if !truthy(&given) && one_of(at(t, "state")?, CLOSED) {
             continue;
-        }
-        if standing::prepares(t) {
-            return Err(crate::routed(super::ticket_prepare::ROUTE));
         }
         if standing::looks(t) {
             return Err(crate::routed(super::guardrail_look::ROUTE));
@@ -2173,10 +2170,10 @@ fn advise(c: &mut Store, t: &Value, slot: &Value) -> Result<Value, Error> {
 }
 
 /// `tempfile.TemporaryDirectory()`: a private directory removed when dropped.
-struct TempDir(std::path::PathBuf);
+pub(crate) struct TempDir(pub std::path::PathBuf);
 
 impl TempDir {
-    fn new() -> Result<Self, Error> {
+    pub(crate) fn new() -> Result<Self, Error> {
         let base = std::env::var_os("TMPDIR")
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| "/tmp".into());
@@ -2412,6 +2409,9 @@ fn run_stages(
 ) -> Result<Value, Error> {
     let is = |v: &Value, x: &str| eq(v, &s(x));
     if is(at(&t, "role")?, "foreman") {
+        if standing::prepares(&t) {
+            return super::ticket_prepare::prepare(c, &t, slot);
+        }
         return advise(c, &t, slot);
     }
     if is(at(&t, "state")?, "planning") && truthy(&get(&t, "release_request")?) {
@@ -4021,7 +4021,8 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         super::agent_limit::resume(c)?;
         super::cut_off::resume(c)?;
         ticket_start::fill(c)?;
-        // ticket_prepare.schedule and ticket_voice.schedule have nothing to do (`tick_routes`).
+        super::ticket_prepare::schedule(c)?;
+        // ticket_voice.schedule has nothing to do (`tick_routes`).
         let mut eligible = Vec::new();
         let mut reads = QueueReads::default();
         let mut here = Vec::new();
@@ -4130,19 +4131,14 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
 }
 
 /// What a tick cannot do in Rust yet, found before its first effect. The request goes to Python
-/// instead: a machine to reach out to, an approved examination or ticket preparation that may be
-/// due, the host's settings due to be read again, the factory writing on tickets and a ticket whose
-/// move may have arrived.
-/// guardrail_look.schedule, ticket_prepare.schedule and ticket_voice.schedule have nothing to do
-/// otherwise.
+/// instead: an approved examination that may be due, the factory writing on tickets and a ticket
+/// whose move may have arrived. guardrail_look.schedule and ticket_voice.schedule have nothing to
+/// do otherwise.
 fn tick_routes(c: &Store) -> Result<(), Error> {
     let sys = c.need("system", "instance")?;
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {
         return Err(crate::routed(super::guardrail_look::ROUTE));
-    }
-    if super::ticket_prepare::scheduled(c)? {
-        return Err(crate::routed(super::ticket_prepare::ROUTE));
     }
     if super::ticket_voice::scheduled(c)? {
         return Err(crate::routed(super::ticket_voice::ROUTE));
