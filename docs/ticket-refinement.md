@@ -100,7 +100,7 @@ These references convey no permission. Missing references give no evidence of su
 }
 ```
 
-The registered Python program can call `report_case(name, condition)` with an observed Boolean. Each result has a unique name. A false result fails the check and lets the remaining examples run. An exception can make the evidence inconclusive. Ordinary assertion and print checks retain check-level coverage. A printed label alone cannot meet an explicit case requirement. Registered Python unittest checks also supply case results. Prefer a full test ID whenever a short name could match more than one method.
+The registered Python program can call `report_case(name, condition)` with an observed Boolean. Read into a variable first and compare that: `page = open('hours.html').read()`, then `report_case('open on Saturday', 'Saturday' in page)`. A call that opens the file itself ends with an error. Each result has a unique name. A false result fails the check and lets the remaining examples run. An exception can make the evidence inconclusive. Ordinary assertion and print checks retain check-level coverage. A printed label alone cannot meet an explicit case requirement. Registered Python unittest checks also supply case results. Prefer a full test ID whenever a short name could match more than one method.
 
 The ticket can now supply this `verification` value.
 

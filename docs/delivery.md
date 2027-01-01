@@ -130,6 +130,19 @@ Required unittest cases must detect a fault in the exercised behavior. See [test
 
 An attempt suspended during a check records an interrupted, non-passing run. A late verifier cannot overwrite it. Refresh the stale input or resolve the hold before retrying through normal admission. For older unfinished checks, explicit `recover` can reconcile a suspended local attempt when the driver has exited and the ticket still identifies the same candidate and attempt. A live driver or ambiguous ownership leaves the check untouched.
 
+### A check that can never pass
+
+Some checks cannot pass, whatever a change does, because no case is ever seen:
+
+- The check names no `cases` and no `minimum`.
+- Its command is neither `python3 -m unittest` nor a program given to `python3 -c`. `npm test`, `sh check.sh` and `python3 check.py` are examples. Such a check can run elsewhere and [report its verdict](#independent-service-contracts).
+
+`project.adopt` and `project.policy` name these checks in their answer under `never_pass`, each with what to do. The readiness report (`mission.status`) and `health` name them too. That is no alert, because the factory itself is well. Nothing is refused, and a check that is not named can still fail for other reasons.
+
+A ticket spends one try on such a check at most. Then it waits with `check_never_passes` and keeps its finished change. `explain` and the comment on the issue name the check. Once the policy is corrected, the ticket goes on by itself. It needs no agent again, unless the ticket or a rule has changed since. If anything else is wrong with the change as well, the agent goes on as usual.
+
+Going back to a version that does not know this: these tickets wait there until somebody changes them with `ticket.revise`.
+
 ### What was wrong before the ticket
 
 Before any check of yours runs, the factory looks at the whole source itself. It does not hold a ticket to what was there before:
