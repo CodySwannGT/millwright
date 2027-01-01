@@ -15,6 +15,7 @@ from test_runtime import IMAGE
 
 sys.path.insert(0, str(ROOT / "engine"))
 try:
+    import agent_limit
     import agents
     import guardrail_look
     import guardrails
@@ -627,6 +628,73 @@ class Watch(shared.Case):
         again, = self.tick(DAY)
         self.assertNotEqual(again["id"], task["id"])
         self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+
+    def test_no_look_starts_while_its_agent_is_at_its_limit(self):
+        self.autonomous()
+        self.grant()
+        until = core.now() + 2 * guardrail_look.CHECK
+        self.c.put("agent_limit", "reader", dict(revision=1, since=core.now(), times=0, until=until))
+        self.assertEqual(self.tick(), [])
+        shown = self.view()["examination"]
+        self.assertEqual((shown["waits_until"], shown["problem"], shown["approved"]["left"]), (until, None, 3))
+        self.assertEqual(self.c.all("ticket"), [])
+        self.autonomous(paused=True)
+        self.assertNotIn("waits_until", self.view()["examination"])
+        self.autonomous()
+        self.assertEqual(len(self.tick()), 1)
+        self.assertNotIn("waits_until", self.view()["examination"])
+
+    def limited(self, rows=()):
+        """A look that began and then met the limit of its agent. Empty the list to let the agent work again."""
+        self.autonomous()
+        self.grant()
+        task, = self.tick()
+        spent = [True]
+
+        def launch(c, t, workspace, slot):
+            core.require(not spent, "quota", "used up")
+            path = Path(workspace["paths"]["look"])
+            look = json.loads((path / "questions.json").read_text())["look"]
+            (path / "report.json").write_text(json.dumps(dict(look=look, answers=rows)))
+
+        self.enterContext(patch.object(agents, "launch", launch))
+        self.enterContext(patch.object(agents, "qualified", lambda *_: True))
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("run", dict(ticket=task["id"]))
+        self.assertEqual(caught.exception.code, "quota")
+        self.c.lock()
+        return task, spent
+
+    def test_a_look_by_hand_comes_before_one_that_waits_for_its_agent(self):
+        for known in (True, False):  # 1.40.49 leaves the one that waits in the queue.
+            with self.subTest(known=known), tempfile.TemporaryDirectory() as folder:
+                for kind in ("guardrail_answer", "guardrail_look", "guardrail_watch", "ticket", "agent_limit", "attempt"):
+                    self.c.db.execute("DELETE FROM records WHERE kind=?", (kind,))
+                task, _ = self.limited()
+                with patch.object(guardrail_look, "_step_aside", guardrail_look._step_aside if known else lambda *_: None):
+                    self.c.call("guardrail.look", dict(project="p", output=str(Path(folder).resolve() / "look")))
+                self.assertEqual(self.tick(), [])
+                self.assertEqual(self.c.need("ticket", task["id"])["state"], "cancelled")
+                self.assertEqual(self.view()["examination"]["approved"]["left"], 3)
+
+    def test_a_look_goes_on_by_itself_when_the_limit_of_its_agent_resets(self):
+        rows = self.rows("missing")
+        task, spent = self.limited(rows)
+        t = self.c.need("ticket", task["id"])
+        self.assertEqual((t["state"], work.counted(t), work.blockers(self.c, t)), ("ready", 0, ["agent_limit"]))
+        # It keeps its place for as long as the limit lasts. Nothing else is queued and nothing counts as failed.
+        for _ in range(3):
+            self.tick(DAY)
+            self.c.put("agent_limit", "reader", dict(self.c.need("agent_limit", "reader"), until=core.now() + 600))
+        self.assertEqual([(t["id"], t["state"]) for t in self.c.all("ticket")], [(task["id"], "ready")])
+        shown = self.view()["examination"]
+        self.assertEqual((shown["problem"], shown["approved"]["left"], self.c.all("guardrail_answer")), (None, 2, []))
+        self.clock[0] += 601
+        spent.clear()
+        self.assertEqual(self.c.call("run", dict(ticket=task["id"]))["state"], "completed")
+        self.c.lock()
+        self.assertEqual(len(self.c.all("guardrail_answer")), len(rows))
+        self.assertEqual(self.tick(), [])
 
 
 SCRIPT = """import json, pathlib, sys
