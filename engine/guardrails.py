@@ -12,6 +12,7 @@ import guardrail_inventory as inventory
 import check_history
 import guardrail_look
 import host_settings
+import machine_room
 import project_extend
 import quality
 import recommended_level
@@ -306,7 +307,7 @@ def handle(c, op, a):
     require(c.role == "owner", "denied")
     if op == "quality.guardrails":
         require(set(a) == {"project"}, "invalid_scope")
-        return report(c, c.need("project", safe(a["project"])))
+        return dict(report(c, c.need("project", safe(a["project"]))), **machine_room.pointer(c))
     p = c.need("project", safe(a.get("project")))
     if op == "guardrail.history":
         return check_history.handle(c, p, a)

@@ -40,6 +40,16 @@ For example, a client has a customer service portal and an employee benefits por
 
 Needing to do more work at once is no reason for another factory. Raise the slots of the one you have first. With more than one slot, [that many tickets are worked on at once](execution.md#several-tickets-at-once). [Workers on other machines](worker-capacity.md) can take offline jobs, and the one controller still checks and releases everything.
 
+### Where to put it
+
+1. **A machine of its own** is best.
+2. **On a shared machine, a virtual machine of its own** with reserved processors and memory.
+3. **If neither is possible,** limit the other programs, or give the factory priority over them.
+
+Do not put the factory in a container to give it a steady share. A container's limit holds back the factory and not the others. The factory also starts containers itself. Inside one it would need the Docker of the host, and whoever has that controls the whole machine.
+
+The plan for an existing machine says this under `placement`. Once the factory works, it measures by itself [whether there is enough room](execution.md#is-there-enough-room-on-this-machine).
+
 Decide before you add a project, because adding it copies its Git history to the factory. The [enrollment preview](#enroll-a-workload) helps with this question.
 
 ## Choose an AWS target when placement is open

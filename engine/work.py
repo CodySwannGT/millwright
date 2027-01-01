@@ -241,8 +241,27 @@ def check_waits(c, project, at=None, admitted=False, below=()):
                                or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
 
 
+def busy_here(c, at):
+    """Whether a session or a check of this factory runs on this machine by itself."""
+    for x in c.all("attempt"):
+        if x.get("state") != "active":
+            continue
+        if x.get("worker") == "local" and not x.get("place") and working(x):
+            return True
+        # Its checks can run here also when the session itself does not. Reading every result there is would take long.
+        for key in {c.get("ticket", x["ticket"], {}).get("candidate"), *x.get("direct_checks", {})} - {None}:
+            proof = c.get("proof", key, {})
+            if proof and _checks(proof, at) and not proof.get("place"):
+                return True
+    return False
+
+
+def _checks(x, at):
+    return x["state"] == "running" and at - x["updated"] < 600
+
+
 def checking(c, at):
-    return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
+    return [x for x in c.all("proof") if _checks(x, at)]
 
 
 def check_where(c, t, at=None, admitted=None, on=None):
