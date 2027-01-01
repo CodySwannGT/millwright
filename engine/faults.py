@@ -4,8 +4,9 @@ The service goes through all projects in one pass. An error that nobody expected
 each later one at the same place. So the piece that failed is undone, its place is written down, and the rest goes on.
 """
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext, suppress
 import errno
+import os
 from pathlib import Path
 import sqlite3
 import traceback
@@ -15,14 +16,36 @@ from core import Error, now
 WHOLE = {errno.ENOSPC, errno.EDQUOT, errno.EROFS, errno.EIO, errno.EMFILE, errno.ENFILE, errno.ENOMEM}
 AGAIN = 3600  # Seconds after which the same fault is written down again.
 FRESH = 2 * AGAIN  # As long as health reports it.
-TRIES = 3  # A slow disk or a busy moment passes. After that many passes a ticket waits for a person.
+PAUSES = (60, 300, 1800)  # A slow disk or a busy moment passes. After the last try a ticket waits for a person.
+FOLDERS = ("repos", "workspaces", "artifacts")
 
 
-def alone(e):
+def alone(c, e):
     """Whether only this piece of work is in trouble. A full disk or a store that cannot be used concerns everybody."""
-    if isinstance(e, Error):
-        return not e.code.startswith("WRITER_")  # Another controller has taken over, so this one may not write.
-    return not isinstance(e, (sqlite3.Error, MemoryError)) and getattr(e, "errno", None) not in WHOLE
+    if isinstance(e, Error) and e.code.startswith("WRITER_"):
+        return False  # Another controller has taken over, so this one may not write.
+    if not isinstance(e, Exception) or isinstance(e, (sqlite3.Error, MemoryError)) or getattr(e, "errno", None) in WHOLE:
+        return False
+    # Without its own folder nothing works, whatever the error says.
+    own = [c.home, *(path for name in FOLDERS if os.path.lexists(path := c.home / name))]
+    return all(os.access(path, os.R_OK | os.W_OK | os.X_OK) for path in own)
+
+
+def pause(x, state):
+    """Count a failed try of this attempt, and say when the next one is. A ticket that got further starts anew."""
+    last = x.get("faults", {})
+    times = last["times"] + 1 if last.get("state") == state else 1
+    return dict(state=state, times=times, again=now() + PAUSES[min(times, len(PAUSES)) - 1])
+
+
+def until(x):
+    """When this attempt gets its next try, if it waits for one. It takes no place from others meanwhile."""
+    again = x.get("faults", {}).get("again", 0)
+    return again if x.get("state") == "active" and again > now() else None
+
+
+def paused(x):
+    return until(x) is not None
 
 
 def reason(e):
@@ -46,15 +69,18 @@ def apart(c, kind, id):
     c.db.execute("SAVEPOINT apart")
     try:
         yield failed
-    except Exception as e:
-        if not alone(e):
-            raise
+    except BaseException as e:
+        mine = alone(c, e)
         try:
             c.db.execute("ROLLBACK TO apart")
-        except sqlite3.OperationalError:
+        except sqlite3.Error:
             # A step in between has saved its work and began anew. What came after that is undone.
-            c.db.rollback()
-            c.lock()
+            with nullcontext() if mine else suppress(sqlite3.Error):
+                c.db.rollback()
+            if mine:
+                c.lock()
+        if not mine:
+            raise
         failed.append(reason(e))
         note(c, kind, id, e)
     finally:

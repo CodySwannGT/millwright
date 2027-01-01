@@ -83,20 +83,32 @@ class Recovery(Case):
         for name in ("one", "two"):
             self.lose(name)
 
-    def recover(self):
-        """As the service does it: each pass is a process of its own, and the one before has ended."""
+    def recover(self, later=0, how=work.recover):
+        """As the service does it: each pass is a process of its own, and the one before has ended. `later` seconds have
+        passed since then."""
         for x in self.c.all("attempt"):
-            if x["state"] == "active" and x["driver"] == os.getpid():
-                self.c.put("attempt", x["id"], dict(x, driver=self.gone))
-        return self.c.call("recover", {})
+            if x["state"] == "active":
+                gone = dict(driver=self.gone) if x["driver"] == os.getpid() else {}
+                past = dict(waiting=x["waiting"] - later, faults=dict(x["faults"], again=x["faults"]["again"] - later)) if "faults" in x else {}
+                self.c.put("attempt", x["id"], dict(x, **gone, **past))
+        return how(self.c)
+
+    def x(self, project="one"):
+        return self.c.need("attempt", self.t(project)["attempt"])
 
     def test_the_other_project_goes_on_in_the_same_pass(self):
         with self.failing(delivery, "reconcile", KeyError(PRIVATE)):
             self.recover()
             self.assertEqual(self.states(), ["verifying", "completed"])
-            for _ in range(faults.TRIES - 2):
-                self.assertEqual(self.recover(), [])
-            stopped, = self.recover()
+            # It is tried again after 1, 5 and 30 minutes, and not before.
+            for n, pause in enumerate((60, 300, 1800), 1):
+                self.assertEqual(self.x()["faults"]["times"], n)
+                self.assertAlmostEqual(self.x()["faults"]["again"] - faults.now(), pause, delta=5)
+                self.assertEqual(self.recover(pause - 10), [])
+                self.assertEqual(self.x()["faults"]["times"], n)
+                found = self.recover(10)
+                self.assertEqual(bool(found), n == 3)
+            stopped, = found
             self.assertEqual((stopped["id"], stopped["state"], stopped["cause"], bool(stopped["checkpoint"])),
                              ("one-1", "suspended", "unexpected_error", True))
             # It is not tried on every pass from then on.
@@ -108,12 +120,83 @@ class Recovery(Case):
         self.assertFalse(self.c.db.execute("select count(*) from events where data like ?", (f"%{PRIVATE}%",)).fetchone()[0])
         self.assertEqual(git(self.root / "home/repos/one/web.git", "show", "main:page"), "old")
 
-    def test_a_brief_trouble_passes(self):
-        with self.failing(delivery, "reconcile", subprocess.TimeoutExpired("git", 1), times=1):
-            self.recover()
-            self.assertEqual(self.states(), ["verifying", "completed"])
-            self.recover()
+    def test_a_trouble_of_half_an_hour_passes(self):
+        """It needs nobody, and the pauses use up neither the time of the run nor its budget."""
+        end = self.x()["reserved_until"]
+        with self.failing(delivery, "reconcile", subprocess.TimeoutExpired("git", 1), times=3):
+            for later in (0, 60, 300):
+                self.recover(later)
+                self.assertEqual(self.states(), ["verifying", "completed"])
+            self.assertLess(end, faults.now() + 1800)
+            self.recover(1800)
         self.assertEqual(self.states(), ["completed", "completed"])
+        x = self.c.need("attempt", self.t("one")["last_attempt"])
+        self.assertGreaterEqual(sum(b - a for a, b in x["waits"]), 60 + 300 + 1800)
+        self.assertLess(work.worked(x), 300)
+
+    def test_during_a_pause_its_place_is_free(self):
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), slots=1))
+        self.c.put("worker", "local", dict(self.c.need("worker", "local"), slots=1))
+        self.c.call("ticket.submit", dict(
+            id="two-2", project="two", title="Change it again", authorized=True, scope=["web/page"], acceptance=["page"],
+            verification=dict(page=dict(path="web/page", equals="newer\n")), edits=[dict(web=diff("page", "new\n", "newer\n"))] * 4))
+        full = lambda: "capacity" in work.blockers(self.c, self.c.need("ticket", "two-2"))
+        self.assertTrue(full())
+        with self.failing(delivery, "reconcile", KeyError("x")):
+            self.recover()
+        self.recover()
+        self.assertEqual(work.blockers(self.c, self.c.need("ticket", "two-2")), [])
+        self.assertFalse(work._lost(self.c))  # Nothing to start a process for.
+        shown = lambda: self.c.call("explain", dict(ticket="one-1"))["waits_until"]
+        self.assertEqual(shown(), self.x()["faults"]["again"])
+        self.recover(60, lambda c: work.recover(c, drive=False))
+        self.assertEqual((work._lost(self.c), shown(), full()), (True, None, True))
+
+    def test_the_service_starts_another_ticket_during_a_pause(self):
+        repo(self.root / "three", {"page": "old\n"})
+        self.c.call("project.adopt", dict(id="three", repos={"web": str(self.root / "three")}, policy=dict(static_only=True)))
+        self.c.put("attempt", self.x("two")["id"], dict(self.x("two"), driver=os.getppid()))  # Its process works on.
+        with self.failing(delivery, "reconcile", KeyError("x")):
+            self.recover()
+        self.ticket("three")
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.c.poll = 5
+        with patch.object(work, "recover"):
+            self.assertEqual(self.c.call("tick", {}), dict(state="working", start=True))
+            x = self.x()
+            self.c.put("attempt", x["id"], dict(x, driver=os.getppid(), faults=dict(x["faults"], again=0)))
+            self.assertEqual(self.c.call("tick", {})["start"], False)
+
+    def test_a_changed_rule_ends_it_also_during_a_pause(self):
+        with self.failing(delivery, "reconcile", KeyError("x"), times=1):
+            self.recover()
+        p = self.c.need("project", "one")
+        self.c.call("project.policy", dict(project="one", expected=p["rev"], policy=p["policy"]))
+        self.recover()
+        self.assertEqual((self.t("one")["state"], self.t("one")["cause"]), ("suspended", "stale_policy"))
+
+    def test_a_trouble_while_it_rests_is_not_counted(self):
+        """Each pass still asks whether anything ends it. Even where that is what fails, the pause stays as it is."""
+        with patch.object(
+                work, "current", lambda c, t, *a, real=work.current, **k: {}["x"] if t == "one-1" else real(c, t, *a, **k)):
+            self.recover()
+            seen = self.x()["faults"]
+            self.recover()
+            self.assertEqual(self.x()["faults"], seen)
+
+    def test_somebody_who_asks_gets_a_try_at_once(self):
+        asks = lambda c: c.call("recover", {})
+        with self.failing(delivery, "reconcile", KeyError("x"), times=2):
+            self.recover()
+            self.recover(how=asks)
+            self.assertEqual((self.states()[0], self.x()["faults"]["times"]), ("verifying", 2))
+            self.recover(how=asks)
+        self.assertEqual(self.states(), ["completed", "completed"])
+
+    def test_a_ticket_that_got_further_is_counted_anew(self):
+        x = dict(state="active", faults=dict(state="verifying", times=3, again=0))
+        self.assertEqual([faults.pause(x, state)["times"] for state in ("verifying", "integrating")], [4, 1])
+        self.assertEqual(faults.pause({}, "verifying")["times"], 1)
 
     def test_what_concerns_the_whole_factory_stops_everything(self):
         for error in (sqlite3.OperationalError("locked"), OSError(errno.ENOSPC, "full"), MemoryError()):
@@ -123,11 +206,42 @@ class Recovery(Case):
             self.c.lock()
             self.assertEqual((self.t("one")["state"], self.c.all("fault")), ("verifying", []))
 
+    def test_a_home_that_is_gone_stops_everything(self):
+        """Whatever the error then says. Otherwise every ticket would stop by itself and wait for a person."""
+        away = self.root / "away"
+        for lost in (self.root / "home", self.root / "home/repos"):
+            for error in (FileNotFoundError(errno.ENOENT, "gone"), Error("git_failed")):
+                def gone(c, *args):
+                    lost.rename(away)
+                    if lost.name == "repos":
+                        lost.symlink_to(self.root / "nowhere")  # A disk of its own that is not there.
+                    raise error
+                with self.subTest(lost=lost.name, error=error), patch.object(work, "current", gone):
+                    with self.assertRaises(type(error)):
+                        self.recover()
+                lost.unlink(missing_ok=True)
+                away.rename(lost)
+                self.c.db.rollback()
+                self.c.lock()
+                self.assertEqual((self.states(), self.c.all("fault")), (["verifying", "verifying"], []))
+
     def test_a_controller_that_was_replaced_writes_nothing_more(self):
         """Also where it first looks at the ticket, and not only while it goes on with it."""
         with patch.object(work, "current", side_effect=Error("WRITER_FENCED")), self.assertRaisesRegex(Error, "WRITER_FENCED"):
             self.recover()
         self.assertEqual(self.states(), ["verifying", "verifying"])
+        with patch.object(work, "run", side_effect=Error("WRITER_DRIFT")), self.assertRaisesRegex(Error, "WRITER_DRIFT"):
+            self.recover()
+        self.assertEqual(self.c.all("fault"), [])
+
+    def test_a_full_disk_while_the_draft_is_read_stops_everything(self):
+        self.c.put("attempt", self.x()["id"], dict(self.x(), expires=0))
+        with patch.object(__import__("agents"), "snapshot", side_effect=OSError(errno.ENOSPC, "full")), self.assertRaises(OSError):
+            self.recover()
+        self.c.db.rollback()
+        self.c.lock()
+        self.recover()
+        self.assertEqual((self.t("one")["cause"], bool(self.t("one")["checkpoint"])), ("stale_attempt", True))
 
     def test_ending_the_checks_of_one_does_not_keep_the_other(self):
         """Of several lost ones, every check is ended first."""
@@ -143,16 +257,16 @@ class Recovery(Case):
         self.c.put("attempt", x["id"], dict(x, driver=os.getppid()))
         with patch.object(
                 work, "current", lambda c, t, *a, real=work.current, **k: {}["x"] if t == "one-1" else real(c, t, *a, **k)):
-            for _ in range(faults.TRIES + 1):
+            for _ in range(5):
                 self.recover()
         self.assertEqual(self.states(), ["verifying", "completed"])
-        self.assertEqual(self.c.need("attempt", x["id"])["state"], "active")
+        self.assertEqual((self.x()["id"], "faults" in self.x()), (x["id"], False))
 
     def test_a_draft_that_cannot_be_read_does_not_keep_the_ticket_from_stopping(self):
         with self.failing(delivery, "reconcile", KeyError(PRIVATE)), patch.object(
                 __import__("agents"), "snapshot", side_effect=UnicodeDecodeError("utf-8", b"x", 0, 1, "no")):
-            for _ in range(faults.TRIES):
-                self.recover()
+            for later in (0, *faults.PAUSES):
+                self.recover(later)
         self.assertEqual((self.t("one")["state"], self.t("one")["cause"]), ("suspended", "unexpected_error"))
 
 
@@ -299,6 +413,20 @@ class Undone(Case):
             self.put(7)
             self.c.commit()
         self.assertEqual((self.kept(), failed), ([1, 3, 5, 6, 7], []))
+
+    def test_what_concerns_everybody_leaves_nothing_of_the_piece(self):
+        """Also when nobody around it holds the store, and when somebody stops the process."""
+        for error in (OSError(errno.ENOSPC, "full"), KeyboardInterrupt()):
+            with self.subTest(error):
+                self.put(1)
+                self.c.unlock()
+                with self.assertRaises(type(error)), faults.apart(self.c, "ticket", "T"):
+                    self.put(2)
+                    raise error
+                self.assertFalse(self.c.db.in_transaction)
+                self.c.lock()
+                self.assertEqual((self.kept(), self.c.all("fault")), ([1], []))
+                self.c.delete("note", "1")
 
     def test_the_same_fault_is_news_again_after_an_hour_or_when_it_changes(self):
         def fail(error, later=0):
