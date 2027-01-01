@@ -1,4 +1,5 @@
 """Agents outside the factory ask and open tickets with the key of their place, whatever program they use."""
+import concurrent.futures
 import contextlib
 import http.client
 import importlib.util
@@ -174,6 +175,13 @@ class Keys(Case):
         fresh = self.key(expected=2, expires=None)
         self.assertEqual((self.says(key, LIST), "expires" in self.owner("outside.list")[0]), ("UNAUTHENTICATED", False))
         self.assertIsInstance(self.says(fresh, LIST), dict)
+        # An older version can only switch it off. That is for good as well.
+        with self.factory() as c:
+            g = next(g for g in c.all("access") if g.get("outside"))
+        self.owner("access.revoke", id=g["id"], expected=g["rev"])
+        row, = self.owner("outside.list")
+        self.assertEqual((row["expired"], self.says(fresh, LIST)), (True, "UNAUTHENTICATED"))
+        self.assertEqual(controller.invoke(dict(schema=1, op="outside.allow", args=dict(a, expected=row["revision"])))["reason"], "output_required")
 
     def test_a_key_that_ends_is_no_trouble_for_the_factory(self):
         before = self.owner("health")["alerts"]
@@ -200,7 +208,9 @@ class Keys(Case):
         self.offset += 7200
         with contextlib.closing(core.sqlite3.connect(self.home / "state.db", timeout=0)) as other:
             other.execute("BEGIN IMMEDIATE")
+            began = time.monotonic()
             self.assertIsInstance(self.says(key, LIST), dict)
+            self.assertLess(time.monotonic() - began, 20)
             other.rollback()
         self.assertLess(self.owner("outside.list")[0]["used"], core.now() - 3600)
         self.says(key, LIST)
@@ -293,6 +303,10 @@ class Tickets(Case):
             t = c.need("ticket", made["ticket"])
         self.assertEqual((t["title"], t["instructions"]), ("Show Saturday[2J", "Line one\n\tline two[2J \u2764\ufe0f\u200d\U0001f525 \u0645\u06cc\u200c\u062e"))
         self.assertEqual(self.says(key, OPEN, title="\u200b", text="B"), "invalid_ticket")
+        for word in ("p\ufe0fl\ufe0ea\ufe0f\ufe0en", "pl\u200dan", "p\u200c\u200dlan", "pl\ufe05an", "\u3164plan\u2800", "p\u115fl\u1160a\uffa0n\u034f", "pla\u180bn"):
+            self.assertEqual(outside._visible(word), "plan", ascii(word))
+        for word in ("1\ufe0f\u20e3 \u203c\ufe0f \u00a9\ufe0f", "\U0001f468\u200d\U0001f469\u200d\U0001f467", "\u0915\u094d\u200d\u0937", "caf\u00e9 e\u0301"):
+            self.assertEqual(outside._visible(word), word, ascii(word))
         self.assertNotIn("left_out", self.says(key, OPEN, title="A", text="One\r\nTwo"))
 
     def test_a_key_cannot_slip_anything_into_a_ticket(self):
@@ -501,10 +515,16 @@ class Door(Case):
             self.assertIn(b"400 Bad", link.recv(65536), body)
         piece = b"40000\r\n" + b" " * 0x40000 + b"\r\n"
         self.assertIn(b"413", self.raw(head + b"\r\n" + piece * 2 + b"0\r\n\r\n"))
+        self.assertIn(b"413", self.raw(head + b"\r\n" + b"1\r\n \r\n" * door.PIECES))
 
     def test_a_ticket_of_the_promised_length_fits_however_it_is_written(self):
         text = "\U0001f33b" * outside.TEXT
         self.assertEqual(self.http("POST", "/tickets", json.dumps(dict(title="A", text=text)))[0], 200)
+
+    def test_half_an_emoji_is_no_outage(self):
+        self.assertEqual(self.http("POST", "/ask", b'{"query":"refund \\ud83c"}')[0], 200)
+        status, said, _ = self.http("POST", "/mcp", b'{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"project_knowledge","arguments":{"query":"\\ud83c refund"}}}')
+        self.assertEqual((status, said["result"]["isError"]), (200, False))
 
     def test_only_a_named_page_may_use_the_door_from_a_browser(self):
         page = "https://plan.example"
@@ -530,11 +550,29 @@ class Door(Case):
         with contextlib.ExitStack() as turns:
             for _ in range(door.FOR_ONE):
                 turns.enter_context(limit.turn("a"))
-            with self.assertRaises(door.Refused), limit.turn("a"):
+            with patch.object(door, "PATIENCE", .1), self.assertRaises(door.Refused), limit.turn("a"):
                 pass
             turns.enter_context(limit.turn("b"))
         with limit.turn("a"):
             pass
+
+    def test_several_questions_at_once_all_get_an_answer(self):
+        real, now, most, lock = door.subprocess.run, [0], [0], threading.Lock()
+
+        def run(*a, **k):
+            with lock:
+                now[0] += 1
+                most[0] = max(most[0], now[0])
+            time.sleep(.1)
+            try:
+                return real(*a, **k)
+            finally:
+                with lock:
+                    now[0] -= 1
+
+        with patch.object(door.subprocess, "run", run), concurrent.futures.ThreadPoolExecutor(12) as pool:
+            self.assertEqual(list(pool.map(lambda _: self.http("GET", "/projects")[0], range(12))), [200] * 12)
+        self.assertEqual(most, [door.FOR_ONE])
 
     def test_guessing_starts_no_work_and_shuts_nobody_out(self):
         """Also right after the start, and with a request that the factory could not even read."""

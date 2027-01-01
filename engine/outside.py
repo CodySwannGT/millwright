@@ -26,6 +26,8 @@ PREFIX = "outside:"
 MAY = dict(read=("outside.projects", "outside.ask", "outside.tickets"),
            tickets=("outside.projects", "outside.ask", "outside.tickets", "outside.open"))
 TITLE, TEXT, LINK, DAY, PAGE = 200, 20_000, 1000, 50, 50
+# They take room or change a letter, and nobody sees them. The rest is known by its kind.
+_UNSEEN = re.compile("[\u034f\u115f\u1160\u17b4\u17b5\u180b-\u180f\u2800\u3164\ufe00-\ufe0d\uffa0\U000e0100-\U000e01ef]")
 STATES = dict(completed="done", cancelled="closed", rejected="closed", superseded="closed", suspended="stopped",
               **dict.fromkeys(("planning", "implementing"), "being worked on"),
               **dict.fromkeys(("verifying", "integrating", "integrated", "staging", "observing", "sync_pending"), "being checked"))
@@ -53,7 +55,8 @@ def _keys(c):
 
 
 def _ended(g):
-    return g.get("expires", now() + 1) <= now()
+    """For good. Somebody may also have switched it off with access.revoke, the only way in an older version."""
+    return not g["enabled"] or g.get("expires", now() + 1) <= now()
 
 
 def _named(c, name):
@@ -108,7 +111,7 @@ def _meaning(g):
 def authorize(c, token, op):
     """Everything a request with such a key may do is decided here, before anything is read."""
     g = c.get("access", digest(token))
-    require(g and g.get("outside") and g["enabled"] and not _ended(g), "UNAUTHENTICATED")
+    require(g and g.get("outside") and not _ended(g), "UNAUTHENTICATED")
     c.actor, c.role, c.place = "outside." + g["outside"], "outside", g
     require(op in MAY[g["may"]], "denied")
 
@@ -197,9 +200,19 @@ def _address(link):
 
 def _visible(text):
     """Whoever approves a ticket must see all that an agent will read. Emoji and scripts that need joining signs stay whole."""
-    kept = "".join(ch for ch in text.replace("\r\n", "\n") if ch in "\n\t\u200c\u200d" or not (
-        unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Co", "Cn") or "\U000e0100" <= ch <= "\U000e01ef"))
-    return re.sub("[\u200c\u200d\ufe00-\ufe0f]{3,}", "", kept)
+    kept, kind = [], unicodedata.category
+    text = _UNSEEN.sub("", text.replace("\r\n", "\n"))
+    for ch, after in zip(text, text[1:] + " "):
+        before = kept[-1] if kept else " "
+        if ch in "\ufe0e\ufe0f":  # Says how a symbol looks.
+            good = kind(before)[0] == "S" or before in "\u203c\u2049" or after == "\u20e3"
+        elif ch in "\u200c\u200d":  # Joins or parts two letters, or two emoji.
+            good = all(not x.isascii() and (kind(x)[0] in "LMS") for x in (before, after))
+        else:
+            good = ch in "\n\t" or kind(ch) not in ("Cc", "Cf", "Cs", "Co", "Cn")
+        if good:
+            kept.append(ch)
+    return "".join(kept)
 
 
 def _open(c, a):
