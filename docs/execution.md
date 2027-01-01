@@ -64,7 +64,7 @@ Read `execution_trial` and `execution_study` records via `record` or `list`. The
 
 An autonomous factory works on as many tickets at once as it has slots. With one slot it finishes a ticket before it starts the next one.
 
-Set the number with `configure '{"expected":REVISION,"slots":3}'`. When [other machines](worker-capacity.md) take part of the work, `local_slots` says how much of it this machine takes. A new number changes what the worker was qualified for, so pause autonomous work, set the number, run `commission` and turn autonomous work on again.
+Set the number with `configure '{"expected":REVISION,"slots":3}'`. When [workers that pull tickets](worker-capacity.md) take part of the work, `local_slots` says how much of it this machine takes. [Other machines that the factory reaches by itself](other-machines.md) bring slots of their own. A new number changes what the worker was qualified for, so pause autonomous work, set the number, run `commission` and turn autonomous work on again.
 
 The number is the most the factory may run, not what it always runs. One ticket always goes on. Before each further one it looks at this machine: a processor and 1 GiB of memory must be free for the new session, with 512 MiB left over. A session that started in the last minute counts in full, because its load does not show yet. A ticket that waits for this has the reason `machine_busy`. Work that runs already is never stopped for it. A processor is free when it was idle over the last minute or so. Where the factory has no such reading yet, it takes what the load average leaves. That also counts work that only waits, so the machine looks busier than it is. On a Mac only the processors are looked at.
 

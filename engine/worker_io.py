@@ -29,8 +29,11 @@ exit "$rc"
 """
 
 
-def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20):
-    """Drain both pipes while writing stdin. Bound logs even if the worker never exits."""
+def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, away=False):
+    """Drain both pipes while writing stdin. Bound logs even if the worker never exits.
+
+    With `away` the container is on another machine. It ends when stdin does, so that stays open until the end.
+    """
     deadline = budget["expires"]
     end = time.monotonic() + budget["remaining_seconds"]
     out, err = bytearray(), bytearray()
@@ -53,6 +56,9 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20):
                             data = b""
                         if data:
                             continue
+                        if away:
+                            sel.unregister(f)
+                            continue
                     else:
                         chunk = os.read(f.fileno(), 65536)
                         if chunk:
@@ -73,9 +79,13 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20):
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
                 p.wait()
-            if name:
+            if name and not away:
                 checks.remove(name)
             raise
+    if away:
+        import reach
+
+        require(rc not in reach.GONE and rc >= 0, "worker_lost", err[:300].decode(errors="replace"))
     if rc:
         reason = err.lower()
         if b"no space left on device" in reason or b"disk quota exceeded" in reason:
