@@ -133,7 +133,7 @@ class Vocabulary(unittest.TestCase):
             return {name for names in found("Makefile", "x:\n\t" + command + "\n").values() for name in names}
 
         for command in ("go run ./cmd/audit", "go run ./services/coverage", "go run -race ./cmd/audit", "go run ../audit -v", "audit=1 deploy", "state=$(eas build:view 1)", "state=$(show audit)",
-                        "npm -w audit start", "npm --workspace audit start", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py"):
+                        "npm -w audit start", "npm --workspace audit start", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
             self.assertEqual(tools(command), {"command"}, command)
         for command in ("pytest", "uv run --frozen pytest", "uv run python -m pytest", "uv run --with httpx --python=3.12 python3 -I -m pytest -q",
                         "poetry run pytest", "FOO=1 uv run --group dev pytest", "python -m pytest", "exec uv run pytest",
