@@ -58,6 +58,7 @@ The same happens when something the work must keep to changes meanwhile: somebod
 - Only the time in which something worked uses up the ticket's budget and the limits for a day. Sleep does not, and neither does the time in which the machine was off. A cost that nobody knows counts with the most it could be.
 - In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying.
 - To stop a ticket, use `ticket.hold`. Killing its process only interrupts it.
+- An error that nobody expected stays with the ticket it came from. The factory tries to settle that ticket three times. Then it stops with `unexpected_error`, keeps the draft if it can be read, and waits for a person. All other tickets and projects go on in the same pass. `health` names the ticket for two hours after the error was last seen.
 
 ## Limits
 
