@@ -48,8 +48,9 @@ Describe only what was asked for. Leave out anything else you notice.
 3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. Only when
    `changed_since` is true and it does not fit the ticket any more, fill in that field anew as well. The factory then
    asks a person before it replaces anything. When `decisions` says that they want to keep it, leave it as it is.
-4. What the source, the ticket or `decisions` answers is not a question. When several answers would be fine and the
-   choice is easy to change later, choose one and list it under `assumptions`.
+4. What the source, the ticket or `decisions` answers is not a question. If an answer there settles nothing, ask again
+   and say what is still open. When several answers would be fine and the choice is easy to change later, choose one
+   and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
 
@@ -229,11 +230,16 @@ def _request(c, t):
         return dict(text=t.get("instructions") or "", comments=[])
     link = ticket_start.link(c, t)
     found = signals.read_ticket(c, c.need("route", link["route"]), t["external"].split("/", 1)[1])
-    require(signals.heading(found["title"]) == t["title"] and digest(found["text"]) == link["body_hash"], "ticket_changed")
+    require(signals.heading(found["title"]) == t["title"] and found.get("body_hash", digest(found["text"])) == link["body_hash"], "ticket_changed")
     require(not signals.stands_in(t["title"]) or t["title"] == signals.NO_TITLE, "ticket_holds_credential")
     # A key in a comment goes to no agent. The rest of the ticket can still be worked on.
     kept = [n for n in found["comments"] if _clean(n["text"])]
-    return dict(text=found["text"], comments=kept, comments_with_a_credential=len(found["comments"]) - len(kept))
+    # What the agent asks is written on the ticket. So strangers get no say in what that is.
+    alone = (ticket_start.active(c, t["project"]) or {}).get("tell", {}).get("ask")
+    # What people said last matters most. Programs that report on a ticket would push it out.
+    people = [n for n in kept if not n.get("bot") and not (alone and n["outside"])]
+    return dict(text=found["text"], comments=[dict(at=n["at"], outside=n["outside"], text=n["text"]) for n in people[-30:]],
+                comments_with_a_credential=len(found["comments"]) - len(kept))
 
 
 def prepare(c, t, slot):

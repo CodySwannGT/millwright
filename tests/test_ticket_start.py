@@ -840,6 +840,14 @@ class Tracker(Start):
         self.assertEqual((self.waits("1"), self.waits("2"), self.waits("3")),
                          (["authorization", "start_waiting"], [], ["authorization", "start_waiting"]))
 
+    def test_an_issue_the_factory_itself_opens_again_is_no_new_request(self):
+        rule = dict(ready=[], hold=[], since=5, routes=dict(tracker=5))
+        fact = dict(marks=["Doing"], default=False, outside=False, author=None)
+        for ours in (True, False):
+            old = dict(route="tracker", seen=dict(closed=6))
+            seen = ticket_start.observe(rule, old, "Issue 1", "", fact, lambda marks: ours, again=True)
+            self.assertEqual("opened" in seen, not ours)
+
     def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
         self.set(hold=["Later"])
         self.connect("linear")
