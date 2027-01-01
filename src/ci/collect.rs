@@ -106,7 +106,7 @@ fn eq_int(v: &Value, n: i128) -> bool {
 }
 
 /// `x == y` as Python compares JSON values: numbers by value, exactly.
-fn same(x: &Value, y: &Value) -> bool {
+pub(crate) fn same(x: &Value, y: &Value) -> bool {
     match (x, y) {
         (Value::Number(_) | Value::Bool(_), Value::Number(n)) if n.is_i64() || n.is_u64() => {
             eq_int(x, int_of(y))

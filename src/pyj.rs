@@ -162,6 +162,84 @@ pub fn encode(v: &J) -> Result<String, OutOfRange> {
     Ok(out)
 }
 
+/// `json.dumps(v, indent=2)` (Python's defaults otherwise: insertion order, `NaN` and the
+/// infinities by name, ASCII escapes). A repeated key keeps its first place and its last value,
+/// as Python's dict does.
+pub fn dumps_indent(v: &J) -> String {
+    fn go(v: &J, level: usize, out: &mut String) {
+        let pad = |out: &mut String, level: usize| {
+            out.push('\n');
+            out.push_str(&"  ".repeat(level));
+        };
+        match v {
+            J::Null => out.push_str("null"),
+            J::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            J::Int(n) => {
+                if n.neg {
+                    out.push('-');
+                }
+                out.push_str(&n.digits);
+                if n.digits != "0" {
+                    for _ in 0..n.exp {
+                        out.push('0');
+                    }
+                }
+            }
+            J::Float(n) => {
+                let text = format!("{}{}e{}", if n.neg { "-" } else { "" }, n.digits, n.exp);
+                let f: f64 = text.parse().unwrap_or(f64::NAN);
+                if f.is_nan() {
+                    out.push_str("NaN");
+                } else if f.is_infinite() {
+                    out.push_str(if f > 0.0 { "Infinity" } else { "-Infinity" });
+                } else {
+                    out.push_str(&py::float_repr(f));
+                }
+            }
+            J::Const(name) => out.push_str(name),
+            J::Str(x) => string(x, out),
+            J::List(items) if items.is_empty() => out.push_str("[]"),
+            J::List(items) => {
+                out.push('[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    pad(out, level + 1);
+                    go(item, level + 1, out);
+                }
+                pad(out, level);
+                out.push(']');
+            }
+            J::Dict(pairs) if pairs.is_empty() => out.push_str("{}"),
+            J::Dict(pairs) => {
+                let mut seen: Vec<(&Vec<u8>, &J)> = Vec::new();
+                for (k, v) in pairs {
+                    match seen.iter_mut().find(|(k2, _)| *k2 == k) {
+                        Some(slot) => slot.1 = v,
+                        None => seen.push((k, v)),
+                    }
+                }
+                out.push('{');
+                for (i, (k, v)) in seen.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    pad(out, level + 1);
+                    string(k, out);
+                    out.push_str(": ");
+                    go(v, level + 1, out);
+                }
+                pad(out, level);
+                out.push('}');
+            }
+        }
+    }
+    let mut out = String::new();
+    go(v, 0, &mut out);
+    out
+}
+
 /// A JSON string with `ensure_ascii`: only space through `~` stay as they are.
 fn string(x: &[u8], out: &mut String) {
     out.push('"');

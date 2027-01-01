@@ -1,5 +1,6 @@
 //! The part of Python's `argparse` (3.14) that the CLI helpers ported from `scripts/` use:
-//! positional arguments that take one value each, options that take one value, `store_true` flags, `type=int`, the implicit
+//! positional arguments that take one value each or `nargs="*"`, options that take one value,
+//! `store_true` flags, `type=int`, `choices`, the implicit
 //! `-h/--help`, `allow_abbrev=False`, and a `Parser.error` that raises instead of printing. Parsing
 //! follows `ArgumentParser._parse_known_args` step by step, so the same command lines succeed, fail
 //! or print help. Help is laid out as `HelpFormatter` lays it out, without the colours Python adds
@@ -16,6 +17,10 @@ pub enum Kind {
     Int,
     /// `action="store_true"`.
     Flag,
+    /// One string from these `choices`. Give the metavar as Python shows them: `{a,b}`.
+    Choice(&'static [&'static str]),
+    /// A positional argument with `nargs="*"`: a list, empty when none are given.
+    Many,
 }
 
 pub struct Arg {
@@ -34,6 +39,7 @@ pub enum Val {
     /// Python's unbounded int, saturated at the i128 bounds (only range checks follow).
     Int(i128),
     Flag(bool),
+    List(Vec<String>),
 }
 
 pub struct Parser {
@@ -69,6 +75,12 @@ impl Parsed {
     }
     pub fn flag(v: &HashMap<&'static str, Val>, dest: &str) -> bool {
         matches!(v.get(dest), Some(Val::Flag(true)))
+    }
+    pub fn list(v: &HashMap<&'static str, Val>, dest: &str) -> Vec<String> {
+        match v.get(dest) {
+            Some(Val::List(items)) => items.clone(),
+            _ => Vec::new(),
+        }
     }
 }
 
@@ -220,14 +232,35 @@ impl Parser {
         let max = options.keys().max().copied();
         let mut start = 0usize;
 
-        // `consume_positionals`: each remaining positional in turn matches `-*A-*` (the greedy
-        // `_match_arguments_partial`), as many as match before the next option.
+        // `consume_positionals`: each remaining positional in turn matches `-*A-*`, or `-*[A-]*`
+        // for `nargs="*"` (the greedy `_match_arguments_partial`), as many as match before the
+        // next option. A `nargs="*"` that would match nothing right before an option waits.
         let consume_positionals = |mut start: usize,
                                    positional: &mut Vec<usize>,
                                    values: &mut HashMap<&'static str, Val>,
                                    seen: &mut Vec<usize>|
          -> usize {
             while let Some(&p) = positional.last() {
+                if self.args[p].kind == Kind::Many {
+                    let mut end = start;
+                    while end < pattern.len() && pattern[end] != b'O' {
+                        end += 1;
+                    }
+                    if end == start && end < pattern.len() {
+                        break;
+                    }
+                    let mut args: Vec<String> = argv[start..end].to_vec();
+                    if pattern[start..end].contains(&b'-')
+                        && let Some(i) = args.iter().position(|s| s == "--")
+                    {
+                        args.remove(i);
+                    }
+                    values.insert(self.args[p].dest, Val::List(args));
+                    seen.push(p);
+                    positional.pop();
+                    start = end;
+                    continue;
+                }
                 let mut end = start;
                 while end < pattern.len() && pattern[end] == b'-' {
                     end += 1;
@@ -331,6 +364,14 @@ impl Parser {
                         Kind::Flag => Val::Flag(true),
                         Kind::Text => Val::Text(value.unwrap()),
                         Kind::Int => Val::Int(py_int(&value.unwrap()).ok_or(Invalid)?),
+                        Kind::Choice(choices) => {
+                            let value = value.unwrap();
+                            if !choices.contains(&value.as_str()) {
+                                return Err(Invalid);
+                            }
+                            Val::Text(value)
+                        }
+                        Kind::Many => unreachable!("a positional argument"),
                     };
                     if self.conflict(a.dest, &seen) {
                         return Err(Invalid);
@@ -388,7 +429,11 @@ impl Parser {
         let mut grouped: Vec<usize> = Vec::new();
         for a in &self.args {
             if a.flag.is_empty() {
-                pos_parts.push(a.metavar.to_string());
+                pos_parts.push(if a.kind == Kind::Many {
+                    format!("[{} ...]", a.metavar)
+                } else {
+                    a.metavar.to_string()
+                });
                 continue;
             }
             // `_get_actions_usage_parts`: a group's options go where its first one is, as
@@ -553,43 +598,160 @@ fn terminal_columns() -> i64 {
     80
 }
 
-/// `textwrap.wrap(text, width)` after argparse's whitespace normalisation, for text without
-/// hyphenated words: greedy filling, and words longer than a line broken at its width.
+/// `textwrap.wrap(text, width)` after argparse's whitespace normalisation (single spaces): the
+/// chunks of `TextWrapper.wordsep_re` with hyphenated words split after their hyphens, then
+/// `_wrap_chunks` and `_handle_long_word` as Python runs them. Em-dashes (`--` between words) are
+/// not split, as no help text here has one.
 fn wrap(text: &str, width: i64) -> Vec<String> {
     let width = width.max(1) as usize;
-    let mut chunks: Vec<String> = text.split_ascii_whitespace().map(str::to_string).collect();
+    let mut chunks: Vec<String> = Vec::new();
+    for (n, word) in text.split_ascii_whitespace().enumerate() {
+        if n > 0 {
+            chunks.push(" ".into());
+        }
+        chunks.extend(hyphenated(word));
+    }
     chunks.reverse();
-    let mut lines = Vec::new();
+    let len = |c: &str| c.chars().count();
+    let mut lines: Vec<String> = Vec::new();
     while !chunks.is_empty() {
         let mut line: Vec<String> = Vec::new();
         let mut used = 0usize;
+        if !lines.is_empty() && chunks.last().is_some_and(|c| c.trim().is_empty()) {
+            chunks.pop();
+        }
         while let Some(chunk) = chunks.last() {
-            let n = chunk.chars().count();
-            let gap = usize::from(!line.is_empty());
-            if used + gap + n <= width {
-                used += gap + n;
+            if used + len(chunk) <= width {
+                used += len(chunk);
                 line.push(chunks.pop().unwrap());
             } else {
                 break;
             }
         }
-        let mut text = line.join(" ");
-        // `_handle_long_word`: the rest of this line, after the space that followed its last word.
-        // The space after the last word stays on the line only if it fitted there.
-        if let Some(chunk) = chunks.pop_if(|c| c.chars().count() > width) {
-            let gap = usize::from(!line.is_empty() && used < width);
-            let space = width - used - gap;
-            let head: String = chunk.chars().take(space).collect();
-            let tail: String = chunk.chars().skip(space).collect();
-            if gap == 1 {
-                text.push(' ');
+        if let Some(chunk) = chunks.last_mut()
+            && len(chunk) > width
+        {
+            let space = width - used;
+            let mut end = space;
+            let chars: Vec<char> = chunk.chars().collect();
+            if chars.len() > space
+                && let Some(hyphen) = chars[..space].iter().rposition(|&c| c == '-')
+                && hyphen > 0
+                && chars[..hyphen].iter().any(|&c| c != '-')
+            {
+                end = hyphen + 1;
             }
-            text.push_str(&head);
-            chunks.push(tail);
+            line.push(chars[..end].iter().collect());
+            *chunk = chars[end..].iter().collect();
         }
-        if !text.is_empty() {
-            lines.push(text);
+        if line.last().is_some_and(|c| c.trim().is_empty()) {
+            line.pop();
+        }
+        if !line.is_empty() {
+            lines.push(line.concat());
         }
     }
     lines
+}
+
+/// The chunks `wordsep_re` makes of one word: it splits after a hyphen with two letters before it
+/// (or a letter, a hyphen and a letter) and a letter, an optional hyphen and a letter after it.
+/// A letter is `[^\d\W]`.
+fn hyphenated(word: &str) -> Vec<String> {
+    let c: Vec<char> = word.chars().collect();
+    let letter = |i: usize| c.get(i).is_some_and(|&x| x == '_' || x.is_alphabetic());
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 0..c.len() {
+        if c[i] != '-' || i < from + 1 {
+            continue;
+        }
+        let before = (i >= 2 && letter(i - 2) && letter(i - 1))
+            || (i >= 3 && letter(i - 3) && c[i - 2] == '-' && letter(i - 1));
+        let after =
+            letter(i + 1) && (letter(i + 2) || (c.get(i + 2) == Some(&'-') && letter(i + 3)));
+        if before && after {
+            out.push(c[from..=i].iter().collect());
+            from = i + 1;
+        }
+    }
+    out.push(c[from..].iter().collect());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    /// `textwrap.wrap(TEXT, width)` on CPython 3.14: hyphenated words break after their hyphens,
+    /// long words are cut, and a cut prefers a hyphen.
+    #[test]
+    fn wraps_as_textwrap_does() {
+        const TEXT: &str = "a well-known word-a-b re-do --long-option x-1 ab-cd-ef \
+                            state-of-the-art e-mail abc-d ab-c-d";
+        let cases: &[(i64, &[&str])] = &[
+            (
+                5,
+                &[
+                    "a", "well-", "known", "word-", "a-b", "re-do", "--lon", "g-opt", "ion", "x-1",
+                    "ab-", "cd-ef", "state", "-of-", "the-", "art e", "-mail", "abc-d", "ab-",
+                    "c-d",
+                ],
+            ),
+            (
+                8,
+                &[
+                    "a well-", "known", "word-a-b", "re-do", "--long-", "option", "x-1 ab-",
+                    "cd-ef", "state-", "of-the-", "art", "e-mail", "abc-d", "ab-c-d",
+                ],
+            ),
+            (
+                11,
+                &[
+                    "a well-",
+                    "known word-",
+                    "a-b re-do",
+                    "--long-",
+                    "option x-1",
+                    "ab-cd-ef",
+                    "state-of-",
+                    "the-art",
+                    "e-mail",
+                    "abc-d ab-",
+                    "c-d",
+                ],
+            ),
+            (
+                14,
+                &[
+                    "a well-known",
+                    "word-a-b re-do",
+                    "--long-option",
+                    "x-1 ab-cd-ef",
+                    "state-of-the-",
+                    "art e-mail",
+                    "abc-d ab-c-d",
+                ],
+            ),
+            (
+                20,
+                &[
+                    "a well-known word-",
+                    "a-b re-do --long-",
+                    "option x-1 ab-cd-ef",
+                    "state-of-the-art",
+                    "e-mail abc-d ab-c-d",
+                ],
+            ),
+            (
+                33,
+                &[
+                    "a well-known word-a-b re-do",
+                    "--long-option x-1 ab-cd-ef state-",
+                    "of-the-art e-mail abc-d ab-c-d",
+                ],
+            ),
+        ];
+        for (width, want) in cases {
+            assert_eq!(super::wrap(TEXT, *width), *want, "width {width}");
+        }
+    }
 }
