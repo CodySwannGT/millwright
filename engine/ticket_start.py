@@ -105,7 +105,7 @@ def staffed(c, t):
 
 
 def origin(c, t):
-    if t.get("external"):
+    if t.get("external") and not t.get("own_issue"):
         return "outside" if link(c, t).get("seen", {}).get("outside") else "team"
     if t.get("episode"):
         return "alert"
@@ -136,6 +136,10 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=
     default = bool(given and marks & set(rule["ready"]))
     chosen = None
     placed = ours(marks)
+    # A new issue begins somewhere. Where the factory's own one began, nobody has said "not now" by that.
+    held = sorted(marks & set(rule["hold"]))
+    free = bool(held and fact.get("own") and (placed or fact["unmoved"] and (
+        before.get("free") == held if old else fact.get("triage") or fact["default"] is not False)))
     if placed:
         chosen = before.get("chosen")
     elif marks & set(rule["ready"]) and not default:
@@ -149,7 +153,7 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=
             opened = now()
     return dict(**({"placed": True} if placed else {}), **({"closed": shut} if shut else {}), **({"opened": opened} if opened else {}), **({"finished": True} if fact.get("finished") else {}),
                 names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
-                hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
+                hold=bool(held and not free), chosen=chosen, default=default, **({"free": held} if free else {}))
 
 
 def first_read(c, rule, route):
@@ -398,6 +402,11 @@ def voice_warnings(c, project, rule):
     return ticket_voice.warnings(c, project, rule.get("tell"))
 
 
+def issues(c, tell):
+    import ticket_issue
+    return ticket_issue.effect(c, tell)
+
+
 def people(c, project):
     import ticket_people
     return ticket_people.count(c, project)
@@ -442,6 +451,8 @@ def configure(c, a):
     if tell and ("tell" in a or a["tickets"] != "ask"):
         import ticket_voice
         rule["tell"] = ticket_voice.validate(c, p["id"], rule, tell)
+        if "tell" in a:  # A list that was connected later must not keep the owner from changing a limit.
+            ticket_voice.ticket_issue.check(c, p["id"], rule["tell"])
     elif tell:
         rule["tell"] = tell
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
@@ -476,7 +487,8 @@ def configure(c, a):
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
-                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else ""))
+                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else "") +
+                    issues(c, rule.get("tell")))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.
