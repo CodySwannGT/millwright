@@ -208,6 +208,7 @@ def _citable(p, item):
 
 
 # What each kind of evidence has besides its kind.
+KEEPS = "Show that no check which ran before a release was removed, runs later or runs less often"
 EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                 run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"},
                 host={"repo", "setting", "value"})
@@ -655,7 +656,7 @@ def assess(c, p, a, context, shown=None):
         state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
-        _options(a["options"], starting and name in RESULTS)
+        _options(a["options"], (name if starting else starter) in RESULTS)
     if "ask_client" in a:
         _text(a["ask_client"], 300)
     data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
@@ -688,24 +689,35 @@ def assess(c, p, a, context, shown=None):
     return saved
 
 
-def _pipeline(c, p, offer):
-    """What the ticket says about the project's own pipeline, once the chosen level allows the change."""
+def _pipeline(c, p, offer, checks):
+    """What the ticket says about the project's own pipeline. `checks`: the question is about how its checks do.
+
+    The chosen level decides, not what the agent called its own offer. Without a choice every check comes first.
+    """
     import assurance
 
-    if offer["effect"] != "same":
-        # Without a choice every check comes first. Letting one wait is the owner's decision about the level.
-        chosen = (assurance.settings_of(c, p) or {}).get("tier")
-        require(chosen in ("prototype", "standard"), "level_keeps_every_check",
-                "This lets a check wait or run less often. The owner first chooses a level that allows it with "
-                "assurance.configure." if not chosen else
+    chosen = (assurance.settings_of(c, p) or {}).get("tier")
+    looser, effect = chosen in ("prototype", "standard"), offer.get("effect")
+    says, shows = "", []
+    if checks:
+        # One that an older version recorded does not say what it does. Then it may let a check wait.
+        require(looser or effect == "same", "level_keeps_every_check",
+                "This lets a check wait or run less often, or does not say so. The owner first chooses a level that "
+                "allows it with assurance.configure." if not chosen else
                 "The chosen level runs every check before a release. Pick an option that keeps them all.")
-    return (f" This changes the project's own pipeline: {EFFECTS[offer['effect']]}. Checks for security, payments and "
-            "sign-in stay before the release, and no other check changes. If the code host does not let the factory "
-            "change pipeline files, hand the finished change to a person. Do not ask for wider access.",
-            ["Name every check that ran before a release earlier and say when each one runs now",
-             "Compare several real runs from before and after the change: how long a change waits and what failed",
-             "Show that a change with a planted fault is still stopped, or is noticed after the release if that check "
-             "now runs later"])
+        says = (f" This changes the project's own pipeline: {EFFECTS.get(effect, 'what it does to the checks is not said')}. "
+                "Checks for security, payments and sign-in stay before the release, and no other check changes. If the "
+                "code host does not let the factory change pipeline files, hand the finished change to a person. Do not "
+                "ask for wider access.")
+        shows = ["Name every check that ran before a release earlier and say when each one runs now",
+                 "Compare several real runs from before and after the change: how long a change waits and what failed",
+                 "Show that a change with a planted fault is still stopped, or is noticed after the release if that "
+                 "check now runs later"]
+    if not looser:
+        says += (" Every check that runs before a release keeps running there, as often as now. If this cannot be done "
+                 "that way, stop and say so. Only the owner can choose a level that allows less.")
+        shows.append(KEEPS)
+    return says, shows
 
 
 def choose(c, p, a, risks, areas):
@@ -731,8 +743,10 @@ def choose(c, p, a, risks, areas):
 
         offer = next((o for o in record.get("options", []) if o["id"] == a["option"]), None)
         require(offer, "unknown_option")
-        extra, shows = _pipeline(c, p, offer) if offer.get("effect") else ("", [
-            "Show the result on this project, including a bad case that is stopped where one applies"])
+        checks = corrections.subject(record["question"], record) in RESULTS
+        extra, shows = _pipeline(c, p, offer, checks)
+        if not checks:
+            shows = ["Show the result on this project, including a bad case that is stopped where one applies", *shows]
         ask = record.get("ask") or QUESTIONS[record["question"]]["ask"]
         spending = {"required": " This option needs spending. Get that approved separately before any cost.",
                     "unknown": " Establish the cost first. Get any spending approved separately."}
