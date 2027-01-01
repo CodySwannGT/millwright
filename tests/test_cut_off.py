@@ -283,7 +283,7 @@ class Waiting(Case):
 
 
 class Probe(test_commission_inventory.CommissionInventory):
-    def runTest(self):
+    def test_a_test_of_the_machine_does_not_go_on(self):
         _, t, last = self.lost()
         self.c.put("attempt", last["id"], dict(last, automatic=True))
         self.assertIsNone(cut_off.why(self.c, t))  # Only its being a test of the machine speaks against it.
@@ -293,7 +293,7 @@ class Probe(test_commission_inventory.CommissionInventory):
 
 def load_tests(loader, *_):
     own = [case(name) for case in (Going, Waiting) for name in vars(case) if name.startswith("test_")]
-    return unittest.TestSuite([*own, Probe("runTest")])
+    return unittest.TestSuite([*own, Probe("test_a_test_of_the_machine_does_not_go_on")])
 
 
 if __name__ == "__main__":
