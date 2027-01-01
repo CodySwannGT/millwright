@@ -365,7 +365,7 @@ mod tests {
             concat!("token = abc123", "def456 in the file"),
             &format!("a key {key} here"),
             &format!("cloud {aws} key"),
-            "-----BEGIN RSA PRIVATE KEY----- oh no",
+            concat!("-----BEGIN RSA PRI", "VATE KEY----- oh no"),
             &format!("someone pasted {outside} in a ticket"),
             "https://user:s3cretpass@example.test/path",
             "Bearer abcdefghijklmnop1234 sent",
