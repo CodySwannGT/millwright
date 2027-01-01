@@ -9,6 +9,7 @@ import guardrail_answers as answers
 import guardrail_corrections as corrections
 from guardrail_history import breakages
 import guardrail_inventory as inventory
+import check_history
 import guardrail_look
 import host_settings
 import quality
@@ -294,7 +295,8 @@ def report(c, p):
         if proposal["property"] == "tests" and active:
             proposal["incidents"] = [row["incident"] for row in active]
     return dict(schema=1, project=p["id"], index=state, pins=pins, advisory=True, areas=areas, next=steps,
-                people=corrections.people(areas), examination=examination, history=history, changes=changes, **result)
+                people=corrections.people(areas), examination=examination, history=history, changes=changes,
+                check_history=check_history.status(c, p), **result)
 
 
 def handle(c, op, a):
@@ -303,6 +305,8 @@ def handle(c, op, a):
         require(set(a) == {"project"}, "invalid_scope")
         return report(c, c.need("project", safe(a["project"])))
     p = c.need("project", safe(a.get("project")))
+    if op == "guardrail.history":
+        return check_history.handle(c, p, a)
     if op == "guardrail.look":
         host_settings.refresh(c, p)
     state, records, _, hints = _context(c, p)

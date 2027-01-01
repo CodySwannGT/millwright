@@ -16,6 +16,7 @@ import tempfile
 
 import agent_limit
 from core import Error, now, require, uid
+import check_history
 import delivery_checks
 import guardrail_answers as answers
 from guardrail_questions import MOMENTS
@@ -103,6 +104,20 @@ question:
   public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
   penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
   catches the same thing, the answer is `partial`.
+- `check_history.json` says how this project's own checks really ran in recent weeks: for each check how often it ran
+  and failed, how long it took and what share of a change's wait that was, and whether changes were merged while it
+  failed. It is based on a few changes from each week, and on the last result a check gave on each commit, so one that
+  failed and was started again until it passed counts as passed. `noticed` is what stands out. An empty list is not a verdict,
+  `enough` is false when there is too little to see a trend, and `not_read` names what is not in it.
+- Answer `shipping.keeps-up` and `shipping.acted-on` from that file, or from runs you read yourself. The source shows
+  only which checks exist. For a repository whose `state` is not `read`, say `unknown` and give its `why`. To cite the
+  file, use `{"kind": "run", "ref": "..."}` with the `ref` in it. No other question can cite it: it does not say, for
+  example, whether a release was ever undone.
+- No number of minutes is too long everywhere. Compare the wait with how long the work itself takes here and how many
+  changes there are. Say in `why` what would help most, such as splitting a long run, running a check only when a
+  change can affect it, not testing a commit twice, moving a slow check to after the merge, or repairing or removing
+  one nobody reads. More machines help only when jobs wait for one. A check that seldom fails is not useless, and
+  never suggest dropping one for security, payments or sign-in because of that.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
@@ -116,8 +131,8 @@ ALONE = """\
 Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
 helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
 and no private files, and you cannot read settings or results elsewhere. Cite source, checks, settings in `host` and
-results that are already listed, never a new `run` or what a vendor says. When the answer would be somewhere else,
-say `unknown`. Change no file but `report.json`.
+results that are already listed, never a new `run` or what a vendor says. The `ref` in `check_history.json` counts as
+listed. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -215,10 +230,13 @@ def look(c, p, a, state, view, alone=False):
             host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
+        history, result = check_history.folder(c, p)
+        intake._place(root, check_history.FILE,
+                      (json.dumps(history, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
-                                         tried=tried,
+                                         tried=tried, history=result,
                                          asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
@@ -306,6 +324,14 @@ def _seen(held, pins):
     return held.get("seen", {}) if held.get("pins") == pins else {}
 
 
+def again(c, project, questions):
+    """Something other than the source changed, so what agents said about these questions no longer settles them."""
+    held = c.get(KIND, project)
+    if held and set(questions) & {*held.get("seen", {}), *held.get("tried", {})}:
+        c.put(KIND, project, dict(_held(c, project), **{
+            k: {q: v for q, v in held.get(k, {}).items() if q not in questions} for k in ("seen", "tried")}))
+
+
 def _mark(q):
     """What would make another look at the same source worthwhile."""
     return [q["revision"], q["reason"], q.get("said", {}).get("standing")]
@@ -357,7 +383,7 @@ def record(c, p, a, context, alone=False):
                 at, known = there.get("rev", 0), [*known, *there.get("evidence", [])]
                 require(at == done.get(other, held["expected"].get(other, at)), "stale_revision",
                         "The question it replaces was answered since the look began.")
-            given = _row(row, current, alone, known)
+            given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])])
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
                                               expected=held["expected"].get(name, 0)), context, saw)
             recorded.append(dict(question=name, state=saved["state"]))
@@ -545,6 +571,14 @@ def _start(c, project):
     require(not reasons, "look_blocked", ", ".join(reasons))
 
 
+def _wanted(c, t):
+    import standing
+
+    t = c.need("ticket", t["id"])
+    require(standing.look_approved(c, t), "look_not_approved")
+    require(not standing.look_overtaken(c, t), "look_overtaken")
+
+
 def examine(c, t, slot):
     """Run one approved examination in the agent's container and record what holds up."""
     import agents
@@ -553,12 +587,15 @@ def examine(c, t, slot):
     import work
 
     require(t["scope"] == ["look/report.json"], "scope")
-    require(standing.look_approved(c, t), "look_not_approved")
-    require(not standing.look_overtaken(c, t), "look_overtaken")
+    _wanted(c, t)
+    p = c.need("project", t["project"])
+    check_history.refresh(c, p)
+    host_settings.refresh(c, p)
+    # Reading from the host takes a while and lets others in. One of them may have ended the approval.
+    _wanted(c, t)
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
-        host_settings.refresh(c, p)
         begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
                      guardrails.coverage(c, p), alone=True)
         try:
