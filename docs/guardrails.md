@@ -60,9 +60,41 @@ The project needs a current index before an answer can be recorded. After an upd
 | `source` | `repo`, `path`, `line` and the current mirror `revision` | `declared` |
 | `check` | `id` of a registered check or configured rule | `declared`, or `verified` once the controller has seen it catch a planted fault |
 | `run` | `ref`, `at`, `until` and `caught`: `planted`, `real` or `nothing` | `observed` if it caught something, otherwise `declared` |
+| `host` | `repo`, `setting`, such as `merge.checks`, and the `value` you saw. The factory adds when it read it | `declared` |
 | `statement` | `from` the `client` or a `vendor`, `note`, `at` and `until` | `stated` |
 
+Any of these can also say when the safeguard runs, with `"runs":{"when":["push"],"stops":true,"skippable":true}`:
+
+| `when` | It runs |
+| --- | --- |
+| `agent` | While an agent works |
+| `commit`, `push` | Before a commit or a push |
+| `post` | Before a comment or message is posted |
+| `pull_request` | On a pull request |
+| `merge`, `main` | Before or after a merge |
+| `deploy` | Before or after a deployment |
+| `schedule` | On a schedule, with `every_days` if known |
+| `hand` | Only when somebody starts it |
+
+`stops` says whether a finding stops the work, and `skippable` whether somebody can get past it. Leave out what nobody could tell. In the report, `when` lists the times for each question, earliest first. An empty list means that nobody wrote it down, which does not lower the answer.
+
+There is no time at which something has to run. The agent judges whether it is in time for the need. A scan for credentials that starts after a push to a public repository is too late to prevent a leak. A load test before each commit would be a waste. A schedule in a file does not show that it still runs, so the agent looks for a recent run. [Assurance](assurance.md) decides what blocks a release. This report only describes what is there.
+
 `seen_working` is true only for `verified` or `observed` evidence. For a `covered` answer it looks at the recorded evidence alone, so the factory's own partial cover cannot prove a wider claim. A check can exist, report success and inspect nothing. The controller does not contact the address in `ref`. It records what the agent reported. Times are UTC seconds, and `until` can be at most 400 days after `at`. Keep names, credentials and private details out of `why` and `note`.
+
+**Settings that only the code host shows.** Whether a check is required before a merge stands in no file, and it changes without a commit. The factory reads these settings itself for a project that somebody examines: before each look and once a day, with the [connection](factory-github.md) it already has. Nobody is asked for them.
+
+| `setting` | What it says |
+| --- | --- |
+| `merge.checks` | The checks, workflows, scans and deployments that must pass before a merge to the main branch |
+| `merge.skip` | Who can merge although such a check failed: `nobody`, `administrators` or `everybody` |
+| `merge.approvals` | At least how many others must approve |
+| `secrets.scan`, `secrets.push` | Whether the host looks for credentials, and refuses a push that holds one |
+| `dependencies.alerts` | Whether it reports known holes in dependencies |
+
+Cite one as `{"kind":"host","repo":"web","setting":"merge.checks","value":["build"]}`, with the value you saw. In the report of a look, leave the value out: the factory knows what it showed.
+
+An answer that cites a setting is looked at again when the setting changes, and so is one that did not know of a setting when it is switched on. A report is held against what its look showed: an answer that cites a setting which changed in between is refused (`stale_source`). A reading counts for seven days. After that, or when the connection may not see a setting, it is `unreadable` with the reason, never off. On GitHub the connection needs `contents` to read, which `checks` and `fetch` include. It sees the required checks. It sees who can skip them, and how many must approve, except where GitHub shows those only to administrators. GitHub also shows the last three settings only to administrators. The factory does not take that access, so for these look yourself or ask the client. Alerts and their content are never read.
 
 Some answers are not in the code. A yearly penetration test may leave no trace. Record `unknown` with a plain question in `ask_client`, ask the client, then record what they say with `guardrail.correct`.
 
@@ -114,7 +146,7 @@ Add a question with an ID in one of the areas and its text in `ask`, such as `be
 
 ### Answers age
 
-`next` asks for another look (`recheck`) when a cited line disappears, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
+`next` asks for another look (`recheck`) when a cited line disappears, a cited setting of the code host changes or can no longer be read, a dated answer expires, a planted fault survives, a new kind of tool appears, the chosen work finishes, or a need that was ruled out, declined or ranked low meets a new risk such as payments. A cited line keeps its credit when it moves or is reindented inside the same block. The same command in another job does not count. If a block repeats the line and one copy goes away, look again, because it could be the one you cited. Until someone looks again, an answer that lost all its evidence reads as `unknown`.
 
 A pass counts only for the revision it ran on. A missed fault stays on record through later commits until a later baseline measurement catches one for the same case. Renaming or removing the case does not clear it. A check that missed can support at most a `partial` answer.
 

@@ -73,10 +73,10 @@ class Parts(unittest.TestCase):
         for name in "abcd":
             (self.root / f"test_{name}.py").write_text(CASES + "    def test_two(self): pass\n")
 
-    def part(self, which, *selectors):
+    def part(self, which, *selectors, **more):
         number = which.partition("/")[0]
         env = dict(os.environ, PYTHONPATH=str(self.root), MW_SMOKE_PART=which,
-                   MW_SMOKE_REPORT=str(self.root / "reports" / f"{number}.json"))
+                   MW_SMOKE_REPORT=str(self.root / "reports" / f"{number}.json"), **more)
         return subprocess.run([sys.executable, "-B", SMOKE, *(selectors or self.LIST)],
                               env=env, capture_output=True, text=True, timeout=30)
 
@@ -89,9 +89,9 @@ class Parts(unittest.TestCase):
         path = self.root / "reports" / f"{number}.json"
         path.write_text(json.dumps(dict(json.loads(path.read_text()), **changes)))
 
-    def all(self, parts=3):
+    def all(self, parts=3, **more):
         for number in range(1, parts + 1):
-            proc = self.part(f"{number}/{parts}")
+            proc = self.part(f"{number}/{parts}", **more)
             self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_the_parts_together_run_the_whole_list(self):
@@ -105,6 +105,29 @@ class Parts(unittest.TestCase):
                 self.assertIn("Together: 8 tests, all 5 entries in the list, each once", log)
         # Both entries of a module stay together, because they share its setup.
         self.assertEqual(reports[1]["chosen"], ["test_b.Case.test_one", "test_b.Case.test_two"])
+
+    def test_known_times_make_the_parts_equally_long(self):
+        times = self.root / "times.json"
+        for known, extra, expected in (
+            (dict(test_a=1, test_b=2, test_c=9, test_d=6), 0, [["test_c"], ["test_d.Case", "test_b.Case.test_one",
+                                                                           "test_b.Case.test_two", "test_a"]]),
+            (dict(test_a=1, test_b=2, test_c=9, test_d=6), 3, [["test_d.Case"], ["test_c", "test_b.Case.test_one",
+                                                                                 "test_b.Case.test_two", "test_a"]]),
+            # Nobody knows test_b and test_d yet. They count like the others do on average.
+            (dict(test_a=1, test_c=9), 0, [["test_c", "test_a"], ["test_b.Case.test_one", "test_b.Case.test_two",
+                                                                  "test_d.Case"]]),
+            # A module that is gone changes nothing.
+            (dict(test_a=5, test_b=5, test_c=5, test_d=5, test_gone=5), 0,
+             [["test_a", "test_c"], ["test_b.Case.test_one", "test_b.Case.test_two", "test_d.Case"]]),
+        ):
+            with self.subTest(known, extra=extra):
+                times.write_text(json.dumps(known))
+                self.all(2, MW_SMOKE_TIMES=str(times), MW_SMOKE_EXTRA=str(extra))
+                reports = [json.loads((self.root / f"reports/{n}.json").read_text()) for n in (1, 2)]
+                self.assertEqual([r["chosen"] for r in reports], expected)
+                code, log = self.together()
+                self.assertEqual(code, 0, log)
+                self.assertEqual(set(json.loads(log.splitlines()[-1])), {"test_a", "test_b", "test_c", "test_d"})
 
     def test_a_failed_part_leaves_no_report(self):
         (self.root / "test_c.py").write_text(CASES + "    def test_two(self): self.fail()\n")

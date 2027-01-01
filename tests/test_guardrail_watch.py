@@ -350,14 +350,15 @@ class Watch(shared.Case):
         ref = self.ran()["ref"]
         vendor = dict(kind="statement", note="We test it.", at=self.clock[0] - 60, until=self.clock[0] + DAY)
         vendor["from"] = "vendor"
-        given = self.finish([self.row("security.attack", "covered", evidence=[line, dict(kind="run", ref=ref)]),
+        given = self.finish([self.row("security.attack", "covered", evidence=[
+            line, dict(kind="run", ref=ref, runs=dict(when=["schedule"], every_days=7))]),
                              self.row("load.speed", "covered", evidence=[dict(kind="run", ref=ref)]),
                              self.row("load.capacity", "covered", evidence=[vendor])])
         self.assertIn('{"kind": "run", "ref": "..."}', given["guide"])
         self.assertEqual((self.closed["examined"]["recorded"], self.closed["examined"]["refusals"]),
                          (1, ["not_seen_here"]))
         found = self.question("security.attack")
-        self.assertEqual((found["state"], found["seen_working"]), ("covered", True))
+        self.assertEqual((found["state"], found["seen_working"], found["when"]), ("covered", True, ["schedule"]))
 
     def test_limits_on_changing_a_project_do_not_stop_a_look(self):
         self.autonomous()
@@ -700,7 +701,8 @@ class Watch(shared.Case):
 SCRIPT = """import json, pathlib, sys
 data = json.load(sys.stdin)
 here = pathlib.Path("look")
-assert data["role"] == "foreman" and list(pathlib.Path().iterdir()) == [here]
+assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md", "look"]
+assert "late-opening" in pathlib.Path("_known.md").read_text() and "`_known.md`" in (here / "README.md").read_text()
 asked = json.loads((here / "questions.json").read_text())
 assert "Only this folder" in (here / "README.md").read_text()
 line = (here / "source/site/ci.yml").read_text().splitlines().index("  - run: probe the staging site") + 1
@@ -724,6 +726,7 @@ class Container(unittest.TestCase):
         for args in (("init", "-qb", "main"), ("add", "."), ("commit", "-qm", "Start")):
             subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", *args], cwd=site, check=True)
         f("project.adopt", id="shop", repos=dict(site=str(site)), policy={})
+        f("ontology.put", project="shop", id="late-opening", scope="shop", aliases=[], meaning="After six in the evening", source="Plan")
         self.assertTrue(f("commission")["qualified"])
         stamp = int(time.time())
         f("profile.put", id="reader", provider="external", roles=["foreman"], projects=["shop"], image=IMAGE,

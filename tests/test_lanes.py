@@ -483,6 +483,16 @@ class Lanes(fixture.Case):
         self.assertEqual(before, self.c.all("source"))
         lanes.check_restore(self.c, 5, self.c.all("project"))
 
+    def test_a_follow_up_can_move_to_an_issue_of_any_list_that_its_project_trusts(self):
+        _, _, issue, args = self.hosted_port()
+        self.call("integrations.configure", dict(id="board", project="qa", provider="linear", target="team", hosted=True,
+                                                 origin="https://example.invalid", consent=True, actions=["sync"]))
+        p = self.c.need("project", "qa")
+        self.assertEqual((p["tracker"], p["trackers"]), ("qa-issues", ["board"]))
+        self.c.put("project", "qa", dict(p, tracker="board", trackers=["qa-issues"]))
+        self.assertEqual(self.call("lanes.bind", args)["queue"], "qa-issues")
+        self.assertEqual(self.approve("lanes.bind", **args)["external"], issue["external"])
+
     def test_port_binding_requires_unstarted_current_issue_and_exact_owner_decision(self):
         root, port, issue, args = self.hosted_port()
         before = self.c.all("lane_link")

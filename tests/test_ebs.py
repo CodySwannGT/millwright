@@ -5,7 +5,6 @@ import io
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
@@ -13,7 +12,7 @@ import tarfile
 import tempfile
 import unittest
 
-from helper import BIN, ROOT, Factory
+from helper import BIN, ROOT, Factory, image, needs
 
 sys.path.insert(0, str(ROOT / "engine"))
 import ebs
@@ -74,10 +73,8 @@ class EBS(unittest.TestCase):
         self.assertFalse(ebs.protected(metadata(stat.S_IFLNK | 0o644)))
         self.assertFalse(ebs.encrypted(Path.home()))
 
+    @needs("the Docker image ubuntu:24.04", lambda: image("ubuntu:24.04"))
     def test_ubuntu_filesystem_probes(self):
-        if not shutil.which("docker") or subprocess.call(["docker", "image", "inspect", "ubuntu:24.04"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL):
-            self.skipTest("optional offline Ubuntu 24.04 image unavailable")
         # Regular tmpfs file only. No devices, capabilities, host mounts or network.
         cmds = """
 set -eu

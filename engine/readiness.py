@@ -259,7 +259,7 @@ def report(c, p, selected=None, observations=None, only=None):
                     continue
                 kind, name = need["kind"], need.get("id")
                 if kind == "intake" and p.get("tracker"):
-                    kind, name = "integration", p["tracker"]
+                    kind, name = "integration", check["evidence"].get("route", p["tracker"])
                 if kind == "automation" and check["reason"].startswith("worker_"):
                     kind, name = "worker", "local"
                 monitored = check["evidence"].get("measurement", {}).get("standing")
