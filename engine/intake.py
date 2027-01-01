@@ -390,6 +390,8 @@ def _unchecked(c, p, since):
     for t in c.all("ticket"):
         if t["project"] != p["id"] or t["state"] not in FINISHED or t["id"] in noted or t["updated"] < since:
             continue
+        if t.get("consultation"):  # Advice changes nothing in the project.
+            continue
         candidate = c.get("candidate", t["candidate"], {}) if t.get("candidate") else {}
         if not any(path.lower().endswith((".md", ".mdc")) and not _LOG.search(path)
                    for paths in candidate.get("changed", {}).values() for path in paths):

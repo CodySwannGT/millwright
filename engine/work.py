@@ -317,6 +317,10 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
+    if standing.examines(t) and not standing.look_approved(c, t):
+        reasons.append("look_not_approved")
+    elif standing.examines(t) and not t.get("attempt") and standing.look_overtaken(c, t):
+        reasons.append("look_overtaken")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
         if t.get("instrument") == "objective_observation" or (trial and trial["ticket"] == t["id"]):
@@ -327,8 +331,11 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
                 reasons.append(error.code)
     if p["gaps"]:
         reasons.append("incomplete_inventory")
-    if not tracker_ready(c, p, t, internal=protected or bool(request) or bool(t.get("consultation"))
-                         or ticket_start.own(c, p, t)):
+    # An examination changes nothing in the project. What limits or judges a change does not apply to it.
+    # Like the markers below, it cannot be set through ticket submission.
+    examines = standing.examines(t)
+    if not examines and not tracker_ready(c, p, t, internal=protected or bool(request) or bool(t.get("consultation"))
+                                          or ticket_start.own(c, p, t)):
         reasons.append("tracker_incomplete")
     if t.get("external_closed"):
         reasons.append("external_closed")
@@ -364,7 +371,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("prd_revision")
         if any(c.call("prd.coverage", {"id": t["prd"]}).values()):
             reasons.append("prd_coverage")
-    if p["policy"].get("allowed_scope") and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
+    if p["policy"].get("allowed_scope") and not examines and not scopes.within(t["scope"], p["policy"]["allowed_scope"]):
         reasons.append("scope_denied")
     pins = knowledge.pins(c, t)
     for rule in t.get("rules", []):
@@ -374,7 +381,7 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("decision:" + rule)
     # Use the same applicability decision at admission and during verification.
     policy = p["policy"]
-    commands = policy.get("checks", [])
+    commands = [] if examines else policy.get("checks", [])
     applicable = [cmd for cmd in commands if intent.applicable(policy, t, cmd)]
     for rule in sorted({key for cmd in applicable for key in intent.check_rules(cmd)} - set(t["rules"])):
         reasons.append("unbound_intent:" + rule)
@@ -457,7 +464,8 @@ def current(c, ticket):
         and ends(a, at := time.time()) > at,
         "stale_attempt",
     )
-    require(a["project_revision"] == c.need("project", t["project"])["rev"], "stale_policy")
+    # An examination is checked against the current source and approval when it ends, not the ones it began with.
+    require(a["project_revision"] == c.need("project", t["project"])["rev"] or standing.examines(t), "stale_policy")
     require(a["intent"] == knowledge.pins(c, t) and t.get("version", 0) == a["version"], "stale_intent")
     require(
         c.need("profile", a["route"]["profile"])["rev"] == a["route"]["profile_revision"], "profile_changed"
@@ -607,6 +615,8 @@ def claim(c, a, *, comparison=False, moves=False):
     if t.get("monitor"):
         watch = c.need("objective", t["monitor"]["id"])["standing"]
         deadline = min(deadline, watch["advisor"]["until"])
+    if standing.examines(t):
+        deadline = min(deadline, t["consultation"]["until"])
     require(deadline > time.time(), "budget_exhausted")
     slot = c.put(
         "attempt",
@@ -788,6 +798,9 @@ def run(c, a):
     c.commit()
     try:
         if t["role"] == "foreman":
+            if standing.examines(t):
+                import guardrail_look
+                return guardrail_look.examine(c, t, slot)
             return advise(c, t, slot)
         if t["state"] == "planning" and t.get("release_request"):
             if a.get("until") == "planning":
@@ -1457,6 +1470,8 @@ def handle(c, op, a):
         if not c.need("system", "instance")["paused"]:
             import readiness
             readiness.schedule(c)
+            import guardrail_look
+            guardrail_look.schedule(c)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.
