@@ -488,6 +488,43 @@ class Prepare(Case):
         self.assertEqual(self.turn(), 1)
         self.assertEqual(self.gaps(), [])
 
+    def test_a_ticket_waits_for_an_agent_at_its_limit_and_costs_no_try(self):
+        self.new()
+        self.new("2", title="Another")
+
+        def spent():
+            raise core.Error("quota", "used up")
+
+        self.meanwhile = spent
+        self.assertEqual((self.turn(), self.error), (1, "quota"))
+        job, = self.jobs()
+        self.assertEqual((job["state"], work.counted(job), work.blockers(self.c, job)), ("ready", 0, ["agent_limit"]))
+        self.assertEqual((self.turn(), [t["id"] for t in self.jobs()]), (1, [job["id"]]))
+        self.meanwhile = None
+        self.offset += 600
+        self.sync()
+        self.assertEqual(self.turn(), 2)
+        self.assertEqual(self.c.need("ticket", job["id"])["state"], "completed")
+        self.assertEqual(self.turn(), 3)
+        self.assertEqual([(self.row(k)["state"], self.row(k)["runs"]) for k in ("1", "2")], [("filled", 1)] * 2)
+
+    def test_nothing_is_queued_while_the_agent_rests(self):
+        self.new()
+        rest = dict(revision=1, since=core.now(), times=0, until=core.now() + 300)
+        self.c.put("agent_limit", "reader", rest)
+        self.assertEqual((self.turn(), self.jobs(), self.row()), (0, [], {}))
+        self.offset += 300
+        self.sync()
+        self.assertEqual(self.turn(), 1)
+
+    def test_a_job_that_an_older_version_stopped_at_the_limit_costs_no_try(self):
+        self.new()
+        ticket_prepare.schedule(self.c)
+        job, = self.jobs()
+        work.transition(self.c, job, "suspended", "quota")
+        ticket_prepare.schedule(self.c)
+        self.assertEqual((self.row()["state"], self.row()["runs"]), ("waiting", 0))
+
     def test_a_text_the_factory_has_not_read_yet_waits_for_the_next_read(self):
         self.new()
         self.issue("1", body="Something else")
