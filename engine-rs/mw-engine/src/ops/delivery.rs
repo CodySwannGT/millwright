@@ -3,7 +3,7 @@
 //! `delivery_environment` owns (Python's `handle` forwards them there).
 //!
 //! Elapsed times (`prepare_seconds`, `check.edit`'s `elapsed`, a check's `seconds`) use the
-//! monotonic clock, as Python's `time.monotonic()`; comparison fixtures avoid them.
+//! monotonic clock, as Python's `time.monotonic()`; shadow builds read 0.0 for them.
 //! `release.gateway` starts `delivery_gateway.py` with the `python3` on PATH, which is the
 //! interpreter `millwright` serves the engine with (`sys.executable`), as `quality_packs` does.
 //! `remote` sends the receiver's requests as `urllib` does, over `ureq` (PORTING.md "HTTPS client").
@@ -216,6 +216,11 @@ fn same(a: &Value, b: &Value) -> bool {
 
 /// `time.monotonic()`: seconds on a clock that never goes back.
 fn monotonic() -> f64 {
+    // Shadow builds pin elapsed times to 0.0, as engine-rs/shadow/python_entry.py does for
+    // `delivery`'s `time.monotonic`: they are never reproducible.
+    if mw_store::shadow_clock().is_some() {
+        return 0.0;
+    }
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
     START.elapsed().as_secs_f64()
 }

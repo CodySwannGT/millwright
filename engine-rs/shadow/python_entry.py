@@ -11,6 +11,7 @@ import runpy
 import subprocess
 import sys
 import time
+import types
 
 engine = os.path.abspath(sys.argv.pop(1))
 sys.path.insert(0, engine)
@@ -34,6 +35,27 @@ core.now, core.uid = now, uid
 # CPU time is never reproducible (metric_store's page budget and progress report): both sides read
 # 0.0 in comparisons, as mw_store::process_time does in shadow builds.
 time.process_time = lambda: 0.0
+# The monotonic clock is never reproducible either (economy's started_ns): both sides read the
+# comparison second in nanoseconds, as mw_store::monotonic_ns does in shadow builds.
+time.monotonic_ns = lambda: int(os.environ["MW_SHADOW_CLOCK"]) * 10**9
+
+
+def _pinned(module, **values):
+    """A copy of `module` with some attributes pinned, for one engine module only."""
+    copy = types.ModuleType(module.__name__)
+    copy.__dict__.update(module.__dict__)
+    copy.__dict__.update(values)
+    return copy
+
+
+import delivery  # noqa: E402
+import work  # noqa: E402
+
+# A lease's driver is the serving process (mw_store::driver_pid in shadow builds), and delivery's
+# elapsed times are never reproducible (its monotonic() in shadow builds): pinned for those modules
+# only, since other code waits on the real clocks.
+work.os = _pinned(os, getpid=lambda: 4194302)
+delivery.time = _pinned(time, monotonic=lambda: 0.0)
 # Git commit dates follow the same clock (mw_store::shadow_clock on the Rust side), so both twins
 # write identical commits: only for `git` commands run with an explicit environment.
 _run = subprocess.run

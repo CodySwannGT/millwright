@@ -5,16 +5,16 @@
 //!
 //! `reproduce` and `diagnostic.*` are delegated to `economy_replay`; the learning, objective and
 //! experiment operations to `economy_learn` (which registers them as its own owner). Like Python,
-//! `reserve` and `settle` read `time.monotonic_ns()` directly and `capacity.import` and
-//! `capacity.measure` time real threads with `perf_counter`: comparison fixtures cannot depend on
-//! those values.
+//! `reserve` and `settle` read `time.monotonic_ns()` (`mw_store::monotonic_ns`, pinned to the
+//! comparison clock in shadow builds). `capacity.import` and `capacity.measure` time real threads
+//! with `perf_counter`: comparison fixtures cannot depend on those values.
 
 use super::Owner;
 use super::economy_routes;
 use super::worker_policy;
 use crate::py;
 use mw_core::{canonical, digest};
-use mw_store::{Error, FALLBACK, Store, now, require, uid};
+use mw_store::{Error, FALLBACK, Store, monotonic_ns, now, require, uid};
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 
@@ -290,24 +290,6 @@ fn put_expected(
 /// `c.get(kind, id, {})` for an ID taken from data.
 fn get_record(c: &Store, kind: &str, id: &Value) -> Result<Value, Error> {
     Ok(c.get_value(kind, id)?.unwrap_or(json!({})))
-}
-
-/// `time.monotonic_ns()`: the clock Python reads (mach_absolute_time on macOS).
-fn monotonic_ns() -> i64 {
-    #[cfg(target_os = "macos")]
-    let clock = libc::CLOCK_UPTIME_RAW;
-    #[cfg(not(target_os = "macos"))]
-    let clock = libc::CLOCK_MONOTONIC;
-    let mut ts = libc::timespec {
-        tv_sec: 0,
-        tv_nsec: 0,
-    };
-    // SAFETY: clock_gettime writes one timespec we own.
-    #[allow(unsafe_code)]
-    unsafe {
-        libc::clock_gettime(clock, &mut ts);
-    }
-    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
 }
 
 // ---- economy.py.

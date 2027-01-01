@@ -1975,7 +1975,7 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
     )?;
     let params = json!({"ticket": tid, "attempt": at(&slot, "id")?});
     require(!truthy(&get(&slot, "launching")?), "launch_reconcile", "")?;
-    let me = json!(std::process::id());
+    let me = json!(mw_store::driver_pid());
     let driver = get(&slot, "driver")?;
     if truthy(&driver) && !eq(at(&slot, "driver")?, &me) {
         require(!alive(&driver)?, "run_busy", "")?;

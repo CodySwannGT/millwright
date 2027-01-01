@@ -37,12 +37,14 @@ fn copy(src: &Path, dst: &Path) -> bool {
 
 #[allow(unsafe_code)]
 fn reproducible(ordinal: usize) {
+    // The fixture's first second (run.sh's MW_SHADOW_BASE), or the usual fixed one.
+    let base = std::env::var("MW_SHADOW_BASE")
+        .ok()
+        .and_then(|b| b.parse::<usize>().ok())
+        .unwrap_or(1_767_000_000);
     // SAFETY: this tool is single-threaded; nothing reads the environment concurrently.
     unsafe {
-        std::env::set_var(
-            "MW_SHADOW_CLOCK",
-            (1_767_000_000 + 10 * ordinal).to_string(),
-        );
+        std::env::set_var("MW_SHADOW_CLOCK", (base + 10 * ordinal).to_string());
         std::env::set_var("MW_SHADOW_SEED", format!("shadow-{ordinal}"));
     }
 }

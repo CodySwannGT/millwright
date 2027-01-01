@@ -155,6 +155,44 @@ pub fn process_time() -> f64 {
     }
 }
 
+/// `time.monotonic_ns()`: the clock Python reads (mach_absolute_time on macOS). Shadow builds with
+/// MW_SHADOW_CLOCK read that second in nanoseconds, as `engine-rs/shadow/python_entry.py` makes
+/// Python's, since the monotonic clock is never reproducible.
+pub fn monotonic_ns() -> i64 {
+    #[cfg(feature = "shadow")]
+    if let Some(clock) = shadow_clock() {
+        return clock * 1_000_000_000;
+    }
+    #[cfg(target_os = "macos")]
+    let clock = libc::CLOCK_UPTIME_RAW;
+    #[cfg(not(target_os = "macos"))]
+    let clock = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: clock_gettime writes one timespec we own.
+    #[allow(unsafe_code)]
+    unsafe {
+        libc::clock_gettime(clock, &mut ts);
+    }
+    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+}
+
+/// A process ID that no process has, for shadow builds (beyond any macOS or Linux PID).
+pub const SHADOW_PID: u32 = 4_194_302;
+
+/// `os.getpid()` where work records a lease's driver. Shadow builds with MW_SHADOW_CLOCK read
+/// SHADOW_PID, as `engine-rs/shadow/python_entry.py` makes `work`'s, since the twins run in
+/// different processes; a later request sees that driver gone, as it would be.
+pub fn driver_pid() -> u32 {
+    #[cfg(feature = "shadow")]
+    if shadow_clock().is_some() {
+        return SHADOW_PID;
+    }
+    std::process::id()
+}
+
 static TEST_IDS: AtomicU64 = AtomicU64::new(0);
 
 /// Restart shadow IDs, as each Python request process does.
