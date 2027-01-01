@@ -12,6 +12,9 @@ serde_json={version="=1.0.151",features=["float_roundtrip"]}
 mw-engine={path="engine-rs/mw-engine"}
 mw-core={path="crates/mw-core"}
 libc="=0.2.192"
+# `ci baseline` and `ci observe` (src/ci.rs): the engine's error classes and the cache checksum.
+mw-store={path="engine-rs/mw-store"}
+sha2="=0.10.9"
 [dev-dependencies]
 # tests/engine_switch.rs compares the stored rows of twin homes.
 rusqlite={version="0.44.0",features=["bundled"]}

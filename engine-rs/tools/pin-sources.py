@@ -16,10 +16,16 @@ EXTRA = {"core": ["engine/core.py", "engine/controller.py"]}
 SKIP = {"mod", "testkit", "twin", "embedded_context_unicode"}
 
 
+# Operator commands ported into the `millwright` binary (src/), by the scripts they translate.
+CLI = {"src/ci.rs": ["scripts/ci_baseline.py", "scripts/ci_outcomes.py"]}
+
+
 def sources():
     for rs in sorted((ROOT / "engine-rs/mw-engine/src/ops").glob("*.rs")):
         if rs.stem not in SKIP:
             yield from EXTRA.get(rs.stem, [f"engine/{rs.stem}.py"])
+    for scripts in CLI.values():
+        yield from scripts
 
 
 def digest(name):

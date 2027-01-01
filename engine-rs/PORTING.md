@@ -126,6 +126,14 @@ identical results.
   `millwright __preview-serve ALIAS`); the CLI no longer runs the Python file, which stays pinned
   in `ported.json` until the Python engine is removed. `tests/preview_tunnel.rs` replays its
   scenarios against both while the Python file exists.
+- **Operator scripts** (`scripts/*.py`) move into the binary the same way, one script or one
+  coupled pair per commit. `millwright ci baseline` and `ci observe` run `src/ci.rs` (from
+  `scripts/ci_baseline.py` and `scripts/ci_outcomes.py` as of 1.40.56); `MW_ENGINE=python` still
+  runs the scripts, which `ci collect` also imports. `src/argparse.rs` reproduces the argparse
+  behaviour they rely on, help layout included (without Python's terminal colours).
+  `tests/test_ci_engines.py` runs every case through both on twin homes, with a stand-in `gh`
+  that logs each call. `tools/pin-sources.py` pins the scripts too, so a change on main flags
+  the port.
 - **Separate engine processes** (`engine/delivery_gateway.py`, started by `delivery.gateway`): the
   per-request decisions live in `mw-engine` (`delivery_gateway::serve`, one request in, status,
   headers and body out); the HTTP listener and process entry move into the `millwright` binary with

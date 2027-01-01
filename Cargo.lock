@@ -304,8 +304,10 @@ dependencies = [
  "libc",
  "mw-core",
  "mw-engine",
+ "mw-store",
  "rusqlite",
  "serde_json",
+ "sha2",
 ]
 
 [[package]]

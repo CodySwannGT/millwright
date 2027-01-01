@@ -16,6 +16,8 @@ use std::{
     thread,
     time::Duration,
 };
+mod argparse;
+mod ci;
 mod engine;
 mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -324,6 +326,14 @@ fn run() -> Result<bool> {
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
             _ => ("infrastructure.py", 0),
         };
+        // Ported helpers run in this process unless `MW_ENGINE=python` asks for the scripts.
+        if engine::rust_enabled() {
+            match script {
+                "ci_baseline.py" => return Ok(ci::baseline_main(&words[skip..])),
+                "ci_outcomes.py" => return Ok(ci::observe_main(&root()?, &words[skip..])),
+                _ => {}
+            }
+        }
         let mut cmd = Command::new("python3");
         cmd.args(["-I", "-B"])
             .arg(root()?.join("scripts").join(script))
