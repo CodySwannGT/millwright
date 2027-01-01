@@ -232,6 +232,12 @@ class Out(Sending):
         self.c.put("ticket", "one-1", dict(self.c.need("ticket", "one-1"), drafted="d", checkpoint="d"))
         with mock.object(work, "drafted", return_value=True):
             self.assertEqual(self.reasons(), ["worker_busy", "capacity"])
+            # So the pause of the other machine says nothing about when this one goes on.
+            self.full(False)
+            self.resting()
+            self.c.put("reach", "far", dict(self.row(), away=now() + 60))
+            seen = self.c.call("explain", dict(ticket="one-1"))
+            self.assertEqual((seen["reasons"], seen["waits_until"]), (["agent_limit"], self.c.need("agent_limit", "writer")["until"]))
 
     def lost(self, code):
         """The ticket goes back in line without using up a try, and the machine is left alone for a while."""

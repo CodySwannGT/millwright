@@ -289,6 +289,11 @@ def tracker_ready(c, p, t, *, internal=False):
             and link.get("revision") == t.get("tracker_revision"))
 
 
+def goes_out(t, worker="local", moves=None):
+    """Whether this may run on another machine at all. A finished draft needs no session, and only `run` starts one by itself."""
+    return worker == "local" and moves is not False and not drafted(t)
+
+
 def placement(c, p, t, worker="local", reads=None, moves=None):
     """What keeps this machine from one more session, and the other machine that takes it instead."""
     reads = reads or _QueueReads(c)
@@ -304,10 +309,7 @@ def placement(c, p, t, worker="local", reads=None, moves=None):
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
         ("capacity", len(here) >= s["slots"] - reserve),
         ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
-    # A finished draft needs no session, and only `run` starts one by itself.
-    if not full or worker != "local" or moves is False or drafted(t):
-        return full, None
-    return full, reach.free(c, p, t, names, reads.active)
+    return full, reach.free(c, p, t, names, reads.active) if full and goes_out(t, worker, moves) else None
 
 
 def staffed(c, t, place):
@@ -565,7 +567,7 @@ def rested(c, t):
     p = c.need("project", t["project"])
     crew = ticket_start.workers(c, p, t)
     names = economy._options(t) if crew is None else crew
-    times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names)
+    times = (agent_limit.waiting(c, names) or {}).get("until"), reach.again(c, p, t, names) if goes_out(t) else None
     return min((x for x in times if x), default=None)
 
 
