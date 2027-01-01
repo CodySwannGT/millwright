@@ -12,7 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
-from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
+from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
 import quality_inventory
 
 KIND = "guardrail_answer"
@@ -211,12 +211,25 @@ EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                 run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"})
 
 
+def _runs(value):
+    """When something cited here runs, and whether it stops the work. What nobody could tell is left out."""
+    require(isinstance(value, dict) and {"when"} <= set(value) <= {"when", "stops", "skippable", "every_days"}
+            and isinstance(value["when"], list) and value["when"] and all(isinstance(w, str) for w in value["when"])
+            and len(set(value["when"])) == len(value["when"]) and set(value["when"]) <= set(MOMENTS)
+            and all(type(value.get(k, True)) is bool for k in ("stops", "skippable")),
+            "invalid_runs", "runs has when, a list from " + ", ".join(MOMENTS) + ", and may have stops and skippable.")
+    require("every_days" not in value or "schedule" in value["when"] and type(value["every_days"]) is int
+            and 0 < value["every_days"] <= YEAR // 86400, "invalid_runs", "every_days goes with schedule, 1 to 400.")
+
+
 def _evidence(c, p, pins, items):
     """Validate new evidence. Keep a digest of a cited line, never its text."""
     require(isinstance(items, list) and len(items) <= ITEMS, "invalid_evidence", f"Give at most {ITEMS} items.")
     for item in items:
         require(isinstance(item, dict) and isinstance(item.get("kind"), str) and item["kind"] in EVIDENCE
-                and set(item) == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
+                and set(item) - {"runs"} == EVIDENCE[item["kind"]] | {"kind"}, "invalid_evidence")
+        if "runs" in item:
+            _runs(item["runs"])
         kind = item["kind"]
         if kind == "source":
             _citable(p, item)
@@ -297,12 +310,13 @@ def _factory(c, p, verified):
     def add(question, ident, grade, scope, **data):
         found[question].append(dict(kind="factory", id=ident, status="holds", grade=grade, scope=scope, **data))
 
+    own = dict(when=["merge"], stops=True, skippable=False)
     # Exercise the real scan. Build the sample so this source never contains a key-shaped value.
     planted, clean = (delivery_checks.scan({"sample.txt": (0o644, raw)}, {})["findings"]
                       for raw in (b"AK" + b"IA" + b"A" * 16, b"nothing here"))
     if [row["rule"] for row in planted] == ["credentials"] and not clean:
         add("secrets.new", "credential_scan", "verified",
-            "Common key formats and private file names on every change the factory delivers")
+            "Common key formats and private file names on every change the factory delivers", runs=own)
     try:
         bound = code_review.policy(p["policy"]) and code_review.binding(c, p)
     except Error:
@@ -314,7 +328,7 @@ def _factory(c, p, verified):
                AND json_extract(data,'$.updated')>? LIMIT 1""",
             (p["id"], bound["environment"], now() - YEAR)).fetchone()
         add("review.independent", "signed_review", "verified" if caught else "declared",
-            "A separate signed review of every change the factory delivers", reviewer=bound["environment"])
+            "A separate signed review of every change the factory delivers", reviewer=bound["environment"], runs=own)
     undone = [row["updated"] for row in c.all("incident") if row["project"] == p["id"] and row.get("restored")]
     if undone and now() - max(undone) < YEAR:
         add("shipping.undo", "restored_release", "verified", "A release the factory withdrew and replaced",
@@ -470,6 +484,7 @@ def view(c, p, index, records, verified, risks):
                 # An answer stands under the words it was given to.
                 id=name, ask=(record or {}).get("ask") or QUESTIONS[name]["ask"],
                 state=state, reason=reason, next=todo[0] if todo else None, evidence=evidence, leads=leads,
+                when=_when(evidence),
                 # What a person said is not proof, whatever else the agent saw working.
                 seen_working=state == found_ and any(
                     r["status"] == "holds" and r["grade"] in GRADES[:2] for r in proof),
@@ -493,6 +508,12 @@ def view(c, p, index, records, verified, risks):
         areas[area] = dict(ask=ask, state=_roll([q["state"] for q in questions]),
                            counts=dict(Counter(q["state"] for q in questions)), questions=questions)
     return areas, _next(index, steps, risks)
+
+
+def _when(evidence):
+    """When the safeguards that still hold run, earliest first. Empty means that nobody wrote it down."""
+    found = {w for row in evidence if row["status"] == "holds" for w in row.get("runs", {}).get("when", ())}
+    return [w for w in MOMENTS if w in found]
 
 
 def _roll(states):

@@ -222,6 +222,39 @@ class Look(shared.Case):
         self.assertEqual(self.refused(self.row(), self.row(state="missing")), {"security.attack": "answered_twice"})
         self.assertEqual(self.question("security.attack")["revision"], 0)
 
+    def test_a_report_says_when_each_safeguard_runs(self):
+        self.look()
+        for name in shared.MOMENTS:
+            self.assertIn(f"`{name}` (", (self.folder / "README.md").read_text())
+        hook = dict(kind="source", repo="src", path="notes.md", line=1,
+                    runs=dict(when=["push"], stops=True, skippable=True))
+        flow = dict(kind="source", repo="src", path="scan.yml", line=2,
+                    runs=dict(when=["schedule", "pull_request"], stops=False, every_days=1))
+        self.assertEqual(self.refused(self.row(evidence=[flow, hook]),
+                                      self.row("load.speed", evidence=[dict(hook, runs=dict(when=["often"]))])),
+                         {"load.speed": "invalid_runs"})
+        found = self.question("security.attack")
+        self.assertEqual(found["when"], ["push", "pull_request", "schedule"])
+        self.assertEqual([row["runs"] for row in found["evidence"]], [flow["runs"], hook["runs"]])
+        # The next agent sees it, and a line that is gone no longer says when anything runs.
+        self.commit(**{"notes.md": "Nothing about scanning here.\n"})
+        self.assertEqual(self.question("security.attack")["when"], ["pull_request", "schedule"])
+        shown = next(q for q in self.look("again")["questions"] if q["id"] == "security.attack")
+        self.assertEqual(shown["evidence"][0]["runs"], flow["runs"])
+
+    def test_when_a_result_that_is_already_listed_comes_from_can_be_added(self):
+        self.answer("security.attack", evidence=[self.ran()])
+        self.assertEqual(self.question("security.attack")["when"], [])
+        ref, runs = self.ran()["ref"], dict(when=["schedule"], every_days=365)
+        self.look(all=True)
+        self.assertEqual(self.refused(self.row(evidence=[dict(kind="run", ref=ref, runs=runs)])), {})
+        found = self.question("security.attack")
+        self.assertEqual((found["when"], found["seen_working"], found["evidence"][0]["runs"]),
+                         (["schedule"], True, runs))
+        self.look("again", all=True)
+        self.assertEqual(self.refused(self.row(evidence=[dict(kind="run", ref=ref)])), {})
+        self.assertEqual(self.question("security.attack")["when"], ["schedule"])
+
     def test_a_need_nobody_listed_can_be_added(self):
         self.look()
         self.report(self.row("security.staff", "missing", ask="Can a former employee still get in?"))
