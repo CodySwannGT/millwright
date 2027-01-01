@@ -113,7 +113,7 @@ class Factory:
         return dict(
             code=self.code, observed=v["now"], paused=bool(v["instance"].get("paused")),
             pause_reason=v["instance"].get("pause_reason"), automatic_dispatch=v["instance"]["autonomous"],
-            slots=v["instance"]["slots"], alerts=v["alerts"], open_questions=len(v["questions"]),
+            slots=v["instance"]["slots"], alerts=v["alerts"], machine_short=v.get("short", []), open_questions=len(v["questions"]),
             running=[dict(ticket=x["ticket"], title=titles.get(x["ticket"], ""), seconds=v["now"] - x["started"])
                      for x in v["attempts"]],
             tickets=waiting[:50], tickets_omitted=max(0, len(waiting) - 50),
