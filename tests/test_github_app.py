@@ -282,6 +282,82 @@ class AppBinding(unittest.TestCase):
         self.assertEqual(c.need("project", "shop")["tracker"], "source")
         self.assertIn("tracker_incomplete", work.blockers(c, ticket, False))
 
+    def page(self):
+        text = git(self.c.home / "intelligence", "show", "HEAD:shop/project/shop.md")
+        return json.loads(text.split("```json\n")[1].split("\n```")[0])
+
+    def test_an_app_joins_the_lists_that_a_project_trusts_and_can_leave_again(self):
+        c = self.c
+        c.call("integrations.configure", dict(project="shop", id="other", provider="linear", origin="https://example.invalid",
+                                              consent=True, hosted=True, target="team", actions=["sync"]))
+        self.assertEqual(self.page(), c.need("project", "shop"))
+        cfg = dict(self.cfg, hosted=True)
+        plan = c.call("github.setup", cfg)
+        self.assertEqual(plan["beside"], ["other"])
+        c.call("github.setup", dict(cfg, approve=plan["plan_sha256"]))
+        p = c.need("project", "shop")
+        self.assertEqual((p["tracker"], p["trackers"]), ("other", ["source"]))
+        self.assertEqual(self.page(), p)
+        # A later setup that does not mention it keeps the choice, and changes nothing about the project.
+        plan = c.call("github.setup", self.cfg)
+        self.assertEqual((plan["hosted"], "beside" in plan, "leaves" in plan), (True, False, False))
+        c.call("github.setup", dict(self.cfg, approve=plan["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop"), p)
+        # Turned off, it stays on the list: its tickets wait.
+        remove = c.call("github.disable", dict(id="source"))
+        c.call("github.disable", dict(id="source", approve=remove["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop"), p)
+        cfg = dict(self.cfg, hosted=False)
+        plan = c.call("github.setup", cfg)
+        self.assertEqual(plan["leaves"], ["other"])
+        c.call("github.setup", dict(cfg, approve=plan["plan_sha256"]))
+        p = c.need("project", "shop")
+        self.assertEqual((p["tracker"], "trackers" in p, c.need("route", "source")["hosted"]), ("other", False, False))
+        self.assertEqual(self.page(), p)
+
+    def test_an_app_that_was_only_switched_off_goes_on_where_it_was(self):
+        c, routes = self.c, lambda: self.c.need("ticket_start", "shop")["routes"]
+        def setup(**fields):
+            cfg = dict(self.cfg, **fields)
+            c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        c.call("integrations.configure", dict(project="shop", id="other", provider="linear", origin="https://example.invalid",
+                                              consent=True, hosted=True, target="team", actions=["sync"]))
+        setup(hosted=True)
+        c.put("ticket_start", "shop", dict(project="shop", routes=dict(source=5, other=6)))
+        c.call("github.disable", dict(id="source", approve=c.call("github.disable", dict(id="source"))["plan_sha256"]))
+        setup()
+        self.assertEqual(routes(), dict(source=5, other=6))
+        # Taken out and back in is a new beginning, and only for this list.
+        setup(hosted=False)
+        setup(hosted=True)
+        self.assertEqual(routes(), dict(other=6))
+
+    def test_turning_an_app_off_never_puts_its_list_back(self):
+        """An older version may have dropped it, because it knows one list only."""
+        c = self.c
+        cfg = dict(self.cfg, hosted=True)
+        c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        p = c.need("project", "shop")
+        self.assertEqual(p["tracker"], "source")
+        p = c.put("project", "shop", dict(p, tracker="other"))
+        c.call("github.disable", dict(id="source", approve=c.call("github.disable", dict(id="source"))["plan_sha256"]))
+        self.assertEqual(c.need("project", "shop"), p)
+
+    def test_a_page_from_before_the_lists_were_kept_on_it_does_not_block_another_list(self):
+        c = self.c
+        p = c.need("project", "shop")
+        c.put("project", "shop", dict(p, tracker="other"))  # As an older version did, without the page.
+        self.assertNotIn("tracker", self.page())
+        cfg = dict(self.cfg, hosted=True)
+        c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        self.assertEqual(self.page(), c.need("project", "shop"))
+        self.assertEqual(c.need("project", "shop")["trackers"], ["source"])
+        page = c.home / "intelligence/shop/project/shop.md"
+        page.write_text("Unfinished notes\n")
+        c.call("integrations.configure", dict(project="shop", id="third", provider="linear", origin="https://example.invalid",
+                                              consent=True, hosted=True, target="team", actions=["sync"]))
+        self.assertEqual((page.read_text(), c.need("project", "shop")["trackers"]), ("Unfinished notes\n", ["source", "third"]))
+
     def test_pinned_release_requires_current_primary_app(self):
         import work
 
