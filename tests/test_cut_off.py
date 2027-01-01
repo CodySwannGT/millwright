@@ -219,6 +219,7 @@ class Waiting(Case):
                 ("may_have_landed", "pr", "landing", dict(project="docs", state="landing")),
                 ("done_by_hand", "attempt", last["id"], dict(last, automatic=False)),
                 ("draft_not_saved", "workspace", last["id"], dict(ticket=t["id"])),
+                ("long_ago", "attempt", last["id"], dict(last, ended=last["ended"] - 8 * 86400)),
                 ("too_often", "ticket", t["id"], dict(t, tries=4))):
             with self.subTest(code, kind=kind):
                 self.c.db.execute("SAVEPOINT one")
@@ -231,6 +232,7 @@ class Waiting(Case):
                 self.assertIn(cut_off.MEANING[code], ticket_voice._text(self.c, dict(now, state="suspended"), [], [])[0]) if ticket_voice._stopped(self.c, now) else None
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
+        self.offset += 6 * 86400  # The factory may have been paused for some days.
         self.assertEqual(self.again(t)["state"], "ready")
 
     def test_another_machine_that_never_came_back_and_a_cost_nobody_knows(self):

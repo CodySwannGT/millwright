@@ -10,13 +10,17 @@ import os
 import threading
 import time
 
+from core import now
+
 CUT = ("launch_reconcile", "stale_attempt")
 BEAT = 10  # Seconds between two signs of life.
+RECENT = 7 * 86400  # An older version left such work lying. What is older may have been done by hand since.
 MOST = 3  # A ticket that is cut off again and again may be the reason for it.
 MEANING = dict(
     may_have_landed="part of it may already be in place",
     done_by_hand="somebody was working on it step by step",
     draft_not_saved="its draft could not be saved",
+    long_ago="that was more than a week ago, so somebody may have done it since",
     too_often="it was cut off too often")
 
 
@@ -33,6 +37,8 @@ def why(c, t):
         return "done_by_hand"  # Or it was waiting for somebody's review.
     if c.get("workspace", last["id"]) and not t.get("checkpoint"):
         return "draft_not_saved"
+    if now() - last["ended"] > RECENT:
+        return "long_ago"
     # Somebody who changes the ticket has looked at it, so the count starts again.
     cuts = [a for a in c.all("attempt") if a["ticket"] == t["id"] and a.get("reason") in CUT
             and a["version"] == t.get("version", 0)]

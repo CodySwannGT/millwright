@@ -54,7 +54,7 @@ The machine starts again, a process is killed, or a laptop sleeps past the end o
 - A change that was already being checked needs no agent again. Only its checks start anew. If the ticket or a rule has changed since, an agent goes on from the draft.
 - Each cut counts as one of the ticket's attempts, unless only the checks start anew. After three cuts the ticket waits for a person, because it may be the reason for them. Changing the ticket starts the count again.
 - Only the time in which something worked uses up the ticket's budget and the limits for a day. Sleep does not, and neither does the time in which the machine was off. A cost that nobody knows counts with the most it could be.
-- In three cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, or the draft could not be saved.
+- In four cases it waits for a person at once, and `explain` says why: part of the change may already be in place, somebody was working on it step by step, the draft could not be saved, or the run ended more than a week ago. The last one concerns tickets that an older version left lying.
 - To stop a ticket, use `ticket.hold`. Killing its process only interrupts it.
 
 ## Limits
