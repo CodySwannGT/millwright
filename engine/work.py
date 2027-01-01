@@ -946,7 +946,7 @@ def run(c, a):
         if (e.code == "stale_intent" and latest["state"] == "integrating"
                 or e.code in MOVED and latest["state"] in ("verifying", "integrating")):
             try:
-                cp = agents.snapshot(c, latest, slot)
+                cp = getattr(e, "checkpoint", None) or agents.snapshot(c, latest, slot)
             except (Error, OSError):
                 cp = None
             interrupted(c, latest, slot, e.code, cp)
@@ -1013,13 +1013,14 @@ def _ahead(c, t, slot, states, checks):
 def stack(c, t, slot):
     """Give up this candidate for one on top of what is being checked, if both checks have room. That one needs no
     second check when the other ticket lands."""
+    import agents
     import delivery
     import delivery_rollout
 
     cand, p = c.need("candidate", t["candidate"]), c.need("project", t["project"])
     plain = lambda x: not any(x.get(k) for k in ("release_request", "review_target", "canary", "experiment", "lane_grant"))
     if (cand.get("on") or not plain(t) or p.get("delivery_lane") or delivery_rollout.enabled(p["policy"])
-            or delivery.heads(p) != cand["bases"]):
+            or delivery.heads(p) != cand["bases"] or not movable(c, t, slot)):
         return
     others = [c.need("ticket", x["ticket"]) for x in c.all("attempt") if x["state"] == "active" and x["ticket"] != t["id"]]
     others = [x for x in others if x["project"] == p["id"]]
@@ -1027,9 +1028,16 @@ def stack(c, t, slot):
     taken = {x["on"] for x in others if x.get("on")}  # Each carries one other ticket, so that they stay in one line.
     top = [x for x in others if plain(x) and x.get("candidate") and x["candidate"] not in taken
            and c.get("proof", x["candidate"]) and delivery_stack.standing(c, x["candidate"])]
-    if len(top) == 1 and check_where(c, t, on=top[0]["candidate"]):
-        c.put("ticket", t["id"], dict(c.need("ticket", t["id"]), on=top[0]["candidate"]))
-        raise Error("stacked", top[0]["id"])
+    if (len(top) != 1 or not delivery_stack.apart(c, top[0]["candidate"])
+            or not check_where(c, t, on=top[0]["candidate"])):
+        return
+    moving = Error("stacked", top[0]["id"])
+    try:
+        moving.checkpoint = agents.snapshot(c, t, slot)
+    except (Error, OSError):
+        return  # It still has its own candidate and waits with that.
+    c.put("ticket", t["id"], dict(c.need("ticket", t["id"]), on=top[0]["candidate"]))
+    raise moving
 
 
 def settled(c, t, slot):
@@ -1185,6 +1193,14 @@ def set_aside(c, t, slot, code, **fields):
     return finish(c, slot, "suspended", code, **fields)
 
 
+def movable(c, t, slot):
+    """Whether the finished draft of this ticket can go onto another base without another session."""
+    return (t["state"] in ("verifying", "integrating") and slot.get("automatic")
+            and not t.get("review_submission") and not t.get("review_target")
+            and not c.get("pr", t["candidate"]) and not slot.get("launching")
+            and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -1194,10 +1210,7 @@ def interrupted(c, t, slot, code, checkpoint):
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
     # Something else landed first. The draft is still good and moves to the new base without another session.
-    moved = (code in MOVED and checkpoint and t["state"] in ("verifying", "integrating") and slot.get("automatic")
-             and not t.get("review_submission") and not t.get("review_target")
-             and not c.get("pr", t["candidate"]) and not slot.get("launching")
-             and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
+    moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):
         return set_aside(c, t, slot, code, checkpoint=checkpoint)
     return finish(c, slot, "ready" if retry or moved else "suspended", code, checkpoint=checkpoint,

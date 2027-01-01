@@ -46,6 +46,22 @@ def standing(c, cid):
     return all(now[n] in (base, cand["pins"][n]) for n, base in cand["bases"].items())
 
 
+def base(c, t, attempt):
+    """The candidate this attempt builds on, if that may still land. Only one that waits for its turn can do so."""
+    on = t.get("on")
+    return on if on and c.need("attempt", attempt).get("automatic") and standing(c, on) else None
+
+
+def apart(c, cid):
+    """Whether another check of this project can run beside the one of this candidate. Not when they share a place
+    outside, and not when a ticket waits for a review by others between its check and its landing."""
+    import code_review
+
+    cand, plan = c.need("candidate", cid), c.need("proof", cid).get("plan") or {}
+    return (bool(plan) and not plan.get("remote") and plan.get("environment", {}).get("adapter") != "orchard"
+            and not code_review.policy(c.need("project", cand["project"])["policy"]))
+
+
 def below(c, cand):
     """The candidates this one waits for, the lowest first."""
     rows = []
@@ -95,7 +111,10 @@ def foreseen(c, cand, t, spec, manifest, history):
 def settle(c, cand):
     """Bind the result to the release that is really there now. False if what was checked is not what would land."""
     import delivery
+    import delivery_readiness
 
+    if waits(c, cand):
+        return False
     run = c.need("proof", cand["id"])
     t, _, spec, manifest, history, real = delivery.preflight(c, cand, review=True)
     if run["key"] == real:
@@ -103,7 +122,9 @@ def settle(c, cand):
     if run["key"] != foreseen(c, cand, t, spec, manifest, history):
         return False
     bound = dict(run, key=real, manifest=dict(run["manifest"], previous=manifest["previous"]),
-                 foreseen=dict(key=run["key"], on=cand["on"]))
+                 evidence=list(run["evidence"]), foreseen=dict(key=run["key"], on=cand["on"]))
+    if run["passed"]:
+        delivery_readiness.seal(c, bound)  # The first seal names the key that was foreseen. It stays in the evidence.
     c.put("verification", run["run"], bound)
     c.put("proof", cand["id"], bound)
     return True

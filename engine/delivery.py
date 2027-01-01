@@ -111,7 +111,7 @@ def prepare(c, a):
         require(existing["ticket"] == t["id"] and not existing.get("removed"), "wrong_workspace")
         return existing
     started = time.monotonic()
-    below = t.get("on") if t.get("on") and delivery_stack.standing(c, t["on"]) else None
+    below = delivery_stack.base(c, t, attempt)
     bases = c.need("candidate", below)["pins"] if below else heads(p)
     if c.role == "worker" and not t.get("checkpoint"):
         # A rejected pull rolls back SQLite, but cannot roll back a Git worktree.

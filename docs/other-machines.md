@@ -22,7 +22,7 @@ Also only when this machine has no slot left for it or is too busy. It goes to t
 - The project names it in `policy.workers`.
 - The last check of this project there did not fail because of the machine, or the pause after that is over.
 
-The same commands run there in the same kind of container: the image named by its digest, no network, the same limits for memory, `/tmp`, processes and time. The factory reads the output and decides what it means, exactly as for a check here. Checks of one project still go one at a time, wherever they run. All commands of one check run on one machine. The proof and each of its tests record the machine in `place`.
+The same commands run there in the same kind of container: the image named by its digest, no network, the same limits for memory, `/tmp`, processes and time. The factory reads the output and decides what it means, exactly as for a check here. For checks of one project the same rules hold wherever they run. See [execution](execution.md). All commands of one check run on one machine. The proof and each of its tests record the machine in `place`.
 
 These checks stay here: products that are tried in a browser, checks that need a prepared environment or belong to a product document, projects or tickets with their own `execution` settings, and everything that belongs to a release.
 

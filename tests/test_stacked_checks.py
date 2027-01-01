@@ -6,12 +6,16 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 from helper import ROOT
 sys.path.insert(0, str(ROOT / "engine"))
 from core import Context
 import delivery
+from review_protocol import OPERATION
+from test_checks_out import Checking
 from test_control import patch, repo
+import work
 
 # One process for each ticket, as the service does it. A check waits until the test lets it go on, and may be told to fail.
 RUN = """
@@ -33,6 +37,12 @@ def execute(c, run, *rest):
     (gates / ("at-" + name)).unlink()
     if (gates / ("fail-" + name)).exists(): raise core.Error("executor_failed", "told to")
     return real(c, run, *rest)
+import agents
+save = agents.snapshot
+def snapshot(*a):
+    if (gates / "full-disk").exists(): raise OSError(28, "No space left on device")
+    return save(*a)
+agents.snapshot = snapshot
 c = core.Context(home, "service", True)
 if (gates / "busy").exists():
     waits = work.check_waits
@@ -66,15 +76,22 @@ class Stacked(unittest.TestCase):
             self.c.put(kind, name, dict(self.c.need(kind, name), slots=n, **({"autonomous": True} if kind == "system" else {})))
         self.c.commit()
 
+    def submit(self, n, name, new="two\n"):
+        self.c.lock()
+        self.c.call("ticket.submit", dict(
+            id=f"t{n}", project="one", title=f"Change {name}", authorized=True, scope=["site/" + name], acceptance=[name],
+            verification={name: dict(path="site/" + name, equals=new)}, edits=[dict(site=patch(name, "one\n", new))] * 4))
+        self.c.commit()
+        self.c.unlock()
+
+    def waits(self, n):
+        self.until(lambda: any(x["ticket"] == f"t{n}" and x.get("waiting") for x in self.every("attempt")))
+        time.sleep(.5)
+
     def begin(self, n):
-        name, id = f"f{n}", f"t{n}"
+        id = f"t{n}"
         if not self.look("ticket", id):
-            self.c.lock()
-            self.c.call("ticket.submit", dict(
-                id=id, project="one", title=f"Change {name}", authorized=True, scope=["site/" + name], acceptance=[name],
-                verification={name: dict(path="site/" + name, equals="two\n")}, edits=[dict(site=patch(name, "one\n", "two\n"))] * 4))
-            self.c.commit()
-            self.c.unlock()
+            self.submit(n, f"f{n}")
         p = subprocess.Popen([sys.executable, "-B", "-c", RUN, str(self.root / "home"), str(ROOT / "engine"), id], text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ, DOCKER_HOST="unix:///nonexistent"))
         self.addCleanup(self.end, p)
@@ -156,6 +173,15 @@ class Stacked(unittest.TestCase):
         self.assertEqual([self.result(n) for n in (1, 2, 3)], ["completed"] * 3)
         self.assertEqual(self.checked(), ["t1", "t2", "t3"])
         self.assertEqual(self.landed(), (["two", "two", "two", "one"], 4))
+        c = Context(self.root / "home", "look", True)
+        self.addCleanup(c.close)
+        c.call("audit.verify", {})
+        releases = {x["manifest"]["candidate"]: x for x in c.all("release")}
+        for n in (2, 3):  # What is kept names the release that is really there, in the check as in the release.
+            lower, upper = (releases[self.candidate(x)["id"]] for x in (n - 1, n))
+            self.assertEqual(upper["manifest"]["previous"], lower["id"])
+            self.assertEqual(c.need("proof", self.candidate(n)["id"])["manifest"]["previous"], lower["id"])
+        self.assertFalse([x["id"] for x in c.all("release") if x["id"].startswith("on:")])
 
     def test_when_the_lower_one_fails_the_upper_one_is_checked_again_without_it(self):
         self.begin(1)
@@ -209,8 +235,7 @@ class Stacked(unittest.TestCase):
         self.begin(1)
         self.at(1)
         self.begin(2)
-        self.until(lambda: any(x.get("waiting") for x in self.every("attempt")))
-        time.sleep(.5)
+        self.waits(2)
         self.assertEqual(self.checked(), ["t1"])
         for n in (1, 2):
             self.go(n)
@@ -233,6 +258,103 @@ class Stacked(unittest.TestCase):
         after = list(map(tuple, c.db.execute("select kind, id, data from records order by rowid"))), c.db.execute("select max(seq), count(*) from events").fetchone()[:]
         self.assertEqual(before, after)
         c.close()
+
+    def test_a_draft_that_cannot_be_saved_waits_as_before(self):
+        (self.gates / "full-disk").touch()
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.waits(2)
+        self.assertEqual((self.checked(), self.look("ticket", "t2")["state"]), (["t1"], "verifying"))
+        (self.gates / "full-disk").unlink()
+        self.at(2)
+        self.assertEqual(self.candidate(2)["on"], self.candidate(1)["id"])
+
+    def test_one_started_by_hand_builds_on_nothing(self):
+        self.begin(1)
+        self.at(1)
+        c = self.c
+        c.lock()
+        a = dict(id="hand", ticket="t9", automatic=False)
+        c.put("attempt", "hand", a)
+        on = self.look("ticket", "t1")["candidate"]
+        import delivery_stack
+        self.assertIsNone(delivery_stack.base(c, dict(on=on), "hand"))
+        c.put("attempt", "hand", dict(a, automatic=True))
+        self.assertEqual(delivery_stack.base(c, dict(on=on), "hand"), on)
+        c.db.rollback()
+
+    def test_what_cannot_be_checked_twice_at_once_is_not_stacked(self):
+        import delivery_stack
+        self.begin(1)
+        self.at(1)
+        c = Context(self.root / "home", "look", True)
+        self.addCleanup(c.close)
+        top = self.candidate(1)["id"]
+        self.assertTrue(delivery_stack.apart(c, top))
+        proof, p = c.need("proof", top), c.need("project", "one")
+        for what, kind, value in (
+            ("an address outside", "proof", dict(proof, plan=dict(proof["plan"], remote=[dict(id="x")]))),
+            ("a shared staging", "proof", dict(proof, plan=dict(proof["plan"], environment=dict(adapter="orchard")))),
+            ("nothing known", "proof", dict(proof, plan=None)),
+            ("a review by others", "project", dict(p, policy=dict(p["policy"], required=[OPERATION], code_review=dict(
+                providers=["sample"], effort="medium")))),
+        ):
+            with self.subTest(what), mock.patch.object(c, "need", side_effect=lambda k, i, real=c.need: value if k == kind else real(k, i)):
+                self.assertFalse(delivery_stack.apart(c, top))
+
+    def test_the_seal_of_a_check_follows_its_key(self):
+        """A project with its own environment seals what the check saw, and the seal names the key."""
+        import delivery_readiness
+        import delivery_stack
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.at(2)
+        self.go(2)
+        self.until(lambda: self.look("ticket", "t2")["state"] == "integrating")
+        c, two = Context(self.root / "home", "look", True), self.candidate(2)
+        self.addCleanup(c.close)
+        sealed = []
+        with mock.patch.object(delivery_readiness, "seal", lambda c, run: sealed.append(run["key"])):
+            self.assertFalse(delivery_stack.settle(c, two))  # The other one has not landed.
+            self.assertEqual(sealed, [])
+            c.unlock()
+            self.runs[2].kill()
+            self.go(1)
+            self.assertEqual(self.result(1), "completed")
+            c.lock()
+            before = c.need("proof", two["id"])
+            self.assertTrue(delivery_stack.settle(c, two))
+        after = c.need("proof", two["id"])
+        self.assertEqual(sealed, [after["key"]])
+        self.assertEqual(after["foreseen"], dict(key=before["key"], on=two["on"]))
+        self.assertEqual(after["manifest"]["previous"], self.look("deployment", "one")["active"])
+        self.assertEqual(c.need("verification", after["run"])["key"], after["key"])
+        self.assertTrue(delivery_stack.settle(c, two))  # Once more changes nothing.
+        self.assertEqual(c.need("proof", two["id"]), after)
+
+
+class Elsewhere(Checking):
+    def test_on_top_it_may_run_here_or_on_another_machine(self):
+        """Where a check on top of another one of its project may start."""
+        lower = self.candidate()
+        self.room.return_value = True
+        self.ticket("one", 2, profile="offline", edits=[dict(site=patch("f2", "one\n", "two\n"))])
+        self.slots(2)
+        self.c.call("run", dict(ticket="one-2", until="commit"))
+        t = self.c.need("ticket", "one-2")
+        self.other("one", lower)
+        where = lambda **on: work.check_where(self.c, t, **on)
+        self.assertEqual((where(), where(on=lower)), (None, "local"))
+        self.room.return_value = False
+        self.assertEqual((where(), where(on=lower)), (None, "far"))
+        for n in range(2):
+            self.other("two", f"more-{n}", place="far")
+        self.assertIsNone(where(on=lower))
+        self.other("one", "third", place="far")  # Of the same project, but nothing this one builds on.
+        self.room.return_value = True
+        self.assertIsNone(where(on=lower))
 
 
 if __name__ == "__main__":
