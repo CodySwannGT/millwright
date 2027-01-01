@@ -58,7 +58,8 @@ Binary content, detected secrets, more than 256 changed paths or a packet over
 material to a reviewer authorized for the project.
 
 3. In an isolated reviewer environment with a trusted installation, run
-   `python3 -IB scripts/reviewer.py prompt packet.json > task.json`. Provide
+   `millwright review prompt packet.json > task.json`. It reads only the
+   files it is given: no controller, home directory, network or Python. Provide
    this document to the authorized reviewer. No extra checklist is needed.
    For headless Claude or Codex use an independent read-only job, select the
    requested effort explicitly, and capture its structured answer and run ID.
@@ -76,10 +77,13 @@ material to a reviewer authorized for the project.
 
 ```sh
 umask 077
-python3 -IB scripts/reviewer.py attest packet.json report.json \
+millwright review attest packet.json report.json \
   --provider codex --subject reviewer --reference "$REVIEW_RUN_ID" \
   --key "$REVIEW_KEY" > receipt.json
 ```
+
+Spell the options of `millwright review` in full. `scripts/reviewer.py` now runs
+these commands and will be removed in a later release.
 
 For a licensed CodeRabbit or Claude GitHub App integration, bind subject
 `github-47` with the actual numeric bot user ID in place of 47. The gateway must
@@ -108,10 +112,10 @@ Include clean comparisons and withhold the labels and subsequent history from
 the reviewer. Use a private, trusted local repository and full commit IDs.
 
 ```sh
-python3 -IB scripts/reviewer.py history "$REPO" "$BASE" "$HEAD" \
+millwright review history "$REPO" "$BASE" "$HEAD" \
   --provider codex --effort high > example.json
-python3 -IB scripts/reviewer.py prompt example.json > task.json
-python3 -IB scripts/reviewer.py score "$REPO" study.json
+millwright review prompt example.json > task.json
+millwright review score "$REPO" study.json
 ```
 
 The study contains `cases` and `arms` arrays. Each case has `base`, `head` and

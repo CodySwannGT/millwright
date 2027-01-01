@@ -24,6 +24,7 @@ mod gateway;
 mod mcp;
 mod operator;
 mod pyj;
+mod review;
 mod session;
 mod tunnel;
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -503,6 +504,9 @@ fn main() -> ExitCode {
     // scripts they replace now only run these.
     if args.len() >= 2 && args[0] == "metrics" && args[1] == "page" {
         return ExitCode::from(evidence::main(&args[2..]) as u8);
+    }
+    if args.len() >= 2 && args[0] == "review" && review::is_command(&args[1]) {
+        return ExitCode::from(review::main(&args[1..]) as u8);
     }
     match run() {
         Ok(true) => ExitCode::SUCCESS,

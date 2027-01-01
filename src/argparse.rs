@@ -1,5 +1,5 @@
-//! The part of Python's `argparse` (3.14) that the CLI helpers ported from `scripts/` use: one
-//! positional argument, options that take one value, `store_true` flags, `type=int`, the implicit
+//! The part of Python's `argparse` (3.14) that the CLI helpers ported from `scripts/` use:
+//! positional arguments that take one value each, options that take one value, `store_true` flags, `type=int`, the implicit
 //! `-h/--help`, `allow_abbrev=False`, and a `Parser.error` that raises instead of printing. Parsing
 //! follows `ArgumentParser._parse_known_args` step by step, so the same command lines succeed, fail
 //! or print help. Help is laid out as `HelpFormatter` lays it out, without the colours Python adds
@@ -169,6 +169,15 @@ impl Parser {
     }
 
     pub fn parse(&self, argv: &[String]) -> Result<Parsed, Invalid> {
+        match self.parse_known(argv)? {
+            (parsed, 0) => Ok(parsed),
+            _ => Err(Invalid),
+        }
+    }
+
+    /// `parse_known_args`: the values and how many strings were not recognized (a subparser hands
+    /// those back, and the top-level parser reports them with its own usage).
+    pub fn parse_known(&self, argv: &[String]) -> Result<(Parsed, usize), Invalid> {
         // The pattern of `_parse_known_args`: O for an option, A for an argument, - for the first `--`.
         let mut pattern = Vec::new();
         let mut options = HashMap::new();
@@ -189,40 +198,45 @@ impl Parser {
         let mut values: HashMap<&'static str, Val> = HashMap::new();
         let mut seen: Vec<usize> = Vec::new();
         let mut extras = 0usize;
-        let mut positional = self.args.iter().position(|a| a.flag.is_empty());
+        // The positionals not yet matched, in order.
+        let mut positional: Vec<usize> = (0..self.args.len())
+            .filter(|&i| self.args[i].flag.is_empty())
+            .rev()
+            .collect();
         let max = options.keys().max().copied();
         let mut start = 0usize;
 
-        // `consume_positionals`: the one positional matches `-*A-*` from `start`.
-        let consume_positionals = |start: usize,
-                                   positional: &mut Option<usize>,
+        // `consume_positionals`: each remaining positional in turn matches `-*A-*` (the greedy
+        // `_match_arguments_partial`), as many as match before the next option.
+        let consume_positionals = |mut start: usize,
+                                   positional: &mut Vec<usize>,
                                    values: &mut HashMap<&'static str, Val>,
                                    seen: &mut Vec<usize>|
          -> usize {
-            let Some(p) = *positional else {
-                return start;
-            };
-            let mut end = start;
-            while end < pattern.len() && pattern[end] == b'-' {
+            while let Some(&p) = positional.last() {
+                let mut end = start;
+                while end < pattern.len() && pattern[end] == b'-' {
+                    end += 1;
+                }
+                if end >= pattern.len() || pattern[end] != b'A' {
+                    break;
+                }
                 end += 1;
+                while end < pattern.len() && pattern[end] == b'-' {
+                    end += 1;
+                }
+                let mut args: Vec<&String> = argv[start..end].iter().collect();
+                if pattern[start..end].contains(&b'-')
+                    && let Some(i) = args.iter().position(|s| s.as_str() == "--")
+                {
+                    args.remove(i);
+                }
+                values.insert(self.args[p].dest, Val::Text(args[0].clone()));
+                seen.push(p);
+                positional.pop();
+                start = end;
             }
-            if end >= pattern.len() || pattern[end] != b'A' {
-                return start;
-            }
-            end += 1;
-            while end < pattern.len() && pattern[end] == b'-' {
-                end += 1;
-            }
-            let mut args: Vec<&String> = argv[start..end].iter().collect();
-            if pattern[start..end].contains(&b'-')
-                && let Some(i) = args.iter().position(|s| s.as_str() == "--")
-            {
-                args.remove(i);
-            }
-            values.insert(self.args[p].dest, Val::Text(args[0].clone()));
-            seen.push(p);
-            *positional = None;
-            end
+            start
         };
 
         if let Some(max) = max {
@@ -296,7 +310,7 @@ impl Parser {
                 }
                 for (action, value) in taken {
                     if action == usize::MAX {
-                        return Ok(Parsed::Help(self.help()));
+                        return Ok((Parsed::Help(self.help()), 0));
                     }
                     let a = &self.args[action];
                     let v = match a.kind {
@@ -320,15 +334,12 @@ impl Parser {
         {
             return Err(Invalid);
         }
-        if extras > 0 {
-            return Err(Invalid);
-        }
         for a in &self.args {
             if a.kind == Kind::Flag {
                 values.entry(a.dest).or_insert(Val::Flag(false));
             }
         }
-        Ok(Parsed::Values(values))
+        Ok((Parsed::Values(values), extras))
     }
 
     fn invocation(a: &Arg) -> String {
@@ -428,13 +439,15 @@ impl Parser {
             usage
         };
         out.push_str(&format!("{prefix}{usage}\n\n"));
-        // Description.
+        // Description: a section only when there is one.
         let text_width = (width).max(11);
-        for line in wrap(self.description, text_width) {
-            out.push_str(&line);
+        if !self.description.is_empty() {
+            for line in wrap(self.description, text_width) {
+                out.push_str(&line);
+                out.push('\n');
+            }
             out.push('\n');
         }
-        out.push('\n');
         let help_position = (widest + 2).min(max_help_position);
         let help_width = (width - help_position).max(11);
         let action = |out: &mut String, invocation: &str, help: &str| {

@@ -185,7 +185,14 @@ that removes the Python engine. That release's entry must tell auditors and oper
   abbreviations (`--proj`), which are now a usage error (exit 2). Usage errors print the same usage
   line with a message that names no argument. `tests/test_evidence_engines.py` compares it with
   the original script, kept verbatim in `tests/reference/`; it is not pinned, because a change to
-  the script on main now conflicts with the shim at merge. Differentials run the scripts on Python
+  the script on main now conflicts with the shim at merge. `millwright review prompt|attest|history|score`
+  runs `src/review.rs` (from `scripts/reviewer.py`, now a shim that runs it, keeping its own
+  top-level usage because `millwright review` with any other word is a controller operation). The
+  packet check and `prompt` work on the exact JSON tree; `attest` refuses a packet or report serde
+  cannot hold exactly (an integer past 64 bits, NaN, a lone surrogate) as `invalid_review_input`
+  instead of Python's `invalid_code_review` or success, so no signature rests on a rounded value;
+  `score` carries such values in a form that compares as Python's do and takes its digests from
+  the exact document. `tests/test_review_engines.py` compares it with the original script. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.
