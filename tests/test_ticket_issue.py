@@ -1,4 +1,5 @@
 """The factory's own tickets on the team's issue list, in any of the three trackers."""
+import functools
 import json
 import sys
 import unittest
@@ -17,7 +18,8 @@ finally:
 FOUND = dict(title="Phone number is missing", problem="The contact page has no phone number.\nAsk @kim about `tel_link`.", where="site/about.html")
 
 
-class Own(shared.Case):
+class Case(shared.Case):
+    """A project with one list, in Linear unless a class below says otherwise."""
     KEY, begins = "1", "Todo"
     OPEN = dict(TELL, open=dict(private_lists=["tracker"]))
 
@@ -129,9 +131,45 @@ class Own(shared.Case):
         self.assertEqual(self.c.need("ticket_start", "shop2"), before)
         return e.exception
 
+
+class Linear(Case):
+    provider_name = "linear"
+
+
+class Jira(Case):
+    provider_name, KEY = "jira", "SHOP-1"
+
+
+class GitHub(Case):
+    provider_name, OPEN = "github", dict(TELL, open=True)
+
+
+EVERY = (Linear, Jira, GitHub)
+
+
+def within(*trackers):
+    """Run the test once in each of these, from the beginning. Its `self` is the project there."""
+    def wrap(test):
+        @functools.wraps(test)
+        def run(self):
+            for tracker in trackers:
+                with self.subTest(tracker=tracker.__name__):
+                    case = tracker()
+                    try:
+                        case.setUp()
+                        test(case)
+                    finally:
+                        case.doCleanups()
+        return run
+    return wrap
+
+
+class Own(unittest.TestCase):
+    @within(*EVERY)
     def test_one_ticket_is_one_issue(self):
         self.whole()
 
+    @within(*EVERY)
     def test_which_tickets_get_one(self):
         rule = dict(tell=self.OPEN)
         t = self.notice()
@@ -150,6 +188,7 @@ class Own(shared.Case):
             self.assertEqual(self.no(tell=dict(open=wrong)).code, "invalid_tell", wrong)
         self.assertIn("own tickets", self.turn_on(tell=dict(open=self.OPEN["open"]))["effect"])
 
+    @within(*EVERY)
     def test_it_goes_on_the_list_of_the_ticket_it_came_from(self):
         t, route = self.notice(), self.c.need("route", "tracker")
         for name in ("a-first", "z-last"):
@@ -161,6 +200,7 @@ class Own(shared.Case):
         self.c.put("route", "tracker", dict(route, enabled=False))
         self.assertEqual(ticket_issue._list(self.c, t)["id"], "a-first")
 
+    @within(*EVERY)
     def test_the_words_for_people(self):
         t = dict(self.notice(), title="Late fees", value="Late fees", source="outside", instructions="", opened_by=dict(place="team-chat", link="https://chat.example.invalid/1"))
         self.assertTrue(ticket_issue._words(self.c, t).startswith("This was opened from team-chat. https://chat.example.invalid/1 It goes on"))
@@ -171,6 +211,7 @@ class Own(shared.Case):
         self.assertIn("The rest is in the factory", long)
         self.assertTrue(long.endswith("close this issue."))
 
+    @within(*EVERY)
     def test_an_answer_that_is_lost_makes_no_second_issue(self):
         self.quiet = "lost"
         t = self.notice()
@@ -182,6 +223,7 @@ class Own(shared.Case):
         self.assertEqual(len(self.made), 1)
         self.assertEqual(self.c.need("effect", self.now(t)["own_issue"])["state"], "delivered")
 
+    @within(*EVERY)
     def test_one_that_never_arrived_is_reported_and_not_sent_again(self):
         self.quiet = "gone"
         t = self.notice()
@@ -198,6 +240,7 @@ class Own(shared.Case):
         self.sync()
         self.assertEqual((self.now(t)["external"], problems()), ("tracker/60", []))
 
+    @within(*EVERY)
     def test_what_the_tracker_refused_is_tried_again_later(self):
         for quiet, problem in (("busy", "http_429"), ("refused", "http_422")):
             with self.subTest(quiet):
@@ -212,6 +255,7 @@ class Own(shared.Case):
                 self.open(t)
                 self.assertEqual((len(self.made), self.c.need("ticket_voice", t["id"])["problem"]), (made + 1, None))
 
+    @within(*EVERY)
     def test_a_text_that_somebody_changed_at_once_counts(self):
         t = self.notice()
         self.c.put("ticket", t["id"], dict(self.now(t), authorized=True))
@@ -223,6 +267,7 @@ class Own(shared.Case):
         self.assertEqual((same["authorized"], same["source_changed"], same["version"]), (False, True, t.get("version", 0) + 1))
         self.assertNotEqual(ticket_start.text(same), ticket_start.text(t))
 
+    @within(*EVERY)
     def test_a_title_that_somebody_changed_at_once_counts(self):
         t = self.notice()
         self.c.put("ticket", t["id"], dict(self.now(t), authorized=True))
@@ -232,6 +277,7 @@ class Own(shared.Case):
         same = self.now(t)
         self.assertEqual((same["title"], same["authorized"], same["source_changed"], same["version"]), ("Leave the number out", False, True, t.get("version", 0) + 1))
 
+    @within(*EVERY)
     def test_signs_that_the_tracker_writes_in_its_own_way_are_no_change(self):
         t = self.notice()
         self.speak()
@@ -248,6 +294,7 @@ class Own(shared.Case):
         self.assertEqual((self.now(t)["source_changed"], self.now(t)["authorized"]), (True, False))
         self.assertNotEqual(ticket_start.text(self.now(t)), ticket_start.text(t))
 
+    @within(*EVERY)
     def test_a_copy_of_the_mark_is_somebodys_own_issue(self):
         t = self.notice()
         key = self.open(t)
@@ -258,6 +305,7 @@ class Own(shared.Case):
         self.assertEqual((copy.get("own_issue"), ticket_start.origin(self.c, copy)), (None, "outside"))
         self.assertEqual(self.now(t)["external"], "tracker/" + key)
 
+    @within(*EVERY)
     def test_a_copy_that_is_read_first_takes_nothing(self):
         t = self.notice()
         self.speak()
@@ -267,6 +315,7 @@ class Own(shared.Case):
         self.sync()
         self.assertEqual((self.now(t)["external"], self.of("70").get("own_issue")), ("tracker/" + key, None))
 
+    @within(*EVERY)
     def test_a_mark_from_another_list_or_of_something_never_sent_connects_nothing(self):
         t = self.notice()
         self.speak()
@@ -276,6 +325,7 @@ class Own(shared.Case):
         self.c.put("effect", sent["id"], dict(self.c.need("effect", sent["id"]), state="retry"))
         self.assertEqual(ticket_issue.found(self.c, dict(id="tracker"), *self.made, "mw-" + sent["id"]), (None, None))
 
+    @within(*EVERY)
     def test_a_person_can_say_not_now_and_stop_it(self):
         self.turn_on(tell=self.OPEN, hold=["Later"])
         t = self.notice()
@@ -287,9 +337,8 @@ class Own(shared.Case):
         self.sync()
         self.assertIn("external_closed", work.blockers(self.c, self.now(t)))
 
+    @within(Linear, Jira)  # On GitHub a new issue has no label.
     def test_where_every_new_issue_begins_is_nobodys_not_now(self):
-        if self.provider == "github":
-            return  # A new issue has no label there.
         self.begins = "Backlog"
         self.turn_on(tell=self.OPEN, hold=["Backlog", "Later"])
         t = self.notice()
@@ -323,9 +372,8 @@ class Own(shared.Case):
             self.speak()
             self.assertEqual(self.status(key) == "Backlog", held)
 
+    @within(Linear, Jira)
     def test_somebody_moves_it_there_between_two_reads(self):
-        if self.provider == "github":
-            return
         self.begins = "Backlog"
         self.turn_on(tell=self.OPEN, hold=["Backlog"])
         t = self.notice()
@@ -342,9 +390,8 @@ class Own(shared.Case):
             self.assertFalse(go(self.work, self.OPEN["person"]))
         self.assertEqual((self.status(key), self.status(self.KEY)), ("Backlog", "Backlog"))
 
+    @within(Linear)
     def test_triage_is_where_linear_puts_what_an_app_opens(self):
-        if self.provider != "linear":
-            return
         self.begins = "Triage"
         self.turn_on(tell=self.OPEN, hold=["Triage"])
         t = self.notice()
@@ -355,6 +402,7 @@ class Own(shared.Case):
             self.sync()
             self.assertEqual("on_hold" in work.blockers(self.c, self.now(t)), held)
 
+    @within(*EVERY)
     def test_a_hold_before_the_first_read_counts(self):
         self.turn_on(tell=self.OPEN, hold=["Later"])
         t = self.notice()
@@ -364,22 +412,22 @@ class Own(shared.Case):
         # Jira does not say where new issues begin. There it counts once it is moved there after that.
         self.assertEqual("on_hold" in work.blockers(self.c, self.now(t)), self.provider != "jira")
 
+    @within(*EVERY)
     def test_a_title_that_may_hold_a_key_is_not_sent(self):
         t = self.notice()
         self.c.put("ticket", t["id"], dict(self.now(t), title="Use pass" "word: swordfish"))
         self.speak()
         self.assertEqual((self.made, self.c.need("ticket_voice", t["id"])["problem"]), ([], "sensitive"))
 
+    @within(*EVERY)
     def test_a_connection_that_may_only_read_is_reported(self):
         t = self.notice()
         self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), actions=["sync"]))
         self.speak()
         self.assertEqual((self.made, self.c.need("ticket_voice", t["id"])["problem"]), ([], "tracker_read_only"))
 
-
-class Vouched(Own):
-    """Linear and Jira do not say who can read a list."""
-
+    # Linear and Jira do not say who can read a list.
+    @within(Linear, Jira)
     def test_the_owner_says_who_can_read_a_list(self):
         name, route = self.provider.title(), self.c.need("route", "tracker")
         found = self.no(tell=dict(TELL, open=True))
@@ -396,6 +444,7 @@ class Vouched(Own):
         self.assertEqual((actor, json.loads(data)["body"]["tell"]["open"]), ("owner", dict(private_lists=["tracker"])))
         self.assertGreater(at, 0)
 
+    @within(Linear, Jira)
     def test_a_list_that_came_later_is_not_covered(self):
         self.c.put("route", "later", dict(self.c.need("route", "tracker"), target="LATER"))
         p = self.c.need("project", "shop2")
@@ -415,14 +464,7 @@ class Vouched(Own):
         self.turn_on(tell=dict(TELL, open=dict(private_lists=["tracker", "later"])))
         self.assertNotIn("list_not_named", [w["code"] for w in self.c.call("start.show", dict(project="shop2"))["warnings"]])
 
-
-class Jira(Vouched):
-    provider_name, KEY = "jira", "SHOP-1"
-
-
-class GitHub(Own):
-    provider_name, OPEN = "github", dict(TELL, open=True)
-
+    @within(GitHub)
     def test_it_names_the_other_issue_and_is_closed_when_it_is_done(self):
         key, t = self.whole()
         self.assertIn("while it worked on #1.", self.rows[key]["body"])
@@ -434,6 +476,7 @@ class GitHub(Own):
         self.assertEqual((closed, self.status(key)), ([f"/repos/team/project/issues/{key}"], ["Done"]))
         self.assertTrue(self.now(t)["external_closed"])
 
+    @within(GitHub)
     def test_one_that_somebody_closed_is_not_closed_again(self):
         t = self.notice()
         key = self.open(t)
@@ -442,6 +485,7 @@ class GitHub(Own):
         self.speak(later=400)
         self.assertEqual(([method for _, _, method in self.sent if method == "PATCH"], self.status(key)), ([], ["Done"]))
 
+    @within(GitHub)
     def test_only_a_private_list_gets_one(self):
         """GitHub says private of an internal one too, and a whole company can read that."""
         for answer in ("public", "internal", None):
@@ -484,10 +528,8 @@ class App(shared.App):
 
 
 def load_tests(*_):
-    own = [n for n in vars(Own) if n.startswith("test_")]
-    both = [*own, *(n for n in vars(Vouched) if n.startswith("test_"))]
-    return unittest.TestSuite([*map(Vouched, both), *map(Jira, both), *map(GitHub, [*own, *(n for n in vars(GitHub) if n.startswith("test_"))]),
-                               App("test_what_a_github_app_may_send_for_this")])
+    """App has the tests of its parent too. They run where they are written."""
+    return unittest.TestSuite(case(name) for case in (Own, App) for name in vars(case) if name.startswith("test_"))
 
 
 if __name__ == "__main__":
