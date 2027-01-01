@@ -133,7 +133,7 @@ jobs:
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \
             test_runtime.Runtime.test_agent_ownership test_runtime.Runtime.test_delegated_authority \
             test_authority.Authority.test_rebuild_without_prior_checkout \
-            test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
+            test_trackers test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
             test_authority.Authority.test_effective test_authority.Authority.test_overlap \
             test_authority.Authority.test_narrow test_signals.Routes.test_reconcile_description \
             test_control.Control.test_claim_race_hold_and_evidence test_guided_setup test_signals.Routes.test_hosted \

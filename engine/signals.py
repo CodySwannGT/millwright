@@ -13,6 +13,7 @@ import ops
 import ticket_investigation
 import ticket_start
 import ticket_voice
+import trackers
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -72,9 +73,13 @@ def plan(c, a):
         require(a.get("preference", "decisions") in ("decisions", "digest", "off"), "preference")
     if a.get("hosted"):
         require(
-            provider in TRACKERS and p.get("tracker", id) == id and "sync" in a["actions"],
+            provider in TRACKERS and "sync" in a["actions"],
             "authority_conflict",
         )
+        trackers.single(c, p, dict(id=id, provider=provider, origin=origin, target=target))
+    if "repo" in a:
+        require(provider in TRACKERS and a["repo"] in p["mirrors"], "route_repository",
+                "repo names the repository of this project that the issue list belongs to.")
     route = {
         k: a[k]
         for k in (
@@ -98,6 +103,7 @@ def plan(c, a):
             "service",
             "ticket",
             "thread",
+            "repo",
         )
         if k in a
     }
@@ -1262,7 +1268,7 @@ def chat(c, r, e):
             require(isinstance(external, str) and external, "hosted_issue_required",
                     "Create or select an issue in the hosted tracker and supply its route/ID.")
             link = c.get("source", digest([project["id"], external]))
-            require(link and link["route"] == project["tracker"], "pending_sync")
+            require(link and link["route"] in trackers.of(project), "pending_sync")
             return dict(ticket=link["ticket"], linked=True, authorized=False)
         t = c.call("ticket.submit", dict(project=r["project"], title=clean(x["title"]), source=r["provider"]))
         return dict(ticket=t["id"], authorized=False)
@@ -1427,7 +1433,7 @@ def handle(c, op, a):
             return r
         if r.get("hosted"):
             p = c.need("project", r["project"])
-            c.put("project", p["id"], dict(p, tracker=r["id"]))
+            trackers.save(c, p, trackers.joined(p, r["id"]))
         return save_route(c, r, a.get("expected", 0))
     if op == "integrations.status":
         return [dict(route=r, sync=c.get("sync", r["id"]), health=health(c, r)) for r in c.all("route")]
@@ -1436,6 +1442,7 @@ def handle(c, op, a):
         return dict(
             routes=[r for r in c.all("route") if r["project"] == p["id"]],
             tracker=p.get("tracker", "local"),
+            trackers=trackers.of(p),
             sources=c.call("ontology.search", dict(project=p["id"], query="webhook integration workflow"))[
                 "sources"
             ],
@@ -1458,6 +1465,8 @@ def handle(c, op, a):
         require(r.get("owned"), "not_owned")
         if r.get("hosted"):
             c.put("sync", r["id"], dict(complete=False, reason="disabled"))
+            p = c.need("project", r["project"])
+            trackers.save(c, p, trackers.without(p, r["id"]))
         return c.put("route", r["id"], dict(r, enabled=False), a["expected"])
     require(r["enabled"], "disabled")
     if op == "integrations.handoff":

@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 from operations import TICKET_START as OPS
+from trackers import link
 
 KIND = "ticket_start"
 DAY = 86400
@@ -101,10 +102,6 @@ def staffed(c, t):
     found = workers(c, c.need("project", t["project"]), t)
     require(found != [], "no_agent")
     return dict(t, profiles=found) if found else t
-
-
-def link(c, t):
-    return c.get("source", digest([t["project"], t["external"]]), {}) if t.get("external") else {}
 
 
 def origin(c, t):
