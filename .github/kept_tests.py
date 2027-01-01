@@ -34,7 +34,9 @@ def versions(root):
     """The commit of each earlier version, by its number."""
     tag = git(root, "describe", "--tags", "--abbrev=0", "--match", "v[0-9]*", "HEAD").decode().strip()
     found = {tag[1:]: tag}
-    for commit in git(root, "rev-list", "--reverse", tag + "..HEAD", "--", "Cargo.toml").decode().split():
+    # Without merges: one that takes main into a branch raises the version there, and that is no version of its own.
+    log = git(root, "rev-list", "--reverse", "--full-history", "--no-merges", tag + "..HEAD", "--", "Cargo.toml")
+    for commit in log.decode().split():
         version = number(root, commit)
         if version != number(root, commit + "^"):
             found[version] = commit

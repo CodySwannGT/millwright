@@ -9,6 +9,8 @@ import unittest
 CHECK = Path(__file__).with_name("kept_tests.py")
 LIST = "jobs:\n  x:\n    run: |\n      python3 -B .github/smoke.py --cache \\\n        {}\n\n"
 
+CARGO = '[package]\nname="x"\nversion="{}"\nedition="2024"\nlicense="x"\npublish=false\n'
+
 
 def module(*names, cls="A"):
     return f"import unittest\nclass {cls}(unittest.TestCase):\n" + "".join(f"    def {n}(self): pass\n" for n in names)
@@ -36,7 +38,7 @@ class Kept(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stdout + p.stderr)
 
     def change(self, version, files):
-        for name, text in {**files, "Cargo.toml": f'[package]\nname="x"\nversion="{version}"\n'}.items():
+        for name, text in {**files, "Cargo.toml": CARGO.format(version)}.items():
             path = self.repo / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(text)
@@ -83,6 +85,20 @@ class Kept(unittest.TestCase):
     def test_a_test_that_no_version_had_may_change_its_name(self):
         self.change("1.0.2", {"tests/test_one.py": module("test_a", "test_refused", "test_newer")})
         self.passes()
+
+    def test_a_long_lived_branch_may_change_a_name_of_its_own(self):
+        # Taking 1.0.2 into the branch is a merge that raises the version, with a test that main never had.
+        self.git("checkout", "-qb", "side", "v1.0.1")
+        self.change("1.0.1", {"tests/test_side.py": module("test_own")})
+        with (self.repo / "Cargo.toml").open("a") as cargo:
+            cargo.write("# The branch changes this file too.\n")
+        self.git("commit", "-qam", "Change")
+        self.git("merge", "-q", "--no-edit", "main")
+        (self.repo / "tests/test_side.py").write_text(module("test_own_better"))
+        self.git("commit", "-qam", "Change")
+        self.passes()
+        (self.repo / "tests/test_one.py").write_text(module("test_a", "test_new"))
+        self.stopped("test_one.A.test_refused (1.0.2)")
 
     def test_an_entry_of_the_list_stays_word_for_word(self):
         # The wider entry still runs the same test. A release compares the entries themselves.
