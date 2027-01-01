@@ -39,7 +39,7 @@ def checked(c, project, pins, baseline):
             and report.get("project") == project["id"] and report.get("revision") == project["rev"]
             and report.get("policy") == digest(project["policy"])
             and report.get("verifier") == c.instance and report.get("passed") is True
-            and report.get("finding_count") == 0 and plan["commands"]
+            and report.get("stops", report.get("finding_count")) == 0 and plan["commands"]
             and not (plan["conflicts"] or plan["remote"] or plan["browser"])
             and report["inputs"] == digest(plan["inputs"]) and report["image"] == plan["image"]
             and report["controls"] == plan["controls"]
@@ -182,8 +182,9 @@ def measure(c, args):
         report.update(files=len(files), bytes=sum(len(body) for _, body in files.values()),
                       omitted=sorted(policy.get("omit_private", {})))
         findings = checks.scan(files, policy)["findings"]
-        report.update(findings=findings[:40], finding_count=len(findings))
-        if not findings:
+        stops = checks.stops(files, findings, files, findings, policy)  # All of it was there before.
+        report.update(findings=findings[:40], finding_count=len(findings), stops=len(stops))
+        if not stops:
             report["tests"] = execute(c, plan, policy, files, plan["commands"], pins)
     finally:
         c.lock()
@@ -193,5 +194,5 @@ def measure(c, args):
             and observations(c, current, pins) == report["observations"], "superseded")
     for test in report["tests"]:
         test["log_ref"] = c.blob(test.pop("log").encode())
-    report.update(end=now(), passed=not findings and all(t["state"] == "passed" for t in report["tests"]))
+    report.update(end=now(), passed=not stops and all(t["state"] == "passed" for t in report["tests"]))
     return c.put("check_baseline", uid(), report)
