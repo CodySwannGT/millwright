@@ -256,6 +256,7 @@ class Room(shared.Case):
     def test_the_service_measures_by_itself_and_health_says_it(self):
         self.real = True
         running = dict(state="running", project="shop", verifier="x")
+        self.c.put("attempt", "s", dict(state="active", ticket="t", direct_checks=dict(one="run")))
         with patch.object(ops_health, "now", lambda: self.at), patch("core.now", lambda: self.at), patch.object(work, "now", lambda: self.at):
             for _ in range(3):
                 start = self.at
@@ -270,21 +271,30 @@ class Room(shared.Case):
                 self.assertEqual(self.c.db.execute("select id from events where kind='telemetry' order by seq desc").fetchone()[0], "scheduler")
                 self.at = start + DAY
             self.at -= DAY - 5 * STEP
+            self.c.delete("attempt", "s")
             health = self.c.call("health", {})
         self.assertEqual([(x["what"], x["days"]) for x in health["machine"]["short"]], [("disk", 3)], health["machine"])
         self.assertNotIn("machine", json.dumps(health["alerts"]))  # An alert would hold up updates.
 
     def test_work_here_is_a_check_or_a_session_that_runs_by_itself_on_this_machine(self):
         at, here = machine_room.now(), dict(state="active", worker="local", automatic=True, driver=os.getpid(), ticket="t", started=0)
-        self.real = True
-        for kind, row, busy in (("attempt", here, True), ("attempt", dict(here, place="other"), False), ("attempt", dict(here, worker="far"), False),
-                                ("attempt", dict(here, automatic=False), False), ("attempt", dict(here, state="completed"), False),
-                                ("proof", dict(state="running"), True), ("proof", dict(state="running", place="other"), False),
-                                ("proof", dict(state="passed"), False)):
-            with self.subTest(kind=kind, row=row), patch("core.now", lambda: at):
-                self.c.put(kind, "one", row)
-                self.assertEqual(work.busy_here(self.c, at), busy)
-                self.c.delete(kind, "one")
+        self.real, check = True, dict(state="running")
+        waits = dict(here, automatic=False)  # Nothing runs for it, except a check if there is one.
+        for row, proof, busy in ((here, None, True), (dict(here, place="other"), None, False), (dict(here, worker="far"), None, False),
+                                 (waits, None, False), (dict(here, state="completed"), None, False),
+                                 (waits, check, True), (waits, dict(check, place="other"), False), (waits, dict(state="passed"), False),
+                                 (dict(here, place="other"), check, True), (dict(here, worker="far"), check, True),
+                                 (dict(waits, state="completed"), check, False)):
+            for bound in ("ticket", "session"):
+                with self.subTest(row=row, proof=proof, bound=bound), patch("core.now", lambda: at):
+                    self.c.put("ticket", "t", dict(candidate="c") if bound == "ticket" else {})
+                    self.c.put("attempt", "one", row if bound == "ticket" else dict(row, direct_checks=dict(c="run")))
+                    if proof:
+                        self.c.put("proof", "c", proof)
+                    self.assertEqual(work.busy_here(self.c, at), busy)
+                    self.assertFalse(proof and work.busy_here(self.c, at + 600) and not work.working(row))  # Its owner is gone.
+                    for kind, key in (("proof", "c"), ("attempt", "one"), ("ticket", "t")):
+                        self.c.delete(kind, key)
 
     def test_the_owner_sees_it_once(self):
         import console_view
@@ -304,7 +314,7 @@ class Room(shared.Case):
 class Here(unittest.TestCase):
     def test_this_machine_shows_what_it_can(self):
         seen = machine_room.waits()
-        self.assertLessEqual(set(seen), {"ran", "processor", "memory", "disk"} if sys.platform == "linux" else {"share"})
+        self.assertLessEqual(set(seen), {"ran", "processor", "host", "memory", "disk"} if sys.platform == "linux" else {"share"})
         self.assertTrue(all(value >= 0 for value in seen.values()), seen)
         if sys.platform == "linux" and Path("/proc/schedstat").exists():
             self.assertIn("processor", seen)
