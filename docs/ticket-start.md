@@ -163,6 +163,22 @@ An agent never widens its own ticket. While tickets start by themselves, it may 
 
 These tickets are in the factory only. They do not appear in Linear, Jira or GitHub.
 
+## See how much it asks of people
+
+`people` in `start.show` counts the last 30 days:
+
+| Field | Meaning |
+| --- | --- |
+| `finished` | Tickets that were completed |
+| `by_themselves` | Those that needed nobody from beginning to end |
+| `somebody_had_to` | `questions` answered, `approvals` given to one ticket, and `restarts` of work that had stopped |
+| `open_questions` | Questions that wait for an answer now |
+| `hours_to_an_answer` | How long people took, in the middle and at most |
+
+An answer counts as a person's unless it says that an agent gave it. Opening a ticket counts as nothing, and neither does what the factory fills in by itself. A change to a ticket that had not stopped is not counted either: the factory cannot tell whether it was needed.
+
+When few tickets finish by themselves, `now` says what the open ones wait for. A question that keeps coming back is a rule that nobody has written down. Answered once as a [decision](intent.md), it holds for every later ticket that names the rule.
+
 ## Turn it off
 
 Set `"tickets":"ask"`. Waiting tickets stay where they are. Work that relied on the standing yes is not delivered. It stops when its current step ends, and goes on by itself when the setting comes back. Finished steps are kept. If an agent was in the middle of writing, that step is done again. Such a stop does not count as a failed try. The same happens when a ticket gets a `hold` status and later leaves it.
