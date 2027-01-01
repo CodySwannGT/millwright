@@ -237,6 +237,7 @@ def scan(files, policy):
 # What somebody wrote long ago. Private material, size and what the owner's policy names stop a change however old they are.
 OLD = {"conflict", "format", "manifest", "syntax", "type"}
 UNREAD = {"manifest", "syntax"}  # Nobody can tell what else is wrong in such a file.
+BROKEN = UNREAD | {"conflict"}  # Such a file cannot do its work. The rest of `OLD` is about how a line is written.
 NAMED = ("advisories", "allowed_licenses", "banned_licenses", "banned_packages", "dependency_pins", "exact_dependencies")
 
 
@@ -246,25 +247,36 @@ def stops(files, findings, before, known, policy):
     What was there already stays visible, but does not count. A line that moved is still the old one. A copy of it is new.
     A file that could not be read has to be right once somebody changes it.
     """
-    def keys(source):
-        read = functools.cache(lambda path: source[path][1].splitlines())
+    @functools.cache
+    def lines(now, path):
+        return (files if now else before).get(path, (0, b""))[1].splitlines()
 
-        def key(f):
-            lines = read(f["path"])
-            return f["path"], f["rule"], f["observed"], lines[f["line"] - 1].strip() if 0 < f["line"] <= len(lines) else b""
-        return key
+    def key(f, now=True):
+        text = lines(now, f["path"])
+        return f["path"], f["rule"], f["observed"], text[f["line"] - 1].strip() if 0 < f["line"] <= len(text) else b""
 
-    old = OLD - {"manifest"} if any(policy.get(k) for k in NAMED) else OLD
-    left, key = Counter(map(keys(before), (f for f in known if f["rule"] in old - UNREAD))), keys(files)
-    found = []
-    for f in findings:
-        if f["rule"] in old & UNREAD and before.get(f["path"], (0, None))[1] == files[f["path"]][1]:
-            continue
-        if f["rule"] in old - UNREAD and left[k := key(f)]:
+    @functools.cache
+    def last(path):
+        """The last line that changed in this file. What comes after it is still in its place."""
+        a, b = lines(False, path), lines(True, path)
+        same = lambda rows: next((n for n, (x, y) in enumerate(rows) if x != y), min(len(a), len(b)))
+        return len(b) - min(same(zip(reversed(a), reversed(b))), min(len(a), len(b)) - same(zip(a, b)))
+
+    def asked(f):
+        """Whether the policy asks for something that nobody can tell about a file like this one."""
+        if f["rule"] == "manifest":
+            return any(policy.get(k) for k in NAMED)
+        return any(names and f["path"].startswith(prefix) for prefix, names in policy.get("forbidden_imports", {}).items())
+
+    left = Counter(key(f, False) for f in known if f["rule"] in OLD - UNREAD)
+    old = {id(f) for f in findings if f["rule"] in UNREAD and not asked(f)
+           and before.get(f["path"], (0, None))[1] == files[f["path"]][1]}
+    # A copy can stand above the old line. So the lines that are still in their place are matched first.
+    for f in sorted((f for f in findings if f["rule"] in OLD - UNREAD), key=lambda f: f["line"] <= last(f["path"])):
+        if left[k := key(f)]:
             left[k] -= 1
-            continue
-        found.append(f)
-    return found
+            old.add(id(f))
+    return [f for f in findings if id(f) not in old]
 
 
 def image(policy):
