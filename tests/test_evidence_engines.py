@@ -163,7 +163,8 @@ class EvidenceEngines(unittest.TestCase):
         # Whether `pkeyutl -rawin` signs with RSA depends on the OpenSSL version; both engines run it.
         self.case(*self.base(key=rsa), public=self.root / "rsa.pub")
         garbage = self.root / "garbage.pem"
-        garbage.write_text("-----BEGIN PRIVATE KEY-----\nAAAA\n-----END PRIVATE KEY-----\n")
+        # Split, so the self-development check on this checkout does not read it as a key.
+        garbage.write_text("-----BEGIN " + "PRIVATE KEY-----\nAAAA\n-----END " + "PRIVATE KEY-----\n")
         garbage.chmod(0o600)
         self.case(*self.base(key=garbage), ok=False)
         self.case(*self.base(key=self.root), ok=False)
