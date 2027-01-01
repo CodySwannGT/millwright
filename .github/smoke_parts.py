@@ -39,6 +39,8 @@ def main(folder):
     if found := faults(reports):
         raise SystemExit("\n".join(found))
     print(f"Together: {sum(len(r['ran']) for r in reports)} tests, all {len(reports[0]['listed'])} entries in the list, each once")
+    print("If the parts take unequally long, put this into smoke_times.json:")
+    print(json.dumps({module: took for r in reports for module, took in r["seconds"].items()}, sort_keys=True))
 
 
 if __name__ == "__main__":
