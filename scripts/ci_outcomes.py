@@ -19,6 +19,7 @@ RUN = "id,run_attempt,status,conclusion,path,created_at,updated_at,repository_id
 JOB = "id,run_id,run_attempt,status,conclusion,created_at,started_at,completed_at"
 TIMED = {"success", "neutral", "failure", "timed_out"}
 EXCLUDED = {"skipped", "cancelled"}
+NEVER_RAN = {"action_required", "stale", "startup_failure"}  # Nobody allowed it, nobody took it, or it could not be read.
 ERRORS = (Invalid, Unavailable, ValueError, TypeError, KeyError, OSError, subprocess.SubprocessError, AttributeError)
 
 
@@ -79,8 +80,8 @@ def jobs(base, run, fetch):
     rid, attempt = run["id"], run["run_attempt"]
     rows, omitted = fetch(f"{base}/runs/{rid}/attempts/{attempt}/jobs?page=1", "jobs", 100, fields=JOB)
     require(not omitted, "incomplete_job_page")
-    # GitHub can cancel a queued run before it creates any job. Only that run may have none.
-    require(rows or run.get("conclusion") == "cancelled", "run_without_jobs")
+    # GitHub can cancel a queued run before it creates any job, or never start one. Only such a run may have none.
+    require(rows or run.get("conclusion") in {"cancelled", *NEVER_RAN}, "run_without_jobs")
     minimized = []
     for job in rows:
         conclusion = job.get("conclusion")
@@ -152,7 +153,7 @@ def run_window(a, endpoint, cache, fetch):
         require(positive(run.get("run_attempt"))
                 and run.get("repo", "").lower() == a.repository.lower() and run.get("repository_id") == repo_id
                 and (not a.workflow or run.get("path") == ".github/workflows/" + a.workflow)
-                and run.get("status") == "completed" and run.get("conclusion") in TIMED | EXCLUDED,
+                and run.get("status") == "completed" and run.get("conclusion") in TIMED | EXCLUDED | NEVER_RAN,
                 "invalid_or_unexpected_run")
     coverage = dict(head=ids[0], previous_head=anchor, position=position, page_runs=len(runs), lookback=a.lookback)
     return runs[:count], total - count, coverage, gap
@@ -183,11 +184,11 @@ def sample(a, o, cache, fetch, attempts=None):
             counts["cached_attempts"] += 1
         if rows:
             attempts[key] = rows
-        require(any(row[1] in TIMED for row in rows) or
+        require(any(row[1] in TIMED for row in rows) or run["conclusion"] in NEVER_RAN or
                 (run["conclusion"] == "cancelled" and (not rows or any(row[1] == "cancelled" for row in rows))),
                 "run_without_timed_jobs")
         if not rows:
-            counts["cancelled_before_jobs"] += 1
+            counts["cancelled_before_jobs" if run["conclusion"] == "cancelled" else "never_ran"] += 1
         if run["conclusion"] in ("failure", "timed_out"):
             require(any(row[1] in ("failure", "timed_out") for row in rows), "missing_failed_job")
         for job_id, conclusion, seconds, at in rows:
@@ -214,10 +215,9 @@ def sample(a, o, cache, fetch, attempts=None):
                   failed=counts["failed"], duration_seconds=timing(durations), cutoff=cutoff, gap=gap, recorded=False)
     if a.lookback is not None:
         report["coverage"] = coverage
-    if counts["cancelled_before_jobs"]:
-        report["excluded"]["cancelled_before_jobs"] = counts["cancelled_before_jobs"]
-    if counts["carried"]:
-        report["excluded"]["carried"] = counts["carried"]
+    for name in ("cancelled_before_jobs", "never_ran", "carried"):
+        if counts[name]:
+            report["excluded"][name] = counts[name]
     updated = dict(cache, repository_id=repo_id, attempts=attempts, recorded_head=coverage["previous_head"])
     return report, events, updated, runs
 

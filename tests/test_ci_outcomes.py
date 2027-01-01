@@ -458,6 +458,18 @@ class Observations(unittest.TestCase):
         h.pages.runs.pop()
         self.assertTrue(h.observe()["gap"])
 
+    def test_a_run_that_never_ran_stops_nothing(self):
+        h = self.history(30)
+        for i, conclusion in ((28, "action_required"), (27, "startup_failure"), (26, "stale")):
+            h.pages.runs[i - 1].update(conclusion=conclusion)
+            h.pages.jobs[i] = []
+        report = h.observe()
+        self.assertEqual((report["recorded"], report["jobs"], report["excluded"]["never_ran"], report["failed"]), (True, 27, 3, 0))
+        h.add(31)
+        h.pages.jobs[31] = []  # One that succeeded did run.
+        with self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
+            h.observe()
+
     def test_a_reading_that_fails_is_shown_and_keeps_what_it_read(self):
         h = self.history(30)
         h.observe()
@@ -469,8 +481,10 @@ class Observations(unittest.TestCase):
         seen = h.f("objective.result", id="speed")["observation"]
         self.assertEqual((seen["state"], seen["reason"], bool(seen["complete"])), ("failed", "run_without_jobs", True))
         self.assertEqual(len(h.f("list", kind="measurement")), 30)
+        told = h.f("list", kind="objective_reading")
         with self.assertRaises(ci.Invalid):
             h.observe(record=False)  # A preview only tells whoever asked.
+        self.assertEqual(h.f("list", kind="objective_reading"), told)
         h.pages.jobs[35] = good
         h.pages.calls.clear()
         report = h.observe()
