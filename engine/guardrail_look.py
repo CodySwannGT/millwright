@@ -111,7 +111,8 @@ question:
   `enough` is false when there is too little to see a trend, and `not_read` names what is not in it.
 - Answer `shipping.keeps-up` and `shipping.acted-on` from that file, or from runs you read yourself. The source shows
   only which checks exist. For a repository whose `state` is not `read`, say `unknown` and give its `why`. To cite the
-  file, use `{"kind": "run", "ref": "..."}` with the `ref` in it.
+  file, use `{"kind": "run", "ref": "..."}` with the `ref` in it. No other question can cite it: it does not say, for
+  example, whether a release was ever undone.
 - No number of minutes is too long everywhere. Compare the wait with how long the work itself takes here and how many
   changes there are. Say in `why` what would help most, such as splitting a long run, running a check only when a
   change can affect it, not testing a commit twice, moving a slow check to after the merge, or repairing or removing
@@ -570,6 +571,14 @@ def _start(c, project):
     require(not reasons, "look_blocked", ", ".join(reasons))
 
 
+def _wanted(c, t):
+    import standing
+
+    t = c.need("ticket", t["id"])
+    require(standing.look_approved(c, t), "look_not_approved")
+    require(not standing.look_overtaken(c, t), "look_overtaken")
+
+
 def examine(c, t, slot):
     """Run one approved examination in the agent's container and record what holds up."""
     import agents
@@ -578,13 +587,15 @@ def examine(c, t, slot):
     import work
 
     require(t["scope"] == ["look/report.json"], "scope")
-    require(standing.look_approved(c, t), "look_not_approved")
-    require(not standing.look_overtaken(c, t), "look_overtaken")
+    _wanted(c, t)
     p = c.need("project", t["project"])
     check_history.refresh(c, p)
+    host_settings.refresh(c, p)
+    # Reading from the host takes a while and lets others in. One of them may have ended the approval.
+    _wanted(c, t)
+    p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
-        host_settings.refresh(c, p)
         begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
                      guardrails.coverage(c, p), alone=True)
         try:
