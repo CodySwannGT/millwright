@@ -494,7 +494,8 @@ fn reader_5_homes_are_served_by_python() {
             json!("unported"),
         ]
     );
-    assert_eq!(state(&python), state(&rust));
+    // Python serves both twins on a real clock: a second may pass between their requests.
+    assert_eq!(masked(&state(&python)), masked(&state(&rust)));
 }
 
 /// What a Rust-served request creates gets Python's modes: the controller's umask 077 applies
