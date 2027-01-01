@@ -275,12 +275,12 @@ def _lacks(rows, item):
 
 
 SOURCE_KINDS = dict(source={"kind", "repo", "path", "line"}, commit={"kind", "repo", "revision"},
-                    answer={"kind", "id"}, link={"kind", "ref"})
+                    answer={"kind", "id"}, link={"kind", "ref"}, said={"kind", "ref"})
 SOURCE_FIELDS = tuple(sorted(set().union(*SOURCE_KINDS.values()) - {"kind"}))
 
 
 def _sources(c, p, pins, items):
-    require(items, "source_required", "Cite where this comes from: a line, a commit, a link or a person's answer.")
+    require(items, "source_required", "Cite where this comes from: a line, a commit, a link, a ticket or a review, or a person's answer.")
     result, lines = [], []
     for item in items:
         require(isinstance(item, dict), "invalid_source")
@@ -296,9 +296,11 @@ def _sources(c, p, pins, items):
             q = c.get("intake_question", _key(p["id"], item["id"]))
             require(q and told(q), "no_such_answer", str(item["id"]))
             result.append(dict(item, mark=digest(told(q))))
+        elif kind == "said":  # A ticket, a review or a message. It may have no address that others can open.
+            result.append(dict(item, ref=" ".join(_prose(item["ref"], 300, "invalid_source").split())))
         else:
             require(isinstance(item["ref"], str) and re.fullmatch(r"https://[^\s@?#]{3,300}", item["ref"]),
-                    "invalid_source")
+                    "invalid_source", "A link starts with https:// and has no query. Without one, use said and name the place.")
             result.append(dict(item, ref=_prose(item["ref"], 400, "invalid_source")))
     require(len(set(map(canonical, items))) == len(items), "duplicate_source")
     for start in range(0, len(lines), 8):
@@ -885,7 +887,7 @@ def _withdraw(c, p, r, prior, row):
         return c.put("intake_question", _key(p["id"], row["id"]), dict(rest, state=state), prior["rev"])
     # Nobody should be able to finish intake by taking an important question away without showing why.
     items = _items(row.get("sources", []), SOURCES, ("kind",), SOURCE_FIELDS)
-    if prior["importance"] == "high" and all(item["kind"] == "link" for item in items):
+    if prior["importance"] == "high" and all(item["kind"] in ("link", "said") for item in items):
         return "source_required"
     return c.put("intake_question", _key(p["id"], row["id"]), dict(
         prior, state="withdrawn", why=why, settled=_sources(c, p, r["seen"], items) if items else []), prior["rev"])

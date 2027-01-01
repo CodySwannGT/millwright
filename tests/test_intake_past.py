@@ -121,6 +121,22 @@ class Past(Case):
         self.assertEqual(([x["place"] for x in view["past"]["read"]], [x["place"] for x in view["past"]["not_read"]]),
                          (["Merged pull requests of src", "support mailbox"], ["Meeting notes"]))
 
+    def test_a_page_may_rest_on_what_somebody_said_in_a_review(self):
+        self.tasks(0, 1)
+        r, _ = self.repaired()
+        said = dict(kind="said", ref="pull request 14\nof app")
+        for wrong, code in ((dict(said, ref="password: " + shared.FAKE), "credential_text"), (dict(said, ref=7), "invalid_source"), (dict(said, repo="src"), "invalid_source"),
+                            (dict(kind="link", ref="host/pull-14.md"), "invalid_source")):
+            with self.code(code):
+                self.finish(r, files=[self.page(sources=[wrong])])
+        view = self.finish(r, files=[self.page(sources=[said])], questions=[self.ask()])
+        self.assertEqual((view["files"]["src/docs/rules.md"]["changed_sources"], self.c.need("intake", "p")["files"]["src/docs/rules.md"]["sources"]),
+                         ([], [dict(kind="said", ref="pull request 14 of app")]))
+        # It is no proof that settles an important question.
+        self.more(z="1"), self.more(w="1")
+        r, _ = self.repaired("s2")
+        self.assertEqual(self.finish(r, questions=[dict(id="waiver", withdraw="The review says so", sources=[said])])["set_aside"], [dict(id="waiver", why="source_required")])
+
     def test_wrong_lists_of_places_are_refused(self):
         self.tasks(0, 1)
         r, _ = self.repaired()

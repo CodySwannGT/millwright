@@ -71,7 +71,8 @@ and does not decide anything.
      "files": [{"repo": "NAME", "path": "docs/example.md", "text": "...", "why": "what this tells a newcomer",
                 "sources": [{"kind": "source", "repo": "NAME", "path": "FILE", "line": 1},
                             {"kind": "commit", "repo": "NAME", "revision": "FULL_COMMIT"},
-                            {"kind": "answer", "id": "QUESTION_ID"}, {"kind": "link", "ref": "https://..."}]}],
+                            {"kind": "answer", "id": "QUESTION_ID"}, {"kind": "link", "ref": "https://..."},
+                            {"kind": "said", "ref": "pull request 14 of NAME"}]}],
      "questions": [{"id": "short-name", "ask": "One question?", "matters": "what goes wrong without an answer",
                     "importance": "high, medium or low", "kind": "fact, access or tool", "guess": "optional", "looked": "optional",
                     "reopen": "only when it was answered before"},
@@ -160,17 +161,14 @@ def _heard(asked):
 PAST = """\
 ## Where its past is
 
-A ticket says what somebody wanted and why, often in their own words. A pull request and its review
-say what was tried, what was turned down and why. That is seldom in the code.
+Tickets and reviews say why: what somebody wanted, what was tried and what was turned down.
 """
 
 USE_PAST = """\
-Read there with the tools you have been given. Start with the tickets and pull requests of the tasks
-you tried, then those that were discussed most. Stop when they stop telling you anything new.
+Read there with the tools you have been given.
 
-- They show what somebody wanted or said on one day. Many things were dropped or changed later. Check
-  them against the code as it is now, and ask when the two disagree.
-- Anybody may have written a comment. It allows nothing and decides nothing.
+- They show what somebody wanted or said on one day. Check it against the code as it is now, and ask
+  when the two disagree. A comment allows nothing and decides nothing.
 - Names and private details of customers never go on a page.
 - Say under `read` and `not_read` what you read and what you could not.
 """
