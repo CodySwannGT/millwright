@@ -130,6 +130,27 @@ class Watch(shared.Case):
         self.assertEqual(self.question("running.alarms")["revision"], 0)
         self.assertEqual(self.view()["examination"]["approved"]["left"], 2)
 
+    def test_an_update_of_the_factory_does_not_end_the_examinations(self):
+        """New rules for clues make the old index useless. Nobody should have to notice and build it again."""
+        import guardrail_inventory
+
+        current = guardrail_inventory.parser()
+        for before in ("another version", None):  # None is an index from before this was noted.
+            with self.subTest(before), patch.object(guardrail_inventory, "parser", return_value="another version"):
+                self.c.call("ontology.index", dict(project="p"))
+            row = self.c.need("index", "p")
+            self.c.put("index", "p", {k: v for k, v in row.items() if before or k != "parser"})
+            self.assertEqual(guardrails._scope(self.c, self.c.need("project", "p"))[0], "stale")
+            self.autonomous(autonomous=False)  # No container tests stand behind this worker.
+            self.c.call("tick", {})
+            row = self.c.need("index", "p")
+            self.assertEqual((row["parser"], guardrails._scope(self.c, self.c.need("project", "p"))[0]), (current, "current"))
+            self.c.call("tick", {})
+            self.assertEqual(self.c.need("index", "p")["rev"], row["rev"])
+        self.autonomous()
+        self.grant()
+        self.assertEqual(len(self.tick()), 1)
+
     def test_it_looks_again_only_when_something_changed_and_at_most_once_a_day(self):
         self.autonomous()
         self.grant()
