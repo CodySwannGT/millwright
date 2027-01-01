@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import resource
 import signal
 import subprocess
 import sys
@@ -490,6 +491,23 @@ class Host(Machine):
                 self.assertEqual(end.exception.code, 2)
                 self.assertEqual(list(outside.iterdir()), [])
         self.assertEqual({f.name for f in target.iterdir()}, {"folder", "file"})
+
+    def test_a_machine_that_cannot_store_the_job_is_no_failed_session(self):
+        full = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))  # As if the disk were full.
+        code, _, err = self.answer(*self.job(entries=[(tarfile.TarInfo("site/f1"), b"x" * 9000)]), preexec_fn=full)
+        self.assertEqual(code, 75, err)
+        self.assertNotIn(str(self.far), err)
+        self.nothing_left()
+
+    def test_a_damaged_job_is_no_failed_session(self):
+        one, same, below = (tarfile.TarInfo(name) for name in ("f1", "f1", "f1/f2"))
+        head, data = self.job()
+        for what, job in (("no archive", (dict(head, source=600, task=4), b"x" * 604)),
+                          ("the same file twice", self.job(entries=[(one, b"1"), (same, b"2")])),
+                          ("a file below a file", self.job(entries=[(one, b"1"), (below, b"2")]))):
+            with self.subTest(what):
+                self.assertEqual(self.answer(*job)[0], 2)
+        self.assertFalse((self.far / "began").exists())
 
     def test_it_takes_no_more_than_its_slots(self):
         self.settings(slots=1)

@@ -163,7 +163,10 @@ def run(s, head):
         source = exactly(head["source"])
         task = exactly(head["task"])
         (work / "seed").mkdir()
-        unpack(source, work / "seed")
+        try:
+            unpack(source, work / "seed")
+        except (tarfile.TarError, FileExistsError, NotADirectoryError):
+            stop(2, "invalid source")
         (work / "task").write_bytes(task)
         size = head["storage"] // 4096 * 4096
 
@@ -213,7 +216,12 @@ def main():
         return 0
     if head.get("op") != "run":
         stop(2, "invalid job")
-    return run(s, head)
+    try:
+        return run(s, head)
+    except OSError as e:  # A full disk, for example. Python would end with 1, which means that the session failed.
+        stop(75, f"this machine cannot take the job: {e.strerror}")
+    except subprocess.TimeoutExpired:
+        stop(75, "the container service does not answer")
 
 
 if __name__ == "__main__":
