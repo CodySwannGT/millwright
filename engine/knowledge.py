@@ -447,6 +447,7 @@ def search(c, a, *, at=None, given=None):
     idx = c.need("index", project)
     phrase = words(a["query"])
     terms = prose.telling(a["query"], words)
+    near = prose.forms(terms)  # They count as another name does: after the words that somebody used.
     limit = a.get("limit", 12)
     require(type(limit) is int and limit >= 0, "invalid_limit")
     limit = min(100, limit)
@@ -468,8 +469,8 @@ def search(c, a, *, at=None, given=None):
         if kind == "term" and f.get("aliases"):
             names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
             meaning = f.get("meaning", "")
-            if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
-                aliases.setdefault(scope, set()).update(names)
+            if (terms | near) & names or (terms | near).intersection(words(meaning).split()) or prose.named([meaning], terms):
+                aliases.setdefault(scope, set(near)).update(names)
 
     def score(parts, expanded, decision=False):
         tokens = set(" ".join(parts).split())
@@ -481,12 +482,12 @@ def search(c, a, *, at=None, given=None):
 
     facts = []
     for kind, f, scope, parts in candidates:
-        rank = score(parts, aliases.get(scope, set()), kind == "decision")
+        rank = score(parts, aliases.get(scope, near), kind == "decision")
         if rank:
             facts.append(((*rank, kind, f["id"]), dict(type=kind, record=f)))
 
     sources = []
-    expanded = set().union(*aliases.values())
+    expanded = near.union(*aliases.values())
     documents, lines = [], []
     for r in index_rows.read(c, idx):
         (documents if r["kind"] == prose.KIND else lines).append(r)

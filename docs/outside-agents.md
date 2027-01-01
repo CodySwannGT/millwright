@@ -17,7 +17,7 @@ A ticket from a key is an ordinary ticket of the team. It starts by itself when 
 
 No key approves anything, answers for a person, changes a setting or sees another project. The owner's own operations are refused.
 
-What an agent reads here leaves the factory and may stay with its tool. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. A ticket's text, its budget and who works on it are not shown.
+What an agent reads here leaves the factory and may stay with its tool. Passwords and keys are left out of the answers and out of new tickets, as far as they can be recognized. So are signs that nobody can see, because whoever approves a ticket must see all that an agent will read. `left_out` in the answer says so. A ticket's text, its budget and who works on it are not shown.
 
 ## 1. Make a key
 
@@ -40,7 +40,7 @@ It listens on `127.0.0.1:8790`, for programs on the same machine. To reach it fr
 - **A tunnel or a proxy you already trust** that offers HTTPS and passes requests on to `127.0.0.1:8790`.
 - **Its own certificate:** `millwright door --listen 10.0.0.5:8790 --certificate chain.pem --private-key key.pem`. Without one the door refuses every address that others can reach.
 
-Opening an address to the internet is the owner's decision. Prefer a private network when the tool can reach it. Keep the door running with the service manager of the machine, as the same user and with the same `MW_HOME` as the factory. It may be stopped at any time and holds no state.
+Opening an address to the internet is the owner's decision. Prefer a private network when the tool can reach it. Keep the door running with the service manager of the machine, as the same user and with the same `MW_HOME` as the factory. It may be stopped at any time and holds no state. After an update it goes on with the new version of the factory. Restart it at your convenience, so that it also offers what is new in the door itself.
 
 ## 3. Connect
 
@@ -73,7 +73,7 @@ It then finds `projects`, `project_knowledge`, `project_tickets` and, with the r
 curl -sS https://factory.example.com/ask -H "Authorization: Bearer $FACTORY_KEY" -d '{"query":"refunds","project":"web"}'
 ```
 
-`project` can be left out when the key covers only one. Sending the same ticket again gives the same ticket, so a lost answer is no reason not to try again. Errors have a short `error` and often a `message` that says what to do.
+`project` can be left out when the key covers only one. Sending the same ticket again gives the same ticket, so a lost answer is no reason not to try again. That holds after somebody rejected it too. Once the work is done, the same words open a new one. Errors have a short `error` and often a `message` that says what to do.
 
 ## Change or take away
 
@@ -82,14 +82,16 @@ millwright outside.list
 millwright outside.revoke '{"id":"team-chat","expected":REVISION}'
 ```
 
-A key that is taken away is useless at once, without a restart. To change its projects or rights, repeat `outside.allow` with `expected` and without `output`. The place keeps its key. To replace the key, name a new `output`. The old one ends. `expires` ends it at a given time.
+A key that is taken away is useless at once, without a restart. To change its projects or rights, repeat `outside.allow` with `expected` and without `output`. The place keeps its key, and what you do not name stays as it is. To replace the key, name a new `output`. The old one ends. `expires` ends it at a given time in UTC seconds, and `null` takes that end away. A key that has ended never comes back. The place needs a new one.
 
 After a restore from a backup there are no keys. Make new ones. An older version of the factory knows no keys and accepts none. They work again after the next update.
 
 ## What keeps the door safe
 
 - The factory decides about every request anew. The door holds no rights of its own.
-- 60 requests a minute for each key. Keys that nobody gave out share 60 a minute, so guessing cannot keep the factory busy.
-- Requests from a web page are refused unless you name the page with `--origin`.
+- A key that nobody gave out is refused at the door. Guessing starts no work in the factory and takes no turn from those who have a key.
+- 60 requests a minute for each key, and 4 at the same time. One caller from elsewhere gets 16 of the 64 connections, and each ends after 90 seconds.
+- Questions read beside the factory's own work and never hold it up.
+- Requests from a web page are refused unless you name the page with `--origin`. Everybody who opens that page can find the key in it, so do that only for a page of your own.
 - It writes no log of keys, questions or answers. `outside.list` shows when a key was last used.
 - What was learned in a conversation belongs in the factory or the repository. A tool's own memory is a convenience and never the source.
