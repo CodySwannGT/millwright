@@ -252,6 +252,10 @@ def index(c, p):
             if written:
                 found, titles, near = prose.rows(ref, body)
                 rows.extend(found)
+                # Every piece counts once here, and so does a file of code below. Some of both come again line by line.
+                for row in found + titles:
+                    if "near" not in row:
+                        ordinary.add(row["text"])
                 # Headings and committed lessons are also found line by line.
                 if not file.startswith("docs/millwright/"):
                     rows.extend(titles)
@@ -270,9 +274,6 @@ def index(c, p):
                     line,
                 ):
                     rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed", **(dict(near=True) if i in near else {})))
-    for row in rows:
-        if "near" not in row and prose.spoken(row):
-            ordinary.add(row["text"])
     for row in rows:
         if row.pop("near", False):
             # Too many gaps could turn a rule around. Then only the name of the credential is left, to be found by.

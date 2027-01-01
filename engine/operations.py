@@ -85,7 +85,7 @@ ACCESS = {
 }
 
 OUTSIDE = {
-    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,output?,expires?,expected?,approve?}. may is read or tickets",
+    "outside.allow": "Preview or give a place outside its own key {id,projects,may?,source?,output?,expires?,expected?,approve?}. may is read or tickets. source true adds text from documents and code",
     "outside.list": "List the places with a key, what each may do and when it was last used",
     "outside.revoke": "Take away the key of one place {id,expected}",
     "outside.projects": "With such a key: which projects it covers",
