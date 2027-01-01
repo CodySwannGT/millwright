@@ -172,7 +172,8 @@ class Usage:
             if not a.get("start"):
                 continue
             row = found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))
-            if a["started"] > since:
+            # Reading a ticket takes time from the day, and is not another ticket.
+            if a["started"] > since and "prepares" not in a["start"]:
                 row["tickets"].add(a["ticket"])
             end = work.ends(a, at) if a["state"] == "active" else a.get("ended", a["expires"])
             if end > since:
@@ -273,6 +274,8 @@ def reasons(c, p, t, *, admit=True, usage=None, rule=None):
 
 def evidence(c, t):
     """Kept with the attempt: whose yes this work relied on."""
+    if isinstance(t.get("consultation"), dict) and "prepares" in t["consultation"]:
+        return dict(start=dict(project=t["project"], prepares=t["consultation"]["prepares"]))
     if t.get("authorized"):
         return {}
     rule = active(c, t["project"])
@@ -370,6 +373,11 @@ def outlook(c, p, rule):
                 wait_for=dict(sorted(why.items())), outside_authors=dict(outside.most_common(10)))
 
 
+def filling(c, project):
+    import ticket_prepare
+    return ticket_prepare.summary(c, project)
+
+
 def show(c, a):
     require(set(a) <= {"project"}, "invalid_start")
     p = c.need("project", a["project"])
@@ -382,12 +390,12 @@ def show(c, a):
                 **{k: rule[k] for k in NAMES}, agents=crew(c, p),
                 last_day=dict(tickets=len(used["tickets"]), seconds=round(used["seconds"]), cash=used["cash"]),
                 now=outlook(c, p, active(c, p["id"])) if rule["tickets"] != "ask" else None,
-                stopped=stopped(c, rule), meaning=NEXT)
+                stopped=stopped(c, rule), agent=rule.get("agent"), filling=filling(c, p["id"]), meaning=NEXT)
 
 
 def configure(c, a):
     require(c.actor == c.role == "owner", "denied")
-    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "approve", *NAMES}, "invalid_start")
+    require(set(a) <= {"project", "expected", "tickets", "limits", "waiting", "agent", "approve", *NAMES}, "invalid_start")
     p = c.need("project", a["project"])
     before = c.get(KIND, p["id"], {})
     require(type(a.get("expected")) is int and a["expected"] == before.get("rev", 0), "stale_revision")
@@ -397,6 +405,12 @@ def configure(c, a):
             "Tickets on a delivery lane need their own approval.")
     rule = dict(project=p["id"], tickets=a["tickets"], limits=_limits(a.get("limits", {}), before.get("limits", LIMITS)),
                 **{k: _names(a.get(k, before.get(k, []))) for k in NAMES})
+    agent = a["agent"] if "agent" in a else before.get("agent")
+    if agent and ("agent" in a or a["tickets"] != "ask"):
+        import ticket_prepare
+        rule["agent"] = ticket_prepare.validate(c, p["id"], agent)
+    elif agent:
+        rule["agent"] = agent  # Kept for when tickets may start again. It is checked then.
     require(a["tickets"] != "chosen" or rule["ready"], "ready_status_required")
     require(not set(rule["ready"]) & set(rule["hold"]), "status_conflict")
     stamp, routes = now(), before.get("routes", {})
@@ -423,7 +437,9 @@ def configure(c, a):
         return dict(applied=False, **proposal, now=now_open, agents=crew(c, p), meaning=NEXT, approve=approval,
                     effect="Every ticket waits for an approval." if a["tickets"] == "ask" else
                     f"Tickets start without another approval: at most {most['day_tickets']} and "
-                    f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash.")
+                    f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
+                    (" An agent fills in what a ticket leaves out." if rule.get("agent") else
+                     " A ticket that leaves something out waits for somebody to add it."))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.

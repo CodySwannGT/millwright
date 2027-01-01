@@ -185,8 +185,17 @@ def granted(c, project, a):
 
 
 def examines(t):
-    """Whether this advisory work is an examination of the whole project. See guardrail_look."""
+    """Whether this advisory work only reads the project and reports: guardrail_look or ticket_prepare."""
     return isinstance(t.get("consultation"), dict)
+
+
+def prepares(t):
+    """Whether this advisory work gets one ticket ready. See ticket_prepare."""
+    return examines(t) and "prepares" in t["consultation"]
+
+
+def looks(t):
+    return examines(t) and not prepares(t)
 
 
 def look_approved(c, t):

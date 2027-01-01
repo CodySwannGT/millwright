@@ -317,9 +317,13 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
             reasons.append("review_target")
     if t.get("monitor") and not standing.current_advice(c, t):
         reasons.append("outcome_advice_inactive")
-    if standing.examines(t) and not standing.look_approved(c, t):
+    if standing.prepares(t):
+        import ticket_prepare
+        if not ticket_prepare.approved(c, t):
+            reasons.append("prepare_not_approved")
+    elif standing.looks(t) and not standing.look_approved(c, t):
         reasons.append("look_not_approved")
-    elif standing.examines(t) and not t.get("attempt") and standing.look_overtaken(c, t):
+    elif standing.looks(t) and not t.get("attempt") and standing.look_overtaken(c, t):
         reasons.append("look_overtaken")
     if t.get("experiment") and t.get("authorized"):
         trial = c.get("experiment", t["experiment"])
@@ -570,6 +574,7 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("matching check callback")
         else:
             wake.append("ticket or policy change")
+    import ticket_prepare
     return dict(
         ticket=t["id"],
         revision=t["rev"],
@@ -583,6 +588,7 @@ def explain(c, t, preview=False, *, reads=None):
         waits_until=(agents_resting(c, t) or {}).get("until") if {"agent_limit", "agent_stuck"} & set(reasons) else None,
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
+        **ticket_prepare.notes(c, t),
     )
 
 
@@ -798,7 +804,10 @@ def run(c, a):
     c.commit()
     try:
         if t["role"] == "foreman":
-            if standing.examines(t):
+            if standing.prepares(t):
+                import ticket_prepare
+                return ticket_prepare.prepare(c, t, slot)
+            if standing.looks(t):
                 import guardrail_look
                 return guardrail_look.examine(c, t, slot)
             return advise(c, t, slot)
@@ -1493,6 +1502,8 @@ def handle(c, op, a):
             ticket_start.resume(c)
             agent_limit.resume(c)
             ticket_start.fill(c)
+            import ticket_prepare
+            ticket_prepare.schedule(c)
             eligible = []
             reads = _QueueReads(c)
             here = [a for a in reads.active if a["worker"] == "local"]

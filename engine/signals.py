@@ -160,7 +160,8 @@ def http(c, r, path, body=None, key=None, method=None):
     if r.get("auth") == "public":
         require(r["provider"] == "github" and r["origin"] == "https://api.github.com"
                 and body is None and method in (None, "GET")
-                and path.startswith("/repos/" + r["target"] + "/issues?"), "public_read_only")
+                and re.fullmatch("/repos/" + re.escape(r["target"]) + r"/issues(\?.*|/\d+(/comments\?per_page=100)?)", path),
+                "public_read_only")
         headers["Accept"] = "application/vnd.github+json"
     else:
         token = ops.secret(c, r["credential"], "integration:" + r["id"], r["project"])
@@ -311,6 +312,28 @@ def tracked(c, r, *, facts=False):
             require(isinstance(cursor, str) and cursor.strip() and cursor not in seen, "pagination_gap")
             seen.add(cursor)
     raise Error("page_budget")
+
+
+def read_ticket(c, r, key):
+    """One issue as people wrote it, with its latest comments. For the moment only: nothing here is stored."""
+    require("sync" in r["actions"] and r["enabled"], "denied")
+    if r["provider"] == "github":
+        require(re.fullmatch("[0-9]{1,12}", key), "invalid_ticket")
+        base = f"/repos/{r['target']}/issues/{key}"
+        x, notes = http(c, r, base), http(c, r, base + "/comments?per_page=100")
+        rows = [dict(at=n["created_at"], outside=n.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"),
+                     text=n.get("body") or "") for n in notes]
+        return dict(title=x["title"], text=x.get("body") or "", comments=rows[-30:])
+    if r["provider"] == "linear":
+        x = http(c, r, "/graphql", dict(query="query($id:String!){issue(id:$id){title description comments(last:30)"
+                 "{nodes{body createdAt externalUser{id}}}}}", variables=dict(id=key)))["data"]["issue"]
+        rows = [dict(at=n["createdAt"], outside=bool(n.get("externalUser")), text=n["body"]) for n in x["comments"]["nodes"]]
+        return dict(title=x["title"], text=x.get("description") or "", comments=sorted(rows, key=lambda n: n["at"]))
+    require(r["provider"] == "jira" and re.fullmatch("[A-Za-z][A-Za-z0-9_]*-[0-9]+", key), "invalid_ticket")
+    f = http(c, r, f"/rest/api/3/issue/{key}?fields=summary,description,comment")["fields"]
+    rows = [dict(at=n["created"], outside=(n.get("author") or {}).get("accountType") == "customer", text=canonical(n["body"]))
+            for n in (f.get("comment") or {}).get("comments", [])]
+    return dict(title=f["summary"], text=canonical(f.get("description")), comments=rows[-30:])
 
 
 def clean(text, *, limit=500):
@@ -538,7 +561,7 @@ def outbound(r, action, b, key):
     target = r.get("target")
     marker = "mw-" + key
     if action == "notify":
-        text = clean(b["text"])
+        text = clean(b["text"], limit=4000)  # Whoever answers has to see all of the question, and its number at the end.
         thread = b.get("thread")
         if p == "slack":
             payload = dict(channel=r["channel"], text=text, mrkdwn=False, unfurl_links=False)
