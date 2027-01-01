@@ -50,7 +50,7 @@ if (gates / "busy").exists():
         with patch.object(work, "room", return_value=False): return waits(*a, **k)
     work.check_waits = full
 with patch("agents.qualified"), patch("metric_events.host_sample", return_value={"host.load": 0}), patch.object(delivery_scope, "execute", execute):
-    try: answer = c.call("run", dict(ticket=ticket))["state"]
+    try: answer = c.call("recover", {}) and "recovered" if ticket == "recover" else c.call("run", dict(ticket=ticket))["state"]
     except core.Error as e: answer = e.code
     c.commit()
 print(json.dumps(answer))
@@ -89,8 +89,8 @@ class Stacked(unittest.TestCase):
         time.sleep(.5)
 
     def begin(self, n):
-        id = f"t{n}"
-        if not self.look("ticket", id):
+        id = n if n == "recover" else f"t{n}"
+        if n != "recover" and not self.look("ticket", id):
             self.submit(n, f"f{n}")
         p = subprocess.Popen([sys.executable, "-B", "-c", RUN, str(self.root / "home"), str(ROOT / "engine"), id], text=True,
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=dict(os.environ, DOCKER_HOST="unix:///nonexistent"))
@@ -229,6 +229,23 @@ class Stacked(unittest.TestCase):
         self.runs[1].wait()
         self.assertEqual(self.result(2), "stale_base")
         self.assertEqual(self.landed(), (["one"] * 4, 1))
+
+    def test_when_every_process_dies_the_work_goes_on_at_once(self):
+        """Nobody waits for a check that nobody runs any more."""
+        self.begin(1)
+        self.at(1)
+        self.begin(2)
+        self.at(2)
+        for p in self.runs.values():
+            p.kill()
+            p.wait()
+        for n in (1, 2):
+            self.go(n)
+        self.begin("recover")
+        self.assertEqual(self.result("recover"), "recovered")
+        self.assertEqual([self.look("ticket", f"t{n}")["state"] for n in (1, 2)], ["completed"] * 2)
+        self.assertEqual(self.checked(), ["t1", "t2"] * 2)  # Each was cut off once.
+        self.assertEqual(self.landed(), (["two", "two", "one", "one"], 3))
 
     def test_without_room_they_go_one_at_a_time(self):
         (self.gates / "busy").touch()

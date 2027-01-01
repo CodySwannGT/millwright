@@ -1279,6 +1279,12 @@ def recover(c, *, drive=True):
     # Reconcile lost comparisons even when paused or dispatch has first use of the slot.
     economy_trials.reconcile_parents(c)
     recovered = []
+    for x in c.all("attempt") if drive else ():
+        # First end every check whose process is gone. Otherwise one ticket of a project waits for the check of another
+        # one, and that only ends when its own turn to recover comes.
+        t = c.need("ticket", x["ticket"]) if x["state"] == "active" and x.get("automatic") and not x.get("launching") else {}
+        if t.get("state") in ("verifying", "integrating") and not t.get("review_target") and not alive(x["driver"]):
+            interrupt_check(c, t, x, "driver_lost")
     for x in c.all("attempt"):
         x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
         if x["state"] != "active":
