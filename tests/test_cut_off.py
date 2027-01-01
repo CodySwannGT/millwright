@@ -146,8 +146,13 @@ class Going(Case):
                 self.c.db.execute("SAVEPOINT one")
                 sign.write_text(str(time.monotonic_ns() - ago * 10**9))
                 self.offset += later
+                self.c.recheck = float("inf")
                 self.assertEqual(self.again(t)["state"], state)
                 self.assertEqual(sign.exists(), state == "suspended")
+                if state == "suspended":
+                    self.assertLessEqual(self.c.recheck, cut_off.now() + cut_off.BEAT)  # Nothing else says when it has ended.
+                    # Only work that was cut off goes on by itself. For any other, somebody is called at once.
+                    self.assertEqual([cut_off.ending(self.c, dict(t, cause=cause)) for cause in (t["cause"], "checks_failed")], [True, False])
                 self.offset -= later
                 self.c.db.execute("ROLLBACK TO one")
                 self.c.db.execute("RELEASE one")
