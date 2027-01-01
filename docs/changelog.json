@@ -2,6 +2,25 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.61", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "pr-305", "title": "An agent can look up what the factory knows while it works", "body": "Agents find _known.md beside the source with the decisions, words, goals, observations and answers of their project; outside agents ask the same facts with project_knowledge on the read-only MCP server and get no document or code text; the owner asks with millwright ontology ask. Goals and glossary are named in the sharing rule."},
+        {"id": "pr-344", "title": "Only processors that are really idle count as free", "body": "On Linux, time waiting for the disk no longer counts as idle; on a Mac each reading gives its system port reference back. This removes the two known limits of 1.40.58."},
+        {"id": "pr-338", "title": "Fewer wrong clues about a project's tools", "body": "A project's own programs, variables, option values and switched-off rules no longer count as a tool; tools behind options or a starter such as uv run, npx --yes or pnpm --filter are found."},
+        {"id": "pr-348", "title": "A settings file with thousands of rules on one line no longer holds up the factory", "body": "Each line is hashed once instead of once per rule; JSON nested more than 200 levels deep is reported as a gap."},
+        {"id": "pr-270", "title": "An approved agent can examine a project by itself", "body": "guardrail.watch names a profile, a number of looks, a time per look and an end; the agent writes only a report, and each answer is checked against the current source. Advice on a standing outcome now also requires the profile in policy.profiles when that list is set."},
+        {"id": "pr-289", "title": "An agent can fill in what a ticket leaves out", "body": "With agent in start.set, an agent adds the missing scope and checks to tickets that only lack details; what a person wrote stays unless the person says yes to the exact new words; at most three questions per ticket."},
+        {"id": "pr-290", "title": "The factory can ask on the ticket, take the answer there and show the status", "body": "With tell in start.set, questions become tracker comments answered by team members only, and the ticket status follows the work. Off by default."},
+        {"id": "pr-294", "title": "Short forms such as e2e no longer make a title look like a key", "body": "e2e, b2b, a11y, i18n, k8s and similar forms count as words in titles and source."},
+        {"id": "pr-372", "title": "An unchanged tracker issue is read even when another version kept its title differently", "body": "A title 1.40.58 stored as a note no longer stops the tracker with conflicting_revision; the ticket takes its real title and needs its approval again."},
+        {"id": "pr-335", "title": "When this machine is full, a session can run on another one", "body": "worker.reach adds a machine the owner names per project; only the closed session goes out, no credential of the factory; a lost machine returns the ticket without costing a try."},
+        {"id": "pr-339", "title": "When this machine has no room for a check, the check can run on another one", "body": "A separate permission with three yeses; the same commands in the same pinned container without network; taking the permission away makes the factory check again."},
+        {"id": "pr-353", "title": "On Linux, the browser of a check no longer loads the machine's graphics drivers", "body": "VK_ICD_FILENAMES keeps the machine's Vulkan drivers out; WebGL still works; nothing changes on a Mac."},
+        {"id": "release-1.40.60", "title": "1.40.60 stopped at verification and was not published", "body": "1.40.60 was merged and stopped at the release's coverage check before anything was drafted: four ticket-voice tests ran under provider classes where the check, which reads the test files without running them, could not list them. 1.40.61 defines those tests in their classes and adds a test that compares the listed and run tests of every module. No product file changes."}
+      ]
+    },
+    {
       "version":"1.40.60", "date":"2027-01-01",
       "audience":"operators",
       "changes":[
