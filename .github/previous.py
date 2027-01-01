@@ -387,7 +387,13 @@ def source(root, old, published):
     run("git", "-C", repo, "fetch", "-q", "--depth", "1", SOURCE.as_uri(), "HEAD:refs/heads/candidate")
     diff = ("git", "-C", repo, "diff", "--no-ext-diff", "--no-textconv", "--no-renames")
     paths = run(*diff, "--name-only", "-z", "main", "candidate", "--").split("\0")[:-1]
+    require(paths, "nothing changed since the published version")
     patch = subprocess.run([*diff, "--binary", "main", "candidate", "--"], stdout=subprocess.PIPE, check=True, timeout=120)
+    try:
+        patch = patch.stdout.decode()
+    except UnicodeDecodeError as error:
+        before = patch.stdout[:error.start].rpartition(b"\ndiff --git ")[2].partition(b"\n")[0].decode(errors="replace")
+        raise AssertionError("not UTF-8, so a release could not hand it over: " + before) from None
     take = client(old, root / "source")
     take("setup")
     take("project.adopt", id="source", repos={"app": str(repo)}, policy={"static_only": True})
@@ -406,8 +412,9 @@ def source(root, old, published):
         require(error.args[0][1:] == ("run", "private_file", 1, "planted.txt"), error.args)
     else:
         raise AssertionError("the published program took in a planted credential")
+    print("The published program refused a planted credential", flush=True)
     try:
-        commit("Take in this source", paths, patch.stdout.decode())
+        commit("Take in this source", paths, patch)
     except AssertionError as error:
         _, _, reason, _, message = error.args[0]
         print(f"::error::The published program refuses this source ({reason}): {message}. A release would stop here. Change what "
