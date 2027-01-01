@@ -1570,11 +1570,14 @@ pub fn tracker(
         let source = dig(&json!([item(route, "project")?, format!("{rid}/{number}")]))?;
         let link = c.get("source", &source)?.unwrap_or_else(|| json!({}));
         let ticket = get(&link, "ticket", &Value::Null)?;
-        let ticket = if py::truthy(ticket) { ticket.clone() } else { json!("") };
+        let ticket = if py::truthy(ticket) {
+            ticket.clone()
+        } else {
+            json!("")
+        };
         let t = c.get_value("ticket", &ticket)?.unwrap_or_else(|| json!({}));
         require(
-            py::truthy(get(&t, "own_issue", &Value::Null)?)
-                && item(&t, "state")? == "completed",
+            py::truthy(get(&t, "own_issue", &Value::Null)?) && item(&t, "state")? == "completed",
             "github_denied",
             "",
         )?;

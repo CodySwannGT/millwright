@@ -64,18 +64,27 @@ pub fn own(t: &Value) -> Result<bool, Error> {
         }
     }
     let source = at(t, "source")?;
-    Ok(ticket_start::FACTORY.iter().chain([OUTSIDE].iter()).any(|s| py::eq(source, &json!(s)))
+    Ok(ticket_start::FACTORY
+        .iter()
+        .chain([OUTSIDE].iter())
+        .any(|s| py::eq(source, &json!(s)))
         || truthy(get(t, "episode")?))
 }
 
 /// `missing(t, rule)`: a ticket of the factory's own that has no issue yet, and may get one.
 pub fn missing(t: &Value, rule: &Value) -> Result<bool, Error> {
     let tell = at(rule, "tell")?;
-    if !truthy(py::get_opt(tell, "open")?.unwrap_or(&Value::Null)) || !own(t)? || truthy(get(t, "external")?) {
+    if !truthy(py::get_opt(tell, "open")?.unwrap_or(&Value::Null))
+        || !own(t)?
+        || truthy(get(t, "external")?)
+    {
         return Ok(false);
     }
     let state = at(t, "state")?;
-    Ok(!ticket_start::LANDED.iter().chain(["superseded"].iter()).any(|s| py::eq(state, &json!(s))))
+    Ok(!ticket_start::LANDED
+        .iter()
+        .chain(["superseded"].iter())
+        .any(|s| py::eq(state, &json!(s))))
 }
 
 /// `writable(c, p)`: the project's lists that the factory may read and write, the trusted ones
@@ -100,7 +109,10 @@ pub fn writable(c: &Store, p: &Value) -> Result<Vec<Value>, Error> {
             for a in &actions {
                 py::hashable(a)?;
             }
-            if ["sync", "issue"].iter().all(|w| actions.iter().any(|a| a == *w)) {
+            if ["sync", "issue"]
+                .iter()
+                .all(|w| actions.iter().any(|a| a == *w))
+            {
                 found.push(r);
             }
         }
@@ -110,10 +122,16 @@ pub fn writable(c: &Store, p: &Value) -> Result<Vec<Value>, Error> {
 
 /// `_named(tell)`: the lists of which the owner said that not everybody can read them.
 fn named(tell: &Value) -> Result<Vec<Value>, Error> {
-    let open = if truthy(tell) { py::get_opt(tell, "open")? } else { None };
+    let open = if truthy(tell) {
+        py::get_opt(tell, "open")?
+    } else {
+        None
+    };
     match open {
         Some(Value::Object(o)) => {
-            let lists = o.get("private_lists").ok_or_else(|| Error::raised("KeyError"))?;
+            let lists = o
+                .get("private_lists")
+                .ok_or_else(|| Error::raised("KeyError"))?;
             py::iterate(lists)
         }
         _ => Ok(Vec::new()),
@@ -154,11 +172,22 @@ pub fn valid(value: &Value) -> bool {
         return false;
     };
     let mut seen = std::collections::BTreeSet::new();
-    !lists.is_empty() && lists.iter().all(|x| x.as_str().is_some_and(|x| seen.insert(x)))
+    !lists.is_empty()
+        && lists
+            .iter()
+            .all(|x| x.as_str().is_some_and(|x| seen.insert(x)))
 }
 
 fn dumps(v: &Value) -> String {
-    py::dumps(v, &Dumps { indent: None, sort_keys: false, compact: false, unicode: false })
+    py::dumps(
+        v,
+        &Dumps {
+            indent: None,
+            sort_keys: false,
+            compact: false,
+            unicode: false,
+        },
+    )
 }
 
 /// `check(c, project, tell)`: only the owner can know who reads a list in Linear or Jira. Each is
@@ -184,11 +213,17 @@ pub fn check(c: &Store, project: &Value, tell: &Value) -> Result<(), Error> {
     for x in &sorted {
         names.push(text(x)?.to_string());
     }
-    let joined = if names.is_empty() { "this project has none".to_string() } else { names.join(", ") };
+    let joined = if names.is_empty() {
+        "this project has none".to_string()
+    } else {
+        names.join(", ")
+    };
     require(
         said.iter().all(|x| lists.iter().any(|l| py::eq(l, x))),
         "unknown_list",
-        &format!("private_lists takes lists in Linear or Jira that the factory may write to: {joined}."),
+        &format!(
+            "private_lists takes lists in Linear or Jira that the factory may write to: {joined}."
+        ),
     )?;
     let left = unnamed(c, project, tell)?;
     if !left.is_empty() {
@@ -245,7 +280,11 @@ fn list(c: &Store, t: &Value) -> Result<Value, Error> {
 /// The ticket that a noticed one came from, or `{}`.
 fn origin_of(c: &Store, t: &Value) -> Result<Value, Error> {
     let noticed = get(t, "noticed_in")?;
-    let key = if truthy(noticed) { noticed.clone() } else { json!("") };
+    let key = if truthy(noticed) {
+        noticed.clone()
+    } else {
+        json!("")
+    };
     Ok(c.get_value("ticket", &key)?.unwrap_or_else(|| json!({})))
 }
 
@@ -266,46 +305,75 @@ fn isdigit(s: &str) -> Result<bool, Error> {
 /// nobody is called by name.
 fn words(c: &Store, t: &Value) -> Result<String, Error> {
     let instructions = get(t, "instructions")?;
-    let mut said = if truthy(instructions) { text(instructions)?.to_string() } else { String::new() };
+    let mut said = if truthy(instructions) {
+        text(instructions)?.to_string()
+    } else {
+        String::new()
+    };
     let source = at(t, "source")?;
     let mut lead;
     if py::eq(source, &json!(ticket_notice::SOURCE)) {
         let origin = origin_of(c, t)?;
         let mut number = if py::eq(&noticed_route(c, t)?, at(&list(c, t)?, "id")?) {
             let external = text(at(&origin, "external")?)?;
-            external.split_once('/').ok_or_else(|| Error::raised("IndexError"))?.1.to_string()
+            external
+                .split_once('/')
+                .ok_or_else(|| Error::raised("IndexError"))?
+                .1
+                .to_string()
         } else {
             String::new()
         };
         if isdigit(&number)? {
             number = format!("#{number}");
         }
-        said = said.split_once("\n\n").map(|(_, rest)| rest.to_string()).unwrap_or_default();
+        said = said
+            .split_once("\n\n")
+            .map(|(_, rest)| rest.to_string())
+            .unwrap_or_default();
         lead = format!(
             "An agent noticed this while it worked on {}.",
-            if number.is_empty() { "another ticket" } else { &number }
+            if number.is_empty() {
+                "another ticket"
+            } else {
+                &number
+            }
         );
     } else if py::eq(source, &json!(OUTSIDE)) {
         let empty = json!({});
         let by = py::get_opt(t, "opened_by")?.unwrap_or(&empty);
-        let place = py::get_opt(by, "place")?.cloned().unwrap_or(json!("outside"));
+        let place = py::get_opt(by, "place")?
+            .cloned()
+            .unwrap_or(json!("outside"));
         lead = format!("This was opened from {}.", text(&place)?);
         let link = py::get_opt(by, "link")?.unwrap_or(&Value::Null);
         if truthy(link) {
             lead += &format!(" {}", text(at(by, "link")?)?);
         }
     } else {
-        lead = if truthy(get(t, "episode")?) { "An alert opened this." } else { "The factory opened this." }.to_string();
+        lead = if truthy(get(t, "episode")?) {
+            "An alert opened this."
+        } else {
+            "The factory opened this."
+        }
+        .to_string();
     }
     let stripped = py::strip(&said).to_string();
     let said = if !stripped.is_empty() {
         stripped
     } else {
         let value = at(t, "value")?;
-        if !py::eq(value, at(t, "title")?) { text(value)?.to_string() } else { String::new() }
+        if !py::eq(value, at(t, "title")?) {
+            text(value)?.to_string()
+        } else {
+            String::new()
+        }
     };
     lead += " It goes on by itself as far as it may. To stop it, close this issue.";
-    let (mut said, lead) = (said.replace('@', "@\u{200b}"), lead.replace('@', "@\u{200b}"));
+    let (mut said, lead) = (
+        said.replace('@', "@\u{200b}"),
+        lead.replace('@', "@\u{200b}"),
+    );
     let room = LONGEST as i64 - lead.chars().count() as i64;
     if said.chars().count() as i64 > room {
         // A negative room counts from the end, as a slice does.
@@ -313,7 +381,11 @@ fn words(c: &Store, t: &Value) -> Result<String, Error> {
         let cut = if room < 0 { (n + room).max(0) } else { room } as usize;
         said = said.chars().take(cut).collect::<String>() + "… (The rest is in the factory.)";
     }
-    Ok([said, lead].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join("\n\n"))
+    Ok([said, lead]
+        .into_iter()
+        .filter(|x| !x.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n\n"))
 }
 
 fn failed(f: signals::Failed) -> Error {
@@ -324,18 +396,36 @@ fn failed(f: signals::Failed) -> Error {
 /// noticed may be a security hole.
 pub fn open_one(c: &mut Store, t: &Value) -> Result<i64, Error> {
     let tid = text(at(t, "id")?)?.to_string();
-    let row = c.get(ticket_voice::KIND, &tid)?.unwrap_or_else(|| json!({}));
-    let turned_down = py::get_opt(&row, "turned_down")?.cloned().unwrap_or(json!(0));
+    let row = c
+        .get(ticket_voice::KIND, &tid)?
+        .unwrap_or_else(|| json!({}));
+    let turned_down = py::get_opt(&row, "turned_down")?
+        .cloned()
+        .unwrap_or(json!(0));
     let tries = py::get_opt(&row, "tries")?.cloned().unwrap_or(json!(0));
     if truthy(get(&row, "issue")?) {
         // It was sent. The next complete read of the list shows it. It is never sent again while
         // that is open.
         let sent = c.need_value("effect", at(&row, "issue")?)?;
-        let sync = c.get_value("sync", at(&sent, "route")?)?.unwrap_or_else(|| json!({}));
+        let sync = c
+            .get_value("sync", at(&sent, "route")?)?
+            .unwrap_or_else(|| json!({}));
         let updated = py::get_opt(&sync, "updated")?.cloned().unwrap_or(json!(0));
         let late = py::lt(&py::add(at(&sent, "updated")?, &json!(UNSEEN))?, &updated)?;
-        let problem = if late { json!("issue_not_seen") } else { Value::Null };
-        ticket_voice::save(c, t, fields([("next", json!(now() + UNSEEN)), ("tries", tries), ("problem", problem)]))?;
+        let problem = if late {
+            json!("issue_not_seen")
+        } else {
+            Value::Null
+        };
+        ticket_voice::save(
+            c,
+            t,
+            fields([
+                ("next", json!(now() + UNSEEN)),
+                ("tries", tries),
+                ("problem", problem),
+            ]),
+        )?;
         return Ok(0);
     }
     let r = list(c, t)?;
@@ -351,13 +441,19 @@ pub fn open_one(c: &mut Store, t: &Value) -> Result<i64, Error> {
         // A whole company can read an "internal" one, and GitHub calls that private too.
         let path = format!("/repos/{}", text(at(&r, "target")?)?);
         let seen = signals::http(c, &r, &path, None, None, None).map_err(failed)?;
-        let visibility = py::get_opt(&seen, "visibility")?.cloned().unwrap_or(Value::Null);
+        let visibility = py::get_opt(&seen, "visibility")?
+            .cloned()
+            .unwrap_or(Value::Null);
         require(visibility == "private", "list_not_private", "")?;
     } else {
         let rule = c.need_value(ticket_start::KIND, at(t, "project")?)?;
         let tell = get(&rule, "tell")?;
         let id = at(&r, "id")?;
-        require(named(tell)?.iter().any(|x| py::eq(x, id)), "list_not_named", "")?;
+        require(
+            named(tell)?.iter().any(|x| py::eq(x, id)),
+            "list_not_named",
+            "",
+        )?;
     }
     let key = json!(dig(&json!([at(t, "id")?, turned_down]))?);
     let eid = signals::effect(c, &r, &json!("issue"), &key)?;
@@ -376,18 +472,35 @@ pub fn open_one(c: &mut Store, t: &Value) -> Result<i64, Error> {
     let body = json!({"title": at(&kept, "title")?, "text": at(&kept, "text")?});
     let sent = signals::send(c, &r, &json!("issue"), &key, &body, None)?;
     let reason = py::get_opt(&sent, "reason")?.cloned().unwrap_or(json!(""));
-    if py::eq(at(&sent, "state")?, &json!("uncertain")) && REFUSED.fullmatch(text(&reason)?).is_some() {
+    if py::eq(at(&sent, "state")?, &json!("uncertain"))
+        && REFUSED.fullmatch(text(&reason)?).is_some()
+    {
         c.delete(KIND, &eid)?;
         let more = py::add(&turned_down, &json!(1))?;
         ticket_voice::save(c, t, fields([("turned_down", more)]))?;
     }
-    let reason = py::get_opt(&sent, "reason")?.cloned().unwrap_or(Value::Null);
-    let why = if truthy(&reason) { text(&reason)?.to_string() } else { "issue_not_opened".to_string() };
-    require(!py::eq(at(&sent, "state")?, &json!("retry")) && c.get(KIND, &eid)?.is_some(), &why, "")?;
+    let reason = py::get_opt(&sent, "reason")?
+        .cloned()
+        .unwrap_or(Value::Null);
+    let why = if truthy(&reason) {
+        text(&reason)?.to_string()
+    } else {
+        "issue_not_opened".to_string()
+    };
+    require(
+        !py::eq(at(&sent, "state")?, &json!("retry")) && c.get(KIND, &eid)?.is_some(),
+        &why,
+        "",
+    )?;
     ticket_voice::save(
         c,
         t,
-        fields([("issue", json!(eid)), ("tries", json!(0)), ("problem", Value::Null), ("next", json!(now() + UNSEEN))]),
+        fields([
+            ("issue", json!(eid)),
+            ("tries", json!(0)),
+            ("problem", Value::Null),
+            ("next", json!(now() + UNSEEN)),
+        ]),
     )?;
     Ok(used)
 }
@@ -401,12 +514,21 @@ fn fields<const N: usize>(pairs: [(&str, Value); N]) -> Map<String, Value> {
 ///
 /// The tracker named the issue when it was opened. Only if that answer was lost, the first one
 /// with the mark counts.
-pub fn found(c: &Store, r: &Value, key: &Value, body: &str) -> Result<Option<(Value, Value)>, Error> {
+pub fn found(
+    c: &Store,
+    r: &Value,
+    key: &Value,
+    body: &str,
+) -> Result<Option<(Value, Value)>, Error> {
     for m in MARK.finditer(body) {
         let mark = m.get(1).to_string();
         let row = c.get(KIND, &mark)?.unwrap_or_else(|| json!({}));
         let ticket = get(&row, "ticket")?;
-        let ticket = if truthy(ticket) { ticket.clone() } else { json!("") };
+        let ticket = if truthy(ticket) {
+            ticket.clone()
+        } else {
+            json!("")
+        };
         let Some(t) = c.get_value("ticket", &ticket)?.filter(truthy) else {
             continue;
         };
@@ -427,8 +549,19 @@ pub fn found(c: &Store, r: &Value, key: &Value, body: &str) -> Result<Option<(Va
 /// `connect(c, t, row, external)`: from now on it is a ticket like any other. What it has to say
 /// can be said at once.
 pub fn connect(c: &mut Store, t: &Value, row: &Value, external: &Value) -> Result<Value, Error> {
-    ticket_voice::save(c, t, fields([("next", json!(0)), ("tries", json!(0)), ("problem", Value::Null)]))?;
-    let mut data = t.as_object().cloned().ok_or_else(|| Error::raised("TypeError"))?;
+    ticket_voice::save(
+        c,
+        t,
+        fields([
+            ("next", json!(0)),
+            ("tries", json!(0)),
+            ("problem", Value::Null),
+        ]),
+    )?;
+    let mut data = t
+        .as_object()
+        .cloned()
+        .ok_or_else(|| Error::raised("TypeError"))?;
     data.insert("external".into(), external.clone());
     data.insert("own_issue".into(), at(row, "id")?.clone());
     let id = text(at(t, "id")?)?.to_string();
@@ -443,7 +576,10 @@ fn bare(s: &str) -> String {
         from = m.end();
     }
     kept += &s[from..];
-    casefold(&kept).chars().filter(|&ch| is_word(ch) && ch != '_').collect()
+    casefold(&kept)
+        .chars()
+        .filter(|&ch| is_word(ch) && ch != '_')
+        .collect()
 }
 
 /// `edited(r, body, row)`: whether somebody changed the text before the factory read it for the
@@ -461,7 +597,8 @@ pub fn edited(r: &Value, body: &str, row: &Value) -> Result<bool, Error> {
 /// `close(c, r, key)`: in Linear and Jira the status closes it. On GitHub a label does not.
 /// Asking twice does no harm.
 pub fn close(c: &mut Store, r: &Value, key: &str) -> Result<Value, Error> {
-    let number = crate::pylib::http_client::py_int(key).ok_or_else(|| Error::raised("ValueError"))?;
+    let number =
+        crate::pylib::http_client::py_int(key).ok_or_else(|| Error::raised("ValueError"))?;
     let path = format!("/repos/{}/issues/{number}", py::str(at(r, "target")?));
     signals::http(c, r, &path, Some(&closed()), None, Some("PATCH")).map_err(failed)
 }
@@ -602,11 +739,19 @@ c.close()
             ("jira", "not json", "x"),
         ] {
             let r = json!({"provider": provider});
-            got.push(show(edited(&r, body, &json!({"text": text})).map(Value::Bool)));
+            got.push(show(
+                edited(&r, body, &json!({"text": text})).map(Value::Bool),
+            ));
         }
         assert_eq!(want, got);
         let text = Value::Array(got).to_string();
-        for seen in ["#42", "list_not_named", "unknown_list", "@\u{200b}", "(The rest is in the factory.)"] {
+        for seen in [
+            "#42",
+            "list_not_named",
+            "unknown_list",
+            "@\u{200b}",
+            "(The rest is in the factory.)",
+        ] {
             assert!(text.contains(seen), "{seen}: {text}");
         }
     }

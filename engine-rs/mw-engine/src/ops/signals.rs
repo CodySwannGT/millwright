@@ -1598,7 +1598,8 @@ fn sync_pages(
                 let Value::String(body) = &row.body else {
                     return Err(Error::raised("TypeError").into());
                 };
-                super::ticket_issue::edited(r, body, sent)? || !py::eq(at(t, "title")?, &json!(title))
+                super::ticket_issue::edited(r, body, sent)?
+                    || !py::eq(at(t, "title")?, &json!(title))
             }
             _ => false,
         };
@@ -1682,7 +1683,9 @@ fn sync_pages(
             // While an issue says what the factory wrote there, nobody has asked for anything else.
             let said = py::truthy(get(&t, "own_issue")?)
                 && !body_changed
-                && !t.as_object().is_some_and(|m| m.contains_key("tracker_body_hash"));
+                && !t
+                    .as_object()
+                    .is_some_and(|m| m.contains_key("tracker_body_hash"));
             if !said {
                 fields["tracker_body_hash"] = json!(body_hash);
             }
@@ -1698,14 +1701,18 @@ fn sync_pages(
             // The factory's account may look like a stranger's. It opened this one.
             let marks = py::iterate(at(fact, "marks")?)?;
             let unmoved = super::ticket_voice::unmoved(c, &t, &marks)?;
-            let m = fact.as_object_mut().ok_or_else(|| Error::raised("AttributeError"))?;
+            let m = fact
+                .as_object_mut()
+                .ok_or_else(|| Error::raised("AttributeError"))?;
             m.insert("outside".into(), json!(false));
             m.insert("own".into(), json!(true));
             m.insert("unmoved".into(), json!(unmoved));
         }
         let seen_now = match rule {
             Some(rule) => {
-                let fact = fact_now.clone().ok_or_else(|| Error::raised("IndexError"))?;
+                let fact = fact_now
+                    .clone()
+                    .ok_or_else(|| Error::raised("IndexError"))?;
                 let mut ours = |marks: &[Value]| super::ticket_voice::placed(c, &t, r, marks);
                 Some(super::ticket_start::observe(
                     rule,
@@ -2013,21 +2020,32 @@ pub fn plain(node: &Value) -> Result<String, Error> {
     let attrs = m.get("attrs").filter(|v| py::truthy(v)).unwrap_or(&empty);
     let kind = m.get("type").unwrap_or(&NONE);
     if kind == "blockquote" {
-        return Ok(py::splitlines(&inner).into_iter().map(|line| format!("> {line}\n")).collect());
+        return Ok(py::splitlines(&inner)
+            .into_iter()
+            .map(|line| format!("> {line}\n"))
+            .collect());
     }
     let own_text = m.get("text").unwrap_or(&NONE);
     let own = if py::truthy(own_text) {
-        own_text.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string()
+        own_text
+            .as_str()
+            .ok_or_else(|| Error::raised("TypeError"))?
+            .to_string()
     } else if kind == "hardBreak" {
         "\n".to_string()
     } else {
         let Value::Object(a) = attrs else {
             return Err(Error::raised("AttributeError"));
         };
-        let said = a.get("text").filter(|v| py::truthy(v)).or_else(|| a.get("url").filter(|v| py::truthy(v)));
+        let said = a
+            .get("text")
+            .filter(|v| py::truthy(v))
+            .or_else(|| a.get("url").filter(|v| py::truthy(v)));
         said.map(py::str).unwrap_or_default()
     };
-    let end = ["paragraph", "heading", "codeBlock", "tableRow"].iter().any(|k| kind == *k);
+    let end = ["paragraph", "heading", "codeBlock", "tableRow"]
+        .iter()
+        .any(|k| kind == *k);
     Ok(own + &inner + if end { "\n" } else { "" })
 }
 

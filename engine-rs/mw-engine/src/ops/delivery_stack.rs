@@ -51,7 +51,9 @@ pub fn mark(cid: &Value) -> Result<String, Error> {
 /// active.
 pub fn landed(c: &Store, cid: &Value) -> Result<bool, Error> {
     let cand = c.need_value("candidate", cid)?;
-    let d = c.get_value("deployment", at(&cand, "project")?)?.unwrap_or_else(|| json!({}));
+    let d = c
+        .get_value("deployment", at(&cand, "project")?)?
+        .unwrap_or_else(|| json!({}));
     let active = get(&d, "active")?;
     if !truthy(active) {
         return Ok(false);
@@ -71,7 +73,11 @@ pub fn standing(c: &Store, cid: &Value) -> Result<bool, Error> {
         return Ok(false);
     }
     let state = at(&t, "state")?;
-    if !OPEN.iter().any(|s| state == *s) || truthy(get(&t, "hold")?) || !truthy(&x) || !work::working(&x)? {
+    if !OPEN.iter().any(|s| state == *s)
+        || truthy(get(&t, "hold")?)
+        || !truthy(&x)
+        || !work::working(&x)?
+    {
         return Ok(false);
     }
     let checked = get(&proof, "state")?;
@@ -119,7 +125,9 @@ pub fn apart(c: &Store, cid: &Value) -> Result<bool, Error> {
     if !truthy(&plan) || truthy(get(&plan, "remote")?) {
         return Ok(false);
     }
-    let environment = py::get_opt(&plan, "environment")?.cloned().unwrap_or(json!({}));
+    let environment = py::get_opt(&plan, "environment")?
+        .cloned()
+        .unwrap_or(json!({}));
     if get(&environment, "adapter")? == "orchard" {
         return Ok(false);
     }
@@ -161,36 +169,64 @@ fn merged(base: &Value, fields: Value) -> Value {
 }
 
 /// `assumed(c, cand)`: as if every ticket below had landed. Nothing of this is kept.
-pub fn assumed<R>(c: &mut Store, cand: &Value, f: impl FnOnce(&mut Store) -> Result<R, Error>) -> Result<R, Error> {
+pub fn assumed<R>(
+    c: &mut Store,
+    cand: &Value,
+    f: impl FnOnce(&mut Store) -> Result<R, Error>,
+) -> Result<R, Error> {
     let rows = below(c, cand)?;
     if rows.is_empty() {
         return f(c);
     }
-    c.db().execute_batch("savepoint assumed").map_err(py::sql_error)?;
+    c.db()
+        .execute_batch("savepoint assumed")
+        .map_err(py::sql_error)?;
     let outcome = (|| {
         for x in &rows {
             let p = c.need_value("project", at(x, "project")?)?;
             let t = c.need_value("ticket", at(x, "ticket")?)?;
             let manifest = delivery::recipe(c, x, &p, &t, false)?.1;
             let pid = text(at(&p, "id")?)?.to_string();
-            let d = c.get("deployment", &pid)?.unwrap_or_else(|| json!({"sequence": 0}));
+            let d = c
+                .get("deployment", &pid)?
+                .unwrap_or_else(|| json!({"sequence": 0}));
             let id = mark(at(x, "id")?)?;
-            put(c, "release", &id, json!({"project": pid, "manifest": manifest, "state": "active"}))?;
+            put(
+                c,
+                "release",
+                &id,
+                json!({"project": pid, "manifest": manifest, "state": "active"}),
+            )?;
             let sequence = py::add(at(&d, "sequence")?, &json!(1))?;
-            put(c, "deployment", &pid, merged(&d, json!({"active": id, "pending": null, "sequence": sequence})))?;
+            put(
+                c,
+                "deployment",
+                &pid,
+                merged(
+                    &d,
+                    json!({"active": id, "pending": null, "sequence": sequence}),
+                ),
+            )?;
             let xid = text(at(x, "id")?)?.to_string();
             let pr = c.get("pr", &xid)?.unwrap_or_else(|| json!({}));
             put(
                 c,
                 "pr",
                 &xid,
-                merged(&pr, json!({"project": pid, "ticket": at(x, "ticket")?, "pins": at(x, "pins")?, "state": "landed"})),
+                merged(
+                    &pr,
+                    json!({"project": pid, "ticket": at(x, "ticket")?, "pins": at(x, "pins")?, "state": "landed"}),
+                ),
             )?;
         }
         f(c)
     })();
-    c.db().execute_batch("rollback to assumed").map_err(py::sql_error)?;
-    c.db().execute_batch("release assumed").map_err(py::sql_error)?;
+    c.db()
+        .execute_batch("rollback to assumed")
+        .map_err(py::sql_error)?;
+    c.db()
+        .execute_batch("release assumed")
+        .map_err(py::sql_error)?;
     outcome
 }
 
@@ -205,7 +241,11 @@ pub fn foreseen(
     history: &Value,
 ) -> Result<Value, Error> {
     let previous = at(manifest, "previous")?;
-    let previous = if truthy(previous) { previous.clone() } else { json!("") };
+    let previous = if truthy(previous) {
+        previous.clone()
+    } else {
+        json!("")
+    };
     let previous = c.get_value("release", &previous)?;
     let on = get(cand, "on")?;
     let Some(previous) = previous.filter(|p| truthy(on) && truthy(p)) else {
@@ -214,7 +254,12 @@ pub fn foreseen(
     if !py::eq(at(at(&previous, "manifest")?, "candidate")?, on) {
         return Ok(Value::Null);
     }
-    key(t, spec, &merged(manifest, json!({"previous": mark(on)?})), history)
+    key(
+        t,
+        spec,
+        &merged(manifest, json!({"previous": mark(on)?})),
+        history,
+    )
 }
 
 /// `settle(c, cand)`: bind the result to the release that is really there now. False if what was
@@ -229,14 +274,29 @@ pub fn settle(c: &mut Store, cand: &Value) -> Result<bool, Error> {
     if py::eq(at(&run, "key")?, &real) {
         return Ok(true);
     }
-    if !py::eq(at(&run, "key")?, &foreseen(c, cand, &t, &spec, &manifest, &history)?) {
+    if !py::eq(
+        at(&run, "key")?,
+        &foreseen(c, cand, &t, &spec, &manifest, &history)?,
+    ) {
         return Ok(false);
     }
     let mut fields = Map::new();
     fields.insert("key".into(), real);
-    fields.insert("manifest".into(), merged(at(&run, "manifest")?, json!({"previous": at(&manifest, "previous")?})));
-    fields.insert("evidence".into(), json!(py::iterate(at(&run, "evidence")?)?));
-    fields.insert("foreseen".into(), json!({"key": at(&run, "key")?, "on": at(cand, "on")?}));
+    fields.insert(
+        "manifest".into(),
+        merged(
+            at(&run, "manifest")?,
+            json!({"previous": at(&manifest, "previous")?}),
+        ),
+    );
+    fields.insert(
+        "evidence".into(),
+        json!(py::iterate(at(&run, "evidence")?)?),
+    );
+    fields.insert(
+        "foreseen".into(),
+        json!({"key": at(&run, "key")?, "on": at(cand, "on")?}),
+    );
     let mut bound = merged(&run, Value::Object(fields));
     if truthy(at(&run, "passed")?) {
         // The first seal names the key that was foreseen. It stays in the evidence.
@@ -293,8 +353,22 @@ c.close()
 "#;
 
     const CANDS: [&str; 16] = [
-        "c0", "c1", "c2", "c3", "c4", "held", "failed", "gone", "waiting", "landing", "on-failed",
-        "remote", "orchard", "noplan", "review", "moved",
+        "c0",
+        "c1",
+        "c2",
+        "c3",
+        "c4",
+        "held",
+        "failed",
+        "gone",
+        "waiting",
+        "landing",
+        "on-failed",
+        "remote",
+        "orchard",
+        "noplan",
+        "review",
+        "moved",
     ];
 
     #[test]
@@ -328,17 +402,32 @@ c.close()
             got.push(show(mark(&id).map(Value::String)));
             got.push(show(landed(&c, &id).map(Value::Bool)));
             got.push(show(standing(&c, &id).map(Value::Bool)));
-            got.push(show(below(&c, &x).and_then(|rows| {
-                rows.iter().map(|y| Ok(at(y, "id")?.clone())).collect::<Result<Vec<_>, Error>>()
-            }).map(Value::Array)));
+            got.push(show(
+                below(&c, &x)
+                    .and_then(|rows| {
+                        rows.iter()
+                            .map(|y| Ok(at(y, "id")?.clone()))
+                            .collect::<Result<Vec<_>, Error>>()
+                    })
+                    .map(Value::Array),
+            ));
             got.push(show(waits(&c, &x).map(Value::Bool)));
             got.push(show(apart(&c, &id).map(Value::Bool)));
             for attempt in ["x-c1", "x-waiting"] {
-                got.push(show(base(&c, &json!({"on": i}), &json!(attempt)).map(|v| v.unwrap_or(Value::Null))));
+                got.push(show(
+                    base(&c, &json!({"on": i}), &json!(attempt)).map(|v| v.unwrap_or(Value::Null)),
+                ));
             }
             for previous in [json!("r0"), json!("r9"), Value::Null] {
                 let manifest = json!({"previous": previous});
-                got.push(show(foreseen(&c, &x, &json!({"design": "d"}), &json!({"checks": []}), &manifest, &json!([]))));
+                got.push(show(foreseen(
+                    &c,
+                    &x,
+                    &json!({"design": "d"}),
+                    &json!({"checks": []}),
+                    &manifest,
+                    &json!([]),
+                )));
             }
         }
         got.push(show(standing(&c, &json!("none")).map(Value::Bool)));
@@ -350,7 +439,12 @@ c.close()
         )));
         assert_eq!(want, got);
         let text = Value::Array(got).to_string();
-        for seen in ["[\"c1\",\"c2\"]", "\"ok\":true", "\"ok\":false", "\"ok\":\"c1\""] {
+        for seen in [
+            "[\"c1\",\"c2\"]",
+            "\"ok\":true",
+            "\"ok\":false",
+            "\"ok\":\"c1\"",
+        ] {
             assert!(text.contains(seen), "{seen}: {text}");
         }
     }

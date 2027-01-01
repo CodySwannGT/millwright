@@ -47,7 +47,11 @@ fn listed(v: Option<&Value>) -> Result<Vec<Value>, Error> {
 fn about(tickets: &BTreeSet<String>, q: &Value) -> Result<BTreeSet<String>, Error> {
     Ok(listed(py::get_opt(q, "tickets")?)?
         .into_iter()
-        .filter_map(|x| x.as_str().filter(|x| tickets.contains(*x)).map(str::to_string))
+        .filter_map(|x| {
+            x.as_str()
+                .filter(|x| tickets.contains(*x))
+                .map(str::to_string)
+        })
         .collect())
 }
 
@@ -68,15 +72,25 @@ pub fn count(c: &Store, project: &Value) -> Result<Value, Error> {
     let since = json!(now() - DAYS * 86400);
     let mut tickets = BTreeSet::new();
     for t in c.all("ticket")? {
-        if py::eq(py::item(&t, "project")?, project) && py::eq(py::item(&t, "role")?, &json!("implementation")) {
+        if py::eq(py::item(&t, "project")?, project)
+            && py::eq(py::item(&t, "role")?, &json!("implementation"))
+        {
             let id = py::item(&t, "id")?;
-            tickets.insert(id.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string());
+            tickets.insert(
+                id.as_str()
+                    .ok_or_else(|| Error::raised("TypeError"))?
+                    .to_string(),
+            );
         }
     }
     let mut before: BTreeMap<String, (Value, Value)> = BTreeMap::new();
     let (mut needed, mut done) = (BTreeSet::new(), BTreeSet::new());
     let mut did: [(&str, i64); 3] = [("questions", 0), ("approvals", 0), ("restarts", 0)];
-    let mut somebody = |ticket: &str, what: &str, at: &Value, needed: &mut BTreeSet<String>| -> Result<(), Error> {
+    let mut somebody = |ticket: &str,
+                        what: &str,
+                        at: &Value,
+                        needed: &mut BTreeSet<String>|
+     -> Result<(), Error> {
         needed.insert(ticket.to_string());
         let late = py::le(&since, at)?;
         for (name, n) in did.iter_mut() {
@@ -93,7 +107,8 @@ pub fn count(c: &Store, project: &Value) -> Result<Value, Error> {
         5,
     )?;
     for row in events {
-        let [ticket, at, state, yes, cause] = <[Value; 5]>::try_from(row).map_err(|_| Error::raised("ValueError"))?;
+        let [ticket, at, state, yes, cause] =
+            <[Value; 5]>::try_from(row).map_err(|_| Error::raised("ValueError"))?;
         let Some(ticket) = ticket.as_str().filter(|t| tickets.contains(*t)) else {
             continue;
         };
@@ -114,7 +129,11 @@ pub fn count(c: &Store, project: &Value) -> Result<Value, Error> {
         }
     }
     let mut asked: BTreeMap<String, Value> = BTreeMap::new();
-    for row in rows(c, "select id, min(at) from events where kind='question' group by id", 2)? {
+    for row in rows(
+        c,
+        "select id, min(at) from events where kind='question' group by id",
+        2,
+    )? {
         if let Some(id) = row[0].as_str() {
             asked.insert(id.to_string(), row[1].clone());
         }
@@ -129,9 +148,16 @@ pub fn count(c: &Store, project: &Value) -> Result<Value, Error> {
     let mut questions = 0;
     for row in answered {
         let (question, at) = (&row[0], &row[1]);
-        let q = c.get_value("question", question)?.unwrap_or_else(|| json!({}));
+        let q = c
+            .get_value("question", question)?
+            .unwrap_or_else(|| json!({}));
         let these = about(&tickets, &q)?;
-        if !these.is_empty() && !py::eq(py::get_opt(&q, "respondent_kind")?.unwrap_or(&Value::Null), &json!("agent")) {
+        if !these.is_empty()
+            && !py::eq(
+                py::get_opt(&q, "respondent_kind")?.unwrap_or(&Value::Null),
+                &json!("agent"),
+            )
+        {
             needed.extend(these);
             if py::le(&since, at)? {
                 questions += 1;
@@ -232,7 +258,10 @@ c.close()
                     for p in ('shop', 'else', 'none'):\n    show(lambda: ticket_people.count(c, p))\n";
         let want = twin.python_at(code, now());
         let c = twin.store();
-        let got: Vec<Value> = ["shop", "else", "none"].iter().map(|p| show(count(&c, &json!(p)))).collect();
+        let got: Vec<Value> = ["shop", "else", "none"]
+            .iter()
+            .map(|p| show(count(&c, &json!(p))))
+            .collect();
         assert_eq!(want, got);
         let text = got[1].to_string();
         let shop = got[0].to_string();

@@ -26,7 +26,8 @@ pub struct Error {
     pub next: Option<String>,
     /// The `checkpoint` attribute Python attaches to a `stacked` error: the draft, saved before
     /// the ticket moved onto another one.
-    pub checkpoint: Option<String>,
+    /// Boxed, so that every `Result` carrying an error stays small.
+    pub checkpoint: Option<Box<str>>,
 }
 
 impl Error {

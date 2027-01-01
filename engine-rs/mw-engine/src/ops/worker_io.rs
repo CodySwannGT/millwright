@@ -270,7 +270,10 @@ pub fn exchange(
     let named = name.filter(|n| !n.is_empty());
     let deadline = py::value::getitem(budget, "expires")?;
     let remaining = py::Num::of(py::value::getitem(budget, "remaining_seconds")?)?.float();
-    let began = Began { wall: wall(), monotonic: monotonic() };
+    let began = Began {
+        wall: wall(),
+        monotonic: monotonic(),
+    };
     let end = began.monotonic + remaining;
     let (program, args) = cmd
         .split_first()
@@ -304,7 +307,14 @@ pub fn exchange(
         out: Vec::new(),
         err: Vec::new(),
     };
-    let rc = match drain(&mut child, payload, (began, end), deadline, cap, &mut streams) {
+    let rc = match drain(
+        &mut child,
+        payload,
+        (began, end),
+        deadline,
+        cap,
+        &mut streams,
+    ) {
         Ok(rc) => rc,
         Err(e) => {
             if matches!(child.try_wait(), Ok(None)) {

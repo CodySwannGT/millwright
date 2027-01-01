@@ -19,7 +19,13 @@ use std::path::PathBuf;
 use std::sync::mpsc;
 use std::time::Duration;
 
-pub const CUT: [&str; 5] = ["launch_reconcile", "stale_attempt", "stale_intent", "stale_policy", "profile_changed"];
+pub const CUT: [&str; 5] = [
+    "launch_reconcile",
+    "stale_attempt",
+    "stale_intent",
+    "stale_policy",
+    "profile_changed",
+];
 /// Seconds between two signs of life.
 pub const BEAT: i64 = 10;
 /// An older version left such work lying. What is older may have been done by hand since.
@@ -30,13 +36,19 @@ pub const MEANING: [(&str, &str); 5] = [
     ("may_have_landed", "part of it may already be in place"),
     ("done_by_hand", "somebody was working on it step by step"),
     ("draft_not_saved", "its draft could not be saved"),
-    ("long_ago", "that was more than a week ago, so somebody may have done it since"),
+    (
+        "long_ago",
+        "that was more than a week ago, so somebody may have done it since",
+    ),
     ("too_often", "it was cut off too often"),
 ];
 
 /// `MEANING[cut]`.
 pub fn meaning(cut: &str) -> &'static str {
-    MEANING.iter().find(|(k, _)| *k == cut).map_or("", |(_, v)| *v)
+    MEANING
+        .iter()
+        .find(|(k, _)| *k == cut)
+        .map_or("", |(_, v)| *v)
 }
 
 fn get<'a>(v: &'a Value, key: &str) -> Result<&'a Value, Error> {
@@ -69,7 +81,11 @@ pub fn why(c: &Store, t: &Value) -> Result<Option<&'static str>, Error> {
         || truthy(get(t, "review_submission")?)
         || c.get_value("pr", &{
             let cand = get(t, "candidate")?;
-            if truthy(cand) { cand.clone() } else { json!("") }
+            if truthy(cand) {
+                cand.clone()
+            } else {
+                json!("")
+            }
         })?
         .is_some_and(|pr| truthy(&pr))
     {
@@ -80,10 +96,16 @@ pub fn why(c: &Store, t: &Value) -> Result<Option<&'static str>, Error> {
         // Or it was waiting for somebody's review.
         return Ok(Some("done_by_hand"));
     }
-    if c.get_value("workspace", at(&last, "id")?)?.is_some_and(|w| truthy(&w)) && !truthy(get(t, "checkpoint")?) {
+    if c.get_value("workspace", at(&last, "id")?)?
+        .is_some_and(|w| truthy(&w))
+        && !truthy(get(t, "checkpoint")?)
+    {
         return Ok(Some("draft_not_saved"));
     }
-    if py::lt(&json!(RECENT), &py::sub(&json!(now()), at(&last, "ended")?)?)? {
+    if py::lt(
+        &json!(RECENT),
+        &py::sub(&json!(now()), at(&last, "ended")?)?,
+    )? {
         return Ok(Some("long_ago"));
     }
     // Somebody who changes the ticket has looked at it, so the count starts again.
@@ -114,7 +136,12 @@ fn beat(path: &PathBuf) {
                 _ => {}
             }
         }
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).mode(0o600).open(path)?;
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false) // As Python's os.open: each beat writes the same 20 digits.
+            .mode(0o600)
+            .open(path)?;
         f.write_all(format!("{:020}", monotonic_ns()).as_bytes())
     };
     // It only makes the count better. The work goes on without it.
@@ -142,7 +169,11 @@ pub fn pulse(c: &Store, id: &str) -> Pulse {
             }
         }
     });
-    Pulse { path, stop: Some(stop), thread: Some(thread) }
+    Pulse {
+        path,
+        stop: Some(stop),
+        thread: Some(thread),
+    }
 }
 
 impl Drop for Pulse {
@@ -158,7 +189,10 @@ impl Drop for Pulse {
 /// `idle(c, x, reason, at)`: nobody worked while the machine slept or was off. Count that as a
 /// wait, so that it uses up no budget.
 pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, Error> {
-    let id = at(&x, "id")?.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string();
+    let id = at(&x, "id")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?
+        .to_string();
     let path = pulse_path(c, &id);
     let last = std::fs::read_to_string(&path)
         .ok()
@@ -177,7 +211,8 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
     let mut until = at(&x, "reserved_until")?.clone();
     let driver = get(&x, "driver")?;
     let there = py::eq(driver, &json!(driver_pid()))
-        || (last.is_some_and(|l| (clock - l).abs() < 3 * BEAT * 1_000_000_000) && work::alive(at(&x, "driver")?)?);
+        || (last.is_some_and(|l| (clock - l).abs() < 3 * BEAT * 1_000_000_000)
+            && work::alive(at(&x, "driver")?)?);
     if there || last.is_some() {
         let seen = match last {
             Some(l) if !there => clock.max(l + BEAT * 1_000_000_000),
@@ -185,16 +220,19 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
         };
         let elapsed = py::sub(&json!(seen), &started)?;
         let worked = py::add(
-            &py::add(at(&r, "at")?, &json!(py::floordiv(elapsed.as_i64().ok_or_else(|| Error::raised("TypeError"))?, 1_000_000_000)))?,
+            &py::add(
+                at(&r, "at")?,
+                &json!(py::floordiv(
+                    elapsed.as_i64().ok_or_else(|| Error::raised("TypeError"))?,
+                    1_000_000_000
+                )),
+            )?,
             &json!(1),
         )?;
-        until = if there {
-            worked
-        } else if py::lt(&worked, &until)? {
-            worked
-        } else {
-            until
-        };
+        // Its container may have gone on without the process, but not past its end.
+        if there || py::lt(&worked, &until)? {
+            until = worked;
+        }
     }
     let mut candidates = vec![until, at(&x, "started")?.clone()];
     for w in py::iterate(py::get_opt(&x, "waits")?.unwrap_or(&json!([])))? {
@@ -211,7 +249,10 @@ pub fn idle(c: &Store, x: Value, reason: &Value, when: &Value) -> Result<Value, 
     if !py::lt(&until, when)? {
         return Ok(x);
     }
-    let mut data = x.as_object().cloned().ok_or_else(|| Error::raised("TypeError"))?;
+    let mut data = x
+        .as_object()
+        .cloned()
+        .ok_or_else(|| Error::raised("TypeError"))?;
     data.insert("waiting".into(), until);
     let saved = c.put("attempt", &id, &data, None)?;
     work::waited(c, at(&saved, "id")?, Some(when))
@@ -234,9 +275,15 @@ pub fn resume(c: &Store) -> Result<(), Error> {
         let last = c.need_value("attempt", at(&t, "last_attempt")?)?;
         if truthy(get(&last, "launching")?) {
             // Its container is gone, so its folder is free.
-            let mut data = last.as_object().cloned().ok_or_else(|| Error::raised("TypeError"))?;
+            let mut data = last
+                .as_object()
+                .cloned()
+                .ok_or_else(|| Error::raised("TypeError"))?;
             data.insert("launching".into(), json!(false));
-            let id = at(&last, "id")?.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string();
+            let id = at(&last, "id")?
+                .as_str()
+                .ok_or_else(|| Error::raised("TypeError"))?
+                .to_string();
             c.put("attempt", &id, &data, None)?;
         }
         // A change that was already being checked is finished work. It needs no agent again,
@@ -248,7 +295,11 @@ pub fn resume(c: &Store) -> Result<(), Error> {
             && py::eq(candidate, get(&t, "candidate")?)
             && py::eq(at(&last, "version")?, &version)
             && py::eq(at(&last, "intent")?, &knowledge::pins(c, &t, None)?);
-        let fields = if finished { json!({"drafted": at(&t, "checkpoint")?}) } else { json!({}) };
+        let fields = if finished {
+            json!({"drafted": at(&t, "checkpoint")?})
+        } else {
+            json!({})
+        };
         work::transition(c, &t, "ready", &json!("it was cut off and goes on"), fields)?;
     }
     Ok(())
@@ -310,17 +361,43 @@ c.close()
 "#;
 
     const TICKETS: [&str; 22] = [
-        "ok", "intent", "drafted", "changed", "launching", "pr", "review", "hand", "nodraft",
-        "saved", "old", "often", "tries", "spared", "quota", "mismatch", "running", "experiment",
-        "foreman", "qualifying", "ready", "none",
+        "ok",
+        "intent",
+        "drafted",
+        "changed",
+        "launching",
+        "pr",
+        "review",
+        "hand",
+        "nodraft",
+        "saved",
+        "old",
+        "often",
+        "tries",
+        "spared",
+        "quota",
+        "mismatch",
+        "running",
+        "experiment",
+        "foreman",
+        "qualifying",
+        "ready",
+        "none",
     ];
 
     fn after(c: &Store) -> Value {
         let mut out = Vec::new();
         for t in c.all("ticket").expect("tickets") {
-            let x = c.get("attempt", t["last_attempt"].as_str().unwrap_or("")).expect("attempt");
-            out.push(json!([t["id"], t["state"], t["cause"], t.get("drafted"),
-                            x.and_then(|x| x.get("launching").cloned())]));
+            let x = c
+                .get("attempt", t["last_attempt"].as_str().unwrap_or(""))
+                .expect("attempt");
+            out.push(json!([
+                t["id"],
+                t["state"],
+                t["cause"],
+                t.get("drafted"),
+                x.and_then(|x| x.get("launching").cloned())
+            ]));
         }
         Value::Array(out)
     }
@@ -342,7 +419,10 @@ c.close()
         let mut c = twin.store();
         let mut got = Vec::new();
         for i in TICKETS {
-            let t = c.get_value("ticket", &json!(i)).expect("get").unwrap_or(json!({"state": "ready"}));
+            let t = c
+                .get_value("ticket", &json!(i))
+                .expect("get")
+                .unwrap_or(json!({"state": "ready"}));
             got.push(show(why(&c, &t).map(|w| json!(w))));
         }
         got.push(show(resume(&mut c).map(|()| Value::Null)));
@@ -350,8 +430,13 @@ c.close()
         assert_eq!(want, got);
         let text = Value::Array(got).to_string();
         for seen in [
-            "may_have_landed", "done_by_hand", "draft_not_saved", "long_ago", "too_often",
-            "\"cp-d\"", "it was cut off and goes on",
+            "may_have_landed",
+            "done_by_hand",
+            "draft_not_saved",
+            "long_ago",
+            "too_often",
+            "\"cp-d\"",
+            "it was cut off and goes on",
         ] {
             assert!(text.contains(seen), "{seen}: {text}");
         }
@@ -395,10 +480,20 @@ c.close()
         let c = twin.store();
         let mut got = Vec::new();
         for (i, reason) in cases {
-            let x = idle(&c, c.need_value("attempt", &json!(i)).expect("attempt"), &json!(reason), &json!(t))
-                .expect("idle");
+            let x = idle(
+                &c,
+                c.need_value("attempt", &json!(i)).expect("attempt"),
+                &json!(reason),
+                &json!(t),
+            )
+            .expect("idle");
             let r = c.need_value("reservation", &json!(i)).expect("reservation");
-            got.push(json!([x.get("waiting"), x.get("waits"), x["reserved_until"], r.get("waited")]));
+            got.push(json!([
+                x.get("waiting"),
+                x.get("waits"),
+                x["reserved_until"],
+                r.get("waited")
+            ]));
         }
         assert_eq!(want, got);
         // Cut off with no sign of life: the time after its reservation was a wait.

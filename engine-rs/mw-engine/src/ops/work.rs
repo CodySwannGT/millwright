@@ -2692,7 +2692,13 @@ fn ahead(
 
 /// `plain(x)` of `stack`: no release, review, canary, experiment or lane of its own.
 fn plain(x: &Value) -> Result<bool, Error> {
-    for k in ["release_request", "review_target", "canary", "experiment", "lane_grant"] {
+    for k in [
+        "release_request",
+        "review_target",
+        "canary",
+        "experiment",
+        "lane_grant",
+    ] {
         if truthy(&get(x, k)?) {
             return Ok(false);
         }
@@ -2764,19 +2770,26 @@ fn stack(c: &mut Store, t: &Value, slot: &Value) -> Result<(), Error> {
         return Ok(());
     }
     let on = at(&top[0], "candidate")?.clone();
-    if !super::delivery_stack::apart(c, &on)? || !truthy(&check_where(c, t, None, None, Some(&on))?) {
+    if !super::delivery_stack::apart(c, &on)? || !truthy(&check_where(c, t, None, None, Some(&on))?)
+    {
         return Ok(());
     }
     let mut moving = Error::new("stacked", id_of(at(&top[0], "id")?)?);
     match agents_snapshot(c, t, slot) {
-        Ok(cp) => moving.checkpoint = Some(id_of(&cp)?),
+        Ok(cp) => moving.checkpoint = Some(id_of(&cp)?.into()),
         // It still has its own candidate and waits with that.
         Err(x) if py::is_error(&x) || py::raised(&x, "OSError") => return Ok(()),
         Err(x) => return Err(x),
     }
     let tid = at(t, "id")?;
     let latest = need(c, "ticket", tid)?;
-    put(c, "ticket", tid, &py::merge(&latest, json!({"on": on})), None)?;
+    put(
+        c,
+        "ticket",
+        tid,
+        &py::merge(&latest, json!({"on": on})),
+        None,
+    )?;
     Err(moving)
 }
 

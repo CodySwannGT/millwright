@@ -58,7 +58,8 @@ fn writes(actions: &Value) -> Result<bool, Error> {
 pub fn validate(c: &Store, project: &Value, rule: &Value, value: &Value) -> Result<Value, Error> {
     let ok = match value {
         Value::Object(m) => {
-            m.keys().all(|k| SWITCHES.contains(&k.as_str()) || STATES.contains(&k.as_str()))
+            m.keys()
+                .all(|k| SWITCHES.contains(&k.as_str()) || STATES.contains(&k.as_str()))
                 && !m.is_empty()
                 && m.get("ask").is_none_or(Value::is_boolean)
                 && super::ticket_issue::valid(m.get("open").unwrap_or(&Value::Bool(false)))
@@ -185,8 +186,14 @@ pub fn warnings(c: &Store, project: &Value, tell: &Value) -> Result<Value, Error
 
 /// `_save(c, t, **fields)`.
 pub fn save(c: &Store, t: &Value, fields: Map<String, Value>) -> Result<Value, Error> {
-    let id = at(t, "id")?.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string();
-    let mut row = c.get(KIND, &id)?.and_then(|r| r.as_object().cloned()).unwrap_or_default();
+    let id = at(t, "id")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?
+        .to_string();
+    let mut row = c
+        .get(KIND, &id)?
+        .and_then(|r| r.as_object().cloned())
+        .unwrap_or_default();
     row.insert("project".into(), at(t, "project")?.clone());
     row.extend(fields);
     c.put(KIND, &id, &row, None)

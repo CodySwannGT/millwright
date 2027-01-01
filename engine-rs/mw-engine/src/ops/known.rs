@@ -392,7 +392,11 @@ pub struct Usual<'a> {
 
 impl<'a> Usual<'a> {
     pub fn new(c: &'a Store, project: &'a Value) -> Self {
-        Usual { c, project, kept: std::cell::OnceCell::new() }
+        Usual {
+            c,
+            project,
+            kept: std::cell::OnceCell::new(),
+        }
     }
 
     pub fn get(&self) -> Result<&Ordinary, Error> {
@@ -412,7 +416,10 @@ impl<'a> Usual<'a> {
 pub fn shown(usual: &Usual, kind: &str, f: &Value) -> Result<String, Error> {
     let text = line(kind, f)?;
     Ok(if credential_text::near(&text) {
-        usual.get()?.hide(&text, &[], true, false).unwrap_or_default()
+        usual
+            .get()?
+            .hide(&text, &[], true, false)
+            .unwrap_or_default()
     } else {
         text
     })
