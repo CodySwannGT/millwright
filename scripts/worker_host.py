@@ -60,7 +60,8 @@ rc=0
 for f in $keep; do if [ -s "/tmp/home/$f" ] && [ "$(cat "/tmp/home/$f")" != "$(cat "/tmp/was/$f" 2>/dev/null)" ]; then
   umask 077; mkdir -p "/login/$(dirname "$f")"; cp "/tmp/home/$f" "/login/$f.new" && mv "/login/$f.new" "/login/$f"
 fi; done
-exit "$rc"
+# Any other code means that the container was ended from outside.
+[ "$rc" = 0 ] || exit 1
 """
 
 
@@ -173,7 +174,9 @@ def run(s, head):
                  "-c", SESSION, "session", " ".join(p["login"]), *command], min(head["seconds"], s["seconds"]), stdin=stdin)
         if late:
             stop(1, "timeout")
-        return 1 if rc else 0
+        if rc not in (0, 1):
+            stop(75, "the container was ended on this machine")
+        return rc
 
 
 def check(s, head):
@@ -224,7 +227,7 @@ def place(s, kind, count):
     docker("rm", "-f", name)
     shutil.rmtree(work, ignore_errors=True)
     for sign in (signal.SIGHUP, signal.SIGTERM, signal.SIGINT):
-        signal.signal(sign, lambda *_: sys.exit(1))
+        signal.signal(sign, lambda *_: stop(75, "stopped on this machine"))
     gone = threading.Event()
 
     def watch():

@@ -84,7 +84,7 @@ Whoever controls the factory can use the login on that machine, because its sess
 | What happens | What the factory does |
 |---|---|
 | The machine does not answer, is full, or its login or allowance has run out | The ticket goes back in line with the reason `worker_lost` and loses no try. The machine gets a pause of one minute, which doubles with each failure up to an hour. |
-| The connection is cut in the middle of a session | The same. The session over there is stopped. |
+| The connection is cut in the middle of a session, or that machine shuts down | The same. The session over there is stopped. |
 | The same happens with a check, or the machine lacks the image or the memory for it | The check is `unavailable` with the reason `worker_lost`. That says nothing about the change. Checks of this project pause there, by the same times. Sessions and the checks of other projects go on. The whole check runs again, here or on another machine. |
 | A test over there fails or hangs | The same as for a check here. |
 | The agent fails, runs out of time or changes something outside the scope | The same as for a session here. It counts as a try. |
