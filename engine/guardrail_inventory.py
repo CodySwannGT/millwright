@@ -55,7 +55,10 @@ _STARTERS = {"npm", "pnpm", "yarn", "bun", "npx", "make", "cargo", "uvx", "exec"
 _STARTS_WITH = {"uv": ("run",), "poetry": ("run",), "pipx": ("run",), "swift": ("run",), "mint": ("run",),
                 "bundle": ("exec",), "go": ("run", "tool")}
 # Options of a starter that have a value of their own.
-_VALUED = re.compile(r"--?(?:with|python|group|extra|package|directory|project|filter|workspace|env-file|prefix|cwd|tags|p|C|f)", re.I)
+_VALUED = re.compile(
+    r"--?(?:with(?:-editable|-requirements)?|python(?:-platform)?|(?:no-|only-)?(?:group|extra)|package|dir|directory|project|filter(?:-prod)?"
+    r"|workspace|env-file|prefix|cwd|tags|config(?:-file|-setting)?|manifest-path|target(?:-dir)?|features|(?:default-)?index|(?:extra-)?index-url"
+    r"|find-links|registry|userconfig|cache-(?:dir|folder)|loglevel|reporter|p|C|f)", re.I)
 # The name of a server program as well. Only this use of it is the tool.
 _ONLY_WITH = {"periphery": "scan"}
 _ALLOWED = re.compile(r"""\blevel\s*=\s*["']allow["']""")

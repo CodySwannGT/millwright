@@ -133,11 +133,12 @@ class Vocabulary(unittest.TestCase):
             return {name for names in found("Makefile", "x:\n\t" + command + "\n").values() for name in names}
 
         for command in ("go run ./cmd/audit", "go run ./services/coverage", "go run -race ./cmd/audit", "go run ../audit -v", "audit=1 deploy", "state=$(eas build:view 1)", "state=$(show audit)",
-                        "npm -w audit start", "npm --workspace audit start", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
+                        "npm -w audit start", "npm --workspace audit start", "uv run --only-group audit python x.py", "uv run --no-group audit python x.py",
+                        "pnpm --dir audit start", "cargo --config audit run", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
             self.assertEqual(tools(command), {"command"}, command)
         for command in ("pytest", "uv run --frozen pytest", "uv run python -m pytest", "uv run --with httpx --python=3.12 python3 -I -m pytest -q",
                         "poetry run pytest", "FOO=1 uv run --group dev pytest", "python -m pytest", "exec uv run pytest",
-                        "X=1;pytest tests", "FOO=bar&&pytest tests", "A='b;c' pytest", "uv run -- pytest", "python3 -I -B -m pytest"):
+                        "X=1;pytest tests", "FOO=bar&&pytest tests", "A='b;c' pytest", "uv run -- pytest", "python3 -I -B -m pytest", "uv run --only-group audit pytest", "uv run --no-dev pytest"):
             self.assertEqual(tools(command), {"pytest"}, command)
         for command in ("mint run peripheryapp/periphery@2.18.0 scan", "periphery --quiet scan", "periphery scan", "cd ios && (x; periphery scan)"):
             self.assertEqual(tools(command), {"periphery"}, command)
