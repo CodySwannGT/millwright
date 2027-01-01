@@ -253,7 +253,9 @@ def index(c, p):
                 found, titles, near = prose.rows(ref, body)
                 rows.extend(found)
                 # Every piece counts once here, and so does a file of code below. Some of both come again line by line.
-                for row in found + titles:
+                # A heading that is too long for one is a text of its own on the same line.
+                texts = {row["line"] for row in found}
+                for row in found + [row for row in titles if row["line"] not in texts]:
                     if "near" not in row:
                         ordinary.add(row["text"])
                 # Headings and committed lessons are also found line by line.
