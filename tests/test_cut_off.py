@@ -1,0 +1,300 @@
+"""Work that was cut off goes on by itself when that is safe, and says why when it is not. Agents run without their container."""
+import os
+from pathlib import Path
+import signal
+import sys
+import time
+import unittest
+from unittest.mock import patch
+
+import test_commission_inventory
+import test_ticket_agent as shared
+from test_ticket_agent import agents, core, work
+from test_ticket_start import ticket_start
+
+sys.path.insert(0, str(shared.Path(__file__).resolve().parents[1] / "engine"))
+try:
+    import cut_off
+    import delivery
+    import ticket_prepare
+    import ticket_voice
+    import worker_io
+finally:
+    sys.path.pop(0)
+
+# The first start never ends by itself. The next one does the work.
+SLOW = """import json, pathlib, sys, time
+seen = pathlib.Path(sys.argv[1])
+first = not seen.exists()
+with seen.open("a") as f:
+    f.write("x")
+if first:
+    time.sleep(120)
+page = pathlib.Path("site/hours.html")
+page.write_text(page.read_text() + "Saturday 9-13\\n")
+print(json.dumps(dict(outcome="edited")))"""
+
+
+class Case(shared.Case):
+    def setUp(self):
+        super().setUp()
+        self.set()
+        self.sync()
+        self.agent()
+        self.complete()
+        self.c.put("system", "instance", dict(self.c.need("system", "instance"), autonomous=True, paused=False))
+        self.enterContext(patch.object(agents, "qualified", lambda *_: True))
+        self.c.commit()
+
+    def tick(self, later=0):
+        self.offset += later
+        self.sync()
+        self.c.call("tick", {})
+        self.c.lock()
+        return self.of("1")
+
+    def starts(self):
+        return self.started.read_text().count("x") if self.started.exists() else 0
+
+    def cut(self, **fields):
+        """A ticket as `recover` leaves it: its time was over while an agent worked on it."""
+        t = self.of("1")
+        slot = work.claim(self.c, dict(ticket=t["id"]))
+        self.c.put("attempt", slot["id"], dict(slot, driver=1, automatic=True, **fields))
+        work.finish(self.c, self.c.need("attempt", slot["id"]), "suspended", "stale_attempt")
+        return self.of("1")
+
+    def again(self, t):
+        """What becomes of it at the next look."""
+        cut_off.resume(self.c)
+        return self.c.need("ticket", t["id"])
+
+
+class Brief(worker_io.selectors.SelectSelector):
+    """Looks at the clock often, as after waking up."""
+    pause = .1
+
+    def select(self, timeout=None):
+        return super().select(min(timeout, self.pause))
+
+
+class Going(Case):
+    def test_a_killed_process_costs_one_start_and_nobodys_time(self):
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", SLOW, str(self.started)], None)))
+        home, ident, ticket = self.c.home, self.c.instance, self.of("1")["id"]
+        self.c.close()
+        child = os.fork()
+        if not child:
+            try:
+                os.setsid()
+                c = core.Context(home, ident, True)
+                work.run(c, dict(ticket=ticket))
+            finally:
+                os._exit(1)
+        until = time.monotonic() + 30
+        while not self.starts() and time.monotonic() < until:
+            time.sleep(.05)
+        os.killpg(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+        self.c = core.Context(home, ident, True)
+        slot, = self.c.all("attempt")
+        self.assertEqual((slot["state"], slot["launching"], self.starts()), ("active", True, 1))
+        self.assertLess(abs(time.monotonic_ns() - int((home / "pulse" / slot["id"]).read_text())), 60 * 10**9)
+        t = self.tick()
+        self.assertEqual((t["state"], self.starts(), t["tries"], work.counted(t)), ("completed", 2, 2, 2))
+        first = self.c.need("attempt", slot["id"])
+        self.assertEqual((first["reason"], first["launching"]), ("launch_reconcile", False))
+        self.assertEqual(list((home / "pulse").iterdir()), [])
+
+    def test_a_laptop_that_slept_past_the_end(self):
+        real, naps = worker_io.exchange, [5000]
+
+        def exchange(*a, **k):
+            found = real(*a, **k)
+            self.offset += naps.pop() if naps else 0
+            return found
+        with patch.object(worker_io, "exchange", exchange):
+            self.assertEqual(self.tick()["state"], "suspended")
+            t = self.of("1")
+            self.assertEqual((t["cause"], bool(t["checkpoint"]), cut_off.why(self.c, t)), ("stale_attempt", True, None))
+            t = self.tick()
+        self.assertEqual((t["state"], work.counted(t)), ("completed", 2))
+        # Nobody worked while it slept, so the ticket and the day are not charged for it.
+        slept = next(a for a in self.c.all("attempt") if a.get("reason") == "stale_attempt")
+        self.assertLess(self.c.need("reservation", slept["id"])["debit"]["seconds"], 60)
+        self.assertLess(work.worked(slept), 60)
+        self.assertGreater(slept["ended"] - slept["started"], 4900)
+
+    def test_an_agent_that_slept_is_cut_off_and_one_that_is_slow_is_not(self):
+        quick = [sys.executable, "-c", "import time; time.sleep(30)"]
+        real = time.time
+        for jump, left, away, code in ((5000, 20, False, "stale_attempt"), (5000, 20, True, "worker_lost"),
+                                       (0, 1, False, "agent_timeout"), (20, 15, False, "agent_timeout"), (5000, .4, False, "agent_timeout")):
+            with self.subTest(code, jump=jump, left=left):
+                start = time.monotonic()
+                clock = lambda: real() + (jump if time.monotonic() - start > .3 else 0)
+                budget = dict(expires=real() + left, remaining_seconds=left)
+                with patch.object(worker_io.time, "time", clock), patch.object(worker_io.selectors, "DefaultSelector", Brief), \
+                        patch.object(Brief, "pause", min(left, 1) if left < 1 else .1), \
+                        self.assertRaises(core.Error) as e:
+                    worker_io.exchange(quick, None, dict(os.environ), ".", b"", budget, away=away)
+                self.assertEqual(e.exception.code, code)
+
+    def test_a_step_by_hand_leaves_no_sign_of_life_and_a_strangers_process_counts_as_running(self):
+        t = self.of("1")
+        self.assertEqual(work.run(self.c, dict(ticket=t["id"], until="commit"))["state"], "verifying")
+        self.assertEqual(list((self.c.home / "pulse").iterdir()), [])
+        with patch.object(os, "kill", side_effect=PermissionError):
+            self.assertTrue(work.alive(1))
+
+    def test_only_the_time_it_worked_is_charged(self):
+        t = self.of("1")
+        slot = work.claim(self.c, dict(ticket=t["id"]))
+        booked, limit = self.c.need("reservation", slot["id"]), slot["reserved_until"] - slot["started"]
+        mine, gone, sign = os.getpid(), 1 << 30, self.c.home / "pulse" / slot["id"]
+        for what, driver, began, seen, charged in (
+                ("it slept", mine, 200, None, 200),
+                ("it really took longer", mine, 2000, None, 2000),
+                ("the machine was off", gone, -1000, 1300, 310),  # Its clock starts anew, so the last sign is the later one.
+                ("only the process was killed", gone, 400, -100, 400),
+                ("nobody noticed for hours", gone, 7000, -6000, limit),
+                ("it left no sign, as in an older version", gone, 200, None, limit)):
+            with self.subTest(what):
+                self.c.db.execute("SAVEPOINT one")
+                second, clock = 10**9, time.monotonic_ns()
+                self.c.put("attempt", slot["id"], dict(slot, driver=driver, automatic=True))
+                self.c.put("reservation", booked["id"], dict(booked, started_ns=clock - began * second))
+                if seen is not None:
+                    sign.parent.mkdir(exist_ok=True)
+                    sign.write_text(str(clock + seen * second))
+                self.offset += 9000
+                work.finish(self.c, self.c.need("attempt", slot["id"]), "suspended", "stale_attempt")
+                self.assertAlmostEqual(self.c.need("reservation", slot["id"])["debit"]["seconds"], charged, delta=5)
+                self.assertAlmostEqual(work.worked(self.c.need("attempt", slot["id"])), charged, delta=5)
+                self.assertFalse(sign.exists())
+                self.offset -= 9000
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+
+    def cut_while_checked(self):
+        class Killed(BaseException):
+            pass
+        with patch.object(delivery, "verify", side_effect=Killed), self.assertRaises(Killed):
+            self.tick()
+        self.c.lock()
+        self.assertEqual(self.of("1")["state"], "verifying")
+        self.offset += 5000
+        return self.c.all("attempt")[0]
+
+    def test_a_change_that_was_being_checked_needs_no_agent_again(self):
+        slot = self.cut_while_checked()
+        with patch.object(agents, "launch", side_effect=AssertionError("no agent is needed")):
+            t = self.tick()
+        self.assertEqual((t["state"], t["tries"], work.counted(t)), ("completed", 2, 1))
+        self.assertEqual(self.c.need("attempt", slot["id"])["reason"], "stale_attempt")
+
+    def test_an_agent_looks_again_when_the_ticket_or_a_rule_has_changed_meanwhile(self):
+        slot = self.cut_while_checked()
+        for change in (dict(intent={"opening-hours": 3}), dict(version=slot["version"] + 1)):
+            with self.subTest(change):
+                self.c.db.execute("SAVEPOINT one")
+                self.c.put("attempt", slot["id"], dict(slot, **change))
+                work.recover(self.c)
+                t = self.again(self.of("1"))
+                self.assertEqual((t["state"], bool(t["checkpoint"]), t.get("drafted")), ("ready", True, None))
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+        work.recover(self.c)
+        self.assertTrue(self.again(self.of("1"))["drafted"])
+
+
+class Waiting(Case):
+    def test_what_is_not_certain_waits_for_a_person_and_says_why(self):
+        t = self.cut()
+        last = self.c.need("attempt", t["last_attempt"])
+        self.c.put("candidate", "c1", dict(ticket=t["id"]))
+        for code, kind, key, value in (
+                ("may_have_landed", "ticket", t["id"], dict(t, review_target=dict(number=1))),
+                ("may_have_landed", "ticket", t["id"], dict(t, review_submission=dict(publication="p"))),
+                ("may_have_landed", "pr", "landing", dict(project="docs", state="landing")),
+                ("done_by_hand", "attempt", last["id"], dict(last, automatic=False)),
+                ("draft_not_saved", "workspace", last["id"], dict(ticket=t["id"])),
+                ("long_ago", "attempt", last["id"], dict(last, ended=last["ended"] - 8 * 86400)),
+                ("too_often", "ticket", t["id"], dict(t, tries=4))):
+            with self.subTest(code, kind=kind):
+                self.c.db.execute("SAVEPOINT one")
+                if kind == "pr":
+                    self.c.put("ticket", t["id"], dict(t, candidate=key))
+                self.c.put(kind, key, value)
+                now = self.again(t)
+                self.assertEqual((now["state"], cut_off.why(self.c, now)), ("suspended", code))
+                self.assertIn(cut_off.MEANING[code], work.explain(self.c, now)["next"])
+                self.assertIn(cut_off.MEANING[code], ticket_voice._text(self.c, dict(now, state="suspended"), [], [])[0]) if ticket_voice._stopped(self.c, now) else None
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+        self.offset += 6 * 86400  # The factory may have been paused for some days.
+        self.assertEqual(self.again(t)["state"], "ready")
+
+    def test_another_machine_that_never_came_back_and_a_cost_nobody_knows(self):
+        t = self.of("1")
+        slot = work.claim(self.c, dict(ticket=t["id"]))
+        booked = self.c.need("reservation", slot["id"])
+        self.c.put("worker", "far", dict(self.c.need("worker", "local")))
+        self.c.put("attempt", slot["id"], dict(slot, worker="far"))
+        self.c.put("reservation", booked["id"], dict(booked, metered=True, limits=dict(booked["limits"], cash=3), debit=dict(booked["debit"], cash=3)))
+        self.offset += 9000
+        recovered, = work.recover(self.c)
+        booked = self.c.need("reservation", slot["id"])
+        self.assertEqual((recovered["cause"], booked["debit"]["cash"]), ("stale_attempt", 3))
+        self.assertAlmostEqual(booked["debit"]["seconds"], slot["reserved_until"] - slot["started"], delta=5)
+        self.assertEqual(self.again(recovered)["state"], "ready")
+        # What comes back from there afterwards is turned away.
+        with self.assertRaises(core.Error) as e:
+            work.current(self.c, t["id"])
+        self.assertEqual(e.exception.code, "missing")
+
+    def test_after_three_cuts_it_says_so_until_somebody_changes_it(self):
+        for n in range(3):
+            t = self.cut()
+            self.assertEqual(self.again(t)["state"], "suspended" if n == 2 else "ready")
+        self.assertEqual((work.counted(t), cut_off.why(self.c, t)), (3, "too_often"))
+        self.offset += 400
+        self.assertIn("it was cut off too often", ticket_voice._text(self.c, t, [], [])[0])
+        self.c.call("ticket.revise", dict(ticket=t["id"], expected=t["rev"], changes=dict(max_attempts=8)))
+        self.sync()
+        self.assertEqual(self.again(self.cut())["state"], "ready")
+
+    def test_other_reasons_and_other_kinds_of_work_keep_their_own_rules(self):
+        t = self.cut()
+        for changes in (dict(cause="checks_failed"), dict(role="foreman"), dict(role="evaluation"), dict(experiment="e"), dict(state="repair")):
+            with self.subTest(changes):
+                self.c.db.execute("SAVEPOINT one")
+                self.c.put("ticket", t["id"], dict(t, **changes))
+                self.assertEqual(self.again(t)["state"], changes.get("state", "suspended"))
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+        # The filling in of a ticket is tried again later, and has not failed for good.
+        self.c.put("ticket_fill", t["id"], dict(key="k", state="queued", runs=1))
+        ticket_prepare._failed(self.c, dict(prepares=t["id"], key="k"), "stale_attempt")
+        self.assertIsNone(self.c.need("ticket_fill", t["id"])["key"])
+        # Somebody put it on hold in the meantime. It goes back in line and does not start.
+        self.c.put("ticket", t["id"], dict(t, hold="later"))
+        self.assertIn("held", work.blockers(self.c, self.again(t)))
+
+
+class Probe(test_commission_inventory.CommissionInventory):
+    def test_a_test_of_the_machine_does_not_go_on(self):
+        _, t, last = self.lost()
+        self.c.put("attempt", last["id"], dict(last, automatic=True))
+        self.assertIsNone(cut_off.why(self.c, t))  # Only its being a test of the machine speaks against it.
+        cut_off.resume(self.c)
+        self.assertEqual(self.c.need("ticket", t["id"])["state"], "suspended")
+
+
+def load_tests(loader, *_):
+    own = [case(name) for case in (Going, Waiting) for name in vars(case) if name.startswith("test_")]
+    return unittest.TestSuite([*own, Probe("test_a_test_of_the_machine_does_not_go_on")])
+
+
+if __name__ == "__main__":
+    unittest.main()
