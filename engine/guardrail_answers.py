@@ -12,7 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
-from guardrail_questions import AREAS, CONTROLS, EFFECTS, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
+from guardrail_questions import AREAS, CONTROLS, EFFECTS, HISTORY, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
 import host_settings
 import quality_inventory
 
@@ -642,9 +642,16 @@ def assess(c, p, a, context, shown=None):
     pins = _pins(p)
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
+    require((name if starting else starter) in RESULTS or not any(
+        i["kind"] == "run" and i["ref"].startswith(HISTORY) for i in evidence), "invalid_evidence",
+            "The check history says how the project's checks ran and nothing else. Only these can cite it: "
+            + ", ".join(sorted(RESULTS)) + ".")
     if starting and name in RESULTS and state != "not_needed" and not any(
             i["kind"] in ("run", "statement") for i in evidence):
         # Without a result nobody can tell. That is not the same as a gap.
+        require("options" not in a or state not in ("missing", "partial"), "result_required",
+                "Options need a gap, and only a result can show one here. Cite the ref in check_history.json or a run "
+                "you read. Without one, say unknown and leave the options out.")
         state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")

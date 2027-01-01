@@ -14,7 +14,7 @@ from statistics import median
 import ci_timing
 from core import Error, digest, now, require
 import delivery_checks
-from guardrail_questions import RESULTS
+from guardrail_questions import HISTORY, RESULTS
 
 KIND = "check_history"
 FILE = "check_history.json"
@@ -518,5 +518,5 @@ def folder(c, p):
     page = dict(repositories=rows)
     if not dates:
         return page, None
-    ref = "check-history:" + digest([p["id"], rows])[:16]
+    ref = HISTORY + digest([p["id"], rows])[:16]
     return dict(page, ref=ref), dict(kind="run", ref=ref, at=min(dates), until=min(dates) + KEEP, caught="nothing")

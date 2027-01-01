@@ -48,7 +48,7 @@ To change the approval, send it again with `expected` set to the current revisio
 | The same three hold and none of these risks applies | `prototype` |
 | One of the three is not shown, or nobody has said what the project handles | No tier. `missing` and `not_examined` say what is needed first |
 
-The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs. The project's own pipeline changes only through a ticket, as described next.
+The examining agent says in `handles` what the project handles and cites the source. A word in a file name can suggest money. It only makes the advice stricter, is marked as a guess and ends when an agent has looked. A written plan to undo a release does not count as a try, and neither does a vendor saying that its product can do it. A result, a release that the factory withdrew or a person's word does. `preview` is a ready `assurance.configure` request that only previews. `looser_than_recommended` marks a choice below the advice. A stricter choice is left alone. The tier covers the checks that the factory runs. The project's own pipeline changes only through a ticket, as described next.
 
 For a project that was examined earlier, use `guardrail.look` with `all` once if `not_examined` stays filled.
 
@@ -76,7 +76,7 @@ millwright ci history --project portal --record
 | `merged_while_failing` | Changes were merged while this check failed on them. |
 | `keeps_failing` | The check has failed for days, on the main branch or on a schedule, without passing once. |
 
-An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere.
+An empty list is not a verdict. A check that always took two hours did not get slower. The examining agent gets the whole summary in `check_history.json` and judges it for this project. No number of minutes is too long everywhere. Only `shipping.keeps-up`, `shipping.acted-on` and a question of your own in the place of one of them can cite it. It does not say whether anything else works, such as undoing a release.
 
 The reader looks at up to ten merged changes and ten commits on the main branch from each week, so it says little about rare events. It sees the last result of a check on each commit, so a failure that was started again until it passed counts as passed. `enough` is false when there is too little to see a trend. `not_read` names what is missing, such as scheduled runs and the wait for a machine when access to Actions is missing. A history that cannot be read, or was read more than 30 days ago, is `unreadable` and says why. The summary keeps names of checks and leaves out names of branches and people and numbers of changes. Reading never starts a check or changes anything on GitHub.
 

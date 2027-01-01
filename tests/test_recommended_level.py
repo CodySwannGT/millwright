@@ -7,6 +7,7 @@ import unittest
 ROOT = Path(__file__).parents[1]
 sys.path[:0] = [str(ROOT / "engine"), str(ROOT / "tests")]
 import core
+from guardrail_questions import HISTORY
 import recommended_level as level
 import test_guardrail_look as shared
 
@@ -57,10 +58,28 @@ class Level(shared.Look):
     def test_a_written_plan_to_undo_a_release_is_not_a_try(self):
         self.nothing()
         self.nets("shipping.undo")
-        self.answer("shipping.undo", "covered", evidence=[self.cite()])
+        said = {k: v for k, v in self.ran().items() if k in ("at", "until")}
+        for evidence in ([self.cite()], [dict(said, kind="statement", **{"from": "vendor"},
+                                              note="The hosting service can roll back a release")]):
+            with self.subTest(evidence[0]["kind"]):
+                self.answer("shipping.undo", "covered", evidence=evidence)
+                told = self.told()
+                self.assertEqual((told["level"], [m["question"] for m in told["missing"]]), (None, ["shipping.undo"]))
+                self.assertNotIn("preview", told)
+        # How the checks ran says nothing about it, so it cannot even be cited here.
+        with self.assertRaisesRegex(core.Error, "nothing else"):
+            self.answer("shipping.undo", "covered", evidence=[self.ran(ref=HISTORY + "77b882f4b4c0e99e", caught="nothing")])
         self.assertEqual([m["question"] for m in self.told()["missing"]], ["shipping.undo"])
-        self.c.call("guardrail.correct", dict(project="p", question="shipping.undo", state="covered", expected=1,
+        self.c.call("guardrail.correct", dict(project="p", question="shipping.undo", state="covered", expected=2,
                                               said="We rolled back in the spring and it worked"))
+        self.assertEqual(self.told()["level"], "prototype")
+
+    def test_what_a_person_said_in_an_answer_counts_as_a_try(self):
+        self.nothing()
+        self.nets("shipping.undo")
+        said = {k: v for k, v in self.ran().items() if k in ("at", "until")}
+        self.answer("shipping.undo", "covered", evidence=[dict(said, kind="statement", **{"from": "client"},
+                                                               note="We rolled back in the spring and it worked")])
         self.assertEqual(self.told()["level"], "prototype")
 
     def test_money_gets_the_strict_level_however_relaxed_the_rest_looks(self):

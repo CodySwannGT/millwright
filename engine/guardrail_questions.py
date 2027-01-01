@@ -94,6 +94,7 @@ QUESTIONS = {f"{area}.{key}": dict(area=area, ask=ask, examples=examples)
 
 # The source says which checks exist. Only their results can answer these.
 RESULTS = {"shipping.keeps-up", "shipping.acted-on"}
+HISTORY = "check-history:"  # How the summary of those results begins where an answer cites it.
 # What a change to the project's own pipeline does to the checks before a release.
 EFFECTS = {
     "same": "every check still runs before a release",
