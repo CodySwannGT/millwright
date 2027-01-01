@@ -99,19 +99,24 @@ jobs:
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_infrastructure \
             test_gateway_oidc test_gateway_link test_gateway_cloud test_gateway_github test_gateway_aws test_checkpoint_layout \
             test_credential_gateway.Gateway.test_remote_identity_and_pinning test_ci_baseline \
-            test_replay_outcomes test_ci_outcomes test_standing_outcomes test_outcome_samples test_discovery \
+            test_replay_outcomes test_ci_outcomes test_standing_outcomes test_standing_advisor test_outcome_samples test_discovery \
             test_ushr_host.UshrHost.test_source_and_scope test_ushr_host.UshrHost.test_binding_and_authority \
             test_ushr_host.UshrHost.test_private_session_observations test_operator_agent test_embedded \
-            test_checkpoint_context test_verification_browser test_history_ui test_transfer test_worker_capacity test_worker test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
+            test_checkpoint_context test_verification_browser test_replay_evidence test_history_ui test_transfer test_worker_capacity test_worker test_embedded_context test_work_evidence.WorkEvidence.test_nested_outcome_and_timeline \
             test_work_evidence.WorkEvidence.test_static_mixed_inventory \
             test_worker_constraints.WorkerConstraints.test_native_budget_and_identity \
             test_worker_constraints.WorkerConstraints.test_funding_intersection_and_parallelism \
+            test_worker_constraints.WorkerConstraints.test_quota_and_rejected_usage test_runtime.Runtime.test_external_and_faults \
             test_signals.Routes.test_thread_outage_and_fallback \
+            test_slots \
+            test_checks_together \
+            test_reach \
+            test_checks_out \
             test_status_chronology test_signals.Routes.test_deployment_status_uses_deployment_order_and_ignores_associated_check \
             test_signals.Routes.test_recovery_precedes_the_delayed_opening_status \
             test_signals.Routes.test_deployment_identity_preserves_repository_and_explicit_group \
             test_signals.Routes.test_lost_snapshot_and_reopening \
-            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank \
+            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
             test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \

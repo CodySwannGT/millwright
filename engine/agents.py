@@ -11,11 +11,14 @@ import tempfile
 import time
 from pathlib import Path
 
+import agent_limit
 import delivery_checks as checks
 import delivery_inputs
 import economy
 import guidance_delivery
+import known
 import worker_io
+import reach
 import response_edits
 import scopes
 import ticket_notice
@@ -420,9 +423,15 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
             limit = route["limits"]["storage"]
             if p.get("response_edits"):
                 spec["response"] = response_edits.offer(t["scope"], paths, prior)
+            elif beside := known.put(c, t["project"], tmp):
+                spec["known"] = beside
             spec.update(ticket_notice.offer(c, t, edits=bool(p.get("response_edits"))))
             cmd, name = native(c, p, spec, tmp, limit)
-            env["DOCKER_HOST"] = checks.private_docker()
+            if x.get("place"):
+                command = cmd[cmd.index(checks.image(p)) + 1:]
+                cmd, env = reach.connection(c, x["place"])
+            else:
+                env["DOCKER_HOST"] = checks.private_docker()
             if p.get("metered"):
                 import ops
 
@@ -432,13 +441,14 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         require(not x.get("launching") and not x.get("launched"), "launch_reconcile")
         spec["budget"] = launch_budget(c, x, spec)
         payload = canonical(spec).encode()
-        x = c.put("attempt", x["id"], dict(x, launching=True, container=name, guidance_selection=selection,
+        x = c.put("attempt", x["id"], dict(x, launching=True, container=None if x.get("place") else name, guidance_selection=selection,
                                            launch_budget=spec["budget"], assignment=digest(payload)))
         c.unlock()
         started = time.monotonic()
         try:
-            raw, failure = worker_io.exchange(cmd, name, env, tmp, payload, spec["budget"],
-                                               source_limit=source_limit)
+            sent_over = reach.job(provider, command, spec["budget"], limit, tmp, payload) if x.get("place") else payload
+            raw, failure = worker_io.exchange(cmd, name, env, tmp, sent_over, spec["budget"],
+                                               source_limit=source_limit, away=bool(x.get("place")))
             if name:
                 tmp = output
                 paths = {n: str(Path(tmp) / n) for n in w["paths"]}
@@ -459,6 +469,8 @@ def launch(c, t, w, x, *, returned=None, expected_tree=None):
         active = current(c, t["id"])
         require(active["id"] == x["id"] and active["fence"] == x["fence"], "stale_attempt")
         require(c.need("profile", p["id"])["rev"] == p["rev"], "profile_changed")
+        if not exhausted and not x.get("place"):  # Another machine has a login of its own.
+            agent_limit.worked(c, x)
         # A rejected edit still consumed resources. Preserve observations before validation.
         x = c.put("attempt", x["id"], dict(active, launching=False, session=r.get("session"),
                   observed=r, usage=dict(r["usage"], model=r.get("model"), effort=r.get("effort"))))

@@ -35,9 +35,9 @@ millwright guardrail.watch '{"project":"portal","stop":true}'
 
 The profile must have the `foreman` role, may work on this project and must not be billed per use. An unpaused autonomous factory then looks when a project is new or its source changed, at most once a day. A person who corrects an answer does not wait for the next day. The agent works in its own container with only the folder. It has no history, no private files and no results from elsewhere, so it says `unknown` more often than an agent you start yourself. A question that got no answer it could record gets one more look the next day. After that, a question is not asked again until the source or something else about it changes.
 
-To change the approval, send it again with `expected` set to the current revision. That starts the count again. A changed profile, a changed approval or `stop` ends a waiting look, and a report from a look that was still running is not used. A pause holds a waiting look until the factory resumes. A failed look counts against the limit and is tried again after a day. When you start a look by hand, a waiting one makes room for it and does not count. While one is running, `guardrail.look` says so.
+To change the approval, send it again with `expected` set to the current revision. That starts the count again. A changed profile, a changed approval or `stop` ends a waiting look, and a report from a look that was still running is not used. A pause holds a waiting look until the factory resumes. A failed look counts against the limit and is tried again after a day. When the agent has used up its subscription limit, a look that began waits and goes on by itself, and no new one starts until the agent is back. That does not count as a failed look. When you start a look by hand, a waiting one makes room for it and does not count. While one is running, `guardrail.look` says so.
 
-`examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
+`examination` in the report says how many questions wait for a look, when an agent last reported, whether a look can start by itself, how many are left and, under `problem`, why one could not start or finish. `waits_until` is there while the agent rests at its limit, and says when it is tried again. With no approval, tell the owner a look is due or do one yourself with `guardrail.look`.
 
 To record one answer, use `guardrail.assess`. `leads` lists tools the source scan recognized. A lead never answers a question, and an empty list does not mean the need is unmet. Commands the scan could not classify are under `properties.custom`.
 
@@ -53,7 +53,7 @@ millwright guardrail.assess '{"project":"portal","question":"security.attack","s
 | `unknown` | Nobody has looked, the evidence no longer holds or the answer needs a person. |
 | `not_needed` | The need does not apply here. `why` says so. |
 
-The project needs a current index before an answer can be recorded. When `next` starts with `refresh`, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
+The project needs a current index before an answer can be recorded. After an update of the factory with new rules for clues, the running service builds it again by itself, one project at a time and only when nothing else waits. When `next` starts with `refresh` and you don't want to wait, run `millwright ontology.index '{"project":"portal"}'`. It reads the mirror you already have. Use `project.refresh` when you also want newer source. Use the `revision` you read as `expected`. `covered` and `partial` need at least one piece of evidence. Other states can carry evidence too:
 
 | Evidence | Fields | Grade |
 | --- | --- | --- |

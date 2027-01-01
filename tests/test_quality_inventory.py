@@ -7,11 +7,13 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from helper import ROOT, Factory
 
 sys.path.insert(0, str(ROOT / "engine"))
 try:
+    import quality_inventory
     from quality_inventory import inventory
 finally:
     sys.path.pop(0)
@@ -109,6 +111,30 @@ Style/Case:
             self.assertIn(pair, seen)
         self.assertIn("architecture.gates.unknown", [x["path"] for x in result["gaps"]])
         self.assertNotIn("do-not-evaluate", json.dumps(result))
+
+    def test_a_long_line_is_hashed_once_however_many_rules_it_holds(self):
+        names = [f"E{n}" for n in range(3000)]
+        for path, text, kind in (
+            ("pyproject.toml", "[tool.ruff.lint]\nselect = [" + ", ".join(f'"{x}"' for x in names) + "]\n", "rule"),
+            (".rubocop.yml", "plugins: [" + ", ".join(names) + "]\n", "plugin"),
+            (".github/workflows/check.yml", "run: " + "ruff check && " * 3000, "script"),
+        ):
+            with self.subTest(path), patch.object(quality_inventory, "_sha", side_effect=quality_inventory._sha) as read:
+                found = [r for r in quality_inventory.inventory({path: text.encode()})["rules"] if r["kind"] == kind]
+                line = max(text.splitlines(), key=len)
+                self.assertEqual({r["sha256"] for r in found}, {hashlib.sha256(line.encode()).hexdigest()})
+                if kind != "script":
+                    self.assertEqual({r["id"] for r in found}, set(names))
+                self.assertLess(sum(len(c.args[0]) for c in read.call_args_list), 10 * len(text))
+
+    def test_settings_nested_without_end_are_reported_and_not_worked_through(self):
+        for levels, reasons in ((150, set()), (3000, {"nested too deeply for static extraction"})):
+            text = '{"rules":' * levels + "1" + "}" * levels
+            with self.subTest(levels), patch.object(quality_inventory, "_sha", side_effect=quality_inventory._sha) as read:
+                found = quality_inventory.inventory({".eslintrc.json": text.encode()})
+                self.assertLessEqual(reasons, {g["reason"] for g in found["gaps"]})
+                self.assertEqual(bool(found["rules"]), not reasons)
+                self.assertLess(sum(len(c.args[0]) for c in read.call_args_list), 400 * len(text))
 
     def test_preserve_through_lisa_handoff(self):
         with tempfile.TemporaryDirectory() as tmp:
