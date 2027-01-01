@@ -45,10 +45,19 @@ TOOLS = {
     "custom": "",
 }
 _BY_NAME = {name: prop for prop, names in TOOLS.items() for name in names.split()}
-_EXEC = re.compile(r"(?:^|[;&|]\s*)(?:(?:(?:npm|pnpm|yarn|bun)(?: run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|"
-                   r"(?:uv|poetry|pipx|swift|mint|go) run|uvx|go tool|"
-                   r"python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+)?(?:[.\w/-]+/)?([a-z0-9][\w.-]*)"
-                   r"(?![\w.-]|\s+(?:install|init|--version)\b)", re.I)
+# What a starter may have before the tool: options, and for a few of them a value of their own.
+_OPTIONS = (r"(?:\s+(?:--?(?:with|python|group|extra|package|directory|project|filter|env-file|prefix|p|C|f)(?:=|\s+)[^\s-]\S*"
+            r"|--?[A-Za-z][\w-]*(?:=\S*)?))*")
+# A program of the project itself is no tool, whatever it is called: go run ./cmd/audit.
+_EXEC = re.compile(r"(?:^|[;&|]\s*)(?:\w+=(?:\"[^\"]*\"|'[^']*'|[^\s\"'(`]*)\s+)*"
+                   r"(?:(?:go run" + _OPTIONS + r"(?=\s+[^.\s-])"
+                   r"|(?:(?:npm|pnpm|yarn|bun)(?:" + _OPTIONS + r"\s+run)?|npx|make|cargo(?: \+[\w.-]+)?|bundle exec|"
+                   r"(?:uv|poetry|pipx|swift|mint) run|uvx|go tool)" + _OPTIONS +
+                   r"|python[.0-9]* (?:-[A-Za-z]+ )*-[A-Za-z]*m|exec)\s+){0,3}(?:[.\w/-]+/)?([a-z0-9][\w.-]*)"
+                   r"(?![\w.=-]|\s+(?:install|init|--version)\b)(?=(?:\s+([a-z-]+))?)", re.I)
+# The name of a server program as well. Only this use of it is the tool.
+_ONLY_WITH = {"periphery": "scan"}
+_ALLOWED = re.compile(r"""\blevel\s*=\s*["']allow["']""")
 _FLOOR = re.compile(r"(?<![\w-])--cov-fail-under(?:=|\s+)(\d{1,6}(?:\.\d{1,6})?)(?=\s|$|['\"])")
 _RUN = re.compile(r"^\s*(?:-\s*)?(?:run|script|command|uses):\s*(.*)")
 _THRESHOLD = re.compile(r"(?:coverage|fail[_-]under|cov-fail-under|^(?:branches|functions|statements|lines)$)", re.I)
@@ -76,16 +85,22 @@ def _stage(path):
     return "repository"
 
 
-def _properties(row):
+def _properties(row, text):
     key = row["id"].lower()
     if row["kind"] == "threshold" and _THRESHOLD.search(key):
         return {"coverage"}
-    if row.get("value") == "allow":
+    # To a linter it means switched off. In a list of what a project checks it can mean the opposite.
+    if row["tool"] != "quality" and (row.get("value") == "allow" or _ALLOWED.search(text)):
         return set()
     ids = [key, key.rsplit("/", 1)[-1], key.partition("/")[0]]
     if row["kind"] in ("rule", "threshold", "policy"):
         ids.append(row["tool"].lower())
     return {_BY_NAME[k] for k in ids if k in _BY_NAME}
+
+
+def _line(raw, no):
+    lines = raw.decode(errors="replace").splitlines()
+    return lines[no - 1] if 0 < no <= len(lines) else ""
 
 
 def parser():
@@ -185,7 +200,7 @@ def capture(files, report, repository=None, native=None):
         if type(threshold) not in (int, float) or not math.isfinite(threshold):
             threshold = None
         tool = row["tool"].lower()
-        for prop in sorted(_properties(row) or {"custom"}):
+        for prop in sorted(_properties(row, _line(files[path], line) if row["tool"] == "manifest" else "") or {"custom"}):
             add(prop, path, line, tool if tool in _BY_NAME else "declaration", threshold=threshold,
                 setting=row["id"], zero=prop == "coverage" and threshold == 0,
                 nonblocking=(path, line) in exceptions)
@@ -232,7 +247,8 @@ def capture(files, report, repository=None, native=None):
                 if len(command) > 4096:
                     unknown += 1
                     continue
-                found = {m[1].lower() for m in _EXEC.finditer(command.strip(" @-'\""))} & _BY_NAME.keys()
+                found = {m[1].lower() for m in _EXEC.finditer(command.strip(" @-'\""))
+                         if _ONLY_WITH.get(m[1].lower()) in (None, (m[2] or "").lower())} & _BY_NAME.keys()
                 nonblocking = (path, no) in exceptions or bool(re.search(r"\|\|\s*(?:true|:)", command))
                 for name in sorted(found):
                     add(_BY_NAME[name], path, no, name, nonblocking=nonblocking)
