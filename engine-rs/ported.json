@@ -124,6 +124,7 @@
  "scripts/ci_baseline.py": "sha256:e389e52ffa21cd1e7bf2967504d2fd98fb1ee91736737f6241f5ecc681bbed6e",
  "scripts/ci_outcomes.py": "sha256:054f8cdd3b2aac31c4c571f2a4f96da1c609192d7110052b2e573485189d1986",
  "scripts/gateway.py": "sha256:da187ee71bb2f907323fbc26a30aedc3d2d840597f859000b0ab9e467de244c9",
+ "scripts/gateway_remote.py": "sha256:9c78a406e6b2d016d85739a67816369821cc3450a65c6fb6170b923816cf6658",
  "scripts/operator_agent.py": "sha256:16aef13c5601c8019dc057c83708ec7496cde90bed6f6cc4630149be456e633c",
  "scripts/session.py": "sha256:f5b111ed08263cf5d9f9efd4035a672675b6e880af720b0f905489d81964580e"
 }

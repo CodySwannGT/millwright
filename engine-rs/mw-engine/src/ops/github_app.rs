@@ -321,6 +321,18 @@ pub fn installation_pin(config: &Value, grants: &Value) -> Result<Map<String, Va
     Ok(out)
 }
 
+/// `gateway_remote.exchange(path, request)` as `scripts/gateway.py` uses it, for a request already
+/// encoded as canonical JSON: the reply line. `FALLBACK` before anything is sent where Python must
+/// decide; any other error is Python's `gateway_unavailable`.
+pub fn gateway_exchange(path: &str, request: &str) -> Result<Vec<u8>, Error> {
+    operator::exchange_raw(path, request)
+}
+
+/// `Err(FALLBACK)` when `gateway_exchange(path, ...)` would hand its request to Python.
+pub fn gateway_precheck(path: &str) -> Result<(), Error> {
+    operator::precheck(path)
+}
+
 /// `gateway(path, request=None)`: the operator's gateway identity, or with a request one token
 /// from the gateway. The trust anchor and subject belong to the controller operator. No project
 /// lookup.
@@ -1477,10 +1489,12 @@ pub fn tracker(
 /// The exchange is one TLS 1.3 connection with the operator's client certificate, pinned to the
 /// gateway's exact certificate. Python's `ssl` (OpenSSL) trusts the pinned certificate as its own
 /// anchor and checks its dates and IP address; rustls is given the same checks: the exact DER,
-/// the dates and the IP address in its subject alternative names. Not reproduced exactly: OpenSSL's
-/// key-usage and purpose checks of the pinned certificate, a client key encrypted with an empty
-/// password, and reply values Python parses but Rust cannot hold (NaN, integers past 64 bits, lone
-/// surrogates), which read as an unavailable gateway because the token has been issued by then.
+/// the dates and the IP address in its subject alternative names. Where OpenSSL's key-usage and
+/// purpose checks might judge the pinned certificate otherwise, or OpenSSL reads the client key
+/// otherwise (encrypted with the empty password, a type ring cannot sign with), `prepare` hands the
+/// request to Python (`FALLBACK`) before connecting. Not reproduced: reply values Python parses but
+/// Rust cannot hold (NaN, integers past 64 bits, lone surrogates), which read as an unavailable
+/// gateway because the token has been issued by then.
 mod operator {
     use crate::py;
     use crate::pylib::json::{self as pyjson, Options};
@@ -1757,6 +1771,44 @@ mod operator {
     /// `gateway_remote.exchange(path, request)` for the controller's mTLS client: one framed
     /// request and one reply line over TLS 1.3, pinned to the configured gateway certificate.
     fn exchange(path: &str, request: &Value) -> Result<Value, Error> {
+        let request = canonical(request).map_err(|_| Error::raised("ValueError"))?;
+        let reply = exchange_raw(path, &request)?;
+        loads(&reply, true)
+    }
+
+    /// `exchange` up to the reply line, for a request already encoded as canonical JSON: the line,
+    /// ending in a newline. `FALLBACK` before anything is sent where Python's OpenSSL and rustls
+    /// might judge the pinned certificate or the client key differently.
+    pub fn exchange_raw(path: &str, request: &str) -> Result<Vec<u8>, Error> {
+        let prepared = prepare(path, request)?;
+        send(prepared)
+    }
+
+    /// Whether `exchange_raw(path, ...)` would hand the request to Python before sending it.
+    /// `Err(FALLBACK)` when it would: a job client (`kind: "github"`, served by Python's
+    /// `job_token`) or a certificate or key Rust cannot judge as OpenSSL does. Any other failure
+    /// is Python's too, when the request is made.
+    pub fn precheck(path: &str) -> Result<(), Error> {
+        if let Ok(config) = read(path)
+            && config.get("kind").is_some_and(|k| k == "github")
+        {
+            return Err(Error::new(FALLBACK, "gateway job client"));
+        }
+        match prepare(path, "null") {
+            Err(e) if e.code == FALLBACK => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// Everything `exchange` does before it connects.
+    struct Prepared {
+        target: SocketAddr,
+        frame: Vec<u8>,
+        pin: Vec<u8>,
+        tls: rustls::ClientConfig,
+    }
+
+    fn prepare(path: &str, request: &str) -> Result<Prepared, Error> {
         let config = read(path)?;
         let base = ["address", "port", "certificate", "subject", "kind"];
         let kind = field(&config, "kind")?;
@@ -1769,8 +1821,17 @@ mod operator {
             Value::String(s) if mw_store::safe(s).is_ok() => s.clone(),
             _ => return Err(invalid()),
         };
-        let frame = json!({"subject": subject, "request": request});
+        // `encode(dict(subject=..., request=...))`: sorted keys, so the request comes first.
+        let subject = canonical(&json!(subject)).map_err(|_| Error::raised("ValueError"))?;
+        let mut frame = format!("{{\"request\":{request},\"subject\":{subject}}}").into_bytes();
+        frame.push(b'\n');
         let pin = certificate(field(&config, "certificate")?)?;
+        if !reproducible_pin(&pin) {
+            return Err(Error::new(
+                FALLBACK,
+                "gateway certificate outside Rust's checks",
+            ));
+        }
         // `ctx.load_verify_locations(cadata=...)` reads the same single certificate.
         if !path.starts_with('/') || super::realpath(path)? != path {
             return Err(invalid());
@@ -1778,17 +1839,37 @@ mod operator {
         let directory = parent(path);
         private(&directory)?;
         let key = join(&directory, "client.key");
-        protected(&key)?;
+        let key_pem = protected(&key)?;
         // `ctx.load_cert_chain(client.pem, client.key, password=b"")`.
-        let chain: Vec<CertificateDer<'static>> =
-            CertificateDer::pem_file_iter(join(&directory, "client.pem"))
-                .map_err(|_| invalid())?
-                .collect::<Result<_, _>>()
-                .map_err(|_| invalid())?;
+        let chain_path = join(&directory, "client.pem");
+        let chain_pem = std::fs::read(&chain_path).map_err(|e| os(&e))?;
+        if labels(&chain_pem).iter().any(|l| l != "CERTIFICATE") {
+            return Err(Error::new(
+                FALLBACK,
+                "client certificate file OpenSSL reads differently",
+            ));
+        }
+        let chain: Vec<CertificateDer<'static>> = CertificateDer::pem_slice_iter(&chain_pem)
+            .collect::<Result<_, _>>()
+            .map_err(|_| invalid())?;
         if chain.is_empty() {
             return Err(invalid());
         }
-        let key = PrivateKeyDer::from_pem_file(&key).map_err(|_| invalid())?;
+        // OpenSSL also reads an encrypted key (with the empty password) and key types ring cannot
+        // sign with; Python decides those.
+        let key_labels = labels(&key_pem);
+        let key = match (
+            key_labels.first().map(String::as_str),
+            PrivateKeyDer::from_pem_slice(&key_pem),
+        ) {
+            (Some("PRIVATE KEY" | "RSA PRIVATE KEY" | "EC PRIVATE KEY"), Ok(key))
+                if !key_pem.windows(9).any(|w| w == b"ENCRYPTED")
+                    && rustls::crypto::ring::sign::any_supported_type(&key).is_ok() =>
+            {
+                key
+            }
+            _ => return Err(Error::new(FALLBACK, "client key OpenSSL reads differently")),
+        };
         let provider = Arc::new(ring());
         let verifier = Arc::new(Pinned {
             pin: pin.clone(),
@@ -1801,6 +1882,21 @@ mod operator {
             .with_custom_certificate_verifier(verifier)
             .with_client_auth_cert(chain, key)
             .map_err(|_| invalid())?;
+        Ok(Prepared {
+            target,
+            frame,
+            pin,
+            tls,
+        })
+    }
+
+    fn send(p: Prepared) -> Result<Vec<u8>, Error> {
+        let Prepared {
+            target,
+            frame,
+            pin,
+            tls,
+        } = p;
         let name = ServerName::IpAddress(target.ip().into());
         let mut connection =
             rustls::ClientConnection::new(Arc::new(tls), name).map_err(|_| invalid())?;
@@ -1823,11 +1919,7 @@ mod operator {
         socket.set_read_timeout(seventy).map_err(|e| os(&e))?;
         socket.set_write_timeout(seventy).map_err(|e| os(&e))?;
         let mut stream = rustls::Stream::new(&mut connection, &mut socket);
-        let mut line = canonical(&frame)
-            .map_err(|_| Error::raised("ValueError"))?
-            .into_bytes();
-        line.push(b'\n');
-        stream.write_all(&line).map_err(|e| os(&e))?;
+        stream.write_all(&frame).map_err(|e| os(&e))?;
         stream.flush().map_err(|e| os(&e))?;
         // `stream.readline(65537)`; a peer that closes without close_notify ends the line, as
         // Python's `suppress_ragged_eofs` does.
@@ -1849,7 +1941,126 @@ mod operator {
         if !reply.ends_with(b"\n") {
             return Err(invalid());
         }
-        loads(&reply, true)
+        Ok(reply)
+    }
+
+    /// The labels of the PEM sections in `pem` (`-----BEGIN LABEL-----`), in order.
+    fn labels(pem: &[u8]) -> Vec<String> {
+        let text = String::from_utf8_lossy(pem);
+        text.match_indices("-----BEGIN ")
+            .filter_map(|(i, m)| {
+                let rest = &text[i + m.len()..];
+                rest.find("-----").map(|end| rest[..end].to_string())
+            })
+            .collect()
+    }
+
+    /// Whether Python's OpenSSL and the checks in `Pinned` judge the pinned certificate alike: a
+    /// version 3 certificate webpki parses, whose key ring verifies (RSA of 2048 to 8192 bits,
+    /// ECDSA P-256 or P-384, Ed25519), with no extension OpenSSL's server-purpose check weighs
+    /// that `Pinned` does not (key usage, Netscape type, a CA flag, an extended key usage without
+    /// serverAuth) and no other critical extension.
+    fn reproducible_pin(der: &[u8]) -> bool {
+        (|| -> Option<bool> {
+            let cert = CertificateDer::from(der.to_vec());
+            rustls::server::ParsedCertificate::try_from(&cert).ok()?;
+            let (_, certificate, _) = element(der)?;
+            let (_, tbs, _) = element(certificate)?;
+            let (tag, version, mut rest) = element(tbs)?;
+            if tag != 0xa0 || version != [0x02, 0x01, 0x02] {
+                return Some(false);
+            }
+            for _ in 0..5 {
+                rest = element(rest)?.2; // serialNumber, signature, issuer, validity, subject
+            }
+            let (_, spki, mut rest) = element(rest)?;
+            if !supported_key(spki)? {
+                return Some(false);
+            }
+            let mut extensions: &[u8] = &[];
+            while !rest.is_empty() {
+                let (tag, body, after) = element(rest)?;
+                if tag == 0xa3 {
+                    extensions = element(body)?.1;
+                }
+                rest = after;
+            }
+            let mut seen: Vec<&[u8]> = Vec::new();
+            while !extensions.is_empty() {
+                let (_, extension, after) = element(extensions)?;
+                extensions = after;
+                let (_, oid, more) = element(extension)?;
+                let (tag, flag, more) = element(more)?;
+                let (critical, value) = if tag == 0x01 {
+                    (flag == [0xff], element(more)?.1)
+                } else {
+                    (false, flag)
+                };
+                if seen.contains(&oid) {
+                    return Some(false);
+                }
+                seen.push(oid);
+                match oid {
+                    [0x55, 0x1d, 0x0f] => return Some(false), // keyUsage
+                    [0x60, 0x86, 0x48, 0x01, 0x86, 0xf8, 0x42, 0x01, 0x01] => return Some(false),
+                    [0x55, 0x1d, 0x13] => {
+                        // basicConstraints: SEQUENCE { cA BOOLEAN DEFAULT FALSE, ... }
+                        let (_, constraints, _) = element(value)?;
+                        if let Some((0x01, ca, _)) = element(constraints)
+                            && ca != [0x00]
+                        {
+                            return Some(false);
+                        }
+                    }
+                    [0x55, 0x1d, 0x25] => {
+                        let (_, mut purposes, _) = element(value)?;
+                        let mut server = false;
+                        while !purposes.is_empty() {
+                            let (_, purpose, after) = element(purposes)?;
+                            purposes = after;
+                            server |= purpose == [0x2b, 0x06, 0x01, 0x05, 0x05, 0x07, 0x03, 0x01]
+                                || purpose == [0x55, 0x1d, 0x25, 0x00];
+                        }
+                        if !server {
+                            return Some(false);
+                        }
+                    }
+                    [0x55, 0x1d, 0x11] => {}
+                    _ if critical => return Some(false),
+                    _ => {}
+                }
+            }
+            Some(true)
+        })()
+        .unwrap_or(false)
+    }
+
+    /// A subjectPublicKeyInfo whose key ring verifies a TLS 1.3 handshake signature with.
+    fn supported_key(spki: &[u8]) -> Option<bool> {
+        let (_, algorithm, rest) = element(spki)?;
+        let (_, oid, params) = element(algorithm)?;
+        let (_, key, _) = element(rest)?;
+        Some(match oid {
+            [0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01] => {
+                // RSAPublicKey inside the BIT STRING (after its unused-bits byte).
+                let (_, rsa, _) = element(key.get(1..)?)?;
+                let (_, modulus, _) = element(rsa)?;
+                let modulus = match modulus.split_first() {
+                    Some((0, m)) => m,
+                    _ => modulus,
+                };
+                let bits =
+                    modulus.len() * 8 - modulus.first().map_or(8, |b| b.leading_zeros() as usize);
+                (2048..=8192).contains(&bits)
+            }
+            [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x02, 0x01] => {
+                let (_, curve, _) = element(params)?;
+                curve == [0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07]
+                    || curve == [0x2b, 0x81, 0x04, 0x00, 0x22]
+            }
+            [0x2b, 0x65, 0x70] => true,
+            _ => false,
+        })
     }
 
     /// The ring provider ureq builds on. rustls 0.23.48 deprecates it for lacking post-quantum key

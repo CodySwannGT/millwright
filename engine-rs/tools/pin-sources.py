@@ -20,7 +20,7 @@ SKIP = {"mod", "testkit", "twin", "embedded_context_unicode"}
 CLI = {
     "src/ci.rs": ["scripts/ci_baseline.py", "scripts/ci_outcomes.py"],
     "src/session.rs": ["scripts/session.py", "scripts/agent_usage.py"],
-    "src/gateway.rs": ["scripts/gateway.py"],
+    "src/gateway.rs": ["scripts/gateway.py", "scripts/gateway_remote.py"],
     "src/mcp.rs": ["examples/product/mcp_stdio.py"],
     "src/operator.rs": ["scripts/operator_agent.py"],
 }

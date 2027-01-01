@@ -117,8 +117,11 @@ identical results.
 ## Decisions recorded while porting
 - **HTTPS client:** where Python uses `urllib`/`http.client` with the system trust store, Rust uses
   `ureq` with rustls and the platform's native certificates (`rustls-native-certs`), so no OpenSSL
-  linking and the same roots as Python on each host. Keep request construction (method, path,
-  headers, body bytes, timeouts) identical to Python's.
+  linking. Keep request construction (method, path, headers, body bytes, timeouts) identical to
+  Python's. Python's trust store is OpenSSL's certificate files (`SSL_CERT_FILE`, else the
+  build's default such as `/etc/ssl/cert.pem`; `SSL_CERT_DIR`, else `/etc/ssl/certs`), not the
+  macOS keychain that `rustls-native-certs` reads there. `http.client`, which the operator
+  scripts use, ignores the proxy environment and follows no redirect; `urllib` does both.
 - **Regular expressions:** `pylib::re` (fancy-regex) reproduces Python patterns, including
   look-around. Prefer it over ad hoc matching.
 - **Laptop helpers run by the CLI** move into the `millwright` binary, not into `mw-engine`.
@@ -142,7 +145,20 @@ identical results.
   `scripts/gateway.py`) and `src/mcp.rs` (from `examples/product/mcp_stdio.py`); `--remote`, the
   gateway host commands and the AWS helpers stay in the scripts for now.
   `tests/test_gateway_engines.py` answers both from one scripted stand-in gateway and compares
-  output, exit and every request the gateway received. `millwright factory agent` and `factory
+  output, exit and every request the gateway received. `--remote` (the private TLS client) runs
+  the engine's `gateway_remote.exchange` port (`github_app::gateway_exchange`): TLS 1.3 with
+  rustls and ring, the operator's client certificate, and the gateway's exact pinned certificate,
+  its dates and its IP address. Where OpenSSL's server-purpose checks and rustls might judge a
+  pinned certificate differently (key usage, a Netscape type, a CA flag, an extended key usage
+  without serverAuth, another critical extension, a version 1 certificate, a key ring cannot
+  verify), or the client key differently (encrypted, or a type ring cannot sign with), and for a
+  job client (`kind: "github"`), the request goes to Python before anything is sent.
+  `tests/test_gateway_remote_engines.py` runs both against a stand-in TLS gateway with
+  certificates from a throwaway `openssl ca` (pinned, another certificate, another address, no
+  address, expired, not yet valid, TLS 1.2 only, RSA, P-256 and P-384 keys) and compares output,
+  exit, the request line and the client certificate the gateway saw. This adds no crate: rustls
+  0.23.49 (Apache-2.0 OR ISC OR MIT) and ring 0.17.14 (Apache-2.0 AND ISC) were already in
+  `Cargo.lock` through `mw-engine`. `millwright factory agent` and `factory
   mcp` run `src/operator.rs` (from `scripts/operator_agent.py`); `mcp --update-holds` and
   `--approve-hold` stay in the script until the update checks are ported.
   `tests/test_operator_engines.py` rebuilds each case at one path for both engines and compares

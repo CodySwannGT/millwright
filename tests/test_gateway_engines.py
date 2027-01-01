@@ -117,7 +117,6 @@ class GatewayEngines(unittest.TestCase):
         self.case("list", "--sock", "SOCKET", replies=[OK_LIST], declined=True)
         self.case("call", "--socket", "SOCKET", declined=True)
         self.case("call", "--socket", "SOCKET", "--operation", "-x", replies=[OK_CALL], declined=True)
-        self.case("list", "--remote", str(self.root / "remote.json"), declined=True)
         self.case("list", "--socket", "SOCKET", "--remote", "x", declined=True)
         self.case("-h", declined=True)
         self.case("audit", "--home", str(self.root / "gw"), declined=True)

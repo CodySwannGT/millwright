@@ -4,12 +4,19 @@
 //!
 //! Rust serves the command lines whose argparse result it can be sure of: one of those three
 //! commands, then options spelled in full as `--name value` (a value not starting with `-`) or
-//! `--name=value`, with `--socket`. `--remote` (the private TLS client), every other command,
-//! help and usage errors go to the script, before any effect.
+//! `--name=value`, with `--socket` or `--remote`. Every other command, help and usage errors go to
+//! the script, before any effect.
 //!
-//! One known difference: a gateway reply whose raw bytes hold a lone surrogate (never from the
+//! `--remote` is the private TLS client (`gateway_remote.exchange`), served by the engine's port
+//! (`github_app::gateway_exchange`): TLS 1.3, the operator's client certificate, pinned to the
+//! gateway's exact certificate, its dates and its IP address. A job client (`kind: "github"`) and
+//! a certificate or key OpenSSL and rustls might judge differently go to the script before
+//! anything is sent; for `mcp` that is decided once, at the start.
+//!
+//! Known differences: a gateway reply whose raw bytes hold a lone surrogate (never from the
 //! reviewed gateway, which writes ASCII) reads as `gateway_unavailable` here, as Rust cannot hold
-//! it; Python would pass it on escaped.
+//! it; Python would pass it on escaped. A remote client file changed to a job client during one
+//! `mcp` session reads as unavailable here; Python would start requesting job tokens.
 
 use crate::mcp::{self, Failed, Product, Server};
 use crate::pyj::{self, J, Options, dict, s};
@@ -21,20 +28,39 @@ use std::time::Duration;
 /// `factory_common.Invalid(reason)`.
 struct Invalid(&'static str);
 
+/// Where the gateway is: `--socket` or `--remote`.
+enum To {
+    Socket(String),
+    Remote(String),
+}
+
+/// How a request ends other than with a result.
+enum Fail {
+    Invalid(&'static str),
+    /// Before anything was sent, Python must decide.
+    Decline,
+}
+
+impl From<Invalid> for Fail {
+    fn from(Invalid(code): Invalid) -> Fail {
+        Fail::Invalid(code)
+    }
+}
+
 struct Args {
     command: String,
-    socket: String,
+    to: To,
     operation: Option<String>,
 }
 
 fn parse(argv: &[String]) -> Option<Args> {
     let command = argv.first()?;
     let names: &[&str] = match command.as_str() {
-        "list" | "mcp" => &["socket"],
-        "call" => &["socket", "operation"],
+        "list" | "mcp" => &["socket", "remote"],
+        "call" => &["socket", "remote", "operation"],
         _ => return None,
     };
-    let (mut socket, mut operation) = (None, None);
+    let (mut socket, mut remote, mut operation) = (None, None, None);
     let mut i = 1;
     while i < argv.len() {
         let rest = argv[i].strip_prefix("--")?;
@@ -51,7 +77,9 @@ fn parse(argv: &[String]) -> Option<Args> {
         };
         i += 1;
         match name {
-            "socket" if names.contains(&"socket") => socket = Some(value),
+            "socket" => socket = Some(value),
+            // `type=Path`: the path as pathlib normalises it.
+            "remote" => remote = Some(crate::session::pure_path(&value)),
             "operation" if names.contains(&"operation") => operation = Some(value),
             _ => return None,
         }
@@ -59,22 +87,31 @@ fn parse(argv: &[String]) -> Option<Args> {
     if command == "call" && operation.is_none() {
         return None;
     }
+    let to = match (socket, remote) {
+        (Some(s), None) => To::Socket(s),
+        (None, Some(r)) => To::Remote(r),
+        _ => return None, // neither, or both: argparse's mutually exclusive group refuses.
+    };
     Some(Args {
         command: command.clone(),
-        socket: socket?,
+        to,
         operation,
     })
 }
 
-/// `gateway.request(path, operation)` on a socket.
-fn request(path: &str, operation: Option<&J>) -> Result<J, Invalid> {
+/// `gateway.request(path, operation)`.
+fn request(to: &To, operation: Option<&J>) -> Result<J, Fail> {
     let payload = match operation {
         None => dict(vec![("op", s("list"))]),
         Some(op) => dict(vec![("op", s("call")), ("operation", op.clone())]),
     };
-    let unavailable = Invalid("gateway_unavailable");
+    let unavailable = Fail::Invalid("gateway_unavailable");
     // `encode` cannot fail here: the payload holds only text.
     let mut line = pyj::encode(&payload).map_err(|_| Invalid("gateway_unavailable"))?;
+    let path = match to {
+        To::Socket(path) => path,
+        To::Remote(path) => return remote(path, &line),
+    };
     line.push('\n');
     let reply = (|| -> std::io::Result<Vec<u8>> {
         let mut client = UnixStream::connect(Path::new(path))?;
@@ -111,10 +148,32 @@ fn request(path: &str, operation: Option<&J>) -> Result<J, Invalid> {
     let reply = match pyj::loads_bytes(&reply, unique) {
         Some(j) => j,
         None if pyj::loads_bytes(&reply, Options::default()).is_some() => {
-            return Err(Invalid("duplicate_field"));
+            return Err(Fail::Invalid("duplicate_field"));
         }
         None => return Err(unavailable),
     };
+    answer(reply)
+}
+
+/// `gateway_remote.exchange(path, payload)`, which turns every failure, a repeated key included,
+/// into `gateway_unavailable`, then the rest of `request`.
+fn remote(path: &str, request: &str) -> Result<J, Fail> {
+    let reply = match mw_engine::ops::github_app::gateway_exchange(path, request) {
+        Ok(line) => line,
+        Err(e) if e.code == mw_store::FALLBACK => return Err(Fail::Decline),
+        Err(_) => return Err(Fail::Invalid("gateway_unavailable")),
+    };
+    let unique = Options {
+        unique_keys: true,
+        ..Options::default()
+    };
+    let reply = pyj::loads_bytes(&reply, unique).ok_or(Fail::Invalid("gateway_unavailable"))?;
+    answer(reply)
+}
+
+/// `reply["ok"]`, `reply.get("reason")` and `reply["result"]`, as `request` reads them.
+fn answer(reply: J) -> Result<J, Fail> {
+    let unavailable = Fail::Invalid("gateway_unavailable");
     // `reply["ok"]` and `reply["result"]` on anything but a dict raise TypeError or KeyError.
     let ok = reply.get("ok").ok_or(Invalid("gateway_unavailable"))?;
     if !pyj::truthy(ok) {
@@ -122,7 +181,7 @@ fn request(path: &str, operation: Option<&J>) -> Result<J, Invalid> {
             .get("reason")
             .is_some_and(|r| *r == s("gateway_denied"));
         return Err(if denied {
-            Invalid("gateway_denied")
+            Fail::Invalid("gateway_denied")
         } else {
             unavailable
         });
@@ -138,14 +197,14 @@ fn request(path: &str, operation: Option<&J>) -> Result<J, Invalid> {
     }
 }
 
-/// `gateway.Client`: the MCP tools over one socket.
+/// `gateway.Client`: the MCP tools over one socket or remote client.
 struct Client {
-    path: String,
+    to: To,
     tools: Vec<(String, J)>,
 }
 
 impl Client {
-    fn new(path: &str) -> Client {
+    fn new(to: To) -> Client {
         let list = mcp::tool(
             "gateway_list",
             "List approved read operations and output fields.",
@@ -163,7 +222,7 @@ impl Client {
         );
         open_world(&mut call);
         Client {
-            path: path.to_string(),
+            to,
             tools: vec![("gateway_list".into(), list), ("gateway_call".into(), call)],
         }
     }
@@ -177,18 +236,20 @@ impl Product for Client {
     fn invoke(&self, name: &str, args: &J) -> Result<J, Failed> {
         let keys = pyj::keys(args);
         let outcome = if name == "gateway_list" && keys.is_empty() {
-            request(&self.path, None).map(|v| dict(vec![("operations", v)]))
+            request(&self.to, None).map(|v| dict(vec![("operations", v)]))
         } else if name == "gateway_call"
             && keys == [&b"operation"[..]]
             && matches!(args.get("operation"), Some(J::Str(_)))
         {
-            request(&self.path, args.get("operation"))
+            request(&self.to, args.get("operation"))
         } else {
             return Err(Failed::Tool("invalid_arguments".into()));
         };
         match outcome {
             Ok(v) => mcp::result(v, false),
-            Err(Invalid(code)) => Err(Failed::Tool(code.into())),
+            Err(Fail::Invalid(code)) => Err(Failed::Tool(code.into())),
+            // Only when the client file changed after the start (see the module notes).
+            Err(Fail::Decline) => Err(Failed::Tool("gateway_unavailable".into())),
         }
     }
 }
@@ -215,17 +276,23 @@ pub(crate) fn version(root: &Path) -> Option<String> {
 pub fn main(root: &Path, argv: &[String]) -> Result<bool, &'static str> {
     let a = parse(argv).ok_or("usage")?;
     let version = version(root).ok_or("no_version")?;
+    if let To::Remote(path) = &a.to
+        && mw_engine::ops::github_app::gateway_precheck(path).is_err()
+    {
+        return Err("remote_client");
+    }
     if a.command == "mcp" {
-        let mut server = Server::new(Client::new(&a.socket), "millwright-gateway", &version);
+        let mut server = Server::new(Client::new(a.to), "millwright-gateway", &version);
         return Ok(match mcp::serve(&mut server) {
             Ok(()) => true,
             Err(_) => failed("gateway_configuration_or_service_error"),
         });
     }
     let operation = a.operation.as_deref().map(s);
-    let printed = match request(&a.socket, operation.as_ref()) {
+    let printed = match request(&a.to, operation.as_ref()) {
         Ok(value) => pyj::encode(&dict(vec![("ok", J::Bool(true)), ("result", value)])),
-        Err(Invalid(reason)) => return Ok(failed(reason)),
+        Err(Fail::Invalid(reason)) => return Ok(failed(reason)),
+        Err(Fail::Decline) => return Err("remote_client"),
     };
     match printed {
         Ok(text) => {
@@ -261,12 +328,14 @@ mod tests {
             &["list", "--socket", ""],
             &["call", "--operation", "a", "--socket", "/s"],
             &["mcp", "--socket", "/a", "--socket", "/b"],
+            &["list", "--remote", "/r"],
+            &["call", "--remote=", "--operation=x"],
         ] {
             assert!(parse(&argv(ok)).is_some(), "{ok:?}");
         }
         for no in [
             &["list"][..],
-            &["list", "--remote", "/r"],
+            &["list", "--remote", "/r", "--socket", "/s"],
             &["list", "--sock", "/s"],
             &["list", "--socket"],
             &["list", "--socket", "-s"],
