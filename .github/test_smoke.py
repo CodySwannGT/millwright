@@ -1,4 +1,5 @@
 """Exercise the hosted harness against the installed acceptance runner."""
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -8,6 +9,7 @@ import unittest
 
 
 SMOKE = Path(__file__).with_name("smoke.py")
+PARTS = Path(__file__).with_name("smoke_parts.py")
 CASES = """import unittest
 class Case(unittest.TestCase):
     def test_one(self): pass
@@ -57,6 +59,89 @@ def load_tests(loader, tests, pattern):
     def test_one_valid_selector_cannot_hide_an_empty_or_repeated_one(self):
         self.check("class Empty(unittest.TestCase): pass\n", "test_first.Case", "test_first.Empty")
         self.check("", "test_first", "test_first.Case.test_one")
+
+
+class Parts(unittest.TestCase):
+    """Three runners share one list. What the last job accepts has to be the whole list."""
+    LIST = ["test_a", "test_b.Case.test_one", "test_c", "test_d.Case", "test_b.Case.test_two"]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / "reports").mkdir()
+        for name in "abcd":
+            (self.root / f"test_{name}.py").write_text(CASES + "    def test_two(self): pass\n")
+
+    def part(self, which, *selectors):
+        number = which.partition("/")[0]
+        env = dict(os.environ, PYTHONPATH=str(self.root), MW_SMOKE_PART=which,
+                   MW_SMOKE_REPORT=str(self.root / "reports" / f"{number}.json"))
+        return subprocess.run([sys.executable, "-B", SMOKE, *(selectors or self.LIST)],
+                              env=env, capture_output=True, text=True, timeout=30)
+
+    def together(self):
+        proc = subprocess.run([sys.executable, "-IB", PARTS, self.root / "reports"],
+                              capture_output=True, text=True, timeout=30)
+        return proc.returncode, proc.stdout + proc.stderr
+
+    def report(self, number, **changes):
+        path = self.root / "reports" / f"{number}.json"
+        path.write_text(json.dumps(dict(json.loads(path.read_text()), **changes)))
+
+    def all(self, parts=3):
+        for number in range(1, parts + 1):
+            proc = self.part(f"{number}/{parts}")
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+
+    def test_the_parts_together_run_the_whole_list(self):
+        for parts, shares in ((1, [8]), (2, [4, 4]), (3, [4, 2, 2]), (4, [2, 2, 2, 2])):
+            with self.subTest(parts):
+                self.all(parts)
+                reports = [json.loads((self.root / f"reports/{n}.json").read_text()) for n in range(1, parts + 1)]
+                self.assertEqual([len(r["ran"]) for r in reports], shares)
+                code, log = self.together()
+                self.assertEqual(code, 0, log)
+                self.assertIn("Together: 8 tests, all 5 entries in the list, each once", log)
+        # Both entries of a module stay together, because they share its setup.
+        self.assertEqual(reports[1]["chosen"], ["test_b.Case.test_one", "test_b.Case.test_two"])
+
+    def test_a_failed_part_leaves_no_report(self):
+        (self.root / "test_c.py").write_text(CASES + "    def test_two(self): self.fail()\n")
+        self.assertEqual([self.part(f"{n}/3").returncode for n in (1, 2, 3)], [0, 0, 1])
+        code, log = self.together()
+        self.assertEqual(code, 1)
+        self.assertIn("Expected 3 parts, and these reported: [1, 2]", log)
+
+    def test_no_report_and_no_part_are_refused(self):
+        self.assertEqual(self.together(), (1, "No part has reported\n"))
+        for which in ("0/3", "4/3", "5/5"):  # There are four modules.
+            with self.subTest(which):
+                proc = self.part(which)
+                self.assertEqual(proc.returncode, 1)
+                self.assertIn("There is no part", proc.stderr)
+        self.assertEqual(list((self.root / "reports").iterdir()), [])
+
+    def test_a_dropped_or_repeated_test_is_named_even_when_the_number_is_right(self):
+        twice = ["test_a.Case.test_one", "test_a.Case.test_two"]
+        for what, number, changes, said in (
+            ("another list", 3, dict(listed=self.LIST[:-1]), "different lists"),
+            ("another number of parts", 3, dict(parts=4), "Expected 3 parts"),
+            ("the same part twice", 3, dict(part=2), "these reported: [1, 2, 2]"),
+            ("nothing ran for an entry", 3, dict(ran=[]), "Part 3 ran no test for: test_c"),
+            ("an entry dropped", 3, dict(chosen=[]), "run by no part: test_c"),
+            ("an entry of another part", 3, dict(chosen=["test_a"], ran=twice), "run by no part: test_c"),
+            ("the same, other side", 3, dict(chosen=["test_a"], ran=twice), "more than one part: test_a"),
+            ("the same tests", 3, dict(ran=twice), "Run more than once: " + ", ".join(twice)),
+            ("an entry nobody listed", 3, dict(chosen=["test_c", "test_x"]), "Not in the list"),
+        ):
+            with self.subTest(what):
+                self.all()
+                self.assertEqual(self.together()[0], 0)
+                self.report(number, **changes)
+                code, log = self.together()
+                self.assertEqual(code, 1, log)
+                self.assertIn(said, log)
 
 
 if __name__ == "__main__":
