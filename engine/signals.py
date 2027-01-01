@@ -413,7 +413,10 @@ def _note(title):
 
 
 def same_title(kept, title):
-    """Whether the tracker still says what was read then. Which titles get a note depends on the rules of each version."""
+    """Whether an unchanged issue explains the title kept here. Which titles get a note depends on the rules of each version.
+
+    The digest in a note is short, so two titles can share one. This never keeps an approval.
+    """
     return (kept or NO_TITLE) in (heading(title), _note(title), " ".join(title.split())[:500])
 
 
@@ -536,12 +539,8 @@ def sync(c, r, *, open_only=False):
             else:
                 t = c.need("ticket", old["ticket"])
             body_hash, again = digest(body), bool(old and t.get("external_closed") and not closed)
-            same, before = same_title(t["title"], given), old
-            if same and old.get("seen", {}).get("chosen") == ticket_start.text(t):
-                # Somebody said yes to this text. Only how its title is kept here may change.
-                before = dict(old, seen=dict(old["seen"], chosen=ticket_start.text(dict(t, title=title))))
             if old and old["revision"] == rev:
-                require(same and old.get("body_hash", body_hash) == body_hash
+                require(same_title(t["title"], given) and old.get("body_hash", body_hash) == body_hash
                         and t.get("external_closed") == closed and t["priority"] == priority,
                         "conflicting_revision")
             # Preserve only the digest. Changes to free-form requirements need
@@ -555,10 +554,10 @@ def sync(c, r, *, open_only=False):
                 t.get("external_closed"),
                 t.get("dispute"),
             ) != (title, priority, rev, closed, False) or body_changed:
-                # Another version may have kept the same title as a note, or the other way round. Nobody changed it.
-                changed = not same or closed or body_changed
+                # Before 1.40.52 a blank title was kept as it was. Its note is no other title.
+                changed = (t["title"] or NO_TITLE) != title or closed or body_changed
                 # A new ticket takes its purpose from its title. A note stands there only until there is a real one.
-                follow = (same or stands_in(t["title"])) and t.get("value") == t["title"]
+                follow = stands_in(t["title"]) and t.get("value") == t["title"]
                 t = c.put(
                     "ticket",
                     t["id"],
@@ -576,7 +575,7 @@ def sync(c, r, *, open_only=False):
                         authorized=False if changed else t["authorized"],
                     ),
                 )
-            noted = dict(seen=ticket_start.observe(rule, before, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
+            noted = dict(seen=ticket_start.observe(rule, old, title, body_hash, fact[0], lambda marks: ticket_voice.placed(c, t, r, marks), closed, again)) if rule else {}
             if old.get("revision") != rev or "body_hash" not in old or noted and old.get("seen") != noted["seen"]:
                 c.put("source", source, dict(route=r["id"], revision=rev, ticket=t["id"],
                                              external=ext, body_hash=body_hash, **noted))
