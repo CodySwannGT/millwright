@@ -200,7 +200,7 @@ def extend(rpc, home, ctl, project, record, repos, apply, policy, approved):
         require(record["repos"][name] == str(ref) and safe(ref / ".git").is_dir()
                 and git(ref, "rev-parse", "HEAD") == spec["commit"] and not git(ref, "status", "--porcelain"), "reference_changed")
         tips = {k: git(path, "rev-parse", "refs/heads/" + record["branch"] + "^{commit}") for k, path in mirrors.items()}
-        require(git(mirrors[name], "merge-base", spec["commit"], tips[name]) == spec["commit"], "mirror_changed")
+        require(not git(mirrors[name], "rev-list", "-1", spec["commit"], "^" + tips[name]), "mirror_changed")
         return dict(enroll_readback(rpc, ctl, project, record, intel, intel / project / "project" / (project + ".md"), tips, mirrors),
                     repositories=sorted(record["repos"]))
 

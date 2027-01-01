@@ -220,13 +220,19 @@ class Enroll(unittest.TestCase):
         self.assertEqual(self.command(*add, "--approve", seen["plan_sha256"], fail=True), "approval_mismatch")
         now = self.command(*add)
         self.assertEqual(now["plan"]["approved"]["open"], False)
+        p = ctl("record", kind="project", id="web")
+        ctl("release.request", id="SHIP", project="web", expected=p["rev"], pins={"web": self.pin}, authorized=True)
+        self.assertEqual(self.command(*add, "--approve", now["plan_sha256"], fail=True), "approval_mismatch")
+        now = self.command(*add)
+        self.assertEqual(now["plan"]["approved"], dict(open=False, by_hand=[], releases=["SHIP"]))
         # Something changes between the last look and the work. The controller compares it once more.
         host = [sys.executable, "-IB", ROOT / "scripts/enroll_host.py"]
-        for approved in (dict(open=True, by_hand=[], releases=[]), dict(open=False, by_hand=[], releases=[])):
+        for approved, changed in ((dict(open=True, by_hand=[], releases=["SHIP"]), True), (dict(open=False, by_hand=[], releases=[]), True),
+                                  (dict(open=False, by_hand=["T1"], releases=["SHIP", "T1"]), False)):  # Work that ended is no reason.
             asked = dict(target=now["plan"]["target"], mode="extend", project="web", repos=now["plan"]["add"], approved=approved)
             told = subprocess.run([*host, json.dumps(asked)], env=self.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=90)
-            self.assertEqual(json.loads(told.stdout)["reason"] == "project_changed", approved["open"], told.stdout)
-        # The second one got that far, but its source never came.
+            self.assertEqual(json.loads(told.stdout)["reason"] == "project_changed", changed, told.stdout)
+        # The last one got that far, but its source never came.
         self.assertEqual([p.name for p in (self.home / "projects/web").iterdir()], ["web"])
         self.assertEqual(self.command(*add, "--approve", now["plan_sha256"])["state"], "enrolled")
 
@@ -244,9 +250,19 @@ class Enroll(unittest.TestCase):
         (checkout / "package.json").write_text("changed")
         self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
         self.git(checkout, "checkout", "-q", "package.json")
+        self.git(checkout, "commit", "--allow-empty", "-qm", "work of somebody")
+        self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
+        self.git(checkout, "reset", "-q", "--hard", "HEAD~1")
         mirror.rename(self.root / "mirror")
         self.assertEqual(self.command(*add, "--check", fail=True), "mirror_changed")
         (self.root / "mirror").rename(mirror)
+        # Its branch has lost the commit it came with.
+        kept, tree = (self.git(mirror, "rev-parse", ref) for ref in ("refs/heads/main", "refs/heads/main^{tree}"))
+        for other in (kept + "~1", self.git(mirror, "commit-tree", tree, "-m", "other")):
+            self.git(mirror, "update-ref", "refs/heads/main", other)
+            self.assertEqual(self.command(*add, "--check", fail=True), "mirror_changed")
+        self.git(mirror, "update-ref", "refs/heads/main", kept)
+        self.assertEqual(self.command(*add, "--check"), result)
         # Its source goes on. That is no other repository with the same name.
         self.git(tools, "commit", "--allow-empty", "-qm", "next")
         self.assertEqual(self.command(*add, "--check", fail=True), "reference_changed")
