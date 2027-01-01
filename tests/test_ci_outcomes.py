@@ -138,13 +138,14 @@ class Observations(unittest.TestCase):
         for result in ({"total_count": 0, "kind": "object", "rows": None}, {"total_count": 0, "kind": "object", "rows": []}, {"total_count": 0, "kind": "null", "rows": None},
                        {"total_count": None, "kind": "array", "rows": []}, {"total_count": "0", "kind": "array", "rows": []},
                        {"total_count": 0, "kind": "array", "rows": [1]}, {"total_count": 0, "kind": "array", "rows": [{}]},
-                       {"total_count": 3, "kind": "array", "rows": [{}] * 4}):
+                       {"total_count": 3, "kind": "array", "rows": [{}] * 4}, {"total_count": 4, "kind": "array", "rows": [{"id": 1}] * 4},
+                       {"total_count": True, "kind": "array", "rows": []}, {"total_count": 1.0, "kind": "array", "rows": []}):
             with self.subTest(result=result), self.assertRaises(ci_baseline.Unavailable):
                 read(result, 3 if len(result["rows"] or []) == 4 else 100)
         # The projection keeps the page's own type beside the rows, and only an array yields rows.
         projection = ci_baseline.project("jobs", "id,conclusion")
-        self.assertIn('kind: (.jobs|type)', projection)
-        self.assertIn('if (.jobs|type) == "array" then [.jobs[] | {id,conclusion}] else null end', projection)
+        self.assertEqual(projection, '{total_count, kind: (.jobs|type), '
+                                     'rows: (if (.jobs|type) == "array" then [.jobs[] | {id,conclusion}] else null end)}')
         # page() sends exactly that filter to gh and reads its reply through read(), on every host and without jq.
         calls = []
 
