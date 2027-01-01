@@ -114,26 +114,24 @@ class BrowserEvidence(unittest.TestCase):
             module.mkdir(parents=True)
             (module / "index.js").write_text(f"exports.chromium = {{launch: async options => {{{launch}}}}};\n")
             (root / "platform.js").write_text(
-                f"Object.defineProperty(process, 'platform', {{value:{json.dumps(platform)}}});\n")
+                f"Object.defineProperty(process, 'platform', {{value:{json.dumps(platform)}}}); globalThis.began = {{...process.env}};\n")
             shutil.copy(delivery_checks.ROOT / "delivery_ui.js", root)
-            env = {"PATH": os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/7/bus", "KEPT": "as it was"}
+            env = {"PATH": os.environ["PATH"], "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/7/bus"}
             for name, args in (("report", ["-e", economy_report.CHECK, str(module)]), ("delivery", ["delivery_ui.js"])):
                 found[name] = subprocess.run(["node", "-r", "./platform.js", *args], cwd=root, env=env, input="{}", text=True,
                                              capture_output=True, timeout=30)
         return found
 
     def test_browser_starts_without_dbus_on_linux_only(self):
-        say = "process.stdout.write('<'+JSON.stringify(options.env)+'>'); throw Error('enough')"
-        for platform, session, system, graphics in (("linux", "disabled:", "disabled:", "/nonexistent"),
-                                                    ("darwin", "unix:path=/run/user/7/bus", None, None)):
+        say = "process.stdout.write('<'+JSON.stringify({got:options.env,began})+'>'); throw Error('enough')"
+        for platform, own in (("linux", {"DBUS_SESSION_BUS_ADDRESS": "disabled:", "DBUS_SYSTEM_BUS_ADDRESS": "disabled:",
+                                         "VK_ICD_FILENAMES": "/nonexistent"}), ("darwin", {})):
             for name, run in self.start(platform, say).items():
                 with self.subTest(platform=platform, driver=name):
-                    env = json.loads(run.stdout[1:run.stdout.index("}>") + 1])
-                    self.assertEqual(env["DBUS_SESSION_BUS_ADDRESS"], session)
-                    self.assertEqual(env.get("DBUS_SYSTEM_BUS_ADDRESS"), system)
-                    self.assertEqual(env.get("VK_ICD_FILENAMES"), graphics)
-                    self.assertEqual(env["KEPT"], "as it was")  # PATH may differ. Some installations of node put a folder in front.
-                    self.assertTrue(env["PATH"].endswith(os.environ["PATH"]), env["PATH"])
+                    env = json.loads(run.stdout[1:run.stdout.rindex(">")])
+                    self.assertEqual(env["began"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/run/user/7/bus")
+                    # Compare with what node itself got. A wrapper around node may have changed PATH before.
+                    self.assertEqual(env["got"], {**env["began"], **own})
 
     def test_crash_while_starting_names_only_the_signal(self):
         closed = "Target page, context or browser has been closed\nBrowser logs: private log\n"
