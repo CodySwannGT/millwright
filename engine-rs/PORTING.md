@@ -114,6 +114,22 @@ identical results.
   identical, and every request the module owns must have been served by Rust.
 - Then run the module's Python tests against the Rust path once the binary dispatches to Rust.
 
+## For the step-6 changelog entry
+
+`docs/changelog.json` is written by the release lane, so these notes wait here for the release
+that removes the Python engine. That release's entry must tell auditors and operators:
+
+- `millwright metrics page` and `millwright review` replace `scripts/evidence_page.py` and
+  `scripts/reviewer.py`. The scripts stay as shims that run the binary through that release and one
+  more published release, then go; the entry that removes them says so again.
+- `metrics page` and `review` take options only in full. The scripts accepted abbreviations.
+- HTTPS from the binary (`ci collect`, `gateway --remote`, job tokens) matches `http.client`, as
+  the scripts did: it ignores `HTTPS_PROXY`/`NO_PROXY` and follows no redirect. It trusts
+  OpenSSL's certificate files (`SSL_CERT_FILE`, `SSL_CERT_DIR`, else the system default files),
+  not the macOS keychain.
+- Where the two engines still differ in refusal order or error text, the Rust behaviour is the
+  specification from that release on.
+
 ## Decisions recorded while porting
 - **HTTPS client:** where Python uses `urllib`/`http.client` with the system trust store, Rust uses
   `ureq` with rustls and the platform's native certificates (`rustls-native-certs`), so no OpenSSL
@@ -163,7 +179,13 @@ identical results.
   `--approve-hold` stay in the script until the update checks are ported.
   `tests/test_operator_engines.py` rebuilds each case at one path for both engines and compares
   output, exit and the files left behind. The new ports read JSON with `signed_zero`, as Python's
-  float keeps `-0.0`. Differentials run the scripts on Python
+  float keeps `-0.0`. `millwright metrics page` runs `src/evidence.rs` (from
+  `scripts/evidence_page.py`, now a shim that runs it), a local signer for independent auditors
+  with no Python and no fallback. It takes options only in full: the script's argparse also took
+  abbreviations (`--proj`), which are now a usage error (exit 2). Usage errors print the same usage
+  line with a message that names no argument. `tests/test_evidence_engines.py` compares it with
+  the original script, kept verbatim in `tests/reference/`; it is not pinned, because a change to
+  the script on main now conflicts with the shim at merge. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.

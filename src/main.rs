@@ -19,6 +19,7 @@ use std::{
 mod argparse;
 mod ci;
 mod engine;
+mod evidence;
 mod gateway;
 mod mcp;
 mod operator;
@@ -497,6 +498,11 @@ fn main() -> ExitCode {
                 ExitCode::from(2)
             }
         };
+    }
+    // Local signers for independent auditors: no controller, home, network or fallback. The
+    // scripts they replace now only run these.
+    if args.len() >= 2 && args[0] == "metrics" && args[1] == "page" {
+        return ExitCode::from(evidence::main(&args[2..]) as u8);
     }
     match run() {
         Ok(true) => ExitCode::SUCCESS,

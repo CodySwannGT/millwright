@@ -4,7 +4,7 @@ import json
 import subprocess
 import sys
 import unittest
-from helper import Factory, ROOT
+from helper import BIN, Factory, ROOT
 import test_capabilities
 import test_signals
 import test_standing_outcomes
@@ -262,7 +262,7 @@ class ReleaseEvidence(unittest.TestCase):
                 self.f("mission.status", project="garden")["missions"][0]["checks"]}
 
     def test_observer_tool(self):
-        cmd = [sys.executable, "-IB", ROOT / "scripts/evidence_page.py", "--key", self.key,
+        cmd = [BIN, "metrics", "page", "--key", self.key,
                "--producer", "independent", "--recipient", self.page["recipient"], "--project", "garden"]
         raw = json.dumps([self.row])
         def submit(args, data):

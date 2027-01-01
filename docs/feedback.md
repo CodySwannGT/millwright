@@ -284,15 +284,20 @@ Keep case text, sessions, keys and raw logs private.
   `defective` or `valid`. Record `baseline` and `candidate` for the same case, each
   `block`, `allow` or `investigate`. Keep distinct samples in separate studies.
 
-Canonical JSON uses sorted keys, ASCII escapes and compact separators. Use the
-reviewed copy of the signer from this release. The first page has sequence one.
+Canonical JSON uses sorted keys, ASCII escapes and compact separators. Sign with
+`millwright metrics page` from a verified copy of this release's binary. It reads
+only the key and standard input: no controller, home directory or network. Spell
+its options in full. The first page has sequence one.
 
 ```sh
 umask 077
-python3 -IB scripts/evidence_page.py --key "$KEY" --project garden \
+millwright metrics page --key "$KEY" --project garden \
   --recipient "$INSTANCE" --producer release-audit --sequence 1 --complete \
   < events.json > page.json
 ```
+
+`scripts/evidence_page.py` now runs this command and will be removed in a later
+release.
 
 Transfer the signed page to the owner. Run `millwright metrics import - < page.json`.
 Keep the page until acknowledged. Retry the identical page after a lost response.

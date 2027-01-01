@@ -460,11 +460,15 @@ impl Parser {
                 out.push_str(&format!("{}{l}\n", " ".repeat(help_position as usize)));
             }
         };
-        out.push_str("positional arguments:\n");
-        for a in self.args.iter().filter(|a| a.flag.is_empty()) {
-            action(&mut out, &Self::invocation(a), a.help);
+        // `format_help` leaves out a group with no arguments.
+        if self.args.iter().any(|a| a.flag.is_empty()) {
+            out.push_str("positional arguments:\n");
+            for a in self.args.iter().filter(|a| a.flag.is_empty()) {
+                action(&mut out, &Self::invocation(a), a.help);
+            }
+            out.push('\n');
         }
-        out.push_str("\noptions:\n");
+        out.push_str("options:\n");
         action(&mut out, help.0, help.1);
         for a in self.args.iter().filter(|a| !a.flag.is_empty()) {
             action(&mut out, &Self::invocation(a), a.help);
