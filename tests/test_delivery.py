@@ -200,7 +200,7 @@ class Delivery(unittest.TestCase):
         # post-build correction and cleanup of restricted dialog contents.
         live = """
 const {chromium}=require("playwright");
-const env=process.platform==="linux" ? {...process.env,DBUS_SESSION_BUS_ADDRESS:"disabled:",DBUS_SYSTEM_BUS_ADDRESS:"disabled:"} : process.env; // See engine/delivery_ui.js.
+const env=process.platform==="linux" ? {...process.env,DBUS_SESSION_BUS_ADDRESS:"disabled:",DBUS_SYSTEM_BUS_ADDRESS:"disabled:",VK_ICD_FILENAMES:"/nonexistent"} : process.env; // See engine/delivery_ui.js.
 const {url,key,version}=JSON.parse(require("fs").readFileSync(0));
 let stage="launch";
 (async()=>{
