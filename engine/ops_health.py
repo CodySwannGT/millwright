@@ -11,6 +11,7 @@ from pathlib import Path
 from core import canonical, digest, now, require, safe
 import blind_checks
 import faults
+import machine_room
 from ops import pending_publications, write
 
 HOST_INTERVAL = 300
@@ -188,6 +189,8 @@ def sample(c, policy, job):
         sampled = (previous or {}).get("sampled", 0)
         capture = stamp - sampled >= HOST_INTERVAL or sampled > stamp
         c.wake_by((stamp if capture else sampled) + HOST_INTERVAL)
+        if capture:
+            machine_room.look(c, stamp)
         c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=stamp, last=digest(job),
                                              sampled=stamp if capture else sampled, idle=seen,
                                              host=host_sample(c.home) if capture else None))
@@ -430,6 +433,7 @@ def investigate(c, policy, deep):
     # Not an alert: the factory is well, and alerts hold up its updates.
     if blind := [dict(row, project=p["id"]) for p in c.all("project") for row in blind_checks.of(p.get("policy", {}))]:
         report["never_pass"] = blind
+    report["machine"] = machine_room.report(c)
     return report
 
 

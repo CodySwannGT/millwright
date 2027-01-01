@@ -241,6 +241,12 @@ def check_waits(c, project, at=None, admitted=False, below=()):
                                or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
 
 
+def busy_here(c, at):
+    """Whether a session or a check of this factory runs on this machine by itself."""
+    return any(not x.get("place") for x in checking(c, at)) or any(
+        x.get("worker") == "local" and not x.get("place") and working(x) for x in c.all("attempt"))
+
+
 def checking(c, at):
     return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
 
