@@ -907,6 +907,17 @@ def recipe(c, candidate, p, t, *, review=False):
     return spec, manifest, [record, *history]
 
 
+def inherited(p, files, scan, bases, policy):
+    """Take what was there before out of the findings of this scan, and return it."""
+    found = scan["findings"]
+    if not found:
+        return []
+    before = delivery_inputs.source(p, bases, git, include={f["path"] for f in found})
+    scan["findings"] = checks.stops(files, found, before, checks.scan(before, policy)["findings"], policy)
+    new = {id(f) for f in scan["findings"]}
+    return [f for f in found if id(f) not in new]
+
+
 def request_release(c, a):
     """Only the owner can request promotion without a source edit."""
     import work
@@ -1120,11 +1131,10 @@ def verify(c, a):
                 run["findings"] = result["blocking"][:40]
                 raise Error("quality_failure", str(run["findings"][0]))
         scan = checks.scan(files, policy)
+        scan["inherited"] = inherited(p, files, scan, cand["bases"], policy)
         run["evidence"].append(c.blob(canonical(scan).encode()))
-        run["findings"] = scan["findings"][:40]
+        run.update(findings=scan["findings"][:40], inherited=scan["inherited"][:40], inherited_count=len(scan["inherited"]))
         if scan["findings"]:
-            baseline = checks.scan(source(p, cand["bases"]), policy)
-            run["inherited"] = [f for f in scan["findings"] if f in baseline["findings"]][:40]
             raise Error("static_failure", str(run["findings"][0]))
         # Source comparisons must never see candidate-only release history or generated assets.
         compare = any("compare_paths" in cmd for cmd in spec["commands"])
@@ -2173,6 +2183,8 @@ def handle(c, op, a):
                     for n, path in w["paths"].items()}
             files = source(dict(p, mirrors=w["paths"]), pins)
         result = checks.scan(files, p["policy"])
+        old = inherited(p, files, result, w["bases"], p["policy"])
+        result.update(inherited=old[:40], inherited_count=len(old))
         if quality.plan(p)["packs"]:
             result["quality"] = quality.scan(c, p, files, {}, w["bases"], edit=True)
         return dict(result, stage=stage, elapsed=time.monotonic() - started, authority="feedback",
