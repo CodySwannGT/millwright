@@ -245,7 +245,7 @@ def place(s, kind, count):
         except subprocess.TimeoutExpired:
             return 124, True
         if gone.is_set():
-            stop(1, "the connection ended")
+            stop(75, "the connection ended")
         if rc == 125:
             stop(75, "the container did not start")
         if rc < 0:  # Of Docker's own client, not of what ran in the container.
