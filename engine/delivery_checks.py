@@ -443,23 +443,30 @@ def observations(mode, payloads, rc):
     return empty
 
 
+def adapter(argv):
+    """How the cases of this command are seen. None when they cannot be."""
+    if argv and argv[0] in ("python3", "python"):
+        if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
+            return "unittest"
+        if len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
+            return "inline"
+    return None
+
+
 def test_command(artifact, policy, spec, *, executor=None):
     start = time.monotonic()
     name, marker = "mw-" + uid(), "mw-results-" + uid() + ":"
     argv = spec["argv"]
-    command, mode = argv, None
-    if argv and argv[0] in ("python3", "python"):
-        if argv[1:] in (["-m", "unittest", "-v"], ["-m", "unittest"]):
-            mode = "unittest"
-            faults = PRODUCT_FAULTS if policy.get("product") and spec["id"] == "product" else {}
-            command = [argv[0], "-IBc", (ROOT / "delivery_unittest.py").read_text(), marker,
-                       canonical(faults), str(int("compare_paths" in spec))]
-        elif len(argv) >= 3 and argv[1] in ("-c", "-ISc", "-Ic"):
-            mode = "inline"
-            flag = "-ISBc" if "S" in argv[1] else "-IBc"
-            command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
-                       (ROOT / "delivery_unittest.py").read_text(), argv[2],
-                       str(int("I" in argv[1])), *argv[3:]]
+    command, mode = argv, adapter(argv)
+    if mode == "unittest":
+        faults = PRODUCT_FAULTS if policy.get("product") and spec["id"] == "product" else {}
+        command = [argv[0], "-IBc", (ROOT / "delivery_unittest.py").read_text(), marker,
+                   canonical(faults), str(int("compare_paths" in spec))]
+    elif mode == "inline":
+        flag = "-ISBc" if "S" in argv[1] else "-IBc"
+        command = [argv[0], flag, (ROOT / "delivery_inline.py").read_text(), marker,
+                   (ROOT / "delivery_unittest.py").read_text(), argv[2],
+                   str(int("I" in argv[1])), *argv[3:]]
     import delivery_readiness
     command, token = delivery_readiness.wrap(artifact, policy, command, driver=bool(mode))
     if executor is not None:
