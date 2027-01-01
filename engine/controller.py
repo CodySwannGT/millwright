@@ -155,6 +155,7 @@ def invoke(q, *, timer=False):
                     "lanes.status",
                     "lanes.readiness",
                     "quality.guardrails",
+                    "ontology.ask",
                     "intake.status",
                     "objective.result",
                     "capability.inventory",

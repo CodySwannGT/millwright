@@ -25,6 +25,16 @@ Two cases are known and stay visible:
 
 An index that an older version made has no paragraphs. The factory builds it again once by itself, when no work waits.
 
+## Ask again during the work
+
+The assignment holds what matches the words of the ticket. A rule often turns up only halfway, under another name. So an agent can look it up while it works.
+
+- **An agent of the factory** finds `_known.md` beside the source: one line for each decision in force with the question it settled, word with its other names, answer from a person, goal, observation and open question of its project. It searches the file with the tools it already has. The file needs no connection and is thrown away with the container. It is missing when nothing is known, for profiles that work without files, and on enrolled remote workers. Those have only the assignment.
+- **An agent outside**, connected to the [read-only MCP server](agent-first.md), calls `project_knowledge` with a question. It gets the same facts, with paragraphs and code from the source.
+- **On the command line** it is `ontology ask --project NAME --query TEXT`.
+
+All three speak of one project only, name where each thing comes from, and permit nothing. Who was asked stays in the factory. In a fact, less is hidden, because no file holds the rest of it: what looks like a key, what directly follows "password:" or "password is", a long number near such a name, and the answer to a question such as "Which password …?". Other wordings can let a password through. The page takes at most 256 kB. When that is not enough, decisions stay first. The other parts share the rest, the smallest first, so a long glossary cannot push out an open question. Among the observations, those that differ from a decision stay first. The page then says how many of each part are missing and names the first 100. Several large parts can each lose some, and so many decisions could fill the page alone. If the page cannot be made, the work starts without it. `project_knowledge` shows nothing from the source until its index has been built by this version.
+
 ## Compare before limiting
 
 The default is `{"mode":"shadow","bytes":8192}` under the project's `policy.guidance`. All active lessons for the routed profile and applicable project and area still go to the local launch in their existing order. Millwright computes a bounded alternative on the same inputs. Inspect it on real tasks before opting in.
