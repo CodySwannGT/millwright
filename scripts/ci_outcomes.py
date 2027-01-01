@@ -83,7 +83,8 @@ def jobs(base, run, fetch):
     rid, attempt = run["id"], run["run_attempt"]
     rows, omitted = fetch(f"{base}/runs/{rid}/attempts/{attempt}/jobs?page=1", "jobs", 100, fields=JOB)
     require(not omitted, "incomplete_job_page")
-    require(rows, "run_without_jobs")
+    # GitHub can cancel a queued run before it creates any job. Only that run may have none.
+    require(rows or run.get("conclusion") == "cancelled", "run_without_jobs")
     minimized = []
     for job in rows:
         conclusion = job.get("conclusion")
@@ -151,14 +152,18 @@ def sample(a, o, cache, fetch):
             # Older retry projections did not distinguish copied results. Keep the coverage anchor.
             key = sha(encode([key, "created_at"]))
         rows = cache.get("attempts", {}).get(key)
-        if rows is None:
+        if not rows:
+            # A jobless cancelled attempt is read again every time and never cached.
             rows = jobs(base, run, fetch)
         else:
             counts["cached_attempts"] += 1
-        attempts[key] = rows
+        if rows:
+            attempts[key] = rows
         require(any(row[1] in TIMED for row in rows) or
-                (run["conclusion"] == "cancelled" and any(row[1] == "cancelled" for row in rows)),
+                (run["conclusion"] == "cancelled" and (not rows or any(row[1] == "cancelled" for row in rows))),
                 "run_without_timed_jobs")
+        if not rows:
+            counts["cancelled_before_jobs"] += 1
         if run["conclusion"] in ("failure", "timed_out"):
             require(any(row[1] in ("failure", "timed_out") for row in rows), "missing_failed_job")
         for job_id, conclusion, seconds, at in rows:
@@ -177,6 +182,7 @@ def sample(a, o, cache, fetch):
             if conclusion in ("failure", "timed_out"):
                 counts["failed"] += 1
                 events.append(dict(event, id=subject + "-failed", kind="failed", amount=1))
+    require(any(row[1] in TIMED for rows in attempts.values() for row in rows), "no_timed_jobs")
     report = dict(project=a.project, objective=a.objective, revision=o["rev"], source=o["source"],
                   sample="latest_completed_runs_latest_attempt", limit=a.limit, runs=len(runs), runs_omitted=omitted,
                   prior_attempts_outside_sample=counts["prior_attempts_outside_sample"], cached_attempts=counts["cached_attempts"],
@@ -184,6 +190,8 @@ def sample(a, o, cache, fetch):
                   failed=counts["failed"], duration_seconds=timing(durations), cutoff=cutoff, gap=gap, recorded=False)
     if a.lookback is not None:
         report["coverage"] = coverage
+    if counts["cancelled_before_jobs"]:
+        report["excluded"]["cancelled_before_jobs"] = counts["cancelled_before_jobs"]
     if counts["carried"]:
         report["excluded"]["carried"] = counts["carried"]
     updated = dict(repository_id=repo_id, attempts=attempts, recorded_head=anchor)

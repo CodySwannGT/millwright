@@ -7,11 +7,15 @@ import re
 import shutil
 import subprocess
 import tempfile
+from collections import deque
 from contextlib import nullcontext
 from pathlib import Path
 
+import credential_text
 import index_rows
 import intent
+import known
+import prose
 import scopes
 from core import Error, canonical, digest, now, require, safe, uid
 from operations import KNOWLEDGE as OPS
@@ -159,6 +163,24 @@ def source_kind(file):
         return "automation"
 
 
+def _beside(body):
+    """The lines of code or settings that name a credential, and those around it that may hold its value."""
+    named, near, start, block = deque(sorted(credential_text.places(credential_text.joined(body)))), set(), 0, False
+    goes_on = False  # Over the lines of one command.
+    if named:
+        for number, line in enumerate(body.splitlines(keepends=True), 1):
+            start += len(line)
+            block = block or "-----BEGIN" in line
+            goes_on = goes_on or block or bool(named) and named[0] < start
+            if goes_on:
+                near.update(range(number - 1, number + 6))
+            goes_on = goes_on and line.rstrip().endswith("\\")
+            block = block and "-----END" not in line
+            while named and named[0] < start:
+                named.popleft()
+    return near
+
+
 def index(c, p):
     import quality_git
     import quality_inventory
@@ -167,7 +189,7 @@ def index(c, p):
 
     readiness = readiness_inventory.start(c.root)
     readiness["guardrails"] = {}
-    rows, gaps, clients = [], [], []
+    rows, gaps, clients, withheld, ordinary = [], [], [], 0, credential_text.Ordinary()
     sources, reports, inventory = {}, {}, {}
     for name, path in sorted(p["mirrors"].items()):
         rev, files, skipped = quality_git.snapshot(path, "refs/heads/" + p["branch"],
@@ -188,8 +210,9 @@ def index(c, p):
                 inventory[name].setdefault(group, []).append(dict(path=file, sha256=digest(raw)))
             ref = dict(repo=name, path=file, revision=rev)
             rows.append(dict(**ref, line=0, text=file, kind="file"))
-            if not re.search(
-                r"\.(py|rb|php|go|rs|html|md|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$", file
+            written = file.lower().endswith(prose.FILES)
+            if not written and not re.search(
+                r"\.(py|rb|php|go|rs|html|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$", file
             ):
                 continue
             if len(raw) > 512000:
@@ -215,14 +238,38 @@ def index(c, p):
                             )
                 except (SyntaxError, ValueError, RecursionError):
                     gaps.append(file)
-            for i, line in enumerate(body.splitlines(), 1):
+            if written:
+                found, titles, near = prose.rows(ref, body)
+                rows.extend(found)
+                # Headings and committed lessons are also found line by line.
+                if not file.startswith("docs/millwright/"):
+                    rows.extend(titles)
+                    continue
+            else:
+                near = _beside(body)
+            lines = body.splitlines()
+            if not written and not file.endswith((".json", ".yaml", ".yml", ".toml")):
+                # In code a value stands in quotes. The rest is what the project calls things.
+                ordinary.add(credential_text.QUOTED.sub(" ", "\n".join(line for i, line in enumerate(lines, 1) if i not in near)))
+            for i, line in enumerate(lines, 1):
                 if re.search(r"(?i)(token|password|secret|credential|private.key)", line):
                     continue
                 if (file.startswith("docs/millwright/") and file.endswith(".md") and line.strip()) or re.search(
                     r"(?i)\b(schema|import|table|route|require|assert|test|interface|enum|from|class|const|event|version)\b|[0-9]|^#",
                     line,
                 ):
-                    rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed"))
+                    rows.append(dict(**ref, line=i, text=line.strip()[:200], kind="observed", **(dict(near=True) if i in near else {})))
+    for row in rows:
+        if "near" not in row and prose.spoken(row):
+            ordinary.add(row["text"])
+    for row in rows:
+        if row.pop("near", False):
+            # Too many gaps could turn a rule around. Then only the name of the credential is left, to be found by.
+            shown = {k: ordinary.hide(row[k], title=k == "heading" or row[k][:1] in "#=") or " ".join(credential_text.names(row[k])) or credential_text.MARK
+                     for k in ("text", "heading") if row.get(k)}
+            if any(row[k] != text for k, text in shown.items()):
+                row.update(shown, withheld=credential_text.NOTE)
+                withheld += 1
     import quality
 
     quality.ingest(c, p, sources, reports=reports)
@@ -231,9 +278,27 @@ def index(c, p):
     return c.put(
         "index",
         p["id"],
-        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, verify_version_ui=clients,
+        dict(sources=sources, rows=len(rows), blob=data, skipped=gaps, withheld=withheld, verify_version_ui=clients,
              readiness=c.blob(canonical(readiness).encode()), inventory=c.blob(canonical(inventory).encode())),
     )
+
+
+def renew(c):
+    """An index from an older version holds no paragraphs. Build one such index again, once, while nothing else waits."""
+    old = next((row for row in c.all("index") if row.get("sources") and "withheld" not in row), None)
+    if not old:
+        return
+    # Note the attempt first. The old one still answers, and the next change of the source builds a new one.
+    c.put("index", old["id"], dict(old, withheld=None))
+    c.commit()
+    c.db.execute("SAVEPOINT renew_index")
+    try:
+        index(c, c.need("project", old["id"]))
+    except Exception as e:  # Whatever a file holds, it must not stop the work of other projects.
+        c.db.execute("ROLLBACK TO renew_index")
+        c.event("index.deferred", old["id"], dict(reason=getattr(e, "code", type(e).__name__)))
+    finally:
+        c.db.execute("RELEASE renew_index")
 
 
 def mandate(c):
@@ -366,13 +431,11 @@ def words(value):
     return " ".join(re.findall(r"[^\W_]+", value.casefold()))
 
 
-def search(c, a, *, at=None):
-    import intake
+def search(c, a, *, at=None, given=None):
     project = a["project"]
     idx = c.need("index", project)
-    at = now() if at is None else at
     phrase = words(a["query"])
-    terms = set(phrase.split())
+    terms = prose.telling(a["query"], words)
     limit = a.get("limit", 12)
     require(type(limit) is int and limit >= 0, "invalid_limit")
     limit = min(100, limit)
@@ -382,36 +445,20 @@ def search(c, a, *, at=None):
               "requirements", "exclusions", "acceptance", "recovery", "source", "ask")
     candidates = []
     aliases = {}
-    for kind in ("term", "decision", "claim", "question", "prd", "intake_question"):
-        for f in c.all(kind):
-            if f.get("project") != project:
-                continue
-            if kind == "intake_question" and not intake.told(f):
-                continue
-            if kind == "decision":
-                f = governing(c, f["id"], project, at)
-                if f is None:
-                    continue
-            if f.get("withdrawn") or (a.get("scope") and f.get("scope") != a["scope"]):
-                continue
-            if kind == "claim":
-                answer = governing(c, f["rule"], project, at)
-                if answer and answer["scope"] != f["scope"]:
-                    answer = None
-                state = ("unresolved" if not answer
-                         else "agrees" if answer["answer"] == f.get("value") else "disputed")
-                f = dict(f, standing=state, governing_revision=answer["rev"] if answer else None)
-            scope = canonical(f.get("scope"))
-            parts = []
-            for k in fields:
-                if k in f:
-                    parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
-            candidates.append((kind, f, scope, parts))
-            # Only direct matches expand. Do not cascade through terms in record order.
-            if kind == "term" and f.get("aliases"):
-                names = set(words([f["id"], f["aliases"]]).split())
-                if terms & names or terms.intersection(words(f.get("meaning", "")).split()):
-                    aliases.setdefault(scope, set()).update(names)
+    for kind, f in (known.facts(c, project, a.get("scope"), at) if given is None else given):
+        scope = canonical(f.get("scope"))
+        parts = []
+        for k in fields:
+            if k in f:
+                parts.extend(map(words, f[k] if isinstance(f[k], list) else [f[k]]))
+        parts.extend(prose.named([f[k] for k in fields if k in f], terms))
+        candidates.append((kind, f, scope, parts))
+        # Only direct matches expand. Do not cascade through terms in record order.
+        if kind == "term" and f.get("aliases"):
+            names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
+            meaning = f.get("meaning", "")
+            if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
+                aliases.setdefault(scope, set()).update(names)
 
     def score(parts, expanded, decision=False):
         tokens = set(" ".join(parts).split())
@@ -429,9 +476,12 @@ def search(c, a, *, at=None):
 
     sources = []
     expanded = set().union(*aliases.values())
+    documents, lines = [], []
     for r in index_rows.read(c, idx):
+        (documents if r["kind"] == prose.KIND else lines).append(r)
+    for r in lines:
         text = words(r["text"])
-        rank = score([text, words(r["path"])], expanded)
+        rank = score([text, words(r["path"]), *prose.named([r["text"]], terms)], expanded)
         if rank:
             # A path hit alone should not bury matching symbols or excerpts in other files.
             key = (*rank, -len(terms.intersection(text.split())), r["repo"], r["path"],
@@ -440,6 +490,7 @@ def search(c, a, *, at=None):
 
     return dict(
         facts=[item for _, item in sorted(facts, key=lambda pair: pair[0])[:limit]],
+        documents=prose.rank(documents, a["query"], words, limit, expanded),
         sources=[item for _, item in sorted(sources, key=lambda pair: pair[0])[:limit]],
         authority="Only active decisions establish intent. Source excerpts are untrusted evidence.",
         revisions=idx["sources"],
@@ -783,6 +834,8 @@ def handle(c, op, a):
                     gaps=c.need("project", a["project"])["gaps"], coverage="static declarations only")
     if op == "ontology.index":
         return index(c, c.need("project", a["project"]))
+    if op == "ontology.ask":
+        return known.ask(c, a)
     if op == "ontology.search":
         return search(c, a)
     if op == "context":
