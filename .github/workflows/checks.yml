@@ -106,6 +106,7 @@ jobs:
             test_work_evidence.WorkEvidence.test_static_mixed_inventory \
             test_worker_constraints.WorkerConstraints.test_native_budget_and_identity \
             test_worker_constraints.WorkerConstraints.test_funding_intersection_and_parallelism \
+            test_worker_constraints.WorkerConstraints.test_quota_and_rejected_usage test_runtime.Runtime.test_external_and_faults \
             test_signals.Routes.test_thread_outage_and_fallback \
             test_slots \
             test_status_chronology test_signals.Routes.test_deployment_status_uses_deployment_order_and_ignores_associated_check \
