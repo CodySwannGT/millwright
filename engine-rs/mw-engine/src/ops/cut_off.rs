@@ -416,7 +416,7 @@ c.close()
              (c.get('attempt', t['last_attempt']) or {{}}).get('launching')] for t in c.all('ticket')]))\n"
         );
         let want = twin.python_at(&code, now());
-        let mut c = twin.store();
+        let c = twin.store();
         let mut got = Vec::new();
         for i in TICKETS {
             let t = c
@@ -425,7 +425,7 @@ c.close()
                 .unwrap_or(json!({"state": "ready"}));
             got.push(show(why(&c, &t).map(|w| json!(w))));
         }
-        got.push(show(resume(&mut c).map(|()| Value::Null)));
+        got.push(show(resume(&c).map(|()| Value::Null)));
         got.push(after(&c));
         assert_eq!(want, got);
         let text = Value::Array(got).to_string();
