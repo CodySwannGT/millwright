@@ -75,7 +75,7 @@ def resume(c):
 
 def asked(t):
     """Advice that somebody waits for. They got the answer that the limit is used up, and nothing comes later."""
-    return t.get("role") == "foreman" and not t.get("monitor")
+    return t.get("source") == "consultation" and not t.get("monitor")
 
 
 def summary(c):

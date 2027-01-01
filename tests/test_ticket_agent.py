@@ -304,19 +304,22 @@ class Agents(Case):
         self.c.delete("agent_limit", "writer")
         profile = self.c.need("profile", "writer")
         old = dict(first, state="suspended", cause="quota", exhausted={"writer": profile["rev"]}, spared=0)
-        self.c.put("attempt", first["last_attempt"], dict(self.c.need("attempt", first["last_attempt"]), spared=False))
-        def resumed(**fields):
+        def suspend(**fields):
+            self.c.put("attempt", first["last_attempt"], dict(self.c.need("attempt", first["last_attempt"]), spared=False))
             self.c.put("ticket", old["id"], dict(old, **fields))
+
+        def resumed(**fields):
+            suspend(**fields)
             work.agent_limit.resume(self.c)
             return self.c.need("ticket", old["id"])["state"]
         self.assertEqual(resumed(cause="ineligible"), "suspended")
         self.assertEqual(resumed(checkpoint=None), "suspended")  # The draft was not saved, so somebody looks first.
-        self.assertEqual(resumed(role="foreman"), "suspended")  # Advice that somebody asked for and did not get.
+        self.assertEqual(resumed(source="consultation"), "suspended")  # Advice that somebody asked for and did not get.
+        self.assertEqual(resumed(source="consultation", monitor={"objective": "x"}), "ready")  # The factory asks for this by itself.
         self.assertEqual(resumed(), "ready")
         self.assertEqual((work.counted(self.c.need("ticket", old["id"])), work.blockers(self.c, self.c.need("ticket", old["id"]))), (0, []))
         # The factory does it by itself, at its next look.
-        self.c.put("attempt", first["last_attempt"], dict(self.c.need("attempt", first["last_attempt"]), spared=False))
-        self.c.put("ticket", old["id"], old)
+        suspend()
         self.spent = False
         self.tick(8, later=1000)
         self.assertEqual([self.of(k)["state"] for k in "123"], ["completed"] * 3)
