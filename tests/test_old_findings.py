@@ -70,11 +70,17 @@ class Tickets(shared.Case):
             verification=dict(page=dict(path="web/page", equals="new\n")), edits=[dict(web=diff("page", "old\n", "new\n"))]))
         self.c.call("run", dict(ticket="shop-1", until="commit"))
         x = self.t("shop")["attempt"]
-        (shared.Path(self.c.need("workspace", x)["paths"]["web"]) / "app.js").write_text("let a = 1; \nlet b = 2; \n")
+        folder = shared.Path(self.c.need("workspace", x)["paths"]["web"])
+        (folder / "app.js").write_text("let a = 1; \nlet b = 2; \n")
         seen = self.c.call("check.edit", dict(attempt=x))
         self.assertEqual(([(f["path"], f["line"]) for f in seen["findings"]], rules(seen["inherited"]), seen["inherited_count"]),
                          ([("web/app.js", 2)], RULES, 5))
         self.assertEqual(self.c.call("check.edit", dict(attempt=x, stage="push"))["findings"], [])
+        # It stays its own once it is committed. What counts is where the ticket began, not its last commit.
+        git(folder, "commit", "-qam", "mine")
+        for stage in ("edit", "staged", "push"):
+            self.assertEqual([(f["path"], f["line"]) for f in self.c.call("check.edit", dict(attempt=x, stage=stage))["findings"]],
+                             [("web/app.js", 2)], stage)
 
     def test_a_project_with_very_many_keeps_its_answers_short(self):
         self.adopt({"app.js": "let a = 1; \n" * 50})
