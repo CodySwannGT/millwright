@@ -632,6 +632,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("matching check callback")
         elif reason == "suspended" and (cut := cut_off.why(c, t)):
             wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
+        elif reason == "suspended" and cut_off.ending(c, t):
+            wake.append("its earlier run has to end first")
         else:
             wake.append("ticket or policy change")
     import ticket_prepare

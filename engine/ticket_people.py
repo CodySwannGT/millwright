@@ -1,4 +1,5 @@
 """How much of people's time a project's tickets need. That is what `start.set` is meant to save, so it is counted."""
+import json
 import statistics
 
 from core import now
@@ -8,7 +9,10 @@ DAYS = 30
 
 def count(c, project):
     """What was finished lately, how much of it by itself, and what somebody had to do for the rest."""
-    since, tickets = now() - DAYS * 86400, {t["id"] for t in c.all("ticket") if t["project"] == project and t["role"] == "implementation"}
+    since = now() - DAYS * 86400
+    tickets = {t["id"] for t in c.all("ticket") if t["project"] == project and t["role"] == "implementation"}
+    # Nothing that counts has happened to the others, so their history need not be read.
+    lately = tickets & {id for id, in c.db.execute("select distinct id from events where kind='ticket' and at>=?", (since,))}
     before, needed, done, did = {}, set(), set(), dict(questions=0, approvals=0, restarts=0)
 
     def somebody(ticket, what, at):
@@ -17,9 +21,7 @@ def count(c, project):
 
     for ticket, at, state, yes, cause in c.db.execute("""
             select id, at, json_extract(data,'$.body.state'), json_extract(data,'$.body.authorized'), json_extract(data,'$.body.cause')
-            from events where kind='ticket' order by seq"""):
-        if ticket not in tickets:
-            continue
+            from events where kind='ticket' and id in (select value from json_each(?)) order by id, seq""", (json.dumps(sorted(lately)),)):
         old = before.get(ticket)
         before[ticket] = (state, yes)
         # The factory itself never approves a ticket and never changes one that has stopped.
