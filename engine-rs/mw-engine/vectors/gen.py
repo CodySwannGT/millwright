@@ -148,7 +148,7 @@ class Ctx:
         self.db = sqlite3.connect(self.home / "state.db", isolation_level=None)
         self.db.row_factory = sqlite3.Row
         self.db.executescript((ENGINE / "schema.sql").read_text())
-        self.db.execute(f"pragma user_version={version}")
+        self.db.execute({3: "pragma user_version=3", 4: "pragma user_version=4"}[version])  # a pragma takes no bound value
         insert = "insert into records values(?,?,?)"
         self.db.execute(insert, ("system", "instance", core.canonical({"uuid": "inst"})))
         self.db.execute(insert, ("writer", "primary", core.canonical({})))
