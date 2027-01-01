@@ -276,7 +276,7 @@ DELIVERY = {
     "check.run": "candidate[,fresh] • independently package and verify",
     "check.exception": "candidate,reason,expires • record an exception without granting promotion",
     "check.show": "candidate • protected report and check history",
-    "release.history": "project,baseline • inspect the measured upstream range for a local source archive",
+    "release.history": "project,baseline[,accept=paths] • inspect the measured upstream range for a local source archive, and name what in it is broken on purpose",
     "release.request": "project,expected,pins,authorized,[history] • queue a release of the exact current heads without edits",
     "release.run": "candidate • promote verified artifact",
     "check.post_deploy": "release • verify one outstanding canary check against its signed deployment",

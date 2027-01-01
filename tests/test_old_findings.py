@@ -25,23 +25,25 @@ def rules(findings):
     return {f["path"]: f["rule"] for f in findings}
 
 
-class Tickets(shared.Case):
+class Shop(shared.Case):
     def adopt(self, files=OLD, **policy):
         repo(self.root / "shop", {"page": "old\n", **files})
         return self.c.call("project.adopt", dict(
             id="shop", repos={"web": str(self.root / "shop")}, policy=dict(policy or dict(static_only=True))))
 
+    def go_on(self):
+        self.c.call("run", dict(ticket="shop-1"))
+        t = self.t("shop")
+        return t, self.c.need("proof", t["candidate"])
+
+
+class Tickets(Shop):
     def deliver(self, *edits, scope="web/**"):
         page = diff("page", "old\n", "new\n")
         self.c.call("ticket.submit", dict(
             id="shop-1", project="shop", title="Change it", authorized=True, scope=[scope], acceptance=["page"],
             verification=dict(page=dict(path="web/page", equals="new\n")), edits=[dict(web=page + edit) for edit in edits]))
         return self.go_on()
-
-    def go_on(self):
-        self.c.call("run", dict(ticket="shop-1"))
-        t = self.t("shop")
-        return t, self.c.need("proof", t["candidate"])
 
     def test_what_was_there_before_does_not_stop_a_ticket(self):
         self.adopt()
@@ -119,6 +121,115 @@ class Tickets(shared.Case):
             self.assertEqual((report["passed"], report["stops"], report["tests"]), (False, 1, []))
 
 
+class Outside(Shop):
+    """Commits that nobody checked, on top of the serving release."""
+    COMMAND = dict(id="unit", argv=["python3", "-m", "unittest"], cases=["a.A.test_a"])
+    NEW = {"more.txt": "text\n<<<<<<< ours\n", "new.py": "print 'new'\n", "new.js": "let a = 1; \n", "size.py": "size: int = 'big'\n"}
+
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(delivery_baseline, "execute", lambda *a: [
+            dict(rule="unit", state="passed", rc=0, missing=[], log="fine")]))
+
+    def connect(self):
+        git(self.root, "clone", "-q", "--bare", "--no-local", str(self.root / "shop"), str(self.root / "up.git"))
+        self.c.call("git.connect", dict(id="origin", project="shop", repo="web", actions=["fetch"], url=str(self.root / "up.git"),
+                                        zero_charge=True))
+
+    def outside(self, files, **policy):
+        """A person commits these files, and the factory fetches and measures the source."""
+        folder = self.root / "shop"
+        for name, text in files.items():
+            (folder / name).write_text(text)
+        git(folder, "add", "-f", ".")
+        git(folder, "commit", "-qm", "outside")
+        git(folder, "push", "-q", str(self.root / "up.git"), "HEAD:main")
+        p = self.c.need("project", "shop")
+        policy = dict(static_only=True, checks=[self.COMMAND], **policy)
+        if p["policy"] != policy:
+            self.c.call("project.policy", dict(project="shop", expected=p["rev"], policy=policy))
+        self.c.call("git.fetch", dict(id="origin", expected=self.c.need("git_remote", "origin")["rev"]))
+        report = self.c.call("check.baseline", dict(project="shop"))
+        self.assertTrue(report["passed"], report)
+        return report["id"]
+
+    def review(self, baseline, **more):
+        return self.c.call("release.history", dict(project="shop", baseline=baseline, **more))
+
+    def refused(self, code, call, *args, **more):
+        with self.assertRaises(shared.Error) as found:
+            call(*args, **more)
+        self.assertEqual(found.exception.code, code)
+        return found.exception.message
+
+    def request(self, review, **history):
+        return self.c.call("release.request", dict(
+            id="shop-2", project="shop", authorized=True, expected=review["revision"], pins=review["pins"],
+            history=dict(review["history"], **history), acceptance=["page"],
+            verification=dict(page=dict(path="web/page", equals="old\n"))))
+
+    def test_what_they_broke_stops_a_release_until_it_is_corrected(self):
+        self.adopt({k: v for k, v in OLD.items() if k != "notes.txt"})
+        self.connect()
+        self.c.call("release.request", dict(
+            id="shop-1", project="shop", expected=1, pins=delivery.heads(self.c.need("project", "shop")), authorized=True,
+            acceptance=["page"], verification=dict(page=dict(path="web/page", equals="old\n"))))
+        self.assertEqual(self.go_on()[0]["state"], "completed")
+        baseline = self.outside(self.NEW)
+        # Only what came in since, and only what cannot work. How a line is written stops nobody.
+        said = self.refused("broken_source", self.review, baseline)
+        self.assertEqual(said.split("; ")[0], "web/more.txt:2 unresolved marker")
+        self.assertEqual([x.split()[0] for x in said.split("; ")], ["web/more.txt:2", "web/new.py:1"])
+        # Once a release serves it, it is old, wherever it came from.
+        serving = self.c.need("release", self.c.need("deployment", "shop")["active"])
+        at = self.c.put("release", serving["id"], dict(serving, manifest=dict(
+            serving["manifest"], pins=delivery.heads(self.c.need("project", "shop")))))
+        self.assertNotIn("accepted", self.review(baseline))
+        self.c.put("release", serving["id"], dict(at, manifest=serving["manifest"]))
+        review = self.review(self.outside({"more.txt": "text\n", "new.py": "print('new')\n"}))
+        self.assertEqual((set(review["history"]), "accepted" in review, len(review["commits"]["web"])),
+                         ({"baseline", "approve"}, False, 2))
+        self.assertEqual(self.request(review)["release_request"]["history"], review["history"])
+
+    def test_the_owner_can_name_what_is_meant_to_be_broken(self):
+        self.adopt()  # Nothing was released yet. What the project came with is old.
+        self.connect()
+        # They also changed a file with an old merge mark. That one stays old.
+        baseline = self.outside(dict(self.NEW, **{"notes.txt": "first\n" + OLD["notes.txt"]}))
+        said = self.refused("broken_source", self.review, baseline, accept=["web/new.py"])
+        self.assertEqual(said, "web/more.txt:2 unresolved marker")
+        both = ["web/new.py", "web/more.txt"]
+        self.refused("nothing_to_accept", self.review, baseline, accept=[*both, "web/notes.txt"])
+        self.refused("invalid_accept", self.review, baseline, accept="web/new.py")
+        self.refused("invalid_accept", self.review, baseline, accept=[["web/new.py"]])
+        review = self.review(baseline, accept=both)
+        self.assertEqual(review["history"]["accept"], sorted(both))
+        self.assertEqual([(f["path"], f["line"]) for f in review["accepted"]], [("web/more.txt", 2), ("web/new.py", 1)])
+        # It is part of what was approved.
+        for changed in (dict(accept=both[:1]), dict(accept=[])):
+            self.refused("broken_source", self.request, review, **changed)
+        self.refused("history_changed", self.request, review, approve="0" * 64)
+        self.refused("history_changed", self.request, review, more=1)
+        self.assertEqual(self.request(review)["release_request"]["history"], review["history"])
+
+    def test_the_serving_release_is_not_judged_by_rules_of_today(self):
+        """A file that is left out today had another content then, and another repository stood where a file is now."""
+        repo(self.root / "shop", {"page": "old\n", ".env.stage": "a\n"})
+        oid = git(self.root / "shop", "rev-parse", "HEAD:.env.stage")
+        self.c.call("project.adopt", dict(id="shop", repos={"web": str(self.root / "shop")},
+                                          policy=dict(static_only=True, omit_private={"web/.env.stage": oid})))
+        git(self.root / "shop", "update-index", "--add", "--cacheinfo", "160000," + git(self.root / "shop", "rev-parse", "HEAD") + ",new.py")
+        git(self.root / "shop", "commit", "-qm", "another repository")
+        self.connect()
+        before = {"web": git(self.root / "shop", "rev-parse", "HEAD")}
+        (self.root / "shop/.env.stage").write_text("b\n")
+        now = git(self.root / "shop", "hash-object", ".env.stage")
+        self.outside({"new.py": "print 'new'\n"}, omit_private={"web/.env.stage": now})
+        p = self.c.need("project", "shop")
+        found = delivery_baseline.broken(p, before, delivery.heads(p))
+        self.assertEqual([(f["path"], f["rule"]) for f in found], [("web/new.py", "syntax")])
+
+
 class Rule(unittest.TestCase):
     def left(self, before, after, **policy):
         """The findings that stop a change from `before` to `after`, as path and line."""
@@ -133,6 +244,11 @@ class Rule(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(self.left(old, {"a.js": text}), [("a.js", "format", n) for n in left])
         self.assertEqual(self.left(old, {"b.js": old["a.js"], **old}), [("b.js", "format", 1)])
+        # The copy is named, wherever it is. The old one is still in its place.
+        for before, text, line in (("zero;\none; \n", "one; \nzero;\none; \n", 1), ("zero;\none; \n", "zero;\none; \nlast;\none; \n", 4),
+                                   ("zero;\none; \nthen;\nlast;\n", "one; \nzero;\none; \nthen;\nlast;\n", 1)):
+            with self.subTest(text):
+                self.assertEqual(self.left({"a.js": before}, {"a.js": text}), [("a.js", "format", line)])
 
     def test_a_file_nobody_could_read_has_to_be_right_once_it_changes(self):
         for name, rule, text, more in (("a.py", "syntax", "print 'a'\n", "x = 1\n"), ("requirements.txt", "manifest", "a==\n", "b==1\n")):
@@ -140,6 +256,14 @@ class Rule(unittest.TestCase):
                 self.assertEqual(self.left({name: text}, {name: text}), [])
                 self.assertEqual(self.left({name: text}, {name: text + more}), [(name, rule, 1)])
                 self.assertEqual(self.left({}, {name: text}), [(name, rule, 1)])
+
+    def test_a_line_exchanged_for_the_same_one_passes(self):
+        self.assertEqual(self.left({"a.js": "one; \ntwo;\n"}, {"a.js": "one;\ntwo;\none; \n"}), [])
+
+    def test_what_an_unreadable_file_imports_cannot_be_told(self):
+        old = {"api/a.py": "print 'a'\n", "web/a.py": "print 'a'\n"}
+        self.assertEqual(self.left(old, old, forbidden_imports={"api/": ["os"]}), [("api/a.py", "syntax", 1)])
+        self.assertEqual(self.left(old, old, forbidden_imports={"api/": []}), [])
 
     def test_private_material_size_and_named_rules_stop_everything_however_old(self):
         lock = json.dumps(dict(packages={"node_modules/a": dict(version="1", license="X")}))
