@@ -46,6 +46,10 @@ def validate(c, project, rule, value):
     require(len(set(names)) == len(names) and not set(names) & {*rule["ready"], *rule["hold"]}, "status_conflict")
     require(any(r["project"] == project and {"sync", "issue"} <= set(r["actions"]) and r["enabled"] for r in c.all("route")),
             "tracker_read_only", "This project's tracker connection may only read. Allow it to write issues first.")
+    # Taking this one off after a move would also take the ticket out of the factory's list.
+    apps = [c.get("github_app", r["github_app"], {}) for r in c.all("route") if r["project"] == project and r.get("github_app")]
+    require(not {(app.get("label") or "").casefold() for app in apps} & set(names), "status_conflict",
+            "The GitHub App uses this label to tell which issues are the factory's. Choose another one for the status.")
     return value
 
 
