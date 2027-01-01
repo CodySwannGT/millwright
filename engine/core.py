@@ -14,8 +14,9 @@ from pathlib import Path
 
 
 class Error(Exception):
-    def __init__(self, code, message=""):
+    def __init__(self, code, message="", next=None):
         super().__init__(message or code)
+        self.next = next  # What to do instead, where that is known.
         self.code = self.reason = code
         self.message = message or code
 
@@ -83,6 +84,7 @@ class Context:
         self.root, self.home, self.request = ROOT, home, request
         self.poll = None
         self.recheck = 0
+        self.admitted = None  # A candidate whose turn to be checked it is. Ends with the transaction.
         self.actor = self.role = "owner"
         self.instance = ""
         if init:
@@ -160,6 +162,7 @@ class Context:
     def lock(self):
         if not self.db.in_transaction:
             self.db.execute("BEGIN IMMEDIATE")
+            self.admitted = None
             self.fence()
 
     def unlock(self):
