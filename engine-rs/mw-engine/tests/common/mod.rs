@@ -231,3 +231,36 @@ pub fn check_mut(
         failures.join("\n")
     );
 }
+
+/// The vectors were recorded on macOS, where a new symbolic link takes its permission bits from the
+/// umask (0o755 here). Linux gives every link 0o777 and cannot change it, and Python there reports
+/// 0o777 too. So on Linux the expected bits of each link are 0o777. Inventory rows carry the whole
+/// `st_mode` ([path, mode, ...]); listing rows carry the type and the bits ([path, type, bits, ...]).
+pub fn links_here(v: &Value) -> Value {
+    const LINK: u64 = 0o120000;
+    let mut v = v.clone();
+    if cfg!(target_os = "linux") {
+        fix_links(&mut v, LINK);
+    }
+    v
+}
+
+fn fix_links(v: &mut Value, link: u64) {
+    match v {
+        Value::Array(items) => {
+            let is_row = items.first().is_some_and(Value::is_string) && items.len() >= 3;
+            if is_row {
+                match (items[1].as_u64(), items[2].as_u64()) {
+                    (Some(mode), _) if mode & 0o170000 == link && mode != link => {
+                        items[1] = json!(link | 0o777);
+                    }
+                    (Some(kind), Some(_)) if kind == link => items[2] = json!(0o777),
+                    _ => {}
+                }
+            }
+            items.iter_mut().for_each(|x| fix_links(x, link));
+        }
+        Value::Object(m) => m.values_mut().for_each(|x| fix_links(x, link)),
+        _ => {}
+    }
+}

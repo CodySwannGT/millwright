@@ -198,8 +198,13 @@ fn storage_matches_python() {
         );
         let got: Value =
             serde_json::from_str(&got.to_string().replace(tmp.to_str().unwrap(), "$tmp")).unwrap();
-        if got != case["expect"] {
-            failures.push(format!("{name}: expected {}, got {got}", case["expect"]));
+        // Recorded on macOS; where Linux differs (O_TMPFILE, posix_fallocate), also on Linux.
+        let expect = match case.get("expect_linux") {
+            Some(linux) if cfg!(target_os = "linux") => linux,
+            _ => &case["expect"],
+        };
+        if got != *expect {
+            failures.push(format!("{name}: expected {expect}, got {got}"));
         }
     }
     assert!(

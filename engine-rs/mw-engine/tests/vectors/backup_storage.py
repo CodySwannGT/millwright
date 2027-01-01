@@ -236,6 +236,23 @@ for name, (p, mode, ops) in {
 }.items():
     case(f"snapshot {name}", "snapshot", [p, mode, ops], run_snapshot)
 
+# `expect` is recorded on macOS. Run on Linux, this keeps `expect` and records as `expect_linux` the
+# outcomes that differ there: Linux has O_TMPFILE and posix_fallocate. Those two cases do not depend on
+# the Python version, so any Linux Python records them (python:3.12-slim did).
 target = pathlib.Path(__file__).with_name("backup_storage.json")
+if sys.platform == "linux":
+    recorded = json.loads(target.read_text())["cases"]
+    assert [c["name"] for c in recorded] == [c["name"] for c in cases]
+    for old, new in zip(recorded, cases):
+        old.pop("expect_linux", None)
+        if new["expect"] != old["expect"]:
+            old["expect_linux"] = new["expect"]
+    cases = recorded
+else:
+    linux = {c["name"]: c["expect_linux"] for c in json.loads(target.read_text())["cases"] if "expect_linux" in c} \
+        if target.exists() else {}
+    for c in cases:
+        if c["name"] in linux:
+            c["expect_linux"] = linux[c["name"]]
 target.write_text(json.dumps(dict(clock=CLOCK, cases=cases), indent=0) + "\n")
 print(f"{target.name}: {len(cases)} cases")

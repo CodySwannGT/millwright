@@ -257,17 +257,20 @@ fn scenarios_match_python() {
         ) {
             let _ = fs::set_permissions(&dir, mode("700"));
         }
-        if got != case["expect"] {
-            failures.push(format!("{label}: expected {}, got {got}", case["expect"]));
+        // Recorded on macOS: on Linux, symbolic links have 0o777 (common::links_here).
+        let (expect, saw, left) = (
+            common::links_here(&case["expect"]),
+            common::links_here(&case["seen"]),
+            common::links_here(&case["after"]),
+        );
+        if got != expect {
+            failures.push(format!("{label}: expected {expect}, got {got}"));
         }
-        if seen != case["seen"] {
-            failures.push(format!("{label}: saw {seen}, Python saw {}", case["seen"]));
+        if seen != saw {
+            failures.push(format!("{label}: saw {seen}, Python saw {saw}"));
         }
-        if after != case["after"] {
-            failures.push(format!(
-                "{label}: left {after}, Python left {}",
-                case["after"]
-            ));
+        if after != left {
+            failures.push(format!("{label}: left {after}, Python left {left}"));
         }
     }
     assert!(
