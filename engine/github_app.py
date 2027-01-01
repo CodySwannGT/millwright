@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import sys
 
+import trackers
 from core import ROOT, Error, canonical, digest, now, require, safe
 from operations import GITHUB_APP as OPS
 
@@ -148,7 +149,10 @@ def api(c, app, method, path, permissions, body=None):
         data = canonical(body).encode() if body is not None else None
         conn.request(method, "/repos/" + app["repository"] + path, body=data, headers=headers)
         response = conn.getresponse()
-        require(200 <= response.status < 300, "http_" + str(response.status))
+        # GitHub also says 403 when somebody asked too often. That says nothing about what this connection may see.
+        often = response.status == 403 and (response.getheader("retry-after") or response.getheader("x-ratelimit-remaining") == "0"
+                                            or b"rate limit" in response.read(1 << 16).lower())
+        require(200 <= response.status < 300, "http_429" if often else "http_" + str(response.status))
         raw = response.read((4 << 20) + 1)
         require(len(raw) <= 4 << 20, "oversize")
         return json.loads(raw)
@@ -256,12 +260,14 @@ def plan(c, a):
     prior_steps = old.get("required_steps", {})
     if steps:
         scope["required_steps"] = steps
-    primary = p.get("tracker") == ident
+    primary = ident in trackers.of(p)
     if a.get("hosted", primary):
-        require((primary or not p.get("tracker")) and "sync" in a["actions"], "authority_conflict")
+        require("sync" in a["actions"], "authority_conflict")
+        trackers.single(c, p, dict(id=ident, provider="github", origin=ORIGIN, target=source["repo"]))
         scope["hosted"] = True
     else:
-        require(not primary, "authority_conflict")
+        # The only list stays, so that its tickets wait instead of starting unchecked.
+        require(not primary or len(trackers.of(p)) > 1, "authority_conflict")
     if old:
         require((p["id"], source["id"], a["repo"]) ==
                 (old["project"], old["repository_id"], old["repo"]), "github_binding_conflict")
@@ -281,6 +287,10 @@ def plan(c, a):
         proposal["report_writer"] = report_writer.registration(c, app)
     if steps != prior_steps:
         proposal["previous_required_steps"] = prior_steps
+    if scope.get("hosted") and not primary and trackers.of(p):
+        proposal["beside"] = trackers.of(p)  # It joins these issue lists and replaces none.
+    if primary and not scope.get("hosted"):
+        proposal["leaves"] = [key for key in trackers.of(p) if key != ident]  # Its tickets wait. These lists go on.
     if old and intake(old) != intake(app):
         proposal["previous_intake"] = intake(old)
     return app, dict(proposal, plan_sha256=digest(proposal))
@@ -297,28 +307,24 @@ def bind(c, app):
     enabled = sorted(names[k] for k in actions if k in names) if app["enabled"] else []
     if enabled or c.get("route", ident):
         from signals import save_route
-        from knowledge import curate, git as knowledge_git, page_text
+        from knowledge import own_page
 
         hosted = app.get("hosted", False)
-        updated = None
+        project = c.need("project", app["project"])
+        changed = project
         if hosted:
-            project = c.need("project", app["project"])
-            if project.get("tracker") != ident:
-                require(not project.get("tracker"), "authority_conflict")
-                root = c.home / "intelligence"
-                page = root / project["id"] / "project" / (project["id"] + ".md")
-                rel = str(page.relative_to(root))
-                require(not page.is_symlink() and page.is_file() and page.read_text() == page_text("project", project)
-                        and not knowledge_git(root, "status", "--porcelain", "--", rel), "unverified_manifest")
-                updated = c.put("project", project["id"], dict(project, tracker=ident), project["rev"])
+            if app["enabled"]:
+                changed = trackers.joined(project, ident)
             # A previous selection or installation cannot attest the new primary queue.
             c.put("sync", ident, dict(complete=False, reason="tracker_binding_changed"))
+        elif ident in trackers.of(project):
+            changed = trackers.without(project, ident)
+        require(changed == project or own_page(c, project), "unverified_manifest")
         save_route(c, dict(base, id=ident, provider="github", actions=enabled, auth="github-app",
                   enabled=bool(enabled), origin=ORIGIN, target=app["repository"], **intake(app),
                   creator="tracker", owned=True, delay="manual", cost="unknown", hosted=hosted,
                   disclosure="Only approved repository operations"))
-        if updated:
-            curate(c, "project", updated)
+        trackers.save(c, project, changed)
 
 
 def handle(c, op, a):
@@ -382,7 +388,7 @@ def binding(c, record):
 
 
 def tracker(c, route, path, body, method):
-    from urllib.parse import quote
+    from urllib.parse import quote, unquote
     app = binding(c, route)
     base = "/repos/" + app["repository"]
     require(route["target"] == app["repository"] and route["origin"] == ORIGIN
@@ -390,8 +396,11 @@ def tracker(c, route, path, body, method):
     suffix = path[len(base):]
     label = app.get("label")
     if method == "DELETE":
-        # One label the factory set. Nothing else can be deleted.
-        require(body is None and "issues" in app["actions"] and re.fullmatch(r"/issues/\d+/labels/[^/?#]+", suffix), "github_denied")
+        # A label that the factory put on this issue and wrote down before taking it off. Nothing else can be deleted.
+        one = re.fullmatch(r"/issues/(\d+)/labels/([^/?#]+)", suffix)
+        require(body is None and "issues" in app["actions"] and one, "github_denied")
+        ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
+        require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
     if body is None:
         one = re.fullmatch(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?", suffix)

@@ -282,6 +282,38 @@ pub const ACCESS: &[(&str, &str)] = &[
     ("access.revoke", "Disable diagnostic access {id,expected}"),
 ];
 
+/// `OUTSIDE` in operations.py.
+pub const OUTSIDE: &[(&str, &str)] = &[
+    (
+        "outside.allow",
+        "Preview or give a place outside its own key {id,projects,may?,source?,output?,expires?,expected?,approve?}. may is read or tickets. source true adds text from documents and code",
+    ),
+    (
+        "outside.list",
+        "List the places with a key, what each may do and when it was last used",
+    ),
+    (
+        "outside.revoke",
+        "Take away the key of one place {id,expected}",
+    ),
+    (
+        "outside.projects",
+        "With such a key: which projects it covers",
+    ),
+    (
+        "outside.ask",
+        "With such a key: ask what is known about a project {project?,query,limit?}",
+    ),
+    (
+        "outside.tickets",
+        "With such a key: list tickets of a project {project?,state?,offset?}. state is open or all",
+    ),
+    (
+        "outside.open",
+        "With such a key: open a ticket {project?,title,text,link?}",
+    ),
+];
+
 /// `WORK` in operations.py, spreads expanded in place.
 pub const WORK: &[(&str, &str)] = &[
     (
@@ -711,7 +743,7 @@ pub const WORKER_TRANSFER: &[(&str, &str)] = &[
 pub const SIGNALS: &[(&str, &str)] = &[
     (
         "integrations.plan",
-        "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,issue_ownership?,label?}",
+        "Resolve route ownership {id,project,provider,origin?,actions,credential?,target?,hosted?,repo?,issue_ownership?,label?}",
     ),
     (
         "integrations.configure",
@@ -723,7 +755,7 @@ pub const SIGNALS: &[(&str, &str)] = &[
     ),
     (
         "integrations.discover",
-        "List configured routes, tracker and observed source files {project}",
+        "List configured routes, trusted issue lists and observed source files {project}",
     ),
     ("integrations.remove", "Disable owned route {id,expected}"),
     (
@@ -945,9 +977,12 @@ pub const INTAKE: &[(&str, &str)] = &[
         "Read whether a newcomer could run this project, what is missing and what to do next {project}",
     ),
     (
+        "intake.past",
+        "List where the project's tickets and pull requests are, and the finished changes that name one {project}",
+    ),
+    (
         "intake.tasks",
-        "Choose finished work for new sessions to try \
-         {project,session,tasks:[{id,repo,done,ask}],drop?:[id],expected?}",
+        "Choose finished work for new sessions to try {project,session,tasks:[{id,repo,done,ask} or {id,repo,at,did,ask}],drop?:[id],expected?}",
     ),
     (
         "intake.begin",
@@ -955,8 +990,7 @@ pub const INTAKE: &[(&str, &str)] = &[
     ),
     (
         "intake.attempt",
-        "Record an attempt before anyone shows the session more \
-         {round,expected,report} or {round,expected,task,summary,guesses:[text],patch?}",
+        "Record an attempt before anyone shows the session more {round,expected,report} or {round,expected,task,summary,guesses:[text],patch?}",
     ),
     (
         "intake.compare",
@@ -964,8 +998,7 @@ pub const INTAKE: &[(&str, &str)] = &[
     ),
     (
         "intake.grade",
-        "Record how another session judged them {round,expected,session,report} or {...,results:\
-         [{task,result:done|failed|blocked,wrong:[{guess,truth}],note?}]}",
+        "Record how another session judged them {round,expected,session,report} or {...,results:[{task,result:done|failed|blocked,wrong:[{guess,truth}],note?}]}",
     ),
     (
         "intake.repair",
@@ -973,9 +1006,7 @@ pub const INTAKE: &[(&str, &str)] = &[
     ),
     (
         "intake.finish",
-        "Record drafts and questions {round,expected,report} or {round,expected,ready,\
-         files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,guess?,\
-         looked?,reopen?} or {id,withdraw,sources?}]}. Close a lost round with {round,expected,abandoned}",
+        "Record drafts and questions {round,expected,report} or {round,expected,ready,files?:[{repo,path,text|null,why,sources}],questions?:[{id,ask,matters,importance,kind?:fact|access|tool,guess?,looked?,reopen?} or {id,withdraw,sources?}],read?:[text],not_read?:[{place,why}]}. Close a lost round with {round,expected,abandoned}",
     ),
     (
         "intake.sheet",
@@ -991,8 +1022,7 @@ pub const INTAKE: &[(&str, &str)] = &[
     ),
     (
         "intake.settle",
-        "Say the repository's version of a page is right and drop the draft {project,files:[repo/path],why,\
-         checked?}",
+        "Say the repository's version of a page is right and drop the draft {project,files:[repo/path],why,checked?}",
     ),
     (
         "intake.note",
@@ -1419,6 +1449,7 @@ pub const HANDLERS: &[(&str, &[(&str, &str)])] = &[
     ("github_app", GITHUB_APP),
     ("github_actions", GITHUB_ACTIONS),
     ("access", ACCESS),
+    ("outside", OUTSIDE),
     ("work", WORK),
     ("friction", FRICTION),
     ("metrics", METRICS),
@@ -1510,6 +1541,10 @@ const CONTROLLER: &[(&str, &str)] = &[
     (
         "session --help",
         "Measure one selected local session on an existing ticket",
+    ),
+    (
+        "door --help",
+        "Let agents outside the factory ask and open tickets, each place with its own key",
     ),
     (
         "factory --help",

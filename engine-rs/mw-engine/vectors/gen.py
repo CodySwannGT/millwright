@@ -637,6 +637,15 @@ def response_edits_vectors():
     run("apply", ["claude", reply([e1]), {"instructions": "", "files": {"app/a.py": "different"}}])
     run("apply", ["claude", reply([dict(e1, path="zz/a.py")]), {"instructions": "", "files": {"zz/a.py": "x = 1"}}])
     run("apply", ["claude", reply([dict(e1, path="nosplit")]), {"instructions": "", "files": {"nosplit": "x = 1"}}])
+    # What an agent noticed: inside the same object, or as another object after it. Nothing else may follow.
+    noticed = {"noticed": [{"title": "t", "problem": "p"}]}
+    for text in [json.dumps({"edits": [e1], **noticed}), json.dumps({"edits": [e1]}) + " " + json.dumps(noticed),
+                 "  " + json.dumps({"edits": [e1]}) + "\n\n" + json.dumps(noticed) + "  ",
+                 json.dumps({"edits": [e1]}) + json.dumps(noticed), json.dumps({"edits": [e1]}) + ' {  "noticed" :1',
+                 json.dumps({"edits": [e1]}) + " trailing", json.dumps({"edits": [e1]}) + ' {"other": 1}',
+                 json.dumps({"noticed": []}), json.dumps({"edits": [e1], "noticed": [], "x": 1}),
+                 json.dumps({"edits": [e1]}) + "\u3000" + json.dumps(noticed), "\u3000" + json.dumps({"edits": [e1]})]:
+        run("apply", ["claude", json.dumps({"result": text}), offer])
     write("response_edits", cases)
 
 

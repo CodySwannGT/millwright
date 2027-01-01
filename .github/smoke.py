@@ -2,6 +2,9 @@
 
 MW_SMOKE_PART=2/3 runs the second of three parts of the given tests. MW_SMOKE_REPORT names a file for what ran.
 smoke_parts.py then checks that the parts together ran every test once.
+
+MW_SMOKE_TIMES names a file with the seconds that each module took before. With it the parts take equally long. Wrong or
+missing times only make them uneven. MW_SMOKE_EXTRA is how many seconds of other work the first part has.
 """
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
@@ -13,6 +16,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+JOBS = 3  # Modules at the same time.
 
 
 @contextmanager
@@ -80,6 +85,19 @@ def run(selectors, env):
     return proc, time.monotonic() - started, cases
 
 
+def share(modules, part, parts, times, extra=0):
+    """The modules of one part, the slowest first. Every part works this out for itself and has to get the same answer."""
+    usual = sum(times.values()) / len(times) if times else 1
+    cost = {module: times.get(module, usual) for module in modules}
+    load, mine = [extra * JOBS, *[0] * (parts - 1)], []
+    for module in sorted(modules, key=lambda module: -cost[module]):
+        least = load.index(min(load))
+        load[least] += cost[module]
+        if least == part - 1:
+            mine.append(module)
+    return {module: modules[module] for module in mine}
+
+
 def main(selectors):
     before = os.times()
     prime = selectors[:1] == ["--cache"]
@@ -94,15 +112,18 @@ def main(selectors):
     part, parts = map(int, os.environ.get("MW_SMOKE_PART", "1/1").split("/"))
     if not 1 <= part <= parts <= len(modules):
         raise SystemExit(f"There is no part {part} of {parts} for {len(modules)} modules")
-    modules = dict(list(modules.items())[part - 1::parts])
+    times = os.environ.get("MW_SMOKE_TIMES")
+    times = json.loads(Path(times).read_text()) if times else {}
+    modules = share(modules, part, parts, times, float(os.environ.get("MW_SMOKE_EXTRA", 0)))
     chosen = [selector for group in modules.values() for selector in group]
     print(f"Part {part} of {parts}: {len(chosen)} of {len(selectors)} entries in the list", flush=True)
-    failed, ran = [], []
-    with environment(prime) as env, ThreadPoolExecutor(max_workers=min(3, os.cpu_count() or 1)) as pool:
+    failed, ran, seconds = [], [], {}
+    with environment(prime) as env, ThreadPoolExecutor(max_workers=min(JOBS, os.cpu_count() or 1)) as pool:
         jobs = {pool.submit(run, group, env): module for module, group in modules.items()}
         for job in as_completed(jobs):
             proc, elapsed, cases = job.result()
             module = jobs[job]
+            seconds[module] = round(elapsed, 1)
             print(f"::group::{module} ({elapsed:.1f}s)", flush=True)
             sys.stdout.buffer.write(proc.stdout)
             print("\n::endgroup::", flush=True)
@@ -117,7 +138,8 @@ def main(selectors):
     print(f"Ran {len(ran)} installed tests across {len(modules)} modules")
     print(f"Skipped 0 of {len(ran)} selected tests")
     if report := os.environ.get("MW_SMOKE_REPORT"):
-        Path(report).write_text(json.dumps(dict(part=part, parts=parts, listed=selectors, chosen=chosen, ran=sorted(ran))))
+        Path(report).write_text(json.dumps(dict(part=part, parts=parts, listed=selectors, chosen=chosen, ran=sorted(ran),
+                                                seconds=seconds)))
 
 
 if __name__ == "__main__":

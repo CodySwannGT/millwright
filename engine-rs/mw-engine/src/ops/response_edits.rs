@@ -11,6 +11,10 @@ use mw_store::{Error, require};
 use serde_json::{Map, Value, json};
 use std::path::PathBuf;
 
+/// `NOTICED`: where a list of what the agent noticed begins.
+pub static NOTICED: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r#"\{\s*"noticed"\s*:"#));
+
 pub const PROMPT: &str = concat!(
     "Return only JSON of the form ",
     r#"{"edits":[{"path":"repo/file","before":"exact existing text","after":"replacement"}]}. "#,
@@ -138,8 +142,19 @@ fn apply_inner(provider: &str, raw: &str, offer: &Value, paths: &Value) -> Resul
     let Value::String(reply) = reply else {
         return Err(Error::raised("TypeError"));
     };
-    let result = parse(&reply)?;
-    let ok = matches!(&result, Value::Object(m) if m.len() == 1 && m.contains_key("edits"));
+    // What an agent noticed belongs into the same object. When it follows as another one, the
+    // edits still count.
+    let text = strip(&reply);
+    let (result, end) =
+        crate::py::json::raw_decode(text).map_err(|_| Error::raised("ValueError"))?;
+    let rest = strip(&text[end..]);
+    require(
+        rest.is_empty() || NOTICED.match_(rest).is_some(),
+        "invalid_response_edits",
+        "",
+    )?;
+    let ok = matches!(&result, Value::Object(m)
+        if m.contains_key("edits") && m.keys().all(|k| k == "edits" || k == "noticed"));
     require(ok, "invalid_response_edits", "")?;
     let edits = &result["edits"];
     let ok = matches!(edits, Value::Array(a) if !a.is_empty() && a.len() <= 128);

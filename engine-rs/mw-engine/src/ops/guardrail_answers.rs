@@ -7,7 +7,9 @@
 
 use super::guardrail_corrections as corrections;
 use super::guardrail_questions::{self as questions, AREAS};
-use super::{assurance, delivery_cases, delivery_checks, quality, quality_inventory};
+use super::{
+    assurance, delivery_cases, delivery_checks, host_settings, quality, quality_inventory,
+};
 use crate::py;
 use crate::pylib::printable::isprintable;
 use crate::pylib::re::Regex;
@@ -622,6 +624,7 @@ const SOURCE_FIELDS: [&str; 5] = ["kind", "line", "path", "repo", "revision"];
 const CHECK_FIELDS: [&str; 2] = ["id", "kind"];
 const RUN_FIELDS: [&str; 5] = ["at", "caught", "kind", "ref", "until"];
 const STATEMENT_FIELDS: [&str; 5] = ["at", "from", "kind", "note", "until"];
+const HOST_FIELDS: [&str; 4] = ["kind", "repo", "setting", "value"];
 
 fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
     Some(match kind {
@@ -629,8 +632,62 @@ fn fields_of(kind: &str) -> Option<&'static [&'static str]> {
         "check" => &CHECK_FIELDS,
         "run" => &RUN_FIELDS,
         "statement" => &STATEMENT_FIELDS,
+        "host" => &HOST_FIELDS,
         _ => return None,
     })
+}
+
+/// `_runs(value)`: when something cited here runs, and whether it stops the work. What nobody
+/// could tell is left out.
+fn runs(value: &Value) -> Result<(), Error> {
+    let moments: Vec<&str> = questions::MOMENTS.iter().map(|(m, _)| *m).collect();
+    let ok = match value {
+        Value::Object(m) => {
+            let when = m.get("when");
+            m.contains_key("when")
+                && m.keys()
+                    .all(|k| ["when", "stops", "skippable", "every_days"].contains(&k.as_str()))
+                && match when {
+                    Some(Value::Array(when)) => {
+                        !when.is_empty()
+                            && when.iter().all(Value::is_string)
+                            && when.iter().enumerate().all(|(i, w)| !when[..i].contains(w))
+                            && when
+                                .iter()
+                                .all(|w| moments.contains(&w.as_str().unwrap_or_default()))
+                    }
+                    _ => false,
+                }
+                && ["stops", "skippable"]
+                    .iter()
+                    .all(|k| m.get(*k).is_none_or(Value::is_boolean))
+        }
+        _ => false,
+    };
+    require(
+        ok,
+        "invalid_runs",
+        &format!(
+            "runs has when, a list from {}, and may have stops and skippable.",
+            moments.join(", ")
+        ),
+    )?;
+    let ok = match value.get("every_days") {
+        None => true,
+        Some(days) => {
+            value["when"]
+                .as_array()
+                .is_some_and(|w| w.iter().any(|x| x == "schedule"))
+                && is_int(days)
+                && py::lt(&json!(0), days)?
+                && py::le(days, &json!(YEAR / 86400))?
+        }
+    };
+    require(
+        ok,
+        "invalid_runs",
+        "every_days goes with schedule, 1 to 400.",
+    )
 }
 
 /// `_evidence(c, p, pins, items)`: validate new evidence. Keep a digest of a cited line, never its
@@ -647,17 +704,33 @@ pub fn evidence(
     };
     require(items.len() <= ITEMS, "invalid_evidence", &most)?;
     for item in items {
-        let shape = match item {
+        let known = match item {
             Value::Object(m) => match m.get("kind") {
-                Some(Value::String(kind)) => fields_of(kind).is_some_and(|fields| {
-                    m.len() == fields.len() && fields.iter().all(|f| m.contains_key(*f))
-                }),
-                _ => false,
+                Some(Value::String(kind)) => fields_of(kind),
+                _ => None,
             },
-            _ => false,
+            _ => None,
         };
-        require(shape, "invalid_evidence", "")?;
+        let Some(fields) = known else {
+            return Err(Error::new(
+                "invalid_evidence",
+                "kind is one of source, check, run, statement, host.",
+            ));
+        };
         let kind = item["kind"].as_str().unwrap_or_default();
+        let m = item.as_object().into_iter().flatten();
+        let given: Vec<&String> = m.map(|(k, _)| k).filter(|k| *k != "runs").collect();
+        let shape =
+            given.len() == fields.len() && fields.iter().all(|f| given.iter().any(|g| g == f));
+        let takes: Vec<&str> = fields.iter().copied().filter(|f| *f != "kind").collect();
+        require(
+            shape,
+            "invalid_evidence",
+            &format!("{kind} takes {}.", takes.join(", ")),
+        )?;
+        if let Some(when) = item.get("runs") {
+            runs(when)?;
+        }
         if kind == "source" {
             citable(p, item)?;
             let repo = item["repo"].as_str().unwrap_or_default();
@@ -668,7 +741,7 @@ pub fn evidence(
             )?;
         } else if kind == "check" {
             text_value(&item["id"], 200, "invalid_evidence")?;
-        } else {
+        } else if kind != "host" {
             let at = &item["at"];
             let until = &item["until"];
             let t = now();
@@ -723,6 +796,11 @@ pub fn evidence(
         .map(|i| i["id"].as_str().unwrap_or_default().to_string())
         .collect();
     let missed = survivors(c, p, &names)?;
+    let settings = if items.iter().any(|i| is(&i["kind"], "host")) {
+        host_settings::current(c, p)?
+    } else {
+        host_settings::Settings::new()
+    };
     let mut result = Vec::new();
     for item in items {
         let mut item = item.clone();
@@ -737,7 +815,11 @@ pub fn evidence(
             let no = item["line"]
                 .as_i64()
                 .ok_or_else(|| Error::new(FALLBACK, "wide line"))?;
-            require(no as usize <= rows.len(), "evidence_missing", &path)?;
+            require(
+                no as usize <= rows.len(),
+                "evidence_missing",
+                &format!("{path} has no line {no}."),
+            )?;
             let (line, mark) = &rows[no as usize - 1];
             require(
                 String::from_utf8_lossy(line)
@@ -758,6 +840,8 @@ pub fn evidence(
             require(member(&registered(p)?, &id), "evidence_missing", &id_text)?;
             // A miss the author already knew about is part of the answer, not news.
             item["missed"] = json!(missed.contains(&id_text));
+        } else if is(&item["kind"], "host") {
+            item = host_settings::cite(&settings, &item)?;
         }
         result.push(item);
     }
@@ -770,7 +854,31 @@ pub struct Places {
     pub unreadable: HashSet<Cited>,
 }
 
-/// `_observe(item, pins, lines, registered, controls, missed)`: what the same citation supports now.
+/// `_when(evidence)`: when the safeguards that still hold run, earliest first. Empty means that
+/// nobody wrote it down.
+fn when(evidence: &[Value]) -> Result<Vec<&'static str>, Error> {
+    let mut found: Vec<Value> = Vec::new();
+    for row in evidence {
+        if !is(py::at(row, "status")?, "holds") {
+            continue;
+        }
+        let empty = json!({});
+        let runs = py::get(row, "runs", &empty)?;
+        let none = json!([]);
+        for w in py::iterate(py::get(runs, "when", &none)?)? {
+            py::hashable(&w)?;
+            found.push(w);
+        }
+    }
+    Ok(questions::MOMENTS
+        .iter()
+        .map(|(m, _)| *m)
+        .filter(|m| found.iter().any(|w| w == m))
+        .collect())
+}
+
+/// `_observe(item, pins, lines, registered, controls, missed, settings)`: what the same citation
+/// supports now.
 pub fn observe(
     item: &Value,
     pins: &Map<String, Value>,
@@ -778,6 +886,7 @@ pub fn observe(
     registered: &[Value],
     controls: &HashMap<String, Vec<Value>>,
     missed: &[String],
+    settings: &host_settings::Settings,
 ) -> Result<Value, Error> {
     let kind = py::at(item, "kind")?;
     let (mut status, mut grade) = ("holds", "declared");
@@ -861,6 +970,13 @@ pub fn observe(
                 grade = "verified";
             }
         }
+    } else if is(kind, "host") {
+        let (seen, shown) = host_settings::observe(settings, item)?;
+        status = seen;
+        let Value::Object(shown) = shown else {
+            return Err(Error::raised("TypeError"));
+        };
+        public = shown;
     } else {
         grade = if is(kind, "statement") {
             "stated"
@@ -911,6 +1027,7 @@ fn factory(c: &Store, p: &Value, verified: &[(String, Value)]) -> Result<Found, 
         );
         push(found, question, row);
     };
+    let own = json!({"when": ["merge"], "stops": true, "skippable": false});
     // Exercise the real scan. Build the sample so this source never contains a key-shaped value.
     let mut sample = b"AK".to_vec();
     sample.extend_from_slice(b"IA");
@@ -933,7 +1050,7 @@ fn factory(c: &Store, p: &Value, verified: &[(String, Value)]) -> Result<Found, 
             "credential_scan",
             "verified",
             "Common key formats and private file names on every change the factory delivers",
-            json!({}),
+            json!({"runs": own}),
         );
     }
     let bound = match (|| -> Result<Value, Error> {
@@ -974,7 +1091,7 @@ fn factory(c: &Store, p: &Value, verified: &[(String, Value)]) -> Result<Found, 
                 "declared"
             },
             "A separate signed review of every change the factory delivers",
-            json!({"reviewer": environment}),
+            json!({"reviewer": environment, "runs": own}),
         );
     }
     let mut undone: Vec<Value> = Vec::new();
@@ -1056,10 +1173,10 @@ fn factory(c: &Store, p: &Value, verified: &[(String, Value)]) -> Result<Found, 
 
 type Tools = BTreeMap<String, BTreeSet<String>>;
 
-/// `_leads(question, tools)`: point at what the scan noticed. An empty list never means the need
-/// is unmet.
-fn leads(question: &str, tools: &Tools) -> Vec<Value> {
-    questions::leads(question)
+/// `_leads(question, tools, hosted)`: point at what the scan noticed and what the host enforces.
+/// An empty list never means the need is unmet.
+fn leads(question: &str, tools: &Tools, hosted: &host_settings::Leads) -> Vec<Value> {
+    let mut out: Vec<Value> = questions::leads(question)
         .iter()
         .filter_map(|prop| {
             tools
@@ -1067,7 +1184,11 @@ fn leads(question: &str, tools: &Tools) -> Vec<Value> {
                 .filter(|names| !names.is_empty())
                 .map(|names| json!({"property": prop, "tools": names}))
         })
-        .collect()
+        .collect();
+    for (name, repos) in hosted.get(question).into_iter().flatten() {
+        out.push(json!({"property": name, "repositories": repos}));
+    }
+    out
 }
 
 /// `_signals(leads)`.
@@ -1075,7 +1196,11 @@ fn signals(leads: &[Value]) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for row in leads {
         let prop = row["property"].as_str().unwrap_or_default();
-        for tool in row["tools"].as_array().into_iter().flatten() {
+        let names = match row.get("tools") {
+            Some(tools) if py::truthy(tools) => tools,
+            _ => &row["repositories"],
+        };
+        for tool in names.as_array().into_iter().flatten() {
             out.push(format!("{prop}:{}", tool.as_str().unwrap_or_default()));
         }
     }
@@ -1335,6 +1460,8 @@ pub fn view(
     }
     let factory = factory(c, p, verified)?;
     let tools = tools(records)?;
+    let settings = host_settings::current(c, p)?;
+    let hosted = host_settings::leads(&settings)?;
     let current = matches!(index, "current" | "partial");
     let all = questions::questions();
     let mut areas = Map::new();
@@ -1369,6 +1496,7 @@ pub fn view(
                     &registered,
                     &controls,
                     &missed,
+                    &settings,
                 )?);
             }
             let own: Vec<Value> = factory
@@ -1376,7 +1504,7 @@ pub fn view(
                 .find(|(q, _)| *q == source)
                 .map(|(_, rows)| rows.clone())
                 .unwrap_or_default();
-            let leads = leads(&source, &tools);
+            let leads = leads(&source, &tools, &hosted);
             let (mut state, mut reason, recheck) =
                 settle(record, &items, !own.is_empty(), &leads, risks, current)?;
             let found_state = state.clone();
@@ -1468,7 +1596,7 @@ pub fn view(
             let mut question = json!({
                 "id": name, "ask": shown_ask, "state": state, "reason": reason,
                 "next": todo.first().copied(), "evidence": evidence, "leads": leads,
-                "seen_working": seen_working,
+                "when": when(&evidence)?, "seen_working": seen_working,
                 "revision": match record { Some(r) => py::at(r, "rev")?.clone(), None => json!(0) },
             });
             if let Some(r) = record {
@@ -1903,7 +2031,11 @@ pub fn assess(c: &Store, p: &Value, a: &Value, context: Context) -> Result<Value
         "project": project, "area": area, "question": name, "state": state, "why": why,
         "importance": importance, "evidence": evidence, "respondent_kind": respondent,
         "pins": pins, "risks": context.risks,
-        "signals": signals(&leads(&source, &tools(context.records)?)),
+        "signals": signals(&leads(
+            &source,
+            &tools(context.records)?,
+            &host_settings::leads(&host_settings::current(c, p)?)?,
+        )),
     });
     if starting {
         data["starting"] = json!(true);

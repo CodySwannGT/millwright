@@ -1,0 +1,5 @@
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "hosted"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "hosted"}, "request": "h-1"}
+{"op": "guardrail.choose", "schema": 1, "args": {"project": "hosted", "question": "shipping.gate", "option": "none"}}
+{"op": "quality.guardrails", "schema": 1, "args": {"project": "hosted"}}
+{"op": "guardrail.assess", "schema": 1, "args": {"project": "hosted", "question": "shipping.gate", "state": "partial", "why": "x", "evidence": [{"kind": "host", "repo": "app", "setting": "merge.checks", "value": ["ci / test", "lint"]}]}}

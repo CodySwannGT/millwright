@@ -58,6 +58,7 @@ const OWN_APPROVAL: &[&str] = &[
     "lane_grant",
 ];
 const FACTORY: &[&str] = &[
+    "ticket.notice",
     "mission.scan",
     "guardrail.choose",
     "assurance",
@@ -255,7 +256,7 @@ fn text(t: &Value) -> Result<String, Error> {
 }
 
 /// `ordinary(p, t)`.
-fn ordinary(p: &Value, t: &Value) -> Result<bool, Error> {
+pub fn ordinary(p: &Value, t: &Value) -> Result<bool, Error> {
     if truthy(&get(p, "delivery_lane")?)
         || truthy(&get(t, "own_approval")?)
         || !is(at(t, "role")?, "implementation")
@@ -346,7 +347,7 @@ pub fn staffed(c: &Store, t: &Value) -> Result<Value, Error> {
     })
 }
 
-fn link(c: &Store, t: &Value) -> Result<Value, Error> {
+pub fn link(c: &Store, t: &Value) -> Result<Value, Error> {
     if truthy(&get(t, "external")?) {
         let key = dig(&json!([at(t, "project")?, at(t, "external")?]))?;
         record_or(c, "source", &json!(key), json!({}))
@@ -355,7 +356,7 @@ fn link(c: &Store, t: &Value) -> Result<Value, Error> {
     }
 }
 
-fn origin(c: &Store, t: &Value) -> Result<&'static str, Error> {
+pub fn origin(c: &Store, t: &Value) -> Result<&'static str, Error> {
     if truthy(&get(t, "external")?) {
         let seen = get_or(&link(c, t)?, "seen", json!({}))?;
         return Ok(if truthy(&get(&seen, "outside")?) {
@@ -466,6 +467,13 @@ pub fn observe(
     if truthy(&opened) {
         out.insert("opened".into(), opened);
     }
+    if truthy(
+        &py::get_opt(fact, "finished")?
+            .cloned()
+            .unwrap_or(Value::Null),
+    ) {
+        out.insert("finished".into(), json!(true));
+    }
     let outside = at(fact, "outside")?.clone();
     let author = if truthy(&outside) {
         at(fact, "author")?.clone()
@@ -492,6 +500,27 @@ pub fn first_read(c: &Store, rule: &Value, route: &Value) -> Result<(), Error> {
         routes.insert(route.clone(), json!(now()));
         let data = py::merge(rule, json!({"routes": routes}));
         work::put(c, KIND, at(rule, "project")?, &data, Some(at(rule, "rev")?))?;
+    }
+    Ok(())
+}
+
+/// `start_anew(c, project, routes)`: the next complete read of these lists counts as their first
+/// one.
+pub fn start_anew(c: &Store, project: &Value, routes: &[String]) -> Result<(), Error> {
+    let rule = record_or(c, KIND, project, json!({}))?;
+    let empty = json!({});
+    let before = py::get_opt(&rule, "routes")?.unwrap_or(&empty);
+    let Value::Object(listed) = before else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let left: Map<String, Value> = listed
+        .iter()
+        .filter(|(ident, _)| !routes.contains(ident))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    if left.len() != listed.len() {
+        let data = py::merge(&rule, json!({"routes": left}));
+        work::put(c, KIND, project, &data, Some(at(&rule, "rev")?))?;
     }
     Ok(())
 }
@@ -1287,7 +1316,7 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 " A ticket that leaves something out waits for somebody to add it."
             };
             let writes = if truthy(&get(&rule, "tell")?) {
-                " The factory writes on the tickets."
+                " The factory writes on the tickets. Whoever can read a ticket can read that, too."
             } else {
                 ""
             };

@@ -4,13 +4,12 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
 
-from helper import ROOT
+from helper import ROOT, image, needs
 
 SCRIPT = ROOT / "scripts" / "ushr_status.sh"
 BOOTSTRAP = SCRIPT.with_name("ushr_bootstrap.sh")
@@ -89,7 +88,8 @@ class UshrHost(unittest.TestCase):
         record = observe(prefix + b"scale set listener exited, restarting scope=private", record, 11)
         self.assertEqual(record, dict(last=0, completed=True))
 
-    @unittest.skipUnless(os.getenv("USHR_TEST_RELEASE") and shutil.which("docker"), "optional offline ushr archive")
+    @needs("the ushr archive in USHR_TEST_RELEASE and the Docker image ubuntu:24.04",
+           lambda: os.getenv("USHR_TEST_RELEASE") and image("ubuntu:24.04"))
     def test_upstream_release(self):
         path = Path(os.environ["USHR_TEST_RELEASE"])
         digest = hashlib.sha256(path.read_bytes()).hexdigest()

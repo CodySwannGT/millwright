@@ -29,6 +29,7 @@ use std::sync::LazyLock;
 
 pub const OPS: &[&str] = &[
     "intake.status",
+    "intake.past",
     "intake.tasks",
     "intake.begin",
     "intake.attempt",
@@ -108,22 +109,23 @@ static NO_ANSWER: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// `_HIDDEN`: control, bidirectional and tag characters. Surrogates cannot occur in Rust text.
-fn hidden(c: char) -> bool {
+pub(crate) fn hidden(c: char) -> bool {
     let n = c as u32;
     matches!(n, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f..=0x9f | 0x202a..=0x202e
         | 0x2066..=0x2069 | 0xe0000..=0xe007f)
 }
 
 /// Common shapes only. A person still has to keep credentials out of what they write.
-static KEY: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static KEY: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"-----BEGIN [A-Z ]*PRIVATE KEY|\bxox[abeoprs]-[A-Za-z0-9-]{10,}|\bgithub_pat_\w{20,}",
         r"|\bgh[opsur]_\w{30,}|\bglpat-[\w-]{16,}|\bAIza[\w-]{30,}|\b[rs]k_live_\w{10,}",
+        r"|\b(?:outside|inspect):[0-9a-f]{64}",
     ))
 });
 
 /// Ordinary code and its fixtures hold these too, so a patch may. What someone writes down may not.
-static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
         r"(?i)(?<![a-z0-9])((?:pass(?:word|wd|phrase|code)|pwd|token|secret|(?:api|access|secret|private|signing)[ _-]?key)",
         r#"(?: for [\w ]{1,30})?)[\"'`*]*\s*(?:is|=|:|\|)\s*[\"'`]?"#,
@@ -975,7 +977,15 @@ fn lost(
         for item in py::iterate(py::at(row, "sources")?)? {
             let kind = py::at(&item, "kind")?;
             let change = if is(kind, "source") {
-                let now_ = evidence::observe(&item, pins, &index, &[], &HashMap::new(), &[])?;
+                let now_ = evidence::observe(
+                    &item,
+                    pins,
+                    &index,
+                    &[],
+                    &HashMap::new(),
+                    &[],
+                    &super::host_settings::Settings::new(),
+                )?;
                 let status = py::at(&now_, "status")?;
                 if is(status, "holds") {
                     continue;
@@ -2394,7 +2404,11 @@ fn repair(c: &mut Store, a: &Value) -> Result<Value, Error> {
         let results = py::at(py::at(&r, "grade")?, "results")?;
         placed_ok(root, "grade.json", &pretty(results))?;
         let asked = questions(c, pid(&p)?)?;
-        placed_ok(root, "README.md", words::fix(&p, &asked, &kept)?.as_bytes())?;
+        placed_ok(
+            root,
+            "README.md",
+            words::fix(&p, &asked, &kept, None)?.as_bytes(),
+        )?;
         Ok(())
     })?;
     // Remember the version this session starts from, so a later change by the team is noticed and
@@ -3800,7 +3814,18 @@ fn reported(op: &str, a: &Value) -> Result<(Value, Vec<String>), Error> {
     Ok((Value::Object(merged), extra.into_iter().take(20).collect()))
 }
 
-pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
+/// The change of `engine/intake.py` since its port, which Python serves (engine-rs/routed.json):
+/// questions that ask for access or a tool, sources a person said, work that left no change,
+/// what a session read of the project's past (`intake_past.py`) and `intake.past`.
+pub const ROUTE: &str = "intake";
+
+/// Every intake operation reaches the change, so each goes to Python before any effect.
+pub fn handle(_c: &mut Store, _op: &str, _a: &Value) -> Result<Value, Error> {
+    Err(crate::routed(ROUTE))
+}
+
+/// The port as of 1.40.62, served again once the change is ported.
+pub fn handle_ported(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
     require(c.role == "owner", "denied", "")?;
     let (a, ignored) = if has(a, "report") {
         reported(op, a)?
@@ -3911,7 +3936,7 @@ mod tests {
                 a[3].as_bool().unwrap()
             )?),
             "words.judge" => json!(words::judge(&list(&a[0]))?),
-            "words.fix" => json!(words::fix(&a[0], &list(&a[1]), &strings(&a[2]))?),
+            "words.fix" => json!(words::fix(&a[0], &list(&a[1]), &strings(&a[2]), a.get(3))?),
             "words.step" => json!(words::step(text(&a[0])?)),
             "words.const" => json!(match text(&a[0])? {
                 "TRY" => words::TRY,

@@ -403,9 +403,7 @@ fn run_routes(c: &Store, a: &Value) -> Result<(), Error> {
             return Err(crate::routed(super::guardrail_look::ROUTE));
         }
     }
-    // A launch reads the brief (`knowledge.search`) and lays what is known beside the source
-    // (`known.put`), and a release builds the index again. Python serves those for now.
-    knowledge::unported()
+    Ok(())
 }
 
 fn run_ported() -> Result<(), Error> {
@@ -497,6 +495,10 @@ pub struct Submit {
     pub embedded_refresh: Option<Value>,
     /// `ask=False`: `ticket.submit` with `authorized` false while a standing yes is active.
     pub ask: bool,
+    /// `noticed_in=None`: the ticket whose agent noticed this one (`ticket_notice`).
+    pub noticed_in: Value,
+    /// `opened_by=None`: who outside the factory opened it (`outside.open`).
+    pub opened_by: Value,
 }
 
 const SUBMIT_KEYS: &str = "priority dependencies rules acceptance verification scope risk value source profile profiles routing recovery budget max_attempts role parent kind objective prd requirements exclusions execution edits scenario canary feature before note design area tools effort model mandatory exclude_identities min_quality experiment conflicts external tracker_revision instructions";
@@ -604,6 +606,17 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
         }
         require(ok, "fanout", "")?;
     }
+    if truthy(&o.noticed_in) {
+        // Not a parent: it is no part of that ticket, so it spends its own budget and has its own
+        // release note.
+        require(
+            !truthy(&parent) && eq(at(&o.noticed_in, "project")?, at(a, "project")?),
+            "invalid_notice",
+            "",
+        )?;
+        depth = py::add(&get_or(&o.noticed_in, "depth", json!(0))?, &json!(1))?;
+        require(py::le(&depth, &json!(6))?, "fanout", "")?;
+    }
     let mut t = json!({
         "title": title, "project": at(a, "project")?, "id": id, "priority": 0, "dependencies": [],
         "rules": [], "acceptance": [], "scope": [], "risk": "routine", "value": title,
@@ -679,6 +692,12 @@ pub fn submit(c: &mut Store, a: &Value, o: &Submit) -> Result<Value, Error> {
     t["forecast"] = economy::forecast(c, &t, None)?;
     if truthy(&o.incident) {
         t["episode"] = identity.clone();
+    }
+    if truthy(&o.noticed_in) {
+        t["noticed_in"] = at(&o.noticed_in, "id")?.clone();
+    }
+    if truthy(&o.opened_by) {
+        t["opened_by"] = o.opened_by.clone();
     }
     if o.ask && ticket_start::active(c, at(a, "project")?)?.is_some() {
         t["own_approval"] = json!(true);
@@ -1124,32 +1143,12 @@ pub fn blockers_moving(
     // An examination changes nothing in the project. What limits or judges a change does not apply
     // to it. Like the markers below, it cannot be set through ticket submission.
     let examines = standing::examines(t);
-    if !examines && truthy(&get(&p, "tracker")?) {
-        let tracker = at(&p, "tracker")?.clone();
-        let sync = record_or(c, "sync", &tracker, json!({}))?;
-        // Controller comparisons, owner-pinned releases and requests for advice have no source
-        // issue. None of these markers can be set through ticket submission.
-        let route = record_or(c, "route", &tracker, json!({}))?;
-        let current = truthy(&get(&route, "enabled")?)
-            && eq(&get(&route, "project")?, at(&p, "id")?)
-            && py::within(at(&route, "actions")?, &s("sync"))?
-            && truthy(&get(&sync, "complete")?)
-            && {
-                let age = py::sub(&json!(now()), &get_or(&sync, "updated", json!(0))?)?;
-                py::le(&json!(0), &age)? && py::le(&age, &json!(300))?
-            };
-        let mut linked = protected
+    if !examines {
+        let internal = protected
             || truthy(&request)
             || truthy(&get(t, "consultation")?)
             || ticket_start::own(c, &p, t)?;
-        if !linked && truthy(&get(t, "external")?) {
-            let key = dig(&json!([at(&p, "id")?, at(t, "external")?]))?;
-            let link = record_or(c, "source", &json!(key), json!({}))?;
-            linked = eq(&get(&link, "route")?, &tracker)
-                && eq(&get(&link, "ticket")?, at(t, "id")?)
-                && eq(&get(&link, "revision")?, &get(t, "tracker_revision")?);
-        }
-        if !current || !linked {
+        if !super::trackers::ready(c, &p, t, internal, Some(now()))? {
             reasons.push("tracker_incomplete".into());
         }
     }
@@ -1650,10 +1649,30 @@ pub fn explain(
             Err(e) => return Err(e),
         }
     }
-    let mut wake: Vec<&str> = Vec::new();
+    let mut wake: Vec<String> = Vec::new();
+    let project = c.need_value("project", at(t, "project")?)?;
+    let came = super::trackers::shown(c, &project, t)?;
+    let came_id = || -> Result<String, Error> {
+        at(&came, "id")?
+            .as_str()
+            .map(str::to_string)
+            .ok_or_else(|| Error::raised("TypeError"))
+    };
     let sole = reasons.len() == 1;
     for reason in &reasons {
         let r = reason.as_str();
+        let trusted = truthy(&came) && !truthy(&get_or(&came, "trusted", json!(true))?);
+        if r == "tracker_incomplete" && trusted {
+            wake.push(format!(
+                "trust the issue list {} as well, with hosted on its connection",
+                came_id()?
+            ));
+            continue;
+        }
+        if r == "tracker_incomplete" && truthy(&came) && !truthy(at(&came, "current")?) {
+            wake.push(format!("a complete read of the issue list {}", came_id()?));
+            continue;
+        }
         let w = if r.starts_with("decision:") || r.starts_with("question:") {
             "governing answer"
         } else if let Some(next) = ticket_start::next(r).filter(|_| r != "authorization" || sole) {
@@ -1702,9 +1721,9 @@ pub fn explain(
         } else {
             "ticket or policy change"
         };
-        wake.push(w);
+        wake.push(w.to_string());
     }
-    let mut distinct: Vec<&str> = Vec::new();
+    let mut distinct: Vec<String> = Vec::new();
     for w in wake {
         if !distinct.contains(&w) {
             distinct.push(w);
@@ -1740,12 +1759,23 @@ pub fn explain(
     };
     let mut out = json!({
         "ticket": at(t, "id")?, "revision": at(t, "rev")?, "state": at(t, "state")?,
+    });
+    if truthy(&came)
+        && let Value::Object(m) = &mut out
+    {
+        m.insert("issue_list".into(), came.clone());
+    }
+    let rest = json!({
         "eligible": reasons.is_empty(), "reasons": reasons, "at": now(), "route": route,
         "next": next, "next_reason": next_reason, "waits_until": waits_until,
         "worker_reserved": truthy(&get(t, "attempt")?), "authority": get(t, "actor")?,
     });
-    if let Value::Object(m) = &mut out {
+    if let (Value::Object(m), Value::Object(rest)) = (&mut out, rest) {
+        m.extend(rest);
         m.extend(super::ticket_prepare::notes(c, t)?);
+        if truthy(&get(t, "noticed_in")?) {
+            m.insert("noticed_in".into(), at(t, "noticed_in")?.clone());
+        }
     }
     Ok(out)
 }
@@ -3821,6 +3851,9 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
     }
     super::assurance::schedule(c)?;
     let sys = c.need("system", "instance")?;
+    if !truthy(at(&sys, "paused")?) {
+        knowledge::renew(c)?;
+    }
     // Project observations only after dispatch has first use of the slot.
     let progress = super::metrics::advance(c)?;
     if truthy(at(&sys, "autonomous")?) && !truthy(at(&sys, "paused")?) && !improvement_due(c)? {
@@ -3860,9 +3893,10 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
 
 /// What a tick cannot do in Rust yet, found before its first effect. The request goes to Python
 /// instead: a machine to reach out to, an approved examination or ticket preparation that may be
-/// due, the factory writing on tickets, a ticket whose move may have arrived, and an index to
-/// build again (`knowledge.renew`). guardrail_look.schedule, ticket_prepare.schedule,
-/// ticket_voice.schedule and knowledge.renew have nothing to do otherwise.
+/// due, the host's settings due to be read again, the factory writing on tickets and a ticket whose
+/// move may have arrived.
+/// guardrail_look.schedule, ticket_prepare.schedule and ticket_voice.schedule have nothing to do
+/// otherwise.
 fn tick_routes(c: &Store) -> Result<(), Error> {
     if reach::any(c)? {
         return Err(crate::routed(reach::ROUTE));
@@ -3871,6 +3905,10 @@ fn tick_routes(c: &Store) -> Result<(), Error> {
     let paused = truthy(at(&sys, "paused")?);
     if super::guardrail_look::scheduled(c)? {
         return Err(crate::routed(super::guardrail_look::ROUTE));
+    }
+    // `host_settings.schedule` reads the host once a day for a project that somebody examines.
+    if !paused && super::host_settings::scheduled(c)? {
+        return Err(crate::routed(super::host_settings::ROUTE));
     }
     if super::ticket_prepare::scheduled(c)? {
         return Err(crate::routed(super::ticket_prepare::ROUTE));
@@ -3885,9 +3923,6 @@ fn tick_routes(c: &Store) -> Result<(), Error> {
     }
     if truthy(at(&sys, "autonomous")?) && !paused {
         run_routes(c, &json!({}))?;
-    }
-    if !paused && knowledge::renews(c)? {
-        return Err(crate::routed("knowledge"));
     }
     Ok(())
 }

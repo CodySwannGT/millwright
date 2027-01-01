@@ -953,8 +953,6 @@ fn work_explain(c: &mut Store, t: &Value) -> Result<Value, Error> {
 
 /// `inspect(c, a)`: spend the lookup work only when an agent requests refinement.
 pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
-    // Its search reads the written documents of the project, which Python serves for now.
-    knowledge::unported()?;
     let Value::Object(args) = a else {
         return Err(Error::raised("TypeError"));
     };
@@ -1005,6 +1003,7 @@ pub fn inspect(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let sources = knowledge::search(
         c,
         &json!({"project": py::at(&p, "id")?, "query": query, "limit": 5}),
+        None,
         None,
     )?;
     let mut history = Vec::new();

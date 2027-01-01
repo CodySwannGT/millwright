@@ -318,6 +318,7 @@ fn run() -> Result<bool> {
                 | "foundation"
                 | "account"
                 | "gateway"
+                | "door"
         )
     ) {
         let (script, skip) = match (words[0].as_str(), words.get(1).map(String::as_str)) {
@@ -329,6 +330,7 @@ fn run() -> Result<bool> {
             ("login", _) => ("factory.py", 0),
             ("factory", _) => ("factory.py", 1),
             ("session", _) => ("session.py", 1),
+            ("door", _) => ("door.py", 1),
             ("cd", _) => ("promotion.py", 1),
             ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
@@ -384,9 +386,12 @@ fn run() -> Result<bool> {
         if script == "session.py" {
             cmd.env("MW_SESSION_BIN", env::current_exe()?);
         }
+        if script == "door.py" {
+            cmd.env("MW_DOOR_BIN", env::current_exe()?);
+        }
         if !matches!(
             script,
-            "session.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py"
+            "session.py" | "door.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py"
         ) && (script != "factory.py"
             || !matches!(
                 words.get(skip).map(String::as_str),
@@ -407,7 +412,7 @@ fn run() -> Result<bool> {
                 _ => return Ok(status.success()),
             }
         }
-        if words[0] == "gateway" {
+        if matches!(words[0].as_str(), "gateway" | "door") {
             // Stop the actual socket owner when an operator terminates the service.
             use std::os::unix::process::CommandExt;
             return Err(cmd.exec().into());

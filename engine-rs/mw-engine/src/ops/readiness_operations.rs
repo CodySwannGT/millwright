@@ -1301,11 +1301,13 @@ pub fn assess(c: &Store, p: &Value, need: &Value) -> Result<Vec<Value>, Error> {
     if py::eq(kind, &json!("intake")) {
         let start = super::ticket_start::brief(c, py::at(p, "id")?)?;
         if py::truthy(py::get_default(p, "tracker", &Value::Null)?) {
-            let rows = integration(c, p, py::at(p, "tracker")?, &json!("sync"))?;
-            return Ok(rows
-                .into_iter()
-                .map(|row| py::merge(&row, json!({"ticket_start": start.clone()})))
-                .collect());
+            let mut out = Vec::new();
+            for key in super::trackers::of(p)? {
+                for row in integration(c, p, &key, &json!("sync"))? {
+                    out.push(py::merge(&row, json!({"ticket_start": start.clone()})));
+                }
+            }
+            return Ok(out);
         }
         let mut extra = Map::new();
         extra.insert("ticket_start".into(), start);

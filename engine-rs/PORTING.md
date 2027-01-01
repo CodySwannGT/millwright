@@ -98,11 +98,21 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
 - **`engine-rs/routed.json` is the step-6 blocker list.** Step 6 cannot start while any entry
   remains. An entry goes stale, and `pin-sources.py` fails, when its Python file changes again, so
   nothing drifts in silence. Port the routed modules in order of how often they fire, then re-pin
-  each file, which drops its entry. Since 1.40.60 (the merge of main at 1.40.61): `knowledge`
-  (prose, credential_text and known: the index, search, brief and `ontology.ask`), `reach`
+  each file, which drops its entry. Since 1.40.60 (the merge of main at 1.40.61): `reach`
   (another machine), `ticket_prepare`, `ticket_voice` and `guardrail_look` (their agent runs and
   schedules; their checks, summaries and blockers are ported). `guardrail.correct` and the
-  kept-corrections logic (engine/guardrail_corrections.py) are ported.
+  kept-corrections logic (engine/guardrail_corrections.py) are ported. `knowledge` was routed
+  from then until its port at 1.40.62: prose, credential_text and known (the index, `renew`,
+  search, brief and `ontology.ask`).
+  The merge of main at 1.40.63 ported the issue lists a project trusts (`trackers`, in full), the
+  faults a working agent notices (`ticket_notice`, in full), word forms in search (`prose.forms`)
+  and the readers of the host's kept settings (`host_settings.current`, `leads`, `cite`,
+  `observe`, with the `host` evidence and `runs` of `guardrail_answers`). It routed `host_settings`
+  (reading the host: `tick` when `schedule` would read, and `guardrail.look` is Python's),
+  `outside` (every `outside.*` operation; an `outside:` token is a restricted caller) and `intake`
+  (every `intake.*` operation, for its access and tool questions, said sources and the project's
+  past). `ticket_prepare` and `ticket_voice` were routed again for their new run and move paths;
+  their summary, blocker and label checks are ported.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

@@ -60,6 +60,25 @@ pub fn loads_str(text: &str) -> Result<Value, Loads> {
     }
 }
 
+/// `json.JSONDecoder().raw_decode(text)`: the first value in the text and the byte where it
+/// ends. Like Python's, it takes no whitespace before the value.
+pub fn raw_decode(text: &str) -> Result<(Value, usize), Loads> {
+    if text.starts_with([' ', '\t', '\n', '\r']) {
+        return Err(Loads::Invalid("JSONDecodeError"));
+    }
+    let mut values = serde_json::Deserializer::from_str(text).into_iter::<Value>();
+    match values.next() {
+        Some(Ok(_)) => {
+            let end = values.byte_offset();
+            Ok((loads_str(&text[..end])?, end))
+        }
+        // The same text alone says why it cannot be read.
+        Some(Err(_)) | None => Err(loads_str(text)
+            .err()
+            .unwrap_or(Loads::Invalid("JSONDecodeError"))),
+    }
+}
+
 /// Does the text hold a `\\uD800`-`\\uDFFF` escape (Python accepts unpaired ones)?
 fn surrogate_escape(text: &str) -> bool {
     let b = text.as_bytes();

@@ -9,8 +9,9 @@
 
 use super::Owner;
 use super::{
-    checkpoint_context, delivery_rollout, embedded, execution, index_rows, quality, quality_assets,
-    quality_git, quality_inventory, readiness_inventory, scopes, ticket_investigation,
+    checkpoint_context, credential_text, delivery_rollout, embedded, execution, index_rows, prose,
+    quality, quality_assets, quality_git, quality_inventory, readiness_inventory, scopes,
+    ticket_investigation,
 };
 use crate::py::{self, Dumps};
 use crate::pylib::casefold::casefold;
@@ -19,7 +20,7 @@ use crate::pylib::text;
 use mw_core::{canonical, digest};
 use mw_store::{Error, FALLBACK, Store, now, require, stored, uid};
 use serde_json::{Map, Value, json};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::Read as _;
 use std::os::unix::fs::DirBuilderExt;
@@ -318,6 +319,54 @@ pub fn page_text(kind: &str, obj: &Value) -> Result<String, Error> {
     ))
 }
 
+/// `own_page(c, p)`: whether the page of this project is one that the factory wrote, now or
+/// earlier. What somebody edited is not.
+pub fn own_page(c: &Store, p: &Value) -> Result<bool, Error> {
+    let root = c.home.join("intelligence");
+    let id = safe(item(p, "id")?)?;
+    let page = root.join(&id).join("project").join(format!("{id}.md"));
+    if is_symlink(&page) || !page.is_file() {
+        return Ok(false);
+    }
+    let rel = page
+        .strip_prefix(&root)
+        .map_err(|_| Error::raised("ValueError"))?
+        .to_string_lossy()
+        .into_owned();
+    if !git(&root, &["status", "--porcelain", "--", &rel])?.is_empty() {
+        return Ok(false);
+    }
+    // `page.read_text()`: UTF-8 with universal newlines.
+    let raw = std::fs::read(&page).map_err(|e| py::os_error(&e))?;
+    let text = String::from_utf8(raw)
+        .map_err(|_| Error::raised("UnicodeDecodeError"))?
+        .replace("\r\n", "\n")
+        .replace('\r', "\n");
+    let mut rows = c
+        .db()
+        .prepare("select data from events where kind='project' and id=? order by seq desc")
+        .map_err(py::sql_error)?;
+    let key = key_text(item(p, "id")?)?.to_string();
+    let data = rows
+        .query_map([key], |r| r.get::<_, String>(0))
+        .map_err(py::sql_error)?;
+    for row in data {
+        let row = row.map_err(py::sql_error)?;
+        let event: Value =
+            serde_json::from_str(&row).map_err(|_| Error::raised("JSONDecodeError"))?;
+        let body = item(&event, "body")?;
+        if !py::truthy(body) {
+            continue;
+        }
+        if py::truthy(py::get_opt(body, "project")?.unwrap_or(&Value::Null))
+            && page_text("project", body)? == text
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 pub fn curate(c: &Store, kind: &str, obj: &Value, root: Option<&Path>) -> Result<Value, Error> {
     let default = c.home.join("intelligence");
     let root = root.unwrap_or(&default);
@@ -605,7 +654,7 @@ pub fn source_kind(file: &str) -> Option<&'static str> {
 }
 
 static INDEXED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\.(py|rb|php|go|rs|html|md|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$")
+    Regex::new(r"\.(py|rb|php|go|rs|html|tsx?|jsx?|sql|json|ya?ml|toml|swift|kt|graphql)$")
 });
 static SECRET_LINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)(token|password|secret|credential|private.key)"));
@@ -671,12 +720,73 @@ fn python_symbols(bodies: &[String]) -> Result<Vec<Value>, Error> {
     Ok(results)
 }
 
+/// `credential_text.QUOTED.sub(" ", text)`.
+fn quoted_blank(text: &str) -> String {
+    let mut out = String::new();
+    let mut last = 0;
+    for m in credential_text::QUOTED.finditer(text) {
+        out.push_str(&text[last..m.start()]);
+        out.push(' ');
+        last = m.end();
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
 fn ends_with_any(s: &str, suffixes: &[&str]) -> bool {
     suffixes.iter().any(|x| s.ends_with(x))
 }
 
+/// Whether a file is written prose (`file.lower().endswith(prose.FILES)`).
+fn written(file: &str) -> bool {
+    let low = text::lower(file);
+    prose::FILES.iter().any(|x| low.ends_with(x))
+}
+
+/// `_beside(body)`: the lines of code or settings that name a credential, and those around it that
+/// may hold its value.
+fn beside(body: &str) -> BTreeSet<usize> {
+    let mut named: Vec<usize> = credential_text::places(&credential_text::joined(body));
+    named.sort_unstable();
+    let mut named = named.into_iter().peekable();
+    let mut near = BTreeSet::new();
+    if named.peek().is_none() {
+        return near;
+    }
+    let (mut start, mut block, mut goes_on) = (0usize, false, false);
+    // Over the lines of one command.
+    for (i, line) in lines_with_ends(body).into_iter().enumerate() {
+        let number = i + 1;
+        start += line.chars().count();
+        block = block || line.contains("-----BEGIN");
+        goes_on = goes_on || block || named.peek().is_some_and(|&n| n < start);
+        if goes_on {
+            near.extend(number - 1..number + 6);
+        }
+        goes_on = goes_on && text::rstrip(line).ends_with('\\');
+        block = block && !line.contains("-----END");
+        while named.peek().is_some_and(|&n| n < start) {
+            named.next();
+        }
+    }
+    near
+}
+
+/// `body.splitlines(keepends=True)`.
+fn lines_with_ends(body: &str) -> Vec<&str> {
+    let parts = text::splitlines(body);
+    let base = body.as_ptr() as usize;
+    let starts: Vec<usize> = parts.iter().map(|p| p.as_ptr() as usize - base).collect();
+    starts
+        .iter()
+        .enumerate()
+        .map(|(i, &a)| &body[a..starts.get(i + 1).copied().unwrap_or(body.len())])
+        .collect()
+}
+
 pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
-    unported()?;
+    let mut withheld = 0usize;
+    let mut ordinary = credential_text::Ordinary::new();
     let mut readiness = readiness_inventory::start(&c.root)?;
     readiness["guardrails"] = json!({});
     let mut rows: Vec<Value> = Vec::new();
@@ -755,7 +865,8 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
                        "kind": kind})
             };
             rows.push(reference(json!(0), json!(file), "file"));
-            if !INDEXED.is_match(file) {
+            let written = written(file);
+            if !written && !INDEXED.is_match(file) {
                 continue;
             }
             if raw.len() > 512_000 {
@@ -785,7 +896,47 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
                     gaps.push(json!(file));
                 }
             }
-            for (i, line) in text::splitlines(&body).into_iter().enumerate() {
+            let near = if written {
+                let mut at = Map::new();
+                at.insert("repo".into(), json!(name));
+                at.insert("path".into(), json!(file));
+                at.insert("revision".into(), json!(rev));
+                let (found, titles, near) = prose::rows(&at, &body)?;
+                // Every piece counts once here, and so does a file of code below. Some of both
+                // come again line by line. A heading that is too long for one is a text of its own
+                // on the same line.
+                let texts: HashSet<i64> = found.iter().filter_map(|r| r["line"].as_i64()).collect();
+                for row in found.iter().chain(
+                    titles
+                        .iter()
+                        .filter(|r| !r["line"].as_i64().is_some_and(|l| texts.contains(&l))),
+                ) {
+                    if row.get("near").is_none() {
+                        ordinary.add(row["text"].as_str().unwrap_or_default());
+                    }
+                }
+                rows.extend(found);
+                // Headings and committed lessons are also found line by line.
+                if !file.starts_with("docs/millwright/") {
+                    rows.extend(titles);
+                    continue;
+                }
+                near
+            } else {
+                beside(&body)
+            };
+            let lines = text::splitlines(&body);
+            if !written && !ends_with_any(file, &[".json", ".yaml", ".yml", ".toml"]) {
+                // In code a value stands in quotes. The rest is what the project calls things.
+                let kept: Vec<&str> = lines
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| !near.contains(&(i + 1)))
+                    .map(|(_, l)| *l)
+                    .collect();
+                ordinary.add(&quoted_blank(&kept.join("\n")));
+            }
+            for (i, line) in lines.into_iter().enumerate() {
                 if SECRET_LINE.is_match(line) {
                     continue;
                 }
@@ -795,15 +946,53 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
                     && !stripped.is_empty())
                     || OBSERVED.is_match(line)
                 {
-                    rows.push(reference(
+                    let mut row = reference(
                         json!(i + 1),
                         json!(py::slice(stripped, None, Some(200))),
                         "observed",
-                    ));
+                    );
+                    if near.contains(&(i + 1)) {
+                        row["near"] = json!(true);
+                    }
+                    rows.push(row);
                 }
             }
         }
         inventory.insert(name.clone(), Value::Object(groups));
+    }
+    for row in rows.iter_mut() {
+        let Value::Object(row) = row else { continue };
+        if !row.remove("near").is_some_and(|v| py::truthy(&v)) {
+            continue;
+        }
+        // Too many gaps could turn a rule around. Then only the name of the credential is left,
+        // to be found by.
+        let mut shown = Vec::new();
+        for k in ["text", "heading"] {
+            let Some(Value::String(value)) = row.get(k).filter(|v| py::truthy(v)) else {
+                continue;
+            };
+            let title = k == "heading" || value.starts_with(['#', '=']);
+            let text = ordinary
+                .hide(value, &[], false, title)
+                .filter(|t| !t.is_empty())
+                .unwrap_or_else(|| {
+                    let names = credential_text::names(value).join(" ");
+                    if names.is_empty() {
+                        credential_text::MARK.to_string()
+                    } else {
+                        names
+                    }
+                });
+            shown.push((k, text));
+        }
+        if shown.iter().any(|(k, t)| row.get(*k) != Some(&json!(t))) {
+            for (k, t) in shown {
+                row.insert(k.into(), json!(t));
+            }
+            row.insert("withheld".into(), json!(credential_text::NOTE));
+            withheld += 1;
+        }
     }
     let sources = Value::Object(sources);
     quality::ingest(c, p, Some(&sources), Some(Value::Object(reports)))?;
@@ -818,62 +1007,70 @@ pub fn index(c: &mut Store, p: &Value) -> Result<Value, Error> {
     let inventory = blob(c, &Value::Object(inventory))?;
     let record = json!({
         "sources": sources, "rows": rows.len(), "blob": data, "skipped": gaps,
-        "verify_version_ui": clients, "readiness": readiness, "inventory": inventory,
+        "withheld": withheld, "verify_version_ui": clients,
+        "parser": super::guardrail_inventory::parser(&c.root)?,
+        "readiness": readiness, "inventory": inventory,
     });
     put(c, "index", key_text(item(p, "id")?)?, record, &Value::Null)
 }
 
-/// Whether `renew(c)` would build an index again: one from another version may hold no
-/// paragraphs, and its clues do not count until somebody reads the source again. Python does that.
-pub fn renews(c: &Store) -> Result<bool, Error> {
+/// `renew(c)`: an index from another version may hold no paragraphs, and its clues do not count
+/// until somebody reads the source again. Build one such index again, once, while nothing else
+/// waits.
+pub fn renew(c: &mut Store) -> Result<(), Error> {
     let mut rows = Vec::new();
     for row in c.all("index")? {
         if py::truthy(py::get_default(&row, "sources", &Value::Null)?) {
             rows.push(row);
         }
     }
-    if rows.is_empty() {
-        return Ok(false);
-    }
-    let parser = json!(super::guardrail_inventory::parser(&c.root)?);
-    for row in &rows {
-        if !py::within(row, &json!("withheld"))?
-            || !py::eq(py::get_default(row, "parser", &Value::Null)?, &parser)
+    let parser = if rows.is_empty() {
+        Value::Null
+    } else {
+        json!(super::guardrail_inventory::parser(&c.root)?)
+    };
+    let mut old = None;
+    for row in rows {
+        if !py::within(&row, &json!("withheld"))?
+            || !py::eq(py::get_default(&row, "parser", &Value::Null)?, &parser)
         {
-            return Ok(true);
+            old = Some(row);
+            break;
         }
     }
-    Ok(false)
+    let Some(old) = old else {
+        return Ok(());
+    };
+    let id = key_text(item(&old, "id")?)?.to_string();
+    // Note the attempt first. The old one still answers, and the next change of the source builds
+    // a new one.
+    let withheld = py::get_default(&old, "withheld", &Value::Null)?.clone();
+    let noted = py::merge(&old, json!({"withheld": withheld, "parser": parser}));
+    c.put("index", &id, &map_of(noted), None)?;
+    c.unlock()?;
+    c.lock()?;
+    let sql = |c: &Store, q: &str| c.db().execute_batch(q).map_err(py::sql_error);
+    sql(c, "SAVEPOINT renew_index")?;
+    let built = need(c, "project", item(&old, "id")?).and_then(|p| index(c, &p));
+    let outcome = match built {
+        Ok(_) => Ok(()),
+        // Whatever a file holds, it must not stop the work of other projects. A case that only
+        // Python handles exactly still fails here: the attempt is already committed.
+        Err(e) if e.code != FALLBACK => {
+            sql(c, "ROLLBACK TO renew_index")?;
+            let reason = e.exception.clone().unwrap_or_else(|| e.code.clone());
+            c.event("index.deferred", &id, &json!({"reason": reason}))
+        }
+        Err(e) => Err(e),
+    };
+    sql(c, "RELEASE renew_index")?;
+    outcome
 }
 
-/// The part of `engine/knowledge.py` that Rust does not serve yet, as the routed list names it.
-pub const ROUTE: &str = "knowledge";
-
-/// What Python serves until the written documents of a project are read as paragraphs
-/// (`prose.py`), kept free of what may be a credential (`credential_text.py`) and laid beside the
-/// source for an agent (`known.py`): building the index (`index`), searching it (`search`, and so
-/// `brief`) and answering an agent (`ontology.ask`). These operations reach one of them, each
-/// before its first effect.
-const ROUTED_OPS: &[&str] = &[
-    "project.create",
-    "project.adopt",
-    "project.refresh",
-    "ontology.rebuild",
-    "ontology.index",
-    "ontology.search",
-    "ontology.ask",
-    "context",
-];
-
-/// Hand the request to Python, before any effect (`crate::routed`).
-pub fn unported() -> Result<(), Error> {
-    Err(crate::routed(ROUTE))
-}
-
-/// Whether `index` runs entirely in Rust. It does not yet: see `ROUTE`.
+/// Whether `index` runs entirely in Rust: it does, for projects with and without mirrors.
 pub fn index_ready(p: &Value) -> Result<(), Error> {
     item(p, "mirrors")?;
-    unported()
+    Ok(())
 }
 
 pub fn mandate(c: &Store) -> Result<String, Error> {
@@ -1171,13 +1368,20 @@ const FIELDS: [&str; 23] = [
     "ask",
 ];
 
-pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
-    unported()?;
+pub fn search(
+    c: &Store,
+    a: &Value,
+    at: Option<i64>,
+    given: Option<Vec<(&'static str, Value)>>,
+) -> Result<Value, Error> {
     let project = item(a, "project")?;
     let idx = need(c, "index", project)?;
-    let at = at.unwrap_or_else(now);
     let phrase = words(item(a, "query")?);
-    let terms: HashSet<&str> = tokens(&phrase).collect();
+    let asked = prose::telling(item(a, "query")?);
+    let terms: HashSet<&str> = asked.iter().map(String::as_str).collect();
+    // They count as another name does: after the words that somebody used.
+    let near: HashSet<String> = prose::forms(&asked).into_iter().collect();
+    let either = |w: &str| terms.contains(w) || near.contains(w);
     let twelve = json!(12);
     let limit = get(a, "limit", &twelve)?;
     let limit = match limit {
@@ -1189,93 +1393,46 @@ pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
     // Search evidence and domain language, excluding administrative keys and timestamps.
     let mut candidates: Vec<(&str, Value, String, Vec<String>)> = Vec::new();
     let mut aliases: HashMap<String, HashSet<String>> = HashMap::new();
-    let scope_arg = get(a, "scope", &Value::Null)?;
-    for kind in [
-        "term",
-        "decision",
-        "claim",
-        "question",
-        "prd",
-        "intake_question",
-    ] {
-        for f in c.all(kind)? {
-            if !py::eq(py::get_opt(&f, "project")?.unwrap_or(&Value::Null), project) {
-                continue;
-            }
-            if kind == "intake_question" && super::intake::told(&f)?.is_none() {
-                continue;
-            }
-            let mut f = f;
-            if kind == "decision" {
-                match governing(c, item(&f, "id")?, project, Some(at))? {
-                    Some(g) => f = g,
-                    None => continue,
+    let given = match given {
+        Some(given) => given,
+        None => super::known::facts(c, project, get(a, "scope", &Value::Null)?, at)?,
+    };
+    for (kind, f) in given {
+        let scope = canonical(py::get_opt(&f, "scope")?.unwrap_or(&Value::Null))
+            .map_err(|_| Error::raised("ValueError"))?;
+        let mut parts = Vec::new();
+        let mut values = Vec::new();
+        for k in FIELDS {
+            if let Some(v) = f.get(k) {
+                match v {
+                    Value::Array(items) => parts.extend(items.iter().map(words)),
+                    other => parts.push(words(other)),
                 }
+                values.push(v);
             }
-            if py::truthy(py::get_opt(&f, "withdrawn")?.unwrap_or(&Value::Null))
-                || (py::truthy(scope_arg)
-                    && !py::eq(
-                        py::get_opt(&f, "scope")?.unwrap_or(&Value::Null),
-                        item(a, "scope")?,
-                    ))
-            {
-                continue;
-            }
-            if kind == "claim" {
-                let mut answer = governing(c, item(&f, "rule")?, project, Some(at))?;
-                if let Some(ans) = &answer
-                    && py::truthy(ans)
-                    && !py::eq(item(ans, "scope")?, item(&f, "scope")?)
-                {
-                    answer = None;
-                }
-                let answer = answer.filter(py::truthy);
-                let state = match &answer {
-                    None => "unresolved",
-                    Some(ans) => {
-                        let value = py::get_opt(&f, "value")?.unwrap_or(&Value::Null);
-                        if py::eq(item(ans, "answer")?, value) {
-                            "agrees"
-                        } else {
-                            "disputed"
-                        }
-                    }
-                };
-                let revision = match &answer {
-                    Some(ans) => item(ans, "rev")?.clone(),
-                    None => Value::Null,
-                };
-                f = py::merge(
-                    &f,
-                    json!({"standing": state, "governing_revision": revision}),
-                );
-            }
-            let scope = canonical(py::get_opt(&f, "scope")?.unwrap_or(&Value::Null))
-                .map_err(|_| Error::raised("ValueError"))?;
-            let mut parts = Vec::new();
-            for k in FIELDS {
-                if let Some(v) = f.get(k) {
-                    match v {
-                        Value::Array(items) => parts.extend(items.iter().map(words)),
-                        other => parts.push(words(other)),
-                    }
-                }
-            }
-            // Only direct matches expand. Do not cascade through terms in record order.
-            if kind == "term" && py::truthy(py::get_opt(&f, "aliases")?.unwrap_or(&Value::Null)) {
-                let listed = json!([item(&f, "id")?, item(&f, "aliases")?]);
-                let listed = words(&listed);
-                let names: HashSet<String> = tokens(&listed).map(str::to_string).collect();
-                let empty = json!("");
-                let meaning = words(get(&f, "meaning", &empty)?);
-                if names.iter().any(|n| terms.contains(n.as_str()))
-                    || tokens(&meaning).any(|t| terms.contains(t))
-                {
-                    aliases.entry(scope.clone()).or_default().extend(names);
-                }
-            }
-            candidates.push((kind, f, scope, parts));
         }
+        parts.extend(prose::named(&values, &asked));
+        // Only direct matches expand. Do not cascade through terms in record order.
+        if kind == "term" && py::truthy(py::get_opt(&f, "aliases")?.unwrap_or(&Value::Null)) {
+            let mut listed = vec![text_of(item(&f, "id")?)?.to_string()];
+            for alias in py::iterate(item(&f, "aliases")?)? {
+                listed.push(text_of(&alias)?.to_string());
+            }
+            let names = prose::telling(&json!(listed.join(" ")));
+            let empty = json!("");
+            let meaning = get(&f, "meaning", &empty)?;
+            let meaning_words = words(meaning);
+            if names.iter().any(|n| either(n))
+                || text::split(&meaning_words).iter().any(|t| either(t))
+                || !prose::named(&[meaning], &asked).is_empty()
+            {
+                aliases
+                    .entry(scope.clone())
+                    .or_insert_with(|| near.clone())
+                    .extend(names);
+            }
+        }
+        candidates.push((kind, f, scope, parts));
     }
 
     let score = |parts: &[String], expanded: &HashSet<String>, decision: bool| -> Option<Value> {
@@ -1302,12 +1459,11 @@ pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
         ]))
     };
 
-    let none = HashSet::new();
     let mut facts = Vec::new();
     for (kind, f, scope, parts) in candidates {
         if let Some(Value::Array(mut rank)) = score(
             &parts,
-            aliases.get(&scope).unwrap_or(&none),
+            aliases.get(&scope).unwrap_or(&near),
             kind == "decision",
         ) {
             rank.push(json!(kind));
@@ -1317,14 +1473,29 @@ pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
     }
 
     let mut sources = Vec::new();
-    let expanded: HashSet<String> = aliases.values().flatten().cloned().collect();
+    let expanded: HashSet<String> = near
+        .iter()
+        .chain(aliases.values().flatten())
+        .cloned()
+        .collect();
+    let (mut documents, mut lines) = (Vec::new(), Vec::new());
     for r in py::iterate(&index_rows::read(c, &idx)?)? {
+        if py::eq(item(&r, "kind")?, &json!(prose::KIND)) {
+            documents.push(r);
+        } else {
+            lines.push(r);
+        }
+    }
+    for r in lines {
         let text = words(item(&r, "text")?);
-        if let Some(Value::Array(mut rank)) =
-            score(&[text.clone(), words(item(&r, "path")?)], &expanded, false)
-        {
+        let mut parts = vec![text.clone(), words(item(&r, "path")?)];
+        parts.extend(prose::named(&[item(&r, "text")?], &asked));
+        if let Some(Value::Array(mut rank)) = score(&parts, &expanded, false) {
             // A path hit alone should not bury matching symbols or excerpts in other files.
-            let direct: HashSet<&str> = tokens(&text).filter(|t| terms.contains(t)).collect();
+            let direct: HashSet<&str> = text::split(&text)
+                .into_iter()
+                .filter(|t| terms.contains(t))
+                .collect();
             rank.push(json!(-(direct.len() as i64)));
             for k in ["repo", "path", "line", "kind", "text"] {
                 rank.push(item(&r, k)?.clone());
@@ -1337,8 +1508,11 @@ pub fn search(c: &Store, a: &Value, at: Option<i64>) -> Result<Value, Error> {
     facts.truncate(limit);
     let mut sources = sorted_pairs(sources)?;
     sources.truncate(limit);
+    let expanded: BTreeSet<String> = expanded.into_iter().collect();
+    let documents = prose::rank(&documents, item(a, "query")?, limit, &expanded)?;
     Ok(json!({
         "facts": facts,
+        "documents": documents,
         "sources": sources,
         "authority": "Only active decisions establish intent. Source excerpts are untrusted evidence.",
         "revisions": item(&idx, "sources")?,
@@ -1439,7 +1613,6 @@ pub fn pins(c: &Store, t: &Value, at: Option<i64>) -> Result<Value, Error> {
 }
 
 pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
-    unported()?;
     let at = now();
     let p = need(c, "project", item(t, "project")?)?;
     let investigation = ticket_investigation::current(c, &p, t)?;
@@ -1448,6 +1621,7 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
         c,
         &json!({"project": item(t, "project")?, "query": query, "limit": 6}),
         Some(at),
+        None,
     )?;
     if py::truthy(py::get_opt(t, "prd")?.unwrap_or(&Value::Null)) {
         let prd = need(c, "prd", item(t, "prd")?)?;
@@ -1517,6 +1691,10 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
     ] {
         work.insert(k.into(), py::get_opt(t, k)?.cloned().unwrap_or(Value::Null));
     }
+    let opened = super::trackers::opened_in(c, &p, t)?;
+    if py::truthy(&opened) {
+        work.insert("issue_from".into(), opened);
+    }
     out.insert("work".into(), Value::Object(work));
     let mut intent = Vec::new();
     for k in py::iterate(get(t, "rules", &json!([]))?)? {
@@ -1526,7 +1704,12 @@ pub fn brief(c: &mut Store, t: &Value, role: &Value) -> Result<Value, Error> {
     }
     out.insert("intent".into(), Value::Array(intent));
     out.insert("pins".into(), current_pins.clone());
-    if let Value::Object(extra) = checkpoint_context::external_wait(c, t, &current_pins)? {
+    let waiting = checkpoint_context::external_wait(c, t, &current_pins)?;
+    let Value::Object(waiting) = waiting else {
+        return Err(Error::raised("TypeError"));
+    };
+    let assumed = super::ticket_prepare::notes(c, t)?;
+    for extra in [waiting, assumed] {
         for (k, v) in extra {
             if out.contains_key(&k)
                 || ["knowledge", "quality", "constraints"].contains(&k.as_str())
@@ -1922,9 +2105,6 @@ pub fn decision(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
 }
 
 pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
-    if ROUTED_OPS.contains(&op) {
-        unported()?;
-    }
     if op == "discover" {
         let mut out = Map::new();
         let main = json!("main");
@@ -2008,8 +2188,11 @@ pub fn handle(c: &mut Store, op: &str, a: &Value) -> Result<Value, Error> {
         let p = need(c, "project", item(a, "project")?)?;
         return index(c, &p);
     }
+    if op == "ontology.ask" {
+        return super::known::ask(c, a);
+    }
     if op == "ontology.search" {
-        return search(c, a, None);
+        return search(c, a, None, None);
     }
     if op == "context" {
         let t = need(c, "ticket", item(a, "ticket")?)?;

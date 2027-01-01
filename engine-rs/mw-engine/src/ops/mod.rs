@@ -22,6 +22,7 @@ pub mod ci_timing;
 pub mod code_review;
 pub mod commission_history;
 pub mod core;
+pub mod credential_text;
 pub mod delivery;
 pub mod delivery_baseline;
 pub mod delivery_cases;
@@ -68,6 +69,7 @@ pub mod guidance;
 pub mod guidance_delivery;
 pub mod guidance_facts;
 pub mod guidance_patterns;
+pub mod host_settings;
 pub mod improvement;
 pub mod index_rows;
 pub mod intake;
@@ -75,6 +77,7 @@ pub mod intake_words;
 pub mod intent;
 pub mod intent_sources;
 pub mod knowledge;
+pub mod known;
 pub mod metric_ci;
 pub mod metric_events;
 pub mod metric_exchange;
@@ -94,7 +97,9 @@ pub mod ops_retirement;
 pub mod ops_writer;
 pub mod outcome_evidence;
 pub mod outcome_samples;
+pub mod outside;
 pub mod preview;
+pub mod prose;
 pub mod prospective;
 pub mod publication;
 pub mod publisher_recovery;
@@ -122,10 +127,12 @@ pub mod standing;
 #[cfg(test)]
 pub mod testkit;
 pub mod ticket_investigation;
+pub mod ticket_notice;
 pub mod ticket_prepare;
 pub mod ticket_refinement;
 pub mod ticket_start;
 pub mod ticket_voice;
+pub mod trackers;
 #[cfg(test)]
 pub mod twin;
 pub mod usual_words;
@@ -181,6 +188,7 @@ pub const OWNERS: &[Owner] = &[
     guardrails::OWNER,
     readiness::OWNER,
     intake::OWNER,
+    outside::OWNER,
 ];
 
 pub fn handler(op: &str) -> Option<Handler> {

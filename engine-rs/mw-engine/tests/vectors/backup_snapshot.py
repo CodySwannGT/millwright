@@ -18,6 +18,9 @@ from common import CLOCK, make_home, outcome, patch, unpatch  # noqa: E402
 import backup_snapshot as b  # noqa: E402
 import core  # noqa: E402
 
+# Modes of what a case creates follow the umask in both engines: record them under 022
+# (the tests set the same value, common::recorded_umask).
+os.umask(0o022)
 PENDING = ()
 
 

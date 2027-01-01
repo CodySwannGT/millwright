@@ -251,7 +251,7 @@ def reserve(c, ticket, attempt_id):
             reasons.append("authority")
         if p.get("projects") and t["project"] not in p["projects"]:
             reasons.append("project")
-        if p.get("expires", now() + 1) <= now() or p.get("blocked_until", 0) > now():
+        if "expires" in p and p["expires"] <= now() or p.get("blocked_until", 0) > now():
             reasons.append("unavailable")
         if t.get("mandatory") and mismatch:
             reasons.append("mandatory")

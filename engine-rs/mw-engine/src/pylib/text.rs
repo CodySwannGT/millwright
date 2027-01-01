@@ -3,7 +3,9 @@
 //! `title` uses titlecase mappings, and case mappings follow Python's Unicode version rather than
 //! Rust's.
 
-use super::tables::{CASE_IGNORABLE, CASED, DIGIT, LOWER, SPACE, TITLE, UPPER, WORD};
+use super::tables::{
+    ALPHA, CASE_IGNORABLE, CASED, DIGIT, LOWER, SPACE, TITLE, UPPER, UPPERCASE, WORD,
+};
 
 fn within(table: &[(u32, u32)], c: char) -> bool {
     let c = c as u32;
@@ -28,6 +30,35 @@ pub fn is_space(c: char) -> bool {
 /// `\w` in a `str` pattern: `c.isalnum() or c == "_"`.
 pub fn is_word(c: char) -> bool {
     within(WORD, c)
+}
+
+/// `c.isalpha()`.
+pub fn is_alpha(c: char) -> bool {
+    within(ALPHA, c)
+}
+
+/// `s.isalpha()`: not empty, and only letters.
+pub fn isalpha(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(is_alpha)
+}
+
+/// `s.isdecimal()`: not empty, and only decimal digits (`\d`).
+pub fn isdecimal(s: &str) -> bool {
+    !s.is_empty() && s.chars().all(|c| digit(c).is_some())
+}
+
+/// `s.isupper()`: at least one cased character, and every cased one in upper case.
+pub fn isupper(s: &str) -> bool {
+    let mut any = false;
+    for c in s.chars() {
+        if within(CASED, c) {
+            if !within(UPPERCASE, c) {
+                return false;
+            }
+            any = true;
+        }
+    }
+    any
 }
 
 /// The value of a `\d` character, as `int()` reads it.

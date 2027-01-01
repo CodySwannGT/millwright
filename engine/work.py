@@ -18,6 +18,7 @@ import worker_policy
 import ticket_investigation
 import ticket_refinement
 import ticket_start
+import trackers
 from core import ROOT, Error, canonical, digest, now, require, safe, uid
 from operations import WORK as OPS
 
@@ -58,7 +59,8 @@ def drafted(t):
     return bool(t.get("checkpoint")) and t.get("drafted") == t["checkpoint"]
 
 
-def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False):
+def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, embedded_refresh=None, ask=False,
+           noticed_in=None, opened_by=None):
     project = c.need("project", a["project"])
     require(not a.keys() & {"lane", "lane_grant", "lane_source"}, "use_lanes_submit")
     worker_policy.validate(a)
@@ -95,6 +97,11 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
             and len([x for x in c.all("ticket") if x.get("parent") == parent]) < 24,
             "fanout",
         )
+    if noticed_in:
+        # Not a parent: it is no part of that ticket, so it spends its own budget and has its own release note.
+        require(not parent and noticed_in["project"] == a["project"], "invalid_notice")
+        depth = noticed_in.get("depth", 0) + 1
+        require(depth <= 6, "fanout")
     t = dict(
         title=a["title"],
         project=a["project"],
@@ -164,6 +171,10 @@ def submit(c, a, *, monitor=None, release=None, instrument=None, incident=None, 
     t["forecast"] = economy.forecast(c, t)
     if incident:
         t["episode"] = identity
+    if noticed_in:
+        t["noticed_in"] = noticed_in["id"]
+    if opened_by:
+        t["opened_by"] = opened_by
     if ask and ticket_start.active(c, a["project"]):
         t["own_approval"] = True
     if incident or not t["scope"] or not t["acceptance"]:
@@ -268,25 +279,8 @@ class _QueueReads:
 
 
 def tracker_ready(c, p, t, *, internal=False):
-    """Keep the same primary queue and freshness checks for admissions and follow-ups."""
-    if not p.get("tracker"):
-        return True
-    tracker = p["tracker"]
-    sync = c.get("sync", tracker, {})
-    route = c.get("route", tracker, {})
-    if not (route.get("enabled") and route.get("project") == p["id"]
-            and "sync" in route["actions"] and sync.get("complete")
-            and 0 <= now() - sync.get("updated", 0) <= 300):
-        return False
-    # Controller comparisons, owner-pinned releases and requests for advice have no source issue.
-    # None of these markers can be set through ticket submission.
-    if internal:
-        return True
-    if not t.get("external"):
-        return False
-    link = c.get("source", digest([p["id"], t["external"]]), {})
-    return (link.get("route") == tracker and link.get("ticket") == t["id"]
-            and link.get("revision") == t.get("tracker_revision"))
+    """Keep the same checks of the trusted issue lists for admissions and follow-ups."""
+    return trackers.ready(c, p, t, internal=internal, at=now())
 
 
 def placement(c, p, t, worker="local", reads=None, moves=None):
@@ -567,7 +561,7 @@ def explain(c, t, preview=False, *, reads=None):
         finally:
             c.db.execute("ROLLBACK TO explain_route")
             c.db.execute("RELEASE explain_route")
-    wake = []
+    wake, came = [], trackers.shown(c, c.need("project", t["project"]), t)
     for reason in reasons:
         if reason.startswith(("decision:", "question:")):
             wake.append("governing answer")
@@ -590,6 +584,10 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("review the failing examples and separate changes from preservation in ticket.refine")
         elif reason == "missing_check":
             wake.append("register an independent check covering this scope")
+        elif reason == "tracker_incomplete" and came and not came.get("trusted", True):
+            wake.append("trust the issue list " + came["id"] + " as well, with hosted on its connection")
+        elif reason == "tracker_incomplete" and came and not came["current"]:
+            wake.append("a complete read of the issue list " + came["id"])
         elif reason.startswith("tracker_") or reason in ("external_closed", "reconciliation"):
             wake.append("complete tracker or signal reconciliation")
         elif reason.startswith("conflict:") or reason in ("worker_busy", "capacity", "ci_backpressure"):
@@ -609,6 +607,7 @@ def explain(c, t, preview=False, *, reads=None):
         ticket=t["id"],
         revision=t["rev"],
         state=t["state"],
+        **({"issue_list": came} if came else {}),
         eligible=not reasons,
         reasons=reasons,
         at=now(),
@@ -619,6 +618,7 @@ def explain(c, t, preview=False, *, reads=None):
         worker_reserved=bool(t.get("attempt")),
         authority=t.get("actor"),
         **ticket_prepare.notes(c, t),
+        **({"noticed_in": t["noticed_in"]} if t.get("noticed_in") else {}),
     )
 
 
@@ -1525,6 +1525,8 @@ def handle(c, op, a):
             readiness.schedule(c)
             import guardrail_look
             guardrail_look.schedule(c)
+            import host_settings
+            host_settings.schedule(c)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.

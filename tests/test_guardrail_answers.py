@@ -21,7 +21,7 @@ try:
     import guardrail_corrections as corrections
     import guardrail_inventory
     import quality_inventory
-    from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
+    from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
 finally:
     sys.path.pop(0)
 
@@ -136,6 +136,12 @@ class Vocabulary(unittest.TestCase):
                         "npm -w audit start", "npm --workspace audit start", "uv run --only-group audit python x.py", "uv run --no-group audit python x.py",
                         "pnpm --dir audit start", "cargo --config audit run", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
             self.assertEqual(tools(command), {"command"}, command)
+        # Each of these options takes a value. Whatever it is called, it is no tool.
+        for starter, options in (("uv run", "index default-index index-url extra-index-url find-links"), ("cargo", "target target-dir features"),
+                                 ("npm", "registry userconfig loglevel"), ("pnpm", "reporter")):
+            for option in options.split():
+                command = f"{starter} --{option} audit start"
+                self.assertEqual(tools(command), {"command"}, command)
         for command in ("pytest", "uv run --frozen pytest", "uv run python -m pytest", "uv run --with httpx --python=3.12 python3 -I -m pytest -q",
                         "poetry run pytest", "FOO=1 uv run --group dev pytest", "python -m pytest", "exec uv run pytest",
                         "X=1;pytest tests", "FOO=bar&&pytest tests", "A='b;c' pytest", "uv run -- pytest", "python3 -I -B -m pytest", "uv run --only-group audit pytest", "uv run --no-dev pytest"):
@@ -387,6 +393,16 @@ class Answers(Case):
             ("invalid_evidence_dates", [self.said(until=core.now() + 900 * DAY)]),
             ("invalid_evidence_dates", [self.ran(at=core.now() + DAY)]),
             ("invalid_evidence", [self.ran(ref="https://user@ci.example.com/7?key=1")]),
+            ("invalid_runs", [dict(self.cite(), runs="push")]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(stops=True))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=[]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when="push"))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=[["push"]]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push", "push"]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push"], stops="yes"))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push"], every_days=1))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["schedule"], every_days=0))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["schedule"], cron="0 7 * * *"))]),
             ("invalid_evidence", [self.said(note="AK" + "IA" + "C" * 16)]),
             ("duplicate_evidence", [self.cite(), self.cite()]),
         ]
@@ -485,6 +501,26 @@ class Answers(Case):
         self.answer("secrets.new", evidence=[self.said()])
         found = self.question("secrets.new")
         self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
+
+    def test_the_factory_says_when_its_own_scan_runs_and_nobody_guesses_about_the_rest(self):
+        self.start()
+        self.assertEqual(self.question("secrets.new")["when"], ["merge"])
+        self.assertEqual(self.question("security.attack")["when"], [])
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer("secrets.new", evidence=[dict(self.cite(), runs=dict(when=["push"], stops=True, skippable=True))])
+        found = self.question("secrets.new")
+        self.assertEqual((found["state"], found["when"]), ("covered", ["push", "merge"]))
+
+    def test_learning_when_something_runs_is_no_news_against_what_a_person_said(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer(evidence=[self.cite()])
+        self.c.call("guardrail.correct", dict(project="p", question="security.attack", state="missing",
+                                              said="That site is not ours", expected=1))
+        self.answer(evidence=[dict(self.cite(), runs=dict(when=["main"]))], respondent_kind="agent")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["standing"]), ("missing", "unconfirmed"))
+        self.assertEqual(found["when"], ["main"])
 
     def test_a_damaged_file_spoils_only_its_own_evidence(self):
         self.start()

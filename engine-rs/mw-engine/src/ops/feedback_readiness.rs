@@ -41,6 +41,31 @@ pub fn pathway(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
             "Select the authorized tracker for this path or retain local intake only.",
         ));
     }
+    let key = capabilities::key(
+        py::at(p, "id")?,
+        py::at(need, "id")?,
+        py::at(need, "environment")?,
+    )?;
+    // The list the receipt's delivery went through, when the project still trusts it.
+    let receipt = c.get("capability_receipt", &key)?.unwrap_or(json!({}));
+    let data = py::get(&receipt, "data", &Value::Null)?;
+    let data = if py::truthy(data) {
+        data.clone()
+    } else {
+        json!({})
+    };
+    let seen = py::get(&data, "delivery", &Value::Null)?;
+    let seen = if py::truthy(seen) {
+        seen.clone()
+    } else {
+        json!({})
+    };
+    let used = py::get(&seen, "tracker", &Value::Null)?.clone();
+    let tracker = if super::trackers::of(p)?.iter().any(|t| py::eq(t, &used)) {
+        &used
+    } else {
+        tracker
+    };
     let rows = operations::integration(c, p, tracker, &json!("sync"))?;
     let [sync] = &rows[..] else {
         return Err(Error::raised("ValueError"));
@@ -48,11 +73,6 @@ pub fn pathway(c: &Store, p: &Value, need: &Value) -> Result<Value, Error> {
     if !is(py::at(sync, "state")?, "ready") {
         return Ok(sync.clone());
     }
-    let key = capabilities::key(
-        py::at(p, "id")?,
-        py::at(need, "id")?,
-        py::at(need, "environment")?,
-    )?;
     let binding = c.get("capability", &key)?;
     let binding = match binding {
         Some(b) if py::truthy(&b) && is(py::at(py::at(&b, "source")?, "kind")?, "gateway") => b,

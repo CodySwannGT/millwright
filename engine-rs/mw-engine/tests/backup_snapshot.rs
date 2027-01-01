@@ -184,6 +184,7 @@ fn run(tmp: &Path, case: &Value) -> (Value, Value) {
 
 #[test]
 fn snapshot_matches_python() {
+    common::recorded_umask();
     let v = common::vectors("backup_snapshot");
     let mut failures = Vec::new();
     for case in v["cases"].as_array().unwrap() {

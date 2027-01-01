@@ -36,7 +36,8 @@ jobs:
           OLD: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
         run: python3 -IB .github/secret_check.py --seconds 120 commits "$OLD" HEAD
   tests:
-    # Each part runs its share of the one list below. To get faster, add a number to `part`.
+    # Each part runs its share of the one list below. To get faster, add a number to `part`. Part 1 also runs every
+    # step that is needed once. Keep the name's beginning: the release finds the parts by it to measure their time.
     name: Tests, part ${{ matrix.part }}
     runs-on: ubuntu-24.04
     # The binary links the Rust engine (bundled SQLite, ring): part 1 builds it three times (test,
@@ -45,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
     steps:
       - name: Record the runner's Chrome before using the checkout
         id: browser
@@ -115,6 +116,8 @@ jobs:
         env:
           MW_CHECK_CHROME_SHA256: ${{ steps.browser.outputs.sha256 }}
           MW_SMOKE_PART: ${{ matrix.part }}/${{ strategy.job-total }}
+          MW_SMOKE_TIMES: ${{ github.workspace }}/.github/smoke_times.json
+          MW_SMOKE_EXTRA: 80 # Seconds that only part 1 needs, for the steps that run once.
           MW_SMOKE_REPORT: ${{ runner.temp }}/smoke-part-${{ matrix.part }}.json
           # The engine differentials read it, to run the ported scripts on the Python the port reproduces.
           MW_PYTHON314: ${{ steps.python314.outputs.python-path }}
@@ -138,7 +141,7 @@ jobs:
             test_delivery_freshness test_announcement_readback test_lanes \
             test_backup_concurrency.SnapshotBoundary.test_incomplete_frozen_data_cannot_be_published \
             test_delivery_baseline.Baseline.test_checkout_charges_only_pinned_visible_paths_and_still_limits_edits \
-            test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \
+            test_case_listing test_code_review test_execution test_delivery_baseline.Baseline.test_disposable_execution_is_separate_from_release_evidence \
             test_accept_build test_dispatch test_qualification_recovery test_commission_inventory test_github_comment test_publisher_restore test_github_report test_github_attempt test_local_rpc test_health_history test_scheduler_poll test_health_observation test_owner_snapshot test_github_work_item test_attempt_revision test_workspace_recovery test_workspace_storage test_github_app test_github_actions test_factory_github test_verification_work test_factory test_lisa test_enroll test_issue_ownership test_preserved_assets test_enroll_inventory test_enroll_github \
             test_ops_retirement test_restore_readback test_lisa_source \
             test_factory_login test_factory_access test_factory_console test_factory_recovery test_factory_update test_update_windows test_update_holds test_infrastructure \
@@ -154,6 +157,7 @@ jobs:
             test_worker_constraints.WorkerConstraints.test_quota_and_rejected_usage test_runtime.Runtime.test_external_and_faults \
             test_signals.Routes.test_thread_outage_and_fallback \
             test_slots \
+            test_missing_tools \
             test_checks_together \
             test_reach \
             test_checks_out \
@@ -161,7 +165,7 @@ jobs:
             test_signals.Routes.test_recovery_precedes_the_delayed_opening_status \
             test_signals.Routes.test_deployment_identity_preserves_repository_and_explicit_group \
             test_signals.Routes.test_lost_snapshot_and_reopening \
-            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known \
+            test_signals.Routes.test_unowned_and_uncertain test_knowledge_rank test_known test_outside test_host_settings \
             test_verification_evidence test_guidance_delivery.GuidanceDelivery.test_policy_and_shadow_replay \
             test_guidance_delivery.GuidanceDelivery.test_snapshot_and_retries \
             test_quality.Quality.test_adopt_legacy_names_without_aliasing_a_readable_name \
@@ -175,12 +179,12 @@ jobs:
             test_quality.Quality.test_retirement_and_rollback test_quality_learning test_guidance test_readiness_inventory \
             test_guidance_facts test_guidance_patterns test_friction.Episodes test_quality_portfolio \
             test_shared_guidance.SharedGuidance.test_mandate_protected test_intent test_intent_sources test_route_time \
-            test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_guardrail_look test_guardrail_watch.Watch test_intake test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
-            test_ticket_start test_ticket_agent test_ticket_prepare test_ticket_voice test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
+            test_question_notify test_quality_mcp test_guardrails test_guardrail_answers test_guardrail_look test_guardrail_watch.Watch test_intake test_intake_past test_readiness_mcp test_ticket_refinement test_metrics test_metric_events \
+            test_ticket_start test_ticket_agent test_ticket_prepare test_ticket_voice test_ticket_notice test_metric_ci test_metric_outcomes test_promotion test_prospective test_feedback \
             test_capabilities.Capabilities.test_proof_scope_rotation_and_replay test_product_mcp \
             test_runtime.Runtime.test_agent_ownership test_runtime.Runtime.test_delegated_authority \
             test_authority.Authority.test_rebuild_without_prior_checkout \
-            test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
+            test_trackers test_tracker_pages test_signals.Routes.test_relay_recovery test_signals.Routes.test_atomic_tracker_snapshot \
             test_authority.Authority.test_effective test_authority.Authority.test_overlap \
             test_authority.Authority.test_narrow test_signals.Routes.test_reconcile_description \
             test_control.Control.test_claim_race_hold_and_evidence test_guided_setup test_signals.Routes.test_hosted \

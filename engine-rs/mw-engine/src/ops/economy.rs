@@ -894,9 +894,11 @@ pub fn reserve(c: &Store, ticket: &Value, attempt_id: &str) -> Result<Value, Err
         if truthy(&projects) && !contains(&projects, item(t, "project")?)? {
             reasons.push(json!("project"));
         }
-        if le(&get_or(&p, "expires", json!(now() + 1))?, &json!(now()))?
-            || gt(&get_or(&p, "blocked_until", json!(0))?, &json!(now()))?
-        {
+        let ended = match p.get("expires") {
+            Some(expires) => le(expires, &json!(now()))?,
+            None => false,
+        };
+        if ended || gt(&get_or(&p, "blocked_until", json!(0))?, &json!(now()))? {
             reasons.push(json!("unavailable"));
         }
         if truthy(&get(t, "mandatory")?) && mismatch {

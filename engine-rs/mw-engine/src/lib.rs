@@ -34,7 +34,12 @@ const FORGET: &[&str] = &[
     "mission.status",
     "quality.guardrails",
     "ontology.ask",
+    "outside.ask",
+    "outside.projects",
+    "outside.tickets",
+    "outside.list",
     "intake.status",
+    "intake.past",
     "objective.result",
     "capability.inventory",
     "github.inventory",
@@ -65,7 +70,9 @@ const PENDING: &str = "not ported yet: ";
 /// where each entry names the change). `tests/sources.rs` keeps the two lists equal.
 pub const ROUTED: &[&str] = &[
     "guardrail_look",
-    "knowledge",
+    "host_settings",
+    "intake",
+    "outside",
     "reach",
     "ticket_prepare",
     "ticket_voice",

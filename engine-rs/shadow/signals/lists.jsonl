@@ -1,0 +1,22 @@
+{"op": "integrations.configure", "schema": 1, "args": {"project": "multi", "id": "gh-app", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "o/app", "origin": "https://api.github.com", "consent": true, "repo": "app"}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "multi"}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "multi", "id": "gh-lib", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "o/lib", "origin": "https://api.github.com", "consent": true, "repo": "lib"}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "multi"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket_start", "id": "multi"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "gh-dup", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "O/APP", "origin": "https://api.github.com", "consent": true}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "gh-app", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "o/app", "origin": "https://api.github.com", "consent": true, "repo": "app"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "jira", "provider": "jira", "actions": ["sync"], "hosted": true, "target": "PROJ", "origin": "https://x.atlassian.net", "consent": true}}
+{"op": "integrations.configure", "schema": 1, "args": {"project": "multi", "id": "jira", "provider": "jira", "actions": ["sync"], "hosted": true, "target": "PROJ", "origin": "https://x.atlassian.net", "consent": true}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "jira2", "provider": "jira", "actions": ["sync"], "hosted": true, "target": "proj", "origin": "HTTPS://X.atlassian.net:443/"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "jira3", "provider": "jira", "actions": ["sync"], "hosted": true, "target": "proj", "origin": "https://x.atlassian.net:8443"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "gh-x", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "o/x", "origin": "https://api.github.com", "consent": true, "repo": "nope"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "chat", "provider": "slack", "actions": ["notify"], "target": "T", "channel": "C", "members": {"a": "b"}, "repo": "app"}}
+{"op": "integrations.plan", "schema": 1, "args": {"project": "multi", "id": "gh-y", "provider": "github", "actions": ["sync", "issue"], "hosted": true, "target": "o/y", "origin": "https://api.github.com", "consent": true, "repo": 5}}
+{"op": "integrations.discover", "schema": 1, "args": {"project": "multi"}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "gh-lib", "expected": 1}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "multi"}}
+{"op": "record", "schema": 1, "args": {"kind": "ticket_start", "id": "multi"}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "jira", "expected": 1}}
+{"op": "integrations.remove", "schema": 1, "args": {"id": "gh-app", "expected": 1}}
+{"op": "record", "schema": 1, "args": {"kind": "project", "id": "multi"}}
+{"op": "integrations.discover", "schema": 1, "args": {"project": "multi"}}
