@@ -120,13 +120,13 @@ def line(kind, f):
 
 
 def ordinary(c, project):
-    """The words this project uses in its documents and facts where no credential is near."""
+    """The words this project often uses in its documents and facts where no credential is near. Each piece counts once."""
     import index_rows
     import prose
 
     idx = c.get("index", project)
     rows = index_rows.read(c, idx) if idx else []
-    usual = credential_text.Ordinary(row["text"] for row in rows if "withheld" not in row and prose.spoken(row))
+    usual = credential_text.Ordinary(row["text"] for row in rows if "withheld" not in row and row["kind"] == prose.KIND)
     for kind, f in told(c, project):
         if not credential_text.near(text := line(kind, f)):
             usual.add(text)
