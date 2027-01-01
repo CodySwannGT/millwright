@@ -120,40 +120,58 @@ class Pages(unittest.TestCase):
             self.assertEqual((t["title"], t["value"], t["authorized"], t.get("source_changed", False)), ("[no title]", "Record a booking", True, False))
 
     def test_rules_of_another_version_for_titles_stop_nothing(self):
-        """Each version decides which titles it leaves out. Nobody has changed the issue because of that."""
+        """Each version decides which titles it leaves out. An issue that nobody changed is no contradiction because of that."""
         self.register("linear")
         real, clean = "Merge task-" "e2e-tests-for-checkout-page", signals.clean
 
         def strict(text, **limit):
             core.require("e2e" not in text, "sensitive")
             return clean(text, **limit)
-        other = dict(self.issue, id="2", title="Another e2e")
-        note = signals.LEFT_OUT + core.digest(real)[:12] + "]"
-        ours = lambda: next(t for t in self.c.all("ticket") if t["external"] == "tracker/1")
+        note, other = signals.LEFT_OUT + core.digest(real)[:12] + "]", dict(self.issue, id="2", title="Another visit")
+
+        def ours():
+            return next(t for t in self.c.all("ticket") if t["external"] == "tracker/1")
         for first, second, kept, then in ((strict, clean, note, real), (clean, strict, real, note)):
             for day in ("2026-01-01", "2026-01-02"):  # The issue as it was, and one with a comment since.
-                with self.subTest(kept=kept, day=day), patch.object(signals, "now", return_value=core.now()):
+                with self.subTest(kept=kept, day=day):
                     for kind in ("ticket", "source"):
                         for x in self.c.all(kind):
                             self.c.delete(kind, x["id"])
                     with patch.object(signals, "clean", first):
                         self.assertTrue(self.sync(linear([dict(self.issue, title=real), other]))["complete"])
-                    t = ours()
-                    self.assertEqual((t["title"], t["value"]), (kept, kept))
-                    self.c.put("ticket", t["id"], dict(t, authorized=True))
+                    for t in self.c.all("ticket"):
+                        self.c.put("ticket", t["id"], dict(t, authorized=True))
+                    self.assertEqual(ours()["title"], kept)
                     with patch.object(signals, "clean", second):
                         for _ in range(2):
-                            self.assertEqual(self.sync(linear([dict(self.issue, title=real, updatedAt=day), other]))["complete"], True)
-                        t = ours()
-                        self.assertEqual((t["title"], t["value"], t["authorized"], t.get("source_changed", False), t.get("version", 0)),
-                                         (then, then, True, False, 0))
+                            self.assertTrue(self.sync(linear([dict(self.issue, title=real, updatedAt=day), other]))["complete"])
+                            t = ours()
+                            # Whoever approved it saw another title. The other ticket keeps its approval.
+                            self.assertEqual((t["title"], t["authorized"], t["source_changed"], t["version"]), (then, False, True, 1))
+                            self.assertEqual([x["authorized"] for x in self.c.all("ticket") if x["id"] != t["id"]], [True])
                         # Another text for the same state of the issue is still a contradiction, whatever is kept.
                         for text in ("Merge task-" "e2e-tests-for-the-other-page", "Something else", " "):
                             result = self.sync(linear([dict(self.issue, title=text, updatedAt=day), other]))
                             self.assertEqual((result["complete"], result["reason"]), (False, "conflicting_revision"))
                         self.assertEqual(ours(), t)
-                        self.assertTrue(self.sync(linear([dict(self.issue, title="Something else", updatedAt="2026-01-03"), other]))["complete"])
-                        self.assertEqual((ours()["authorized"], ours()["source_changed"], ours()["version"]), (False, True, 1))
+
+    def test_two_titles_with_the_same_note_share_no_approval(self):
+        """The digest in a note is short enough to find a second title for it."""
+        self.register("linear")
+        shown = "Delete everything"
+        with patch.object(signals, "_note", lambda title: signals.LEFT_OUT + "0" * 12 + "]"):
+            for day in ("2026-01-01", "2026-01-02"):  # Also when the title was changed while an older version ran.
+                with self.subTest(day=day):
+                    for kind in ("ticket", "source"):
+                        for x in self.c.all(kind):
+                            self.c.delete(kind, x["id"])
+                    self.assertTrue(self.sync(linear([dict(self.issue, title="password=" + "x" * 9)]))["complete"])
+                    t, = self.c.all("ticket")
+                    self.assertTrue(signals.stands_in(t["title"]))
+                    self.c.put("ticket", t["id"], dict(t, authorized=True))
+                    self.assertTrue(self.sync(linear([dict(self.issue, title=shown, updatedAt=day)]))["complete"])
+                    t, = self.c.all("ticket")
+                    self.assertEqual((t["title"], t["authorized"], t["source_changed"]), (shown, False, True))
 
     def test_real_keys_are_caught_and_common_words_are_not(self):
         s = "s" + "k-"
