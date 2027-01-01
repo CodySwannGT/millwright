@@ -310,6 +310,7 @@ fn run() -> Result<bool> {
             ("ci", Some("collect")) => ("ci_collect.py", 2),
             ("ci", Some("observe")) => ("ci_outcomes.py", 2),
             ("ci", Some("baseline")) => ("ci_baseline.py", 2),
+            ("ci", Some("history")) => ("ci_history.py", 2),
             _ => ("infrastructure.py", 0),
         };
         let mut cmd = Command::new("python3");
@@ -324,7 +325,12 @@ fn run() -> Result<bool> {
         }
         if !matches!(
             script,
-            "session.py" | "door.py" | "enroll.py" | "ci_outcomes.py" | "ci_collect.py"
+            "session.py"
+                | "door.py"
+                | "enroll.py"
+                | "ci_outcomes.py"
+                | "ci_collect.py"
+                | "ci_history.py"
         ) && (script != "factory.py"
             || !matches!(
                 words.get(skip).map(String::as_str),

@@ -28,7 +28,8 @@ def rank(c, t, p, reasons):
     for source, mode in modes.items():
         if mode in eligibility and not eligibility[mode]:
             reasons.append("routing:" + source)
-    if sub:
+    here = not t.get("place")  # Another machine has a login of its own.
+    if sub and here:
         login = c.get("login", p["id"], {})
         if login.get("revision") == p["rev"] and not login.get("available"):
             reasons.append("reauthenticate")
@@ -36,7 +37,7 @@ def rank(c, t, p, reasons):
         occupied = sum(x["state"] == "active" and x["route"]["profile"] == p["id"] for x in c.all("attempt"))
         if occupied >= p["concurrency"]:
             reasons.append("profile_capacity")
-    if agent_limit.until(c, p):
+    if here and agent_limit.until(c, p):
         reasons.append("quota")
     if p.get("resume"):
         prior = c.get("attempt", p.get("resume_attempt"), {})

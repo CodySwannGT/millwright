@@ -35,7 +35,7 @@ ECONOMY_LEARN = {
     "learning.register": "id,kind,baseline,candidate,metric,cases,until — authorize protected executable holdouts",
     "learning.run": "id — execute both arms of an approved local evaluation suite",
     "objective.set": "id,project,baseline,metric,cohort,denominator,source,window,min_sample,guardrails,privacy,stop,[grant,standing,target]",
-    "objective.record": "id,revision,events — idempotent minimized backend observations",
+    "objective.record": "id,revision,events,[observation] — idempotent minimized backend observations, and how reading the source went",
     "objective.result": "id,[revision,history] — current evidence, optional cumulative comparison",
     "experiment.start": "id (objective),parameter,value,revision — authorized scoped intervention",
     "experiment.evaluate": "id (experiment),pairs — controlled paired trial with independent evidence",
@@ -305,13 +305,16 @@ GUARDRAILS = {
     "guardrail.look": "Write a folder an agent can examine the project from: questions, what is known and the source "
                       "{project,output,all?}",
     "guardrail.record": "Record that agent's report. Keeps each answer that holds up {project,report}",
+    "guardrail.history": "Read how the project's own checks really ran, with the access its GitHub App has, or record "
+                         "what millwright ci history found {project,repositories?}",
     "guardrail.watch": "Let an approved agent examine the project by itself, within limits "
                        "{project,profile,revision,until,limit,seconds,expected?} or {project,stop:true}",
     "guardrail.assess": "Record an answer with evidence {project,question,state,why,evidence?,importance?,options?,"
                         "ask_client?,ask?,replaces?,respondent_kind?,expected?}",
     "guardrail.correct": "Record what a person said about an answer. A later look cannot replace it "
                          "{project,question,state,said,look_for?:[name],shared?,until?,expected?}",
-    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only "
+    "guardrail.choose": "Record the client's pick or none. Opens unapproved work only. A pick that lets a pipeline "
+                        "check wait needs a chosen level that allows it "
                         "{project,question,option,expected,why?,respondent_kind?}",
 }
 

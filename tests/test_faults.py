@@ -205,6 +205,26 @@ class Recovery(Case):
             on()
         self.assertEqual((seen[0], self.t("one")["state"]), ((False, None), "completed"))
 
+    def at_limit(self):
+        """The allowance of its agent is used up, which keeps every new session from starting."""
+        p = self.c.need("profile", self.x()["route"]["profile"])
+        self.c.put("agent_limit", p["id"], dict(revision=p["rev"], since=work.now(), times=0, until=work.now() + 3000))
+        self.assertEqual(work.placement(self.c, self.c.need("project", "one"), self.t("one"))[0], ["agent_limit"])
+
+    def test_it_goes_on_although_the_agent_is_at_its_limit(self):
+        """Only its check is left, and that needs no agent."""
+        with self.failing(delivery, "reconcile", KeyError("x"), times=1):
+            self.recover()
+        self.at_limit()
+        self.recover(60)
+        self.assertEqual(self.t("one")["state"], "completed")
+
+    def test_going_on_by_hand_does_not_wait_for_the_agent_either(self):
+        self.resting()
+        self.at_limit()
+        self.c.call("run", {"ticket": "one-1", "continue": self.x()["fence"]})
+        self.assertEqual(self.t("one")["state"], "completed")
+
     def test_one_that_an_older_version_goes_on_with_has_a_place(self):
         """That version knows no pause. It goes on at once and leaves the mark, and it may still do so after the next update."""
         free, x = self.resting(), self.x()

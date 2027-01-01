@@ -12,7 +12,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe
 import delivery_checks
 import guardrail_corrections as corrections
-from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
+from guardrail_questions import AREAS, CONTROLS, EFFECTS, HISTORY, LEADS, MOMENTS, QUESTIONS, RESULTS, RISKS, RULES
 import host_settings
 import quality_inventory
 
@@ -208,6 +208,7 @@ def _citable(p, item):
 
 
 # What each kind of evidence has besides its kind.
+KEEPS = "Show that no check which ran before a release was removed, runs later or runs less often"
 EVIDENCE = dict(source={"repo", "path", "line", "revision"}, check={"id"},
                 run={"ref", "at", "until", "caught"}, statement={"from", "note", "at", "until"},
                 host={"repo", "setting", "value"})
@@ -571,10 +572,13 @@ def _places(rows):
     return places
 
 
-def _options(items):
+def _options(items, pipeline=False):
     require(isinstance(items, list) and 1 <= len(items) <= 5, "invalid_options")
     for item in items:
-        require(isinstance(item, dict) and set(item) == {"id", "title", "tradeoffs", "spending"}
+        require(not pipeline or isinstance(item, dict) and item.get("effect") in tuple(EFFECTS), "invalid_options",
+                "effect says what happens to the checks before a release: " + ", ".join(EFFECTS) + ".")
+        require(isinstance(item, dict)
+                and set(item) == {"id", "title", "tradeoffs", "spending"} | ({"effect"} if pipeline else set())
                 and item["spending"] in ("none", "required", "unknown") and safe(item["id"]) != "none",
                 "invalid_options")
         _text(item["title"], 120, "invalid_options")
@@ -646,9 +650,20 @@ def assess(c, p, a, context, shown=None, repos=None):
     pins = {name: pin for name, pin in _pins(p).items() if repos is None or name in repos}
     evidence = _evidence(c, p, pins, a.get("evidence", []))
     require(evidence or state not in ("covered", "partial"), "evidence_required")
+    require((name if starting else starter) in RESULTS or not any(
+        i["kind"] == "run" and i["ref"].startswith(HISTORY) for i in evidence), "invalid_evidence",
+            "The check history says how the project's checks ran and nothing else. Only these can cite it: "
+            + ", ".join(sorted(RESULTS)) + ".")
+    if starting and name in RESULTS and state != "not_needed" and not any(
+            i["kind"] in ("run", "statement") for i in evidence):
+        # Without a result nobody can tell. That is not the same as a gap.
+        require("options" not in a or state not in ("missing", "partial"), "result_required",
+                "Options need a gap, and only a result can show one here. Cite the ref in check_history.json or a run "
+                "you read. Without one, say unknown and leave the options out.")
+        state = "unknown"
     if "options" in a:
         require(state in ("missing", "partial"), "options_need_a_gap")
-        _options(a["options"])
+        _options(a["options"], (name if starting else starter) in RESULTS)
     if "ask_client" in a:
         _text(a["ask_client"], 300)
     data = dict(project=p["id"], area=area, question=name, state=state, why=_text(a["why"], 600),
@@ -681,6 +696,37 @@ def assess(c, p, a, context, shown=None, repos=None):
     return saved
 
 
+def _pipeline(c, p, offer, checks):
+    """What the ticket says about the project's own pipeline. `checks`: the question is about how its checks do.
+
+    The chosen level decides, not what the agent called its own offer. Without a choice every check comes first.
+    """
+    import assurance
+
+    chosen = (assurance.settings_of(c, p) or {}).get("tier")
+    looser, effect = chosen in ("prototype", "standard"), offer.get("effect")
+    says, shows = "", []
+    if checks:
+        # One that an older version recorded does not say what it does. Then it may let a check wait.
+        require(looser or effect == "same", "level_keeps_every_check",
+                "This lets a check wait or run less often, or does not say so. The owner first chooses a level that "
+                "allows it with assurance.configure." if not chosen else
+                "The chosen level runs every check before a release. Pick an option that keeps them all.")
+        says = (f" This changes the project's own pipeline: {EFFECTS.get(effect, 'what it does to the checks is not said')}. "
+                "Checks for security, payments and sign-in stay before the release, and no other check changes. If the "
+                "code host does not let the factory change pipeline files, hand the finished change to a person. Do not "
+                "ask for wider access.")
+        shows = ["Name every check that ran before a release earlier and say when each one runs now",
+                 "Compare several real runs from before and after the change: how long a change waits and what failed",
+                 "Show that a change with a planted fault is still stopped, or is noticed after the release if that "
+                 "check now runs later"]
+    if not looser:
+        says += (" Every check that runs before a release keeps running there, as often as now. If this cannot be done "
+                 "that way, stop and say so. Only the owner can choose a level that allows less.")
+        shows.append(KEEPS)
+    return says, shows
+
+
 def choose(c, p, a, risks, areas):
     """Record the client's pick. It opens unapproved work and changes nothing else."""
     require({"question", "option", "expected"} <= set(a) <= {"project", "question", "option", "expected", "why",
@@ -704,6 +750,10 @@ def choose(c, p, a, risks, areas):
 
         offer = next((o for o in record.get("options", []) if o["id"] == a["option"]), None)
         require(offer, "unknown_option")
+        checks = corrections.subject(record["question"], record) in RESULTS
+        extra, shows = _pipeline(c, p, offer, checks)
+        if not checks:
+            shows = ["Show the result on this project, including a bad case that is stopped where one applies", *shows]
         ask = record.get("ask") or QUESTIONS[record["question"]]["ask"]
         spending = {"required": " This option needs spending. Get that approved separately before any cost.",
                     "unknown": " Establish the cost first. Get any spending approved separately."}
@@ -711,9 +761,8 @@ def choose(c, p, a, risks, areas):
             project=p["id"], kind="guardrail", source="guardrail.choose",
             dedup=digest(["guardrail", p["id"], record["question"], record["rev"], offer]),
             title=offer["title"], value=ask + " " + record["why"],
-            instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], ""),
-            acceptance=["Show the result on this project, including a bad case that is stopped where one applies",
-                        "Record the answer to " + record["question"] + " again with evidence from the result"],
+            instructions="Tradeoffs: " + offer["tradeoffs"] + spending.get(offer["spending"], "") + extra,
+            acceptance=[*shows, "Record the answer to " + record["question"] + " again with evidence from the result"],
             scope=[], authorized=False))
         choice.update(offer=offer, ticket=task["id"])
     return c.put(KIND, record["id"], dict(record, choice=choice), record["rev"])
