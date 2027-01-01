@@ -45,9 +45,9 @@ TOOLS = {
     "custom": "",
 }
 _BY_NAME = {name: prop for prop, names in TOOLS.items() for name in names.split()}
+_SETS = re.compile(r"""\w+=(?:"[^"]*"|'[^']*'|[^\s;&|"'(`]*)(?=[\s;&|]|$)""")
 # A command in its pieces: a variable with its value, what ends the command, any other word.
-_PIECE = re.compile(r"""\w+=(?:"[^"]*"|'[^']*'|[^\s;&|"'(`]*)(?=[\s;&|]|$)|[;&|]|[^\s;&|]+""")
-_SETS = re.compile(r"\w+=")
+_PIECE = re.compile(_SETS.pattern + r"|[;&|]|[^\s;&|]+")
 _NAME = re.compile(r"(?:[.\w/-]+/)?([a-z0-9][\w.-]*)(?![\w.=-])", re.I)
 _NO_USE = re.compile(r"(?:install|init|--version)\b", re.I)
 # Programs that start another one. Some of them do it only with one of these words.
@@ -110,7 +110,7 @@ def _past(words, at, starter):
 def _program(words):
     """The program that one command starts, without its variables and starters. Every step goes forward, so no command takes long."""
     at = 0
-    while at < len(words) and _SETS.match(words[at]):
+    while at < len(words) and _SETS.fullmatch(words[at]):
         at += 1
     while at < len(words):
         word = words[at].lower()
