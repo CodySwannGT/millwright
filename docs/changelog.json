@@ -2,6 +2,13 @@
   "schema": 1,
   "history": [
     {
+      "version":"1.40.56", "date":"2027-01-01",
+      "audience":"operators",
+      "changes":[
+        {"id": "correction-1.40.55", "title": "Corrects 1.40.55", "body": "1.40.55 was refused by its Linux release check because one test skipped where jq is missing; it was never distributed. This release carries the same product changes as 1.40.55 (#288, #316, #311, #319), and the page check moves into Python so that test runs on every host without jq (#327)."}
+      ]
+    },
+    {
       "version":"1.40.55", "date":"2026-12-31",
       "audience":"operators",
       "changes":[
