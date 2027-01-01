@@ -20,7 +20,7 @@ try:
     import guardrail_corrections as corrections
     import guardrail_inventory
     import quality_inventory
-    from guardrail_questions import AREAS, CONTROLS, LEADS, QUESTIONS, RISKS, RULES
+    from guardrail_questions import AREAS, CONTROLS, LEADS, MOMENTS, QUESTIONS, RISKS, RULES
 finally:
     sys.path.pop(0)
 
@@ -335,6 +335,16 @@ class Answers(Case):
             ("invalid_evidence_dates", [self.said(until=core.now() + 900 * DAY)]),
             ("invalid_evidence_dates", [self.ran(at=core.now() + DAY)]),
             ("invalid_evidence", [self.ran(ref="https://user@ci.example.com/7?key=1")]),
+            ("invalid_runs", [dict(self.cite(), runs="push")]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(stops=True))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=[]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when="push"))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=[["push"]]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push", "push"]))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push"], stops="yes"))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["push"], every_days=1))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["schedule"], every_days=0))]),
+            ("invalid_runs", [dict(self.cite(), runs=dict(when=["schedule"], cron="0 7 * * *"))]),
             ("invalid_evidence", [self.said(note="AK" + "IA" + "C" * 16)]),
             ("duplicate_evidence", [self.cite(), self.cite()]),
         ]
@@ -433,6 +443,26 @@ class Answers(Case):
         self.answer("secrets.new", evidence=[self.said()])
         found = self.question("secrets.new")
         self.assertEqual((found["state"], found["seen_working"]), ("covered", False))
+
+    def test_the_factory_says_when_its_own_scan_runs_and_nobody_guesses_about_the_rest(self):
+        self.start()
+        self.assertEqual(self.question("secrets.new")["when"], ["merge"])
+        self.assertEqual(self.question("security.attack")["when"], [])
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer("secrets.new", evidence=[dict(self.cite(), runs=dict(when=["push"], stops=True, skippable=True))])
+        found = self.question("secrets.new")
+        self.assertEqual((found["state"], found["when"]), ("covered", ["push", "merge"]))
+
+    def test_learning_when_something_runs_is_no_news_against_what_a_person_said(self):
+        self.start()
+        self.commit(**{"scan.yml": WORKFLOW})
+        self.answer(evidence=[self.cite()])
+        self.c.call("guardrail.correct", dict(project="p", question="security.attack", state="missing",
+                                              said="That site is not ours", expected=1))
+        self.answer(evidence=[dict(self.cite(), runs=dict(when=["main"]))], respondent_kind="agent")
+        found = self.question("security.attack")
+        self.assertEqual((found["state"], found["said"]["standing"]), ("missing", "unconfirmed"))
+        self.assertEqual(found["when"], ["main"])
 
     def test_a_damaged_file_spoils_only_its_own_evidence(self):
         self.start()
