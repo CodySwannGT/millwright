@@ -34,6 +34,8 @@ NEXT = {
     "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
     "start_day": "tomorrow's allowance, or a higher limit with start.set",
     "on_hold": "a different status in the tracker",
+    "agent_limit": "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
+    "agent_stuck": "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
     "no_agent": "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
 }
 
@@ -162,17 +164,21 @@ class Usage:
 
     @cached_property
     def projects(self):
-        found, since = {}, now() - DAY
+        import work
+
+        found, at = {}, now()
+        since = at - DAY
         for a in self.c.all("attempt"):
             if not a.get("start"):
                 continue
             row = found.setdefault(a["start"]["project"], dict(tickets=set(), seconds=0, cash=0))
             if a["started"] > since:
                 row["tickets"].add(a["ticket"])
-            end = a["expires"] if a["state"] == "active" else a.get("ended", a["expires"])
+            end = work.ends(a, at) if a["state"] == "active" else a.get("ended", a["expires"])
             if end > since:
                 # Of work that began earlier, only the part within these 24 hours counts. When it cost what is not known.
-                row["seconds"] += max(0, end - max(a["started"], since))
+                # Waiting for others is no work.
+                row["seconds"] += work.worked(dict(a, ended=end) if a["state"] != "active" else a, since)
                 row["cash"] += self.c.get("reservation", a["id"], {}).get("debit", {}).get("cash", 0)
         return found
 
