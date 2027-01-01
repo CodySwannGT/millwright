@@ -98,9 +98,10 @@ question:
 ALONE = """\
 ## What you can reach
 
-Only this folder. `source/` has no history and no private files, and you cannot read settings or results
-elsewhere. Cite source, checks and results that are already listed, never a new `run` or what a vendor says.
-When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
+helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
+and no private files, and you cannot read settings or results elsewhere. Cite source, checks and results that are
+already listed, never a new `run` or what a vendor says. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -436,7 +437,7 @@ def schedule(c):
     if w["due"] > now():
         return
     c.put(WATCH, w["id"], dict(w, due=now() + CHECK))
-    blocked = _attempt(c, _tidy, w["project"]) or _attempt(c, _start, w["project"])
+    blocked = attempt(c, _tidy, w["project"]) or attempt(c, _start, w["project"])
     w = c.get(WATCH, w["id"])
     if w and w.get("blocked") != blocked:
         c.put(WATCH, w["id"], dict(w, blocked=blocked))
@@ -444,7 +445,7 @@ def schedule(c):
             c.event("guardrail.deferred", w["project"], dict(reason=blocked))
 
 
-def _attempt(c, step, project):
+def attempt(c, step, project):
     """Take one step. A failure undoes only that step and is returned as the reason."""
     c.db.execute("SAVEPOINT guardrail_watch")
     try:

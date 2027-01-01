@@ -700,7 +700,8 @@ class Watch(shared.Case):
 SCRIPT = """import json, pathlib, sys
 data = json.load(sys.stdin)
 here = pathlib.Path("look")
-assert data["role"] == "foreman" and list(pathlib.Path().iterdir()) == [here]
+assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md", "look"]
+assert "late-opening" in pathlib.Path("_known.md").read_text() and "`_known.md`" in (here / "README.md").read_text()
 asked = json.loads((here / "questions.json").read_text())
 assert "Only this folder" in (here / "README.md").read_text()
 line = (here / "source/site/ci.yml").read_text().splitlines().index("  - run: probe the staging site") + 1
@@ -724,6 +725,7 @@ class Container(unittest.TestCase):
         for args in (("init", "-qb", "main"), ("add", "."), ("commit", "-qm", "Start")):
             subprocess.run(["git", "-c", "user.name=x", "-c", "user.email=x@example.com", *args], cwd=site, check=True)
         f("project.adopt", id="shop", repos=dict(site=str(site)), policy={})
+        f("ontology.put", project="shop", id="late-opening", scope="shop", aliases=[], meaning="After six in the evening", source="Plan")
         self.assertTrue(f("commission")["qualified"])
         stamp = int(time.time())
         f("profile.put", id="reader", provider="external", roles=["foreman"], projects=["shop"], image=IMAGE,
