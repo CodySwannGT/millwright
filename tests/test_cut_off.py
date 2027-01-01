@@ -107,6 +107,67 @@ class Going(Case):
         self.assertEqual((first["reason"], first["launching"]), ("launch_reconcile", False))
         self.assertEqual(list((home / "pulse").iterdir()), [])
 
+    def test_a_program_whose_time_was_over_ends_before_the_ticket_goes_on(self):
+        self.enterContext(patch.object(agents, "native", lambda *_: ([sys.executable, "-ISc", SLOW, str(self.started)], None)))
+        home, ident, ticket = self.c.home, self.c.instance, self.of("1")["id"]
+        self.c.close()
+        child = os.fork()
+        if not child:
+            try:
+                os.setsid()
+                work.run(core.Context(home, ident, True), dict(ticket=ticket))
+            finally:
+                os._exit(1)
+        self.addCleanup(lambda: child and os.killpg(child, signal.SIGKILL))
+        until = time.monotonic() + 30
+        while not self.starts() and time.monotonic() < until:
+            time.sleep(.05)
+        self.c = core.Context(home, ident, True)
+        slot, = self.c.all("attempt")
+        t = self.tick(5000)  # The machine has just woken up. The program has not noticed yet.
+        self.assertEqual((t["state"], t["cause"], cut_off.why(self.c, t), self.starts()), ("suspended", "stale_attempt", None, 1))
+        self.assertIn("its earlier run has to end first", work.explain(self.c, t)["next"])
+        self.offset += 400
+        self.assertFalse(ticket_voice._stopped(self.c, t))  # Nobody has to look.
+        self.assertEqual(self.tick()["state"], "suspended")
+        os.killpg(child, signal.SIGKILL)
+        os.waitpid(child, 0)
+        child = None
+        self.assertEqual((self.tick()["state"], self.starts()), ("completed", 2))
+        self.assertEqual(list((home / "pulse").iterdir()), [])
+
+    def test_it_does_not_wait_for_a_program_that_never_ends_or_is_not_its_own(self):
+        t = self.cut()
+        sign = self.c.home / "pulse" / t["last_attempt"]
+        sign.parent.mkdir(exist_ok=True)
+        for what, ago, later, state in (("it is still there", 0, 0, "suspended"), ("it hangs", 0, 3700, "ready"),
+                                        ("another program has its number now", 60, 0, "ready")):
+            with self.subTest(what):
+                self.c.db.execute("SAVEPOINT one")
+                sign.write_text(str(time.monotonic_ns() - ago * 10**9))
+                self.offset += later
+                self.assertEqual(self.again(t)["state"], state)
+                self.assertEqual(sign.exists(), state == "suspended")
+                self.offset -= later
+                self.c.db.execute("ROLLBACK TO one")
+                self.c.db.execute("RELEASE one")
+
+    def test_an_older_draft_does_not_hide_that_the_newer_one_is_lost(self):
+        real = worker_io.exchange
+
+        def exchange(*a, **k):
+            found = real(*a, **k)
+            self.offset += 5000
+            return found
+        with patch.object(worker_io, "exchange", exchange):
+            first = self.tick()
+            self.assertEqual((first["state"], cut_off.why(self.c, first)), ("suspended", None))
+            with patch.object(agents, "snapshot", side_effect=OSError(28, "No space left on device")):
+                t = self.tick()
+        self.assertEqual((t["state"], t["tries"], t["checkpoint"]), ("suspended", 2, first["checkpoint"]))
+        self.assertIn("its draft could not be saved", work.explain(self.c, t)["next"])
+        self.assertEqual((self.again(t)["state"], cut_off.why(self.c, t)), ("suspended", "draft_not_saved"))
+
     def test_a_laptop_that_slept_past_the_end(self):
         real, naps = worker_io.exchange, [5000]
 
