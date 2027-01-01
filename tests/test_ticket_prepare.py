@@ -120,6 +120,30 @@ class Prepare(Case):
         self.assertEqual(knowledge.brief(self.c, t, "implementation")["filled_in_by_agent"]["assumptions"], ["Sunday stays as it is"])
         self.assertEqual(self.turn(), 1)
 
+    def test_a_fault_in_one_project_stops_no_other_and_is_shown(self):
+        root = self.c.home / "another"
+        self.source(root)
+        self.c.call("project.adopt", dict(id="first", branch="main", repos={"site": str(root)}, policy=self.policy))
+        a = dict(project="first", tickets="everything", expected=0)
+        self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+        self.new()
+        real, tries = ticket_prepare._settle, []
+
+        def settle(c, project):
+            if project == "first":
+                tries.append(1)
+                c.put("ticket_fill", "half", dict(project=project, state="asked"))
+                raise core.Error("wrong_revision")
+            return real(c, project)
+        events = lambda: self.c.db.execute("select count(*) from events where kind='prepare.deferred'").fetchone()[0]
+        with patch.object(ticket_prepare, "_settle", settle):
+            self.assertEqual(self.turn(), 1)
+        self.assertEqual((self.row()["state"], len(tries), events(), self.c.get("ticket_fill", "half")), ("filled", 2, 1, None))
+        show = lambda project: self.c.call("start.show", dict(project=project))["filling"].get("problem")
+        self.assertEqual((show("first"), show("shop2")), ("wrong_revision", None))
+        ticket_prepare.schedule(self.c)
+        self.assertEqual((show("first"), events()), (None, 1))
+
     def test_the_text_of_the_ticket_is_not_kept(self):
         self.new()
         self.turn()
