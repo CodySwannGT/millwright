@@ -1030,7 +1030,8 @@ pub fn tracked(c: &mut Store, r: &Value, facts: bool) -> Result<Vec<Row>, Failed
                     let outside = py::truthy(get(&x, "externalUserCreator")?);
                     let default = py::eq(&name, &default);
                     Some(json!({"finished": state == "completed", "marks": [name],
-                                "author": null, "outside": outside, "default": default}))
+                                "author": null, "outside": outside, "default": default,
+                                "triage": state == "triage"}))
                 } else {
                     None
                 };
@@ -1580,7 +1581,30 @@ fn sync_pages(
             "",
         )?;
         let old_truthy = py::truthy(&old);
-        let mut t = if !old_truthy {
+        // An issue the factory opened for a ticket of its own, read for the first time.
+        let (own, sent) = if old_truthy {
+            (None, None)
+        } else {
+            let Value::String(body) = &row.body else {
+                return Err(Error::raised("TypeError").into());
+            };
+            match super::ticket_issue::found(c, r, &row.key, body)? {
+                Some((t, sent)) => (Some(t), Some(sent)),
+                None => (None, None),
+            }
+        };
+        let edited = match (&own, &sent) {
+            (Some(t), Some(sent)) => {
+                let Value::String(body) = &row.body else {
+                    return Err(Error::raised("TypeError").into());
+                };
+                super::ticket_issue::edited(r, body, sent)? || !py::eq(at(t, "title")?, &json!(title))
+            }
+            _ => false,
+        };
+        let mut t = if let (Some(t), Some(sent)) = (&own, &sent) {
+            super::ticket_issue::connect(c, t, sent, &json!(ext))?
+        } else if !old_truthy {
             crate::call(
                 c,
                 "ticket.submit",
@@ -1608,9 +1632,10 @@ fn sync_pages(
         // Preserve only the digest. Changes to free-form requirements need
         // reconciliation; text from the tracker cannot authorize work.
         let has_hash = old.as_object().is_some_and(|m| m.contains_key("body_hash"));
-        let body_changed = old_truthy
-            && !py::eq(get(&old, "body_hash")?, &json!(body_hash))
-            && (has_hash || py::truthy(&row.body) || !py::eq(at(&old, "revision")?, rev));
+        let body_changed = edited
+            || (old_truthy
+                && !py::eq(get(&old, "body_hash")?, &json!(body_hash))
+                && (has_hash || py::truthy(&row.body) || !py::eq(at(&old, "revision")?, rev)));
         let current = [
             at(&t, "title")?.clone(),
             at(&t, "priority")?.clone(),
@@ -1637,7 +1662,8 @@ fn sync_pages(
             } else {
                 get(&t, "value")?.clone()
             };
-            let source_changed = py::truthy(get(&t, "source_changed")?) || (old_truthy && changed);
+            let source_changed =
+                py::truthy(get(&t, "source_changed")?) || ((old_truthy || edited) && changed);
             let version = py::add(
                 py::get(&t, "version", &json!(0))?,
                 &json!(i64::from(changed)),
@@ -1648,29 +1674,38 @@ fn sync_pages(
                 at(&t, "authorized")?.clone()
             };
             let id = key_of(at(&t, "id")?)?.to_string();
-            t = put(
-                c,
-                "ticket",
-                &id,
-                &with(
-                    &t,
-                    json!({
-                        "title": title, "value": value, "priority": row.priority,
-                        "external_closed": row.closed,
-                        "tracker_revision": rev, "dispute": false, "tracker_body_hash": body_hash,
-                        "source_changed": source_changed, "version": version,
-                        "authorized": authorized,
-                    }),
-                ),
-                None,
-            )?;
+            let mut fields = json!({
+                "title": title, "value": value, "priority": row.priority,
+                "external_closed": row.closed,
+                "tracker_revision": rev, "dispute": false,
+            });
+            // While an issue says what the factory wrote there, nobody has asked for anything else.
+            let said = py::truthy(get(&t, "own_issue")?)
+                && !body_changed
+                && !t.as_object().is_some_and(|m| m.contains_key("tracker_body_hash"));
+            if !said {
+                fields["tracker_body_hash"] = json!(body_hash);
+            }
+            fields["source_changed"] = json!(source_changed);
+            fields["version"] = version;
+            fields["authorized"] = authorized;
+            t = put(c, "ticket", &id, &with(&t, fields), None)?;
+        }
+        let mut fact_now = row.fact.clone();
+        if let Some(fact) = fact_now.as_mut()
+            && py::truthy(get(&t, "own_issue")?)
+        {
+            // The factory's account may look like a stranger's. It opened this one.
+            let marks = py::iterate(at(fact, "marks")?)?;
+            let unmoved = super::ticket_voice::unmoved(c, &t, &marks)?;
+            let m = fact.as_object_mut().ok_or_else(|| Error::raised("AttributeError"))?;
+            m.insert("outside".into(), json!(false));
+            m.insert("own".into(), json!(true));
+            m.insert("unmoved".into(), json!(unmoved));
         }
         let seen_now = match rule {
             Some(rule) => {
-                let fact = row
-                    .fact
-                    .clone()
-                    .ok_or_else(|| Error::raised("IndexError"))?;
+                let fact = fact_now.clone().ok_or_else(|| Error::raised("IndexError"))?;
                 let mut ours = |marks: &[Value]| super::ticket_voice::placed(c, &t, r, marks);
                 Some(super::ticket_start::observe(
                     rule,
@@ -1809,7 +1844,14 @@ pub fn outbound(r: &Value, action: &str, b: &Value, key: &str) -> Result<(String
     if action == "issue" {
         let title = clean(at(b, "title")?, 500)?;
         let empty = json!("");
-        let detail = format!("{} {marker}", clean(py::get(b, "body", &empty)?, 500)?);
+        let mut detail = format!("{} {marker}", clean(py::get(b, "body", &empty)?, 500)?);
+        if let Some(given) = b.as_object().and_then(|m| m.get("text")) {
+            // With its lines, as in a comment.
+            clean(given, 500)?;
+            let raw = text(given)?;
+            require(py::len(raw) <= 4500, "oversize", "")?;
+            detail = format!("{raw}\n\n{marker}");
+        }
         if p == "github" {
             let mut data = json!({"title": title, "body": detail});
             if py::truthy(get(r, "label")?) {
@@ -1833,8 +1875,11 @@ pub fn outbound(r: &Value, action: &str, b: &Value, key: &str) -> Result<(String
                     "project": {"key": target},
                     "summary": title,
                     "issuetype": {"name": "Task"},
-                    "description": {"type": "doc", "version": 1, "content": [
-                        {"type": "paragraph", "content": [{"type": "text", "text": detail}]}]},
+                    "description": {"type": "doc", "version": 1, "content": py::splitlines(&detail)
+                        .into_iter()
+                        .filter(|line| !line.is_empty())
+                        .map(|line| json!({"type": "paragraph", "content": [{"type": "text", "text": line}]}))
+                        .collect::<Vec<Value>>()},
                 }}),
             ));
         }
@@ -1946,6 +1991,46 @@ pub fn outbound(r: &Value, action: &str, b: &Value, key: &str) -> Result<(String
     }
 }
 
+/// `effect(c, r, action, key)`: what is sent is known by this from the beginning, also when
+/// nobody hears whether it arrived.
+pub fn effect(c: &Store, r: &Value, action: &Value, key: &Value) -> Result<String, Error> {
+    dig(&json!([c.instance, at(r, "id")?, action, key]))
+}
+
+/// `plain(node)`: the words of a Jira document, one line for each paragraph or list item.
+pub fn plain(node: &Value) -> Result<String, Error> {
+    let Value::Object(m) = node else {
+        return Ok(node.as_str().unwrap_or("").to_string());
+    };
+    let content = m.get("content").filter(|v| py::truthy(v));
+    let mut inner = String::new();
+    if let Some(content) = content {
+        for child in py::iterate(content)? {
+            inner += &plain(&child)?;
+        }
+    }
+    let empty = json!({});
+    let attrs = m.get("attrs").filter(|v| py::truthy(v)).unwrap_or(&empty);
+    let kind = m.get("type").unwrap_or(&NONE);
+    if kind == "blockquote" {
+        return Ok(py::splitlines(&inner).into_iter().map(|line| format!("> {line}\n")).collect());
+    }
+    let own_text = m.get("text").unwrap_or(&NONE);
+    let own = if py::truthy(own_text) {
+        own_text.as_str().ok_or_else(|| Error::raised("TypeError"))?.to_string()
+    } else if kind == "hardBreak" {
+        "\n".to_string()
+    } else {
+        let Value::Object(a) = attrs else {
+            return Err(Error::raised("AttributeError"));
+        };
+        let said = a.get("text").filter(|v| py::truthy(v)).or_else(|| a.get("url").filter(|v| py::truthy(v)));
+        said.map(py::str).unwrap_or_default()
+    };
+    let end = ["paragraph", "heading", "codeBlock", "tableRow"].iter().any(|k| kind == *k);
+    Ok(own + &inner + if end { "\n" } else { "" })
+}
+
 pub fn send(
     c: &mut Store,
     r: &Value,
@@ -1965,7 +2050,7 @@ pub fn send(
         "denied",
         "",
     )?;
-    let eid = dig(&json!([c.instance, at(r, "id")?, action, key]))?;
+    let eid = effect(c, r, action, key)?;
     let fp = dig(b)?;
     let old = c.get("effect", &eid)?.filter(py::truthy);
     if let Some(old) = &old {
@@ -2088,6 +2173,13 @@ pub fn send(
             "ambiguous",
             "",
         )?;
+        let mut intent = intent.clone();
+        if action_text == "issue" {
+            // As the list will call it.
+            let number = py::get_opt(&result, "number")?.filter(|v| py::truthy(v));
+            let key = py::get_opt(&result, "key")?.filter(|v| py::truthy(v));
+            intent["issue"] = json!(py::str(number.or(key).unwrap_or(&receipt)));
+        }
         let receipt = if py::truthy(&receipt) {
             receipt
         } else {

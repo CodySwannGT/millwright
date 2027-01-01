@@ -878,15 +878,22 @@ fn same_project(x: &Value, project: &Value) -> Result<bool, Error> {
     Ok(mine.is_null() || eq(&mine, project))
 }
 
-/// `check_waits(c, project, at, admitted)`: whether a check of this project has to wait. One check
-/// always runs. A check of another project may run beside it, up to the slots and while the
-/// machine has room. Those of one project build on each other and go one at a time. `admitted` is
-/// for a ticket whose turn it was a moment ago: free processors may look different by now.
+/// `x.get("project") in (None, project) and x["id"] not in below`.
+fn blocks(x: &Value, project: &Value, below: &[Value]) -> Result<bool, Error> {
+    Ok(same_project(x, project)? && !py::value::member(below, at(x, "id")?)?)
+}
+
+/// `check_waits(c, project, at, admitted, below)`: whether a check of this project has to wait.
+/// One check always runs. A check of another project may run beside it, up to the slots and while
+/// the machine has room. So may one that builds on everything of its project that is being
+/// checked. `below` names that. Others of one project go one at a time. `admitted` is for a
+/// ticket whose turn it was a moment ago: free processors may look different by now.
 pub fn check_waits(
     c: &Store,
     project: &Value,
     when: &Value,
     admitted: bool,
+    below: &[Value],
 ) -> Result<bool, Error> {
     let running = checking(c, when)?;
     let mut here = Vec::new();
@@ -896,7 +903,7 @@ pub fn check_waits(
         }
     }
     for x in &running {
-        if same_project(x, project)? {
+        if blocks(x, project, below)? {
             return Ok(true);
         }
     }
@@ -919,24 +926,41 @@ pub fn check_waits(
     Ok(!room(c, &started)?)
 }
 
-/// `check_where(c, t, at, admitted)`: where a check of this ticket may start now: "local", another
-/// machine, or None while it has to wait.
+/// `check_where(c, t, at, admitted, on)`: where a check of this ticket may start now: "local",
+/// another machine, or None while it has to wait. `on` asks the same for its draft on top of that
+/// candidate.
 pub fn check_where(
     c: &Store,
     t: &Value,
     when: Option<&Value>,
     admitted: Option<&Value>,
+    on: Option<&Value>,
 ) -> Result<Value, Error> {
     let when = when.cloned().unwrap_or_else(|| json!(now()));
+    let cand = match on.filter(|v| truthy(v)) {
+        Some(on) => json!({"on": on}),
+        None => {
+            let id = get(t, "candidate")?;
+            let id = if truthy(&id) { id } else { s("") };
+            record(c, "candidate", &id)?.unwrap_or_else(|| json!({}))
+        }
+    };
+    let mut below: Vec<Value> = Vec::new();
+    for x in super::delivery_stack::below(c, &cand)? {
+        let id = at(&x, "id")?.clone();
+        if !py::value::member(&below, &id)? {
+            below.push(id);
+        }
+    }
     let project = at(t, "project")?;
     let here = admitted.is_none_or(|a| a.is_null() || eq(a, &s("local")));
     let local = admitted.is_some_and(|a| eq(a, &s("local")));
-    if here && !check_waits(c, project, &when, local)? {
+    if here && !check_waits(c, project, &when, local, &below)? {
         return Ok(s("local"));
     }
     let running = checking(c, &when)?;
     for x in &running {
-        if same_project(x, project)? {
+        if blocks(x, project, &below)? {
             return Ok(Value::Null);
         }
     }
@@ -1718,6 +1742,16 @@ pub fn explain(
             "budget, capacity or profile change"
         } else if r == "waiting" {
             "matching check callback"
+        } else if let Some(cut) = (r == "suspended")
+            .then(|| super::cut_off::why(c, t))
+            .transpose()?
+            .flatten()
+        {
+            wake.push(format!(
+                "somebody has to look, because it was cut off and {}",
+                super::cut_off::meaning(cut)
+            ));
+            continue;
         } else {
             "ticket or policy change"
         };
@@ -2035,6 +2069,7 @@ pub fn finish(
     interrupt_check(c, &t, &x, why)?;
     let when = json!(now());
     let x = waited(c, at(&x, "id")?, Some(&when))?;
+    let x = super::cut_off::idle(c, x, why, &when)?;
     let usage = get_or(&x, "usage", json!({}))?;
     let seconds = max_of(
         &json!(0),
@@ -2045,10 +2080,16 @@ pub fn finish(
     let route = economy::settle(c, &t, &xid, &usage)?;
     let ended = py::merge(&x, json!({"state": state, "reason": why, "ended": when}));
     put(c, "attempt", &json!(xid), &ended, None)?;
-    let fields = py::merge(
+    let mut fields = py::merge(
         &json!({"attempt": null, "last_attempt": xid, "route": route}),
         fields,
     );
+    if truthy(&get(&t, "on")?) && !eq(why, &s("stacked")) {
+        // Only the attempt that follows at once builds on the other ticket.
+        if let Value::Object(m) = &mut fields {
+            m.entry("on").or_insert(Value::Null);
+        }
+    }
     transition(c, &t, state, why, fields)
 }
 
@@ -2282,6 +2323,7 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
         None,
     )?;
     c.checkpoint()?;
+    let _pulse = super::cut_off::pulse(c, &id_of(&sid)?);
     match run_stages(c, t, &slot, &tid, &params, &until) {
         Ok(v) => Ok(v),
         Err(e) if py::is_error(&e) => {
@@ -2301,12 +2343,25 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
             if e.code == "stale_intent" && eq(state, &s("integrating"))
                 || MOVED.contains(&e.code.as_str()) && one_of(state, &["verifying", "integrating"])
             {
-                let cp = match agents_snapshot(c, &latest, &slot) {
+                let cp = match e.checkpoint.clone().filter(|cp| !cp.is_empty()) {
+                    Some(cp) => Ok(s(&cp)),
+                    None => agents_snapshot(c, &latest, &slot),
+                };
+                let cp = match cp {
                     Ok(cp) => cp,
                     Err(x) if py::is_error(&x) || py::raised(&x, "OSError") => Value::Null,
                     Err(x) => return Err(x),
                 };
                 interrupted(c, &latest, &slot, &e.code, &cp)?;
+                if e.code == "stacked" {
+                    c.checkpoint()?;
+                    let mut again = serde_json::Map::new();
+                    if let Some(until) = py::get_opt(a, "until")? {
+                        again.insert("until".into(), until.clone());
+                    }
+                    again.insert("ticket".into(), tid.clone());
+                    return run(c, &Value::Object(again));
+                }
             } else if e.code == "quota" {
                 // The agent rests, not the ticket. It goes on with another agent of its own list,
                 // or later with this one.
@@ -2332,7 +2387,17 @@ pub fn run(c: &mut Store, a: &Value) -> Result<Value, Error> {
                 }
                 finish(c, &slot, state, &code, fields)?;
             } else {
-                set_aside(c, &latest, &slot, &code, json!({}))?;
+                let mut saved = json!({});
+                if super::cut_off::CUT.contains(&e.code.as_str())
+                    && record(c, "workspace", &sid)?.is_some_and(|w| truthy(&w))
+                {
+                    match agents_snapshot(c, &latest, &slot) {
+                        Ok(cp) => saved = json!({"checkpoint": cp}),
+                        Err(x) if py::is_error(&x) || py::raised(&x, "OSError") => {}
+                        Err(x) => return Err(x),
+                    }
+                }
+                set_aside(c, &latest, &slot, &code, saved)?;
             }
             c.checkpoint()?;
             Err(e)
@@ -2456,6 +2521,8 @@ fn run_stages(
             current(c, tid)?;
         };
         if !truthy(at(&proof, "passed")?) {
+            // A failure on top of another ticket counts only once that one has landed.
+            settled(c, &t, slot)?;
             let state = if is(at(&proof, "state")?, "unavailable") {
                 "suspended"
             } else {
@@ -2512,6 +2579,7 @@ fn run_stages(
             )?;
             return Ok(py::merge(&t, json!({"code_review": review})));
         }
+        settled(c, &t, slot)?;
         // A release needs the project to stay where its own ticket left it.
         turn(c, &t, slot, &["staging"], false)?;
         if truthy(&get(
@@ -2557,20 +2625,22 @@ pub fn alive(pid: &Value) -> Result<bool, Error> {
         return Ok(true);
     }
     let e = std::io::Error::last_os_error();
-    if e.raw_os_error() == Some(libc::ESRCH) {
-        return Ok(false);
+    match e.raw_os_error() {
+        Some(libc::ESRCH) => Ok(false),
+        // Somebody else's process. After a restart it may only have the same number.
+        Some(libc::EPERM) => Ok(true),
+        _ => Err(py::os_error(&e)),
     }
-    Err(py::os_error(&e))
 }
 
 const CLOSED: &[&str] = &["completed", "cancelled", "rejected"];
 /// Seconds between two looks at whether it is this ticket's turn.
 const TURN: u64 = 5;
-const MOVED: &[&str] = &["stale_base", "nonlinear_release"];
+const MOVED: &[&str] = &["stale_base", "nonlinear_release", "stacked"];
 
 /// `working(x)`: whether a process works on this attempt by itself. One that waits for a person
 /// has none.
-fn working(x: &Value) -> Result<bool, Error> {
+pub fn working(x: &Value) -> Result<bool, Error> {
     Ok(eq(at(x, "state")?, &s("active"))
         && truthy(&get(x, "automatic")?)
         && alive(at(x, "driver")?)?)
@@ -2591,23 +2661,152 @@ fn ahead(
             c.admitted = Some(json!([candidate, "local"]));
             return Ok(false); // Its own check. Only check.run knows what to do about that.
         }
-        let place = check_where(c, t, None, None)?;
+        let place = check_where(c, t, None, None, None)?;
         if !truthy(&place) {
             return Ok(true);
         }
         // Holds for the check that follows in the same transaction.
         c.admitted = Some(json!([candidate, place]));
     }
+    let cand = need(c, "candidate", at(t, "candidate")?)?;
+    if !checks && super::delivery_stack::waits(c, &cand)? {
+        return Ok(true);
+    }
+    let mut below: Vec<Value> = Vec::new();
+    for x in super::delivery_stack::below(c, &cand)? {
+        below.push(at(&x, "id")?.clone());
+    }
     for x in c.all("attempt")? {
         if !eq(at(&x, "id")?, at(slot, "id")?) && working(&x)? {
             let other = need(c, "ticket", at(&x, "ticket")?)?;
-            if eq(at(&other, "project")?, at(t, "project")?) && one_of(at(&other, "state")?, states)
+            if eq(at(&other, "project")?, at(t, "project")?)
+                && one_of(at(&other, "state")?, states)
+                && !py::value::member(&below, &get(&other, "candidate")?)?
             {
                 return Ok(true);
             }
         }
     }
     Ok(false)
+}
+
+/// `plain(x)` of `stack`: no release, review, canary, experiment or lane of its own.
+fn plain(x: &Value) -> Result<bool, Error> {
+    for k in ["release_request", "review_target", "canary", "experiment", "lane_grant"] {
+        if truthy(&get(x, k)?) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `stack(c, t, slot)`: give up this candidate for one on top of what is being checked, if both
+/// checks have room. That one needs no second check when the other ticket lands.
+fn stack(c: &mut Store, t: &Value, slot: &Value) -> Result<(), Error> {
+    let cand = need(c, "candidate", at(t, "candidate")?)?;
+    let p = need(c, "project", at(t, "project")?)?;
+    if truthy(&get(&cand, "on")?)
+        || !plain(t)?
+        || truthy(&get(&p, "delivery_lane")?)
+        || super::delivery_rollout::enabled(at(&p, "policy")?)?
+        || !eq(&super::delivery::heads(&p)?, at(&cand, "bases")?)
+        || !movable(c, t, slot)?
+    {
+        return Ok(());
+    }
+    let mut others = Vec::new();
+    for x in c.all("attempt")? {
+        if eq(at(&x, "state")?, &s("active")) && !eq(at(&x, "ticket")?, at(t, "id")?) {
+            others.push(need(c, "ticket", at(&x, "ticket")?)?);
+        }
+    }
+    let pid = at(&p, "id")?;
+    let mut others: Vec<Value> = others
+        .into_iter()
+        .map(|x| Ok((eq(at(&x, "project")?, pid), x)))
+        .collect::<Result<Vec<_>, Error>>()?
+        .into_iter()
+        .filter_map(|(keep, x)| keep.then_some(x))
+        .collect();
+    for x in c.all("ticket")? {
+        if eq(at(&x, "project")?, pid)
+            && eq(at(&x, "state")?, &s("ready"))
+            && truthy(&get(&x, "on")?)
+            && !eq(at(&x, "id")?, at(t, "id")?)
+        {
+            others.push(x);
+        }
+    }
+    // Each carries one other ticket, so that they stay in one line.
+    let mut taken: Vec<Value> = Vec::new();
+    for x in &others {
+        let on = get(x, "on")?;
+        if truthy(&on) {
+            py::hashable(&on)?;
+            taken.push(on);
+        }
+    }
+    let mut top = Vec::new();
+    for x in &others {
+        if !plain(x)? {
+            continue;
+        }
+        let candidate = get(x, "candidate")?;
+        if truthy(&candidate)
+            && !py::value::member(&taken, &candidate)?
+            && record(c, "proof", &candidate)?.is_some_and(|v| truthy(&v))
+            && super::delivery_stack::standing(c, &candidate)?
+        {
+            top.push(x.clone());
+        }
+    }
+    if top.len() != 1 {
+        return Ok(());
+    }
+    let on = at(&top[0], "candidate")?.clone();
+    if !super::delivery_stack::apart(c, &on)? || !truthy(&check_where(c, t, None, None, Some(&on))?) {
+        return Ok(());
+    }
+    let mut moving = Error::new("stacked", id_of(at(&top[0], "id")?)?);
+    match agents_snapshot(c, t, slot) {
+        Ok(cp) => moving.checkpoint = Some(id_of(&cp)?),
+        // It still has its own candidate and waits with that.
+        Err(x) if py::is_error(&x) || py::raised(&x, "OSError") => return Ok(()),
+        Err(x) => return Err(x),
+    }
+    let tid = at(t, "id")?;
+    let latest = need(c, "ticket", tid)?;
+    put(c, "ticket", tid, &py::merge(&latest, json!({"on": on})), None)?;
+    Err(moving)
+}
+
+/// `settled(c, t, slot)`: wait for the tickets below this one, then make sure that what was
+/// checked is what would land.
+fn settled(c: &mut Store, t: &Value, slot: &Value) -> Result<(), Error> {
+    let cand = need(c, "candidate", at(t, "candidate")?)?;
+    if truthy(&get(&cand, "on")?) {
+        turn(c, t, slot, &[], false)?;
+        follow(c, t)?;
+        require(
+            super::delivery_stack::settle(c, &cand)?,
+            "stale_base",
+            "not what was checked",
+        )?;
+    }
+    Ok(())
+}
+
+/// `movable(c, t, slot)`: whether the finished draft of this ticket can go onto another base
+/// without another session.
+fn movable(c: &Store, t: &Value, slot: &Value) -> Result<bool, Error> {
+    Ok(one_of(at(t, "state")?, &["verifying", "integrating"])
+        && truthy(&get(slot, "automatic")?)
+        && !truthy(&get(t, "review_submission")?)
+        && !truthy(&get(t, "review_target")?)
+        && !record(c, "pr", at(t, "candidate")?)?.is_some_and(|v| truthy(&v))
+        && !truthy(&get(slot, "launching")?)
+        && eq(at(slot, "version")?, &get_or(t, "version", json!(0))?)
+        && eq(at(slot, "intent")?, &knowledge::pins(c, t, None)?))
 }
 
 /// `ends(x, at)`: when the lease ends, seen from `at`. Waiting for others uses none of it. An
@@ -2705,6 +2904,9 @@ fn turn(
     if !truthy(&get(slot, "automatic")?) || !ahead(c, t, slot, states, checks)? {
         return Ok(());
     }
+    if checks {
+        stack(c, t, slot)?;
+    }
     let sid = at(slot, "id")?;
     let x = need(c, "attempt", sid)?;
     put(
@@ -2731,6 +2933,9 @@ fn turn_wait(
         std::thread::sleep(std::time::Duration::from_secs(TURN));
         c.lock()?;
         current(c, at(t, "id")?)?;
+        if checks && ahead(c, t, slot, states, checks)? {
+            stack(c, t, slot)?;
+        }
     }
     Ok(())
 }
@@ -2739,6 +2944,9 @@ fn turn_wait(
 /// else landed first.
 fn follow(c: &Store, t: &Value) -> Result<(), Error> {
     let candidate = need(c, "candidate", at(t, "candidate")?)?;
+    if super::delivery_stack::waits(c, &candidate)? {
+        return Ok(());
+    }
     let heads = super::delivery::heads(&need(c, "project", at(t, "project")?)?)?;
     let Value::Object(bases) = at(&candidate, "bases")? else {
         return Err(Error::raised("AttributeError"));
@@ -2869,16 +3077,7 @@ pub fn interrupted(
         && !eq(at(slot, "intent")?, &knowledge::pins(c, t, None)?);
     // Something else landed first. The draft is still good and moves to the new base without
     // another session.
-    let moved = MOVED.contains(&code)
-        && truthy(checkpoint)
-        && one_of(at(t, "state")?, &["verifying", "integrating"])
-        && truthy(&get(slot, "automatic")?)
-        && !truthy(&get(t, "review_submission")?)
-        && !truthy(&get(t, "review_target")?)
-        && !record(c, "pr", at(t, "candidate")?)?.is_some_and(|v| truthy(&v))
-        && !truthy(&get(slot, "launching")?)
-        && eq(at(slot, "version")?, &get_or(t, "version", json!(0))?)
-        && eq(at(slot, "intent")?, &knowledge::pins(c, t, None)?);
+    let moved = MOVED.contains(&code) && truthy(checkpoint) && movable(c, t, slot)?;
     if !retry && !moved && !truthy(&get(slot, "launching")?) {
         return set_aside(c, t, slot, &s(code), json!({"checkpoint": checkpoint}));
     }
@@ -3019,11 +3218,8 @@ pub fn recover_checks(c: &mut Store) -> Result<(), Error> {
         if !valid {
             continue;
         }
-        match alive(&pid) {
-            Ok(true) => continue,
-            Ok(false) => {}
-            Err(e) if py::raised(&e, "PermissionError") => continue,
-            Err(e) => return Err(e),
+        if alive(&pid)? {
+            continue;
         }
         interrupt_check(c, &t, &slot, &s("driver_lost"))?;
     }
@@ -3036,6 +3232,36 @@ pub fn recover(c: &mut Store, drive: bool) -> Result<Vec<Value>, Error> {
     // Reconcile lost comparisons even when paused or dispatch has first use of the slot.
     economy_trials::reconcile_parents(c)?;
     let mut recovered = Vec::new();
+    let mut gone: Vec<(Value, Value)> = Vec::new();
+    if drive {
+        for x in c.all("attempt")? {
+            if eq(at(&x, "state")?, &s("active"))
+                && truthy(&get(&x, "automatic")?)
+                && !truthy(&get(&x, "launching")?)
+                && !alive(at(&x, "driver")?)?
+            {
+                let id = at(&x, "id")?.clone();
+                match gone.iter_mut().find(|(k, _)| eq(k, &id)) {
+                    Some(entry) => entry.1 = x,
+                    None => gone.push((id, x)),
+                }
+            }
+        }
+    }
+    // Of several, first end every check. Otherwise one ticket of a project waits for the check of
+    // another one, and that only ends when its own turn to recover comes.
+    if gone.len() > 1 {
+        for proof in checking(c, &json!(now()))? {
+            let id = get(&proof, "ticket")?;
+            let id = if truthy(&id) { id } else { s("") };
+            let t = record(c, "ticket", &id)?.unwrap_or_else(|| json!({}));
+            let attempt = get(&t, "attempt")?;
+            py::hashable(&attempt)?;
+            if let Some((_, x)) = gone.iter().find(|(k, _)| eq(k, &attempt)) {
+                interrupt_check(c, &t, x, &s("driver_lost"))?;
+            }
+        }
+    }
     for x in c.all("attempt")? {
         let x = need(c, "attempt", at(&x, "id")?)?; // Going on with one ticket lets other processes write.
         if !eq(at(&x, "state")?, &s("active")) {
@@ -3782,6 +4008,7 @@ fn tick(c: &mut Store) -> Result<Value, Error> {
         }
         ticket_start::resume(c)?;
         super::agent_limit::resume(c)?;
+        super::cut_off::resume(c)?;
         ticket_start::fill(c)?;
         // ticket_prepare.schedule and ticket_voice.schedule have nothing to do (`tick_routes`).
         let mut eligible = Vec::new();

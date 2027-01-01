@@ -135,11 +135,31 @@ fn read_fd(fd: RawFd, size: usize) -> std::io::Result<Vec<u8>> {
     }
 }
 
+/// Seconds. Less than this is a clock that was set right.
+pub const ASLEEP: f64 = 30.0;
+
+/// When `exchange` began, by both clocks.
+#[derive(Clone, Copy)]
+struct Began {
+    wall: f64,
+    monotonic: f64,
+}
+
+/// `over()`: the monotonic clock stands still while the machine sleeps. Then the run was cut
+/// off, and did not take too long. Nothing runs on another machine here (`away` is Python's).
+fn over(began: Began, end: f64) -> Error {
+    let at = monotonic();
+    if wall() - began.wall - (at - began.monotonic) < ASLEEP || at >= end {
+        return Error::new("agent_timeout", "");
+    }
+    Error::new("stale_attempt", "")
+}
+
 /// The drain loop of `exchange`, inside its `try`.
 fn drain(
     child: &mut Child,
     payload: &[u8],
-    end: f64,
+    (began, end): (Began, f64),
     deadline: &Value,
     cap: i128,
     s: &mut Streams,
@@ -152,7 +172,9 @@ fn drain(
     let mut data = payload;
     while stdin.is_some() || stdout.is_some() || stderr.is_some() {
         let left = (end - monotonic()).min(deadline - wall());
-        require(left > 0.0, "agent_timeout", "")?;
+        if left <= 0.0 {
+            return Err(over(began, end));
+        }
         let mut fds: Vec<libc::pollfd> = Vec::new();
         let mut which: Vec<u8> = Vec::new();
         if let Some(p) = &stdin {
@@ -230,7 +252,7 @@ fn drain(
     let left = (end - monotonic()).min(deadline - wall());
     match wait(child, left)? {
         Some(rc) => Ok(rc),
-        None => Err(Error::new("agent_timeout", "")),
+        None => Err(over(began, end)),
     }
 }
 
@@ -248,7 +270,8 @@ pub fn exchange(
     let named = name.filter(|n| !n.is_empty());
     let deadline = py::value::getitem(budget, "expires")?;
     let remaining = py::Num::of(py::value::getitem(budget, "remaining_seconds")?)?.float();
-    let end = monotonic() + remaining;
+    let began = Began { wall: wall(), monotonic: monotonic() };
+    let end = began.monotonic + remaining;
     let (program, args) = cmd
         .split_first()
         .ok_or_else(|| Error::raised("IndexError"))?;
@@ -281,7 +304,7 @@ pub fn exchange(
         out: Vec::new(),
         err: Vec::new(),
     };
-    let rc = match drain(&mut child, payload, end, deadline, cap, &mut streams) {
+    let rc = match drain(&mut child, payload, (began, end), deadline, cap, &mut streams) {
         Ok(rc) => rc,
         Err(e) => {
             if matches!(child.try_wait(), Ok(None)) {

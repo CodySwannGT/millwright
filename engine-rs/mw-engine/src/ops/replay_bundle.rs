@@ -219,6 +219,7 @@ fn binascii_error() -> Error {
         message: "Error".into(),
         exception: Some("Error".into()),
         next: None,
+        checkpoint: None,
     }
 }
 

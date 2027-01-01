@@ -202,10 +202,10 @@ pub fn repository(p: &Value, repo: &str) -> Result<Value, Error> {
 pub fn work_item(c: &mut Store, ticket: &Value, repo: &str) -> Result<String, Error> {
     let none = Value::Null;
     let external = get(ticket, "external", &none)?;
-    let (Some("github"), Some(external)) = (
-        get(ticket, "source", &none)?.as_str(),
-        external.as_str().map(str::to_string),
-    ) else {
+    // The factory's own issue, too.
+    let own = py::truthy(get(ticket, "own_issue", &none)?);
+    let github = get(ticket, "source", &none)? == "github";
+    let (true, Some(external)) = (github || own, external.as_str().map(str::to_string)) else {
         return Ok(String::new());
     };
     let project = item(ticket, "project")?.clone();
@@ -217,7 +217,7 @@ pub fn work_item(c: &mut Store, ticket: &Value, repo: &str) -> Result<String, Er
     let link = c.get("source", &key)?;
     let linked = match &link {
         Some(link) if py::truthy(link) => {
-            py::eq(&json!(key), get(ticket, "dedup", &none)?)
+            (own || py::eq(&json!(key), get(ticket, "dedup", &none)?))
                 && py::eq(item(link, "ticket")?, item(ticket, "id")?)
                 && item(link, "external")? == &json!(external)
                 && item(link, "route")? == &json!(ident)
@@ -1439,6 +1439,8 @@ pub fn binding(c: &mut Store, record: &Value) -> Result<Value, Error> {
 /// A tracker request on a route bound to a GitHub App.
 static LABEL_PATH: std::sync::LazyLock<crate::pylib::re::Regex> =
     std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/(\d+)/labels/([^/?#]+)"));
+static ISSUE_NUMBER: std::sync::LazyLock<crate::pylib::re::Regex> =
+    std::sync::LazyLock::new(|| crate::pylib::re::Regex::new(r"/issues/(\d+)"));
 static ONE_ISSUE: std::sync::LazyLock<crate::pylib::re::Regex> = std::sync::LazyLock::new(|| {
     crate::pylib::re::Regex::new(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?")
 });
@@ -1486,13 +1488,22 @@ pub fn tracker(
     require(
         item(route, "target")? == &json!(repository)
             && item(route, "origin")? == ORIGIN
-            && path.starts_with(&format!("{base}/")),
+            && (path == base || path.starts_with(&format!("{base}/"))),
         "github_target_changed",
         "",
     )?;
     let mut suffix = path[base.len()..].to_string();
     let label = get(&app, "label", &Value::Null)?.clone();
     let actions = item(&app, "actions")?;
+    if suffix.is_empty() {
+        // Whether everybody can read it.
+        require(
+            body.is_none() && matches!(method, None | Some("GET")) && has(actions, "issues")?,
+            "github_denied",
+            "",
+        )?;
+        return api(c, &app, "GET", "", &json!({"issues": "read"}), None);
+    }
     if method == Some("DELETE") {
         // A label that the factory put on this issue and wrote down before taking it off. Nothing
         // else can be deleted.
@@ -1541,6 +1552,33 @@ pub fn tracker(
             &json!({"issues": "write"}),
             None,
         );
+    }
+    if method == Some("PATCH") {
+        // Only an issue that the factory opened, and only once its work is done.
+        let one = ISSUE_NUMBER.fullmatch(&suffix);
+        require(
+            body.is_some_and(|b| py::eq(b, &super::ticket_issue::closed()))
+                && has(actions, "issues")?
+                && one.is_some(),
+            "github_denied",
+            "",
+        )?;
+        let number = one.map(|m| m.get(1).to_string()).unwrap_or_default();
+        let Value::String(rid) = item(route, "id")? else {
+            return Err(Error::raised("TypeError"));
+        };
+        let source = dig(&json!([item(route, "project")?, format!("{rid}/{number}")]))?;
+        let link = c.get("source", &source)?.unwrap_or_else(|| json!({}));
+        let ticket = get(&link, "ticket", &Value::Null)?;
+        let ticket = if py::truthy(ticket) { ticket.clone() } else { json!("") };
+        let t = c.get_value("ticket", &ticket)?.unwrap_or_else(|| json!({}));
+        require(
+            py::truthy(get(&t, "own_issue", &Value::Null)?)
+                && item(&t, "state")? == "completed",
+            "github_denied",
+            "",
+        )?;
+        return api(c, &app, "PATCH", &suffix, &json!({"issues": "write"}), body);
     }
     let Some(body) = body else {
         let one = ONE_ISSUE.fullmatch(&suffix).is_some();

@@ -495,7 +495,11 @@ fn prepare(c: &mut Store, a: &Value) -> Result<Value, Error> {
         return Ok(existing);
     }
     let started = monotonic();
-    let bases = heads(&p)?;
+    let below = super::delivery_stack::base(c, &t, &attempt_v)?;
+    let bases = match &below {
+        Some(on) => item(&c.need_value("candidate", on)?, "pins")?.clone(),
+        None => heads(&p)?,
+    };
     let chunked = has(a, "chunk_limit")?;
     if c.role == "worker" && !truthy(get(&t, "checkpoint")?) {
         // A rejected pull rolls back SQLite, but cannot roll back a Git worktree.
@@ -555,11 +559,19 @@ fn prepare(c: &mut Store, a: &Value) -> Result<Value, Error> {
         c,
         "workspace",
         &attempt_v,
-        json!({
-            "paths": paths, "source_limit": limit, "prepare_seconds": monotonic() - started,
-            "ticket": item(&t, "id")?, "project": item(&p, "id")?, "branch": branch,
-            "bases": bases, "metadata": metadata, "created": now(),
-        }),
+        {
+            let mut w = json!({
+                "paths": paths, "source_limit": limit, "prepare_seconds": monotonic() - started,
+                "ticket": item(&t, "id")?, "project": item(&p, "id")?, "branch": branch,
+                "bases": bases,
+            });
+            if let Some(on) = below {
+                w["on"] = on;
+            }
+            w["metadata"] = Value::Object(metadata);
+            w["created"] = json!(now());
+            w
+        },
         &Value::Null,
     )
 }
@@ -989,12 +1001,21 @@ fn commit(c: &mut Store, a: &Value) -> Result<Value, Error> {
         c,
         "candidate",
         &json!(cid),
-        json!({
-            "project": item(&t, "project")?, "ticket": item(&t, "id")?, "attempt": item(&w, "id")?,
-            "bases": bases, "pins": pins, "changed": changed,
+        {
+            let mut cand = json!({
+                "project": item(&t, "project")?, "ticket": item(&t, "id")?, "attempt": item(&w, "id")?,
+                "bases": bases,
+            });
+            if truthy(get(&w, "on")?) {
+                cand["on"] = item(&w, "on")?.clone();
+            }
+            cand["pins"] = pins;
+            cand["changed"] = Value::Object(changed);
             // A diagnostic for repeated trees. Never substitute it for a signed proof.
-            "source_tree": hashed(&Value::Object(trees))?, "created": now(),
-        }),
+            cand["source_tree"] = json!(hashed(&Value::Object(trees))?);
+            cand["created"] = json!(now());
+            cand
+        },
         &Value::Null,
     )?;
     let wid = record_id(item(&w, "id")?)?;
@@ -2466,16 +2487,12 @@ pub fn preflight(c: &mut Store, cand: &Value, review: bool) -> Result<Preflight,
         "",
     )?;
     validate_source(c, cand, &t, &p)?;
-    let (spec, manifest, history) = recipe(c, cand, &p, &t, review)?;
-    let key = hashed(&json!([
-        super::assurance::keyed(&spec)?,
-        manifest,
-        history,
-        get(&t, "design")?,
-        get(&t, "scenario")?,
-        get(&t, "dependencies")?,
-    ]))?;
-    Ok((t, p, spec, manifest, history, json!(key)))
+    // A landing goes by what is really there.
+    let assumed = if review { cand.clone() } else { json!({}) };
+    let (spec, manifest, history) =
+        super::delivery_stack::assumed(c, &assumed, |c| recipe(c, cand, &p, &t, review))?;
+    let key = super::delivery_stack::key(&t, &spec, &manifest, &history)?;
+    Ok((t, p, spec, manifest, history, key))
 }
 
 /// `report(c, candidate, key, landed)`: the stored passing proof for exactly this key, if it still
@@ -2801,7 +2818,7 @@ fn verify(c: &mut Store, a: &Value) -> Result<Value, Error> {
         }
         _ => None,
     };
-    let place = super::work::check_where(c, &t, Some(&json!(now())), admitted.as_ref())?;
+    let place = super::work::check_where(c, &t, Some(&json!(now())), admitted.as_ref(), None)?;
     require(truthy(&place), "ci_capacity", "")?;
     if !is(&place, "local") {
         // A check on another machine (reach.check). `run` routes those before any effect.
@@ -3064,7 +3081,10 @@ fn verify_steps(
     })();
     c.lock()?;
     let before = unlocked?;
-    require(same(&preflight(c, cand, true)?.5, key), "superseded", "")?;
+    let (t2, _, spec2, manifest2, history2, latest) = preflight(c, cand, true)?;
+    // A ticket below may have landed in the meantime, as foreseen.
+    let foreseen = super::delivery_stack::foreseen(c, cand, &t2, &spec2, &manifest2, &history2)?;
+    require(same(&latest, key) || same(&foreseen, key), "superseded", "")?;
     super::delivery_review::record(c, p, t, run)?;
     if all_passed(run)? {
         delivery_readiness_seal(c, run)?;
