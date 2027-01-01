@@ -5,7 +5,6 @@ import io
 import os
 from pathlib import Path
 import secrets
-import shutil
 import sqlite3
 import subprocess
 import sys
@@ -15,7 +14,7 @@ import threading
 import unittest
 from unittest.mock import patch
 
-from helper import ROOT
+from helper import ROOT, programs
 
 
 class Staging(unittest.TestCase):
@@ -363,7 +362,7 @@ class Staging(unittest.TestCase):
         self.assertEqual(self.invoke(dict(schema=1, op="list", args=dict(kind="backup")))["result"], [])
         self.closed()
 
-    @unittest.skipUnless(shutil.which("age-keygen"), "needs age")
+    @programs("age-keygen")
     def test_two_receivers_identical_archive_replay_and_restore(self):
         self.emulate_device()
         keys = [self.root / f"key{i}" for i in range(2)]

@@ -18,6 +18,8 @@ import agent_limit
 from core import Error, now, require, uid
 import delivery_checks
 import guardrail_answers as answers
+from guardrail_questions import MOMENTS
+import host_settings
 from standing import WATCH
 
 KIND = "guardrail_look"
@@ -49,7 +51,9 @@ offers to its own users does not show that the project uses it.
 - Look past the obvious file: workflows, scripts, hooks, settings, deployment, runbooks, agent
   instructions and the documents beside the code.
 - Some answers are settings where the code is hosted, such as required checks, secret scanning and
-  dependency alerts. Check them there if you are allowed to read them. Otherwise say `unknown`.
+  dependency alerts. `host` has what the factory read there for each repository. Trust it over what a file says
+  should be set. `unreadable` names settings it may not see and why. That never means they are off. Check those
+  there if you are allowed to read them. Otherwise say `unknown`. Never ask a person for a setting that `host` shows.
 
 A question can come with more. `leads` are places to start, not answers. `look_for` names things people here
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
@@ -81,6 +85,8 @@ question:
 - `evidence` is required for `covered` and `partial` and welcome on any other row. Give at most eight items, each the
   line that does the work, not a heading or a brace. `path` starts inside the repository.
   When `checks` lists a check that does the work, cite `{"kind": "check", "id": "..."}`.
+  For a setting listed in `host`, cite `{"kind": "host", "repo": "NAME", "setting": "merge.checks"}`. That a check
+  must pass says nothing about what it looks at. Cite the line or the check that does the work as well.
 - For a result, a settings page or a commit you read yourself, cite `{"kind": "run", "ref": "ADDRESS or COMMIT",
   "at": SECONDS, "until": SECONDS, "caught": "nothing"}`. Leave out anything in the address from `?` or `#` on.
   `at` is when it happened and `until` is when somebody should look again, at most 400 days after `at`, so
@@ -88,19 +94,30 @@ question:
   planted fault. A message that says it did is somebody's word, so say `nothing`.
 - Your evidence replaces what was there. To keep a result that is already listed and has `status` `holds`, cite
   `{"kind": "run", "ref": "..."}` with the same `ref`.
+- Say when the thing you cite runs: add `"runs": {"when": ["pull_request"], "stops": true, "skippable": false}` to
+  that piece of evidence. `when` has one or more of @MOMENTS@. `stops` says whether a finding stops the work or is
+  only reported, and `skippable` whether somebody can get past it. Leave out what you cannot tell. Give each place
+  its own evidence, such as a hook and a workflow that run the same scan. With `schedule` add `every_days`. A
+  schedule in a file does not show that it still runs. Look for a recent run, and say in `why` when you see none.
+- Judge whether that is in time for this need here, and say why. There is no time it has to run. A credential in a
+  public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
+  penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
+  catches the same thing, the answer is `partial`.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
-"""
+""".replace("@MOMENTS@", ", ".join(f"`{name}` ({text})" for name, text in MOMENTS.items()))
 
 
 ALONE = """\
 ## What you can reach
 
-Only this folder. `source/` has no history and no private files, and you cannot read settings or results
-elsewhere. Cite source, checks and results that are already listed, never a new `run` or what a vendor says.
-When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
+Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
+helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
+and no private files, and you cannot read settings or results elsewhere. Cite source, checks, settings in `host` and
+results that are already listed, never a new `run` or what a vendor says. When the answer would be somewhere else,
+say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -188,27 +205,28 @@ def look(c, p, a, state, view, alone=False):
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
         left_out, unread = export(p, pins, root)
-        look = uid()
+        look, settings = uid(), host_settings.current(c, p)
         questions = dict(
             look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
-            left_out=left_out, unread_repositories=unread)
+            left_out=left_out, unread_repositories=unread,
+            host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
                                          tried=tried,
-                                         asked=[q["id"] for q in asked],
+                                         asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
     return dict(look=held["look"], output=str(root), questions=len(asked), left_out=left_out,
                 unread_repositories=unread)
 
 
-def _follow(p, rows, old, new):
+def _follow(p, rows, old, new, saw):
     """Find cited lines again when the project moved on during the look. A changed line has to be read again."""
     places = set()
     for row in rows:
@@ -224,6 +242,8 @@ def _follow(p, rows, old, new):
     before, after = (answers._lines(p, pins, places)[0] if places else {} for pins in (old, new))
 
     def current(item):
+        if item["kind"] == "host":
+            return host_settings.seen(saw, item)
         repo, path, line = item.get("repo"), item.get("path"), item.get("line")
         if not isinstance(repo, str) or not isinstance(path, str) or type(line) is not int:
             return item
@@ -243,7 +263,9 @@ def _follow(p, rows, old, new):
 def _kept(item, known):
     """A result that is already recorded need not be copied out. Its address is enough."""
     name = "ref" if item.get("kind") == "run" else "note"
-    return next((k for k in known if k["kind"] == item.get("kind") and k[name] == item.get(name)), None)
+    found = next((k for k in known if k["kind"] == item.get("kind") and k[name] == item.get(name)), None)
+    # When it runs may have been unknown then, or may have changed since.
+    return found and dict(found, **({"runs": item["runs"]} if "runs" in item else {}))
 
 
 def _row(row, current, alone, known):
@@ -260,12 +282,13 @@ def _row(row, current, alone, known):
     require(not any(i.get("kind") == "statement" and i.get("from") != "vendor" for i in items), "person_only",
             "A report cannot say what a person said. Use guardrail.correct for that.")
     # A newer version may have recorded more about a result than this one takes back.
-    known = [{f: v for f, v in k.items() if f == "kind" or f in answers.EVIDENCE[k["kind"]]} for k in known
+    known = [{f: v for f, v in k.items() if f in ("kind", "runs") or f in answers.EVIDENCE[k["kind"]]} for k in known
              if k["kind"] == "run" or k["kind"] == "statement" and k["from"] == "vendor"]
     items = [alone and _kept(i, known) or ("at" not in i and _kept(i, known)) or i for i in items]
-    require(not alone or all(i.get("kind") in ("source", "check") or i in known for i in items), "not_seen_here",
-            "An agent that works alone can cite source, checks and results that are already recorded.")
-    return dict(given, evidence=[current(i) if i.get("kind") == "source" else i for i in items])
+    listed = all(i.get("kind") in ("source", "check", "host") or _kept(i, known) == i for i in items)
+    require(listed or not alone, "not_seen_here",
+            "An agent that works alone can cite source, checks, host settings and results that are already recorded.")
+    return dict(given, evidence=[current(i) if i.get("kind") in ("source", "host") else i for i in items])
 
 
 def _held(c, project):
@@ -317,7 +340,8 @@ def record(c, p, a, context, alone=False):
     names = [row["question"] if isinstance(row, dict) and isinstance(row.get("question"), str) else None
              for row in rows]
     count, done = Counter(names), dict(held["done"])
-    current = _follow(p, rows, held["pins"], answers._pins(p))
+    saw = host_settings.was(held["host"]) if "host" in held else host_settings.current(c, p)
+    current = _follow(p, rows, held["pins"], answers._pins(p), saw)
     recorded, refused, already = [], [], []
     for name, row in zip(names, rows):
         if name in held["done"]:
@@ -335,7 +359,7 @@ def record(c, p, a, context, alone=False):
                         "The question it replaces was answered since the look began.")
             given = _row(row, current, alone, known)
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
-                                              expected=held["expected"].get(name, 0)), context)
+                                              expected=held["expected"].get(name, 0)), context, saw)
             recorded.append(dict(question=name, state=saved["state"]))
             done[name] = saved["rev"]
         except Error as e:
@@ -436,7 +460,7 @@ def schedule(c):
     if w["due"] > now():
         return
     c.put(WATCH, w["id"], dict(w, due=now() + CHECK))
-    blocked = _attempt(c, _tidy, w["project"]) or _attempt(c, _start, w["project"])
+    blocked = attempt(c, _tidy, w["project"]) or attempt(c, _start, w["project"])
     w = c.get(WATCH, w["id"])
     if w and w.get("blocked") != blocked:
         c.put(WATCH, w["id"], dict(w, blocked=blocked))
@@ -444,7 +468,7 @@ def schedule(c):
             c.event("guardrail.deferred", w["project"], dict(reason=blocked))
 
 
-def _attempt(c, step, project):
+def attempt(c, step, project):
     """Take one step. A failure undoes only that step and is returned as the reason."""
     c.db.execute("SAVEPOINT guardrail_watch")
     try:
@@ -534,6 +558,7 @@ def examine(c, t, slot):
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
+        host_settings.refresh(c, p)
         begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
                      guardrails.coverage(c, p), alone=True)
         try:

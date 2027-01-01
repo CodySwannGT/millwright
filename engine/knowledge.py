@@ -88,6 +88,17 @@ def curate(c, kind, obj, root=None):
     return obj
 
 
+def own_page(c, p):
+    """Whether the page of this project is one that the factory wrote, now or earlier. What somebody edited is not."""
+    root = c.home / "intelligence"
+    page = root / safe(p["id"]) / "project" / (safe(p["id"]) + ".md")
+    if page.is_symlink() or not page.is_file() or git(root, "status", "--porcelain", "--", str(page.relative_to(root))):
+        return False
+    text = page.read_text()
+    rows = c.db.execute("select data from events where kind='project' and id=? order by seq desc", (p["id"],))
+    return any(body.get("project") and page_text("project", body) == text for row in rows if (body := json.loads(row["data"])["body"]))
+
+
 def rebuild(c, project):
     """Recreate lost derived pages and history without overwriting locally edited material."""
     require(c.role == "owner", "denied")
@@ -445,6 +456,7 @@ def search(c, a, *, at=None, given=None):
     idx = c.need("index", project)
     phrase = words(a["query"])
     terms = prose.telling(a["query"], words)
+    near = prose.forms(terms)  # They count as another name does: after the words that somebody used.
     limit = a.get("limit", 12)
     require(type(limit) is int and limit >= 0, "invalid_limit")
     limit = min(100, limit)
@@ -466,8 +478,8 @@ def search(c, a, *, at=None, given=None):
         if kind == "term" and f.get("aliases"):
             names = prose.telling(" ".join([f["id"], *f["aliases"]]), words)
             meaning = f.get("meaning", "")
-            if terms & names or terms.intersection(words(meaning).split()) or prose.named([meaning], terms):
-                aliases.setdefault(scope, set()).update(names)
+            if (terms | near) & names or (terms | near).intersection(words(meaning).split()) or prose.named([meaning], terms):
+                aliases.setdefault(scope, set(near)).update(names)
 
     def score(parts, expanded, decision=False):
         tokens = set(" ".join(parts).split())
@@ -479,12 +491,12 @@ def search(c, a, *, at=None, given=None):
 
     facts = []
     for kind, f, scope, parts in candidates:
-        rank = score(parts, aliases.get(scope, set()), kind == "decision")
+        rank = score(parts, aliases.get(scope, near), kind == "decision")
         if rank:
             facts.append(((*rank, kind, f["id"]), dict(type=kind, record=f)))
 
     sources = []
-    expanded = set().union(*aliases.values())
+    expanded = near.union(*aliases.values())
     documents, lines = [], []
     for r in index_rows.read(c, idx):
         (documents if r["kind"] == prose.KIND else lines).append(r)
@@ -552,6 +564,7 @@ def brief(c, t, role):
     import ticket_investigation
     import ticket_prepare
     import ticket_refinement
+    import trackers
     at = now()
     p = c.need("project", t["project"])
     investigation = ticket_investigation.current(c, p, t)
@@ -595,7 +608,7 @@ def brief(c, t, role):
                 "exclusions",
                 "value",
             )
-        },
+        } | ({"issue_from": name} if (name := trackers.opened_in(c, p, t)) else {}),
         intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
         pins=current_pins,
         **checkpoint_context.external_wait(c, t, current_pins),

@@ -313,6 +313,33 @@ class Voice(Case):
         self.speak(later=4000)
         self.assertEqual((len(self.notes["1"]), self.voice()["problem"], self.status()), (1, None, "Needs input"))
 
+    def test_a_new_title_does_not_stop_a_question_that_has_to_be_sent_again(self):
+        self.turn_on(tell=TELL)
+        self.answers = [dict(fill={}, ask=[ASK])]
+        self.new()
+        self.turn()
+        self.broken = "http_429"
+        self.speak()
+        self.broken = None
+        first = self.sent[-1][1]["variables"]["input"]["body"]
+        self.assertNotIn("Saturday hours", first)
+        self.issue("1", title="Opening hours")
+        self.sync()
+        self.speak(later=4000)
+        note, = self.notes["1"]
+        self.assertEqual((note["text"], self.voice()["problem"], self.voice()["asking"]), (first, None, None))
+
+    def test_reading_many_comments_counts_as_the_steps_it_takes(self):
+        self.asked()
+        t, rule = self.of("1"), self.c.need("ticket_start", "shop2")
+        route, steps = self.c.need("route", "tracker"), []
+        for more in (0, 150):
+            for _ in range(more):
+                self.note("1", "Seen", outside=True)
+            with patch.object(signals, "http", side_effect=self.reply):
+                steps.append(ticket_voice._one(self.c, t, rule, route))
+        self.assertEqual(steps, [1, 2])
+
     def test_a_move_that_failed_is_tried_again(self):
         self.turn_on(tell=TELL)
         self.answers = [dict(fill={}, ask=[ASK])]
@@ -762,6 +789,21 @@ class Voice(Case):
             self.c.call("start.set", dict(a, approve=plan["approve"]))
         self.assertEqual(caught.exception.code, "approval_changed")
 
+    def test_a_status_cannot_be_the_label_that_marks_the_factorys_issues(self):
+        self.set()
+        self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), github_app="gh"))
+        for label, tell, code in (("Factory", dict(person="factory"), "status_conflict"), ("factory", dict(person="Needs input"), None),
+                                  (None, dict(person="factory"), None)):
+            with self.subTest(label=label, tell=tell):
+                self.c.put("github_app", "gh", dict(label=label))
+                a = dict(project="shop2", tickets="everything", expected=self.c.need("ticket_start", "shop2")["rev"], tell=tell)
+                if code:
+                    with self.assertRaises(core.Error) as caught:
+                        self.c.call("start.set", a)
+                    self.assertEqual(caught.exception.code, code)
+                else:
+                    self.assertTrue(self.c.call("start.set", a)["approve"])
+
     def test_only_the_parts_the_owner_wants(self):
         self.asked(dict(person="Needs input"))
         self.assertEqual((self.notes, self.status()), ({}, "Needs input"))
@@ -889,17 +931,33 @@ class App(unittest.TestCase):
 
     def setUp(self):
         self.app = dict(id="gh", repository="team/project", label=None, actions=["sync", "issues"])
-        self.route = dict(id="gh", provider="github", github_app="gh", target="team/project", origin=github_app.ORIGIN, enabled=True)
+        self.route = dict(id="gh", project="shop", provider="github", github_app="gh", target="team/project", origin=github_app.ORIGIN, enabled=True)
         self.sent = []
         self.enterContext(patch.object(github_app, "binding", return_value=self.app))
         self.enterContext(patch.object(github_app, "api", side_effect=lambda c, app, method, path, rights, body=None:
                                        self.sent.append((method, path, rights, body)) or []))
 
     def move(self, name, said):
+        saved = {("ticket_voice", "MW-1"): dict(status=said), ("source", core.digest(["shop", "gh/7"])): dict(ticket="MW-1")}
+
         class C:
-            get = lambda *_: dict(status=said)
-            put = commit = lambda *_: None
-        ticket_voice._move(C(), dict(id="MW-1", project="shop"), self.route, "7", name, [])
+            get = lambda _, kind, key, other=None: saved.get((kind, key), other)
+            put = lambda _, kind, key, data, *rest: saved.update({(kind, key): data})
+            commit = lambda _: None
+        self.store = C()
+        ticket_voice._move(self.store, dict(id="MW-1", project="shop"), self.route, "7", name, [])
+        return saved[("ticket_voice", "MW-1")]
+
+    def test_only_a_label_of_the_factory_comes_off(self):
+        row = self.move("Needs input", "In Progress")
+        self.assertEqual((row["status"], row["leaving"]), ("Needs input", []))
+        for leaving, path in (([], "/issues/7/labels/In%20Progress"), (["In Progress"], "/issues/7/labels/urgent"),
+                              (["In Progress"], "/issues/8/labels/In%20Progress"), (["In Progress"], "/issues/7/labels/in%20progress")):
+            self.store.put("ticket_voice", "MW-1", dict(row, leaving=leaving))
+            with self.assertRaises(core.Error) as e:
+                signals.http(self.store, self.route, "/repos/team/project" + path, method="DELETE")
+            self.assertEqual(e.exception.code, "github_denied")
+        self.assertEqual(len(self.sent), 2)
 
     def test_labels_and_nothing_else(self):
         self.move("Needs input", "In Progress")
@@ -973,6 +1031,29 @@ class GitHub(Voice):
             self.speak(later=400)
         self.assertEqual((self.labels, self.notes), ({"1": []}, {}))
 
+    def test_a_label_that_could_not_be_taken_off_goes_later(self):
+        self.turn_on(tell=TELL)
+        self.new()
+        self.turn()
+        slot = self.c.call("claim", dict(ticket=self.of("1")["id"]))
+        self.losing("In Progress")  # It arrived, and nobody heard of it.
+        self.assertEqual((self.labels, self.voice()["status"] if "status" in self.voice() else None), ({"1": ["In Progress"]}, None))
+        work.finish(self.c, slot, "suspended", "checks_failed")
+        failing = [True]
+
+        def reply(c, r, path, body=None, key=None, method=None):
+            if method == "DELETE" and failing:
+                raise core.Error(failing.pop() and "http_502")
+            return self.reply(c, r, path, body, key, method)
+        self.offset += 4000
+        self.sync()
+        with patch.object(signals, "http", side_effect=reply):
+            ticket_voice.schedule(self.c)
+        self.assertEqual((failing, self.labels), ([], {"1": ["In Progress", "Needs input"]}))
+        self.labels["1"].remove("Needs input")  # Real labels are a set. This small tracker keeps a list.
+        self.speak(later=4000)
+        self.assertEqual((self.labels, self.voice()["leaving"]), ({"1": ["Needs input"]}, []))
+
     def test_who_counts_on_github(self):
         self.strangers(*(dict(author_association=a) for a in ("NONE", "CONTRIBUTOR", "FIRST_TIME_CONTRIBUTOR", "FIRST_TIMER", "MANNEQUIN", None)),
                        dict(user=dict(login="kim", type="Bot")), dict(user=None), dict(user=dict(login="kim")))
@@ -984,8 +1065,9 @@ def load_tests(loader, *_):
                                            "test_cancelled_work_takes_its_sign_back")),
                                *map(GitHub, ("test_github", "test_who_counts_on_github", "test_an_old_comment_changed_later_is_not_the_question",
                                              "test_cancelled_work_takes_its_sign_back", "test_issues_that_were_closed_long_ago_are_left_alone",
-                                             "test_an_issue_that_is_closed_while_work_runs_loses_the_sign")),
-                               App("test_labels_and_nothing_else"), App("test_a_comment_uses_the_operation_that_never_sends_twice")])
+                                             "test_an_issue_that_is_closed_while_work_runs_loses_the_sign",
+                                             "test_a_label_that_could_not_be_taken_off_goes_later")),
+                               App("test_labels_and_nothing_else"), App("test_only_a_label_of_the_factory_comes_off"), App("test_a_comment_uses_the_operation_that_never_sends_twice")])
 
 
 if __name__ == "__main__":

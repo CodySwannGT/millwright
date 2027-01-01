@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 from operations import TICKET_START as OPS
+from trackers import link
 
 KIND = "ticket_start"
 DAY = 86400
@@ -21,7 +22,7 @@ TRACKER = "tracker"  # On a ticket's own `hold`: its status in the tracker says 
 # These carry their own approval, or are not a change that somebody asked for.
 OWN_APPROVAL = ("instrument", "experiment", "consultation", "monitor", "release_request", "review_target",
                 "embedded_refresh", "lane_source", "lane_grant")
-FACTORY = ("mission.scan", "guardrail.choose", "assurance", "product verification")
+FACTORY = ("ticket.notice", "mission.scan", "guardrail.choose", "assurance", "product verification")
 NEXT = {
     "authorization": "ticket.revise with authorized, or let tickets start within limits with start.set",
     "start_unread": "the next complete read of the tracker",
@@ -103,10 +104,6 @@ def staffed(c, t):
     return dict(t, profiles=found) if found else t
 
 
-def link(c, t):
-    return c.get("source", digest([t["project"], t["external"]]), {}) if t.get("external") else {}
-
-
 def origin(c, t):
     if t.get("external"):
         return "outside" if link(c, t).get("seen", {}).get("outside") else "team"
@@ -150,7 +147,8 @@ def observe(rule, old, title, body_hash, fact, ours=lambda marks: False, closed=
             shut = now()
         if again and not placed and shut > edge:
             opened = now()
-    return dict(**({"placed": True} if placed else {}), **({"closed": shut} if shut else {}), **({"opened": opened} if opened else {}), names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
+    return dict(**({"placed": True} if placed else {}), **({"closed": shut} if shut else {}), **({"opened": opened} if opened else {}), **({"finished": True} if fact.get("finished") else {}),
+                names=names(rule), outside=fact["outside"], author=fact["author"] if fact["outside"] else None,
                 hold=bool(marks & set(rule["hold"])), chosen=chosen, default=default)
 
 
@@ -158,6 +156,14 @@ def first_read(c, rule, route):
     """Tickets that were there when a tracker was first read do not start by surprise."""
     if route not in rule["routes"]:
         c.put(KIND, rule["project"], dict(rule, routes=dict(rule["routes"], **{route: now()})), rule["rev"])
+
+
+def start_anew(c, project, routes):
+    """The next complete read of these lists counts as their first one."""
+    rule = c.get(KIND, project, {})
+    left = {ident: at for ident, at in rule.get("routes", {}).items() if ident not in routes}
+    if left != rule.get("routes", {}):
+        c.put(KIND, project, dict(rule, routes=left), rule["rev"])
 
 
 class Usage:
@@ -465,7 +471,7 @@ def configure(c, a):
                     f"{most['day_seconds']} seconds of work in 24 hours, {most['day_cash']} in cash." +
                     (" An agent fills in what a ticket leaves out." if rule.get("agent") else
                      " A ticket that leaves something out waits for somebody to add it.") +
-                    (" The factory writes on the tickets." if rule.get("tell") else ""))
+                    (" The factory writes on the tickets. Whoever can read a ticket can read that, too." if rule.get("tell") else ""))
     require(a["approve"] == approval, "approval_changed")
     saved = c.put(KIND, p["id"], full, a["expected"])
     if not rule["hold"]:  # Nobody reads the status for this any more.

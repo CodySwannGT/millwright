@@ -13,6 +13,7 @@ import ops
 import ticket_investigation
 import ticket_start
 import ticket_voice
+import trackers
 from core import Error, canonical, digest, now, require, safe
 from operations import SIGNALS as OPS
 
@@ -72,9 +73,13 @@ def plan(c, a):
         require(a.get("preference", "decisions") in ("decisions", "digest", "off"), "preference")
     if a.get("hosted"):
         require(
-            provider in TRACKERS and p.get("tracker", id) == id and "sync" in a["actions"],
+            provider in TRACKERS and "sync" in a["actions"],
             "authority_conflict",
         )
+        trackers.single(c, p, dict(id=id, provider=provider, origin=origin, target=target))
+    if "repo" in a:
+        require(provider in TRACKERS and a["repo"] in p["mirrors"], "route_repository",
+                "repo names the repository of this project that the issue list belongs to.")
     route = {
         k: a[k]
         for k in (
@@ -98,6 +103,7 @@ def plan(c, a):
             "service",
             "ticket",
             "thread",
+            "repo",
         )
         if k in a
     }
@@ -204,8 +210,11 @@ def http(c, r, path, body=None, key=None, method=None):
         raise Error("unavailable")
 
 
+FIXED = {"done", "fixed", "complete", "completed", "resolved", "closed", "released", "deployed", "shipped"}
+
+
 def tracked(c, r, *, facts=False):
-    """Every issue. With facts, also its status or labels and whether somebody outside the team opened it."""
+    """Every issue. With facts, also its status or labels, whether somebody outside opened it, and whether it was done."""
     provider = r["provider"]
     target = r["target"]
     cursor = None
@@ -235,7 +244,8 @@ def tracked(c, r, *, facts=False):
                         x["state"] == "closed",
                         0,
                         x.get("body") or "",
-                        *([dict(marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
+                        *([dict(finished=x["state"] == "closed" and x.get("state_reason") not in ("not_planned", "duplicate"),
+                                marks=[item["name"] for item in x["labels"]], author=(x.get("user") or {}).get("login"), default=False,
                                 outside=x.get("author_association") not in ("OWNER", "MEMBER", "COLLABORATOR"))]
                           if facts else []),
                     )
@@ -271,7 +281,7 @@ def tracked(c, r, *, facts=False):
                         state in ("completed", "canceled"),
                         5 - (x.get("priority") or 5),
                         x.get("description") or "",
-                        *([dict(marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
+                        *([dict(finished=state == "completed", marks=[x["state"]["name"]], author=None, outside=bool(x.get("externalUserCreator")),
                                 default=x["state"]["name"] == default)] if facts else []),
                     )
                 )
@@ -281,7 +291,7 @@ def tracked(c, r, *, facts=False):
         else:
             query = dict(
                 jql=f'project = "{target}" ORDER BY created ASC',
-                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter"] if facts else [])],
+                fields=["summary", "updated", "status", "priority", "description", *(["creator", "reporter", "resolution"] if facts else [])],
                 maxResults=100,
             )
             if cursor:
@@ -301,7 +311,11 @@ def tracked(c, r, *, facts=False):
                         state == "done",
                         -int((f.get("priority") or {}).get("id", 0)),
                         canonical(f.get("description")),
-                        *([dict(marks=[f["status"]["name"]], author=None, default=None,
+                        # "Won't Do" or "Canceled" says that somebody decided against it. Projects have names of their own, so an
+                        # unknown one counts as that too. Either of the two may be the only one that says it.
+                        *([dict(finished=state == "done" and {f["status"]["name"].casefold(),
+                                                              ((f.get("resolution") or {}).get("name") or "Done").casefold()} <= FIXED,
+                                marks=[f["status"]["name"]], author=None, default=None,
                                 outside=any((f.get(who) or {}).get("accountType") == "customer" for who in ("creator", "reporter")))]
                           if facts else []),
                     )
@@ -1266,7 +1280,7 @@ def chat(c, r, e):
             require(isinstance(external, str) and external, "hosted_issue_required",
                     "Create or select an issue in the hosted tracker and supply its route/ID.")
             link = c.get("source", digest([project["id"], external]))
-            require(link and link["route"] == project["tracker"], "pending_sync")
+            require(link and link["route"] in trackers.of(project), "pending_sync")
             return dict(ticket=link["ticket"], linked=True, authorized=False)
         t = c.call("ticket.submit", dict(project=r["project"], title=clean(x["title"]), source=r["provider"]))
         return dict(ticket=t["id"], authorized=False)
@@ -1431,7 +1445,7 @@ def handle(c, op, a):
             return r
         if r.get("hosted"):
             p = c.need("project", r["project"])
-            c.put("project", p["id"], dict(p, tracker=r["id"]))
+            trackers.save(c, p, trackers.joined(p, r["id"]))
         return save_route(c, r, a.get("expected", 0))
     if op == "integrations.status":
         return [dict(route=r, sync=c.get("sync", r["id"]), health=health(c, r)) for r in c.all("route")]
@@ -1440,6 +1454,7 @@ def handle(c, op, a):
         return dict(
             routes=[r for r in c.all("route") if r["project"] == p["id"]],
             tracker=p.get("tracker", "local"),
+            trackers=trackers.of(p),
             sources=c.call("ontology.search", dict(project=p["id"], query="webhook integration workflow"))[
                 "sources"
             ],
@@ -1460,8 +1475,11 @@ def handle(c, op, a):
     r = c.need("route", a.get("route", a.get("id")))
     if op == "integrations.remove":
         require(r.get("owned"), "not_owned")
+        ticket_start.start_anew(c, r["project"], {r["id"]})
         if r.get("hosted"):
             c.put("sync", r["id"], dict(complete=False, reason="disabled"))
+            p = c.need("project", r["project"])
+            trackers.save(c, p, trackers.without(p, r["id"]))
         return c.put("route", r["id"], dict(r, enabled=False), a["expected"])
     require(r["enabled"], "disabled")
     if op == "integrations.handoff":

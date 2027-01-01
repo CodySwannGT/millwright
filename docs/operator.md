@@ -31,7 +31,7 @@ Whoever runs a factory can see everything in it: the code, tickets and history o
 
 | What you have | What to set up |
 | --- | --- |
-| One product in several repositories, such as frontend, backend and infrastructure | One project with several repositories |
+| One product in several repositories, such as frontend, backend and infrastructure | One project with several repositories. Each can [keep its own issue list](factory-github.md#choose-the-primary-queues) |
 | Separate products, and the answer is yes for each of them | One factory with a project for each product |
 | Separate products, and the answer is no for one of them | A separate factory for that product |
 | Different clients | A separate factory for each client |
