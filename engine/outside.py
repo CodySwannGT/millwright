@@ -56,7 +56,7 @@ def _keys(c):
 
 def _ended(g):
     """For good. Somebody may also have switched it off with access.revoke, the only way in an older version."""
-    return not g["enabled"] or g.get("expires", now() + 1) <= now()
+    return not g["enabled"] or "expires" in g and g["expires"] <= now()
 
 
 def _named(c, name):
