@@ -158,6 +158,14 @@ def first_read(c, rule, route):
         c.put(KIND, rule["project"], dict(rule, routes=dict(rule["routes"], **{route: now()})), rule["rev"])
 
 
+def start_anew(c, project, routes):
+    """The next complete read of these lists counts as their first one."""
+    rule = c.get(KIND, project, {})
+    left = {ident: at for ident, at in rule.get("routes", {}).items() if ident not in routes}
+    if left != rule.get("routes", {}):
+        c.put(KIND, project, dict(rule, routes=left), rule["rev"])
+
+
 class Usage:
     """What started without a person in the last 24 hours. Read once for each scan of the queue."""
 

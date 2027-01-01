@@ -325,6 +325,23 @@ class AppBinding(unittest.TestCase):
         self.assertEqual((p["tracker"], "trackers" in p, c.need("route", "source")["hosted"]), ("other", False, False))
         self.assertEqual(self.page(), p)
 
+    def test_an_app_that_was_only_switched_off_goes_on_where_it_was(self):
+        c, routes = self.c, lambda: self.c.need("ticket_start", "shop")["routes"]
+        def setup(**fields):
+            cfg = dict(self.cfg, **fields)
+            c.call("github.setup", dict(cfg, approve=c.call("github.setup", cfg)["plan_sha256"]))
+        c.call("integrations.configure", dict(project="shop", id="other", provider="linear", origin="https://example.invalid",
+                                              consent=True, hosted=True, target="team", actions=["sync"]))
+        setup(hosted=True)
+        c.put("ticket_start", "shop", dict(project="shop", routes=dict(source=5, other=6)))
+        c.call("github.disable", dict(id="source", approve=c.call("github.disable", dict(id="source"))["plan_sha256"]))
+        setup()
+        self.assertEqual(routes(), dict(source=5, other=6))
+        # Taken out and back in is a new beginning, and only for this list.
+        setup(hosted=False)
+        setup(hosted=True)
+        self.assertEqual(routes(), dict(other=6))
+
     def test_turning_an_app_off_never_puts_its_list_back(self):
         """An older version may have dropped it, because it knows one list only."""
         c = self.c
