@@ -95,7 +95,9 @@ pub fn disk_free(path: &Path) -> Result<u64, Error> {
         if libc::statvfs(p.as_ptr(), &mut st) != 0 {
             return Err(last_os());
         }
-        Ok(u64::from(st.f_bavail) * st.f_frsize as u64)
+        // fsblkcnt_t is u32 on macOS and u64 on Linux.
+        #[allow(clippy::unnecessary_cast)]
+        Ok(st.f_bavail as u64 * st.f_frsize as u64)
     }
 }
 

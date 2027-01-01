@@ -235,7 +235,12 @@ fn append(buf: &mut Vec<u8>, name: &[u8], data: &[u8], mode: u32) {
 /// The initramfs `boot` builds from an initrd and the guest entry point.
 pub fn initramfs(initrd: Vec<u8>, entry: &[u8]) -> Vec<u8> {
     let mut buf = initrd;
-    append(&mut buf, b"mw-init", entry, libc::S_IFREG as u32 | 0o755);
+    append(
+        &mut buf,
+        b"mw-init",
+        entry,
+        crate::pylib::modes::S_IFREG | 0o755,
+    );
     append(&mut buf, b"TRAILER!!!", b"", 0);
     buf.resize(buf.len().div_ceil(512) * 512, 0);
     buf

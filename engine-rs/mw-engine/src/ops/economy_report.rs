@@ -189,16 +189,13 @@ fn nti(field: &[u8]) -> Result<u64, bool> {
         return Ok(n);
     }
     // Signs, underscores, a 0o prefix and other whitespace may be valid for `int(s, 8)`.
-    if trimmed
+    let maybe_valid = trimmed
         .iter()
         .any(|b| matches!(b, b'+' | b'-' | b'_' | b'o' | b'O') || !b.is_ascii_graphic())
         || field
             .iter()
-            .any(|b| (0x1c..=0x1f).contains(b) || *b == 0x0b)
-    {
-        return Err(false);
-    }
-    Err(true)
+            .any(|b| (0x1c..=0x1f).contains(b) || *b == 0x0b);
+    Err(!maybe_valid)
 }
 
 /// `TarInfo.frombuf` for one header block.

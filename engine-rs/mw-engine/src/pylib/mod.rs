@@ -6,6 +6,7 @@ pub mod casefold;
 pub mod decimal;
 pub mod gzip;
 pub mod json;
+pub mod modes;
 pub mod path;
 pub mod printable;
 pub mod random;

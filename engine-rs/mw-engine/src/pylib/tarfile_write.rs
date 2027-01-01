@@ -297,9 +297,9 @@ impl<'a> TarWriter<'a> {
             .unwrap_or(arcname.len());
         let arcname = arcname[start..].to_vec();
         let st = Stat::of(name)?;
-        let fmt = st.mode & libc::S_IFMT as u32;
+        let fmt = st.mode & crate::pylib::modes::S_IFMT;
         let mut linkname: Vec<u8> = Vec::new();
-        let kind = if fmt == libc::S_IFREG as u32 {
+        let kind = if fmt == crate::pylib::modes::S_IFREG {
             let inode = (st.ino, st.dev);
             match self.inodes.get(&inode) {
                 Some(first) if st.nlink > 1 && *first != arcname => {
@@ -313,20 +313,20 @@ impl<'a> TarWriter<'a> {
                     REGTYPE
                 }
             }
-        } else if fmt == libc::S_IFDIR as u32 {
+        } else if fmt == crate::pylib::modes::S_IFDIR {
             DIRTYPE
-        } else if fmt == libc::S_IFIFO as u32 {
+        } else if fmt == crate::pylib::modes::S_IFIFO {
             FIFOTYPE
-        } else if fmt == libc::S_IFLNK as u32 {
+        } else if fmt == crate::pylib::modes::S_IFLNK {
             linkname = std::fs::read_link(name)
                 .map_err(|e| os_error(&e))?
                 .as_os_str()
                 .as_bytes()
                 .to_vec();
             SYMTYPE
-        } else if fmt == libc::S_IFCHR as u32 {
+        } else if fmt == crate::pylib::modes::S_IFCHR {
             CHRTYPE
-        } else if fmt == libc::S_IFBLK as u32 {
+        } else if fmt == crate::pylib::modes::S_IFBLK {
             BLKTYPE
         } else {
             // A socket or another unsupported type: skipped silently.

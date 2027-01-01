@@ -60,16 +60,15 @@ pub fn drain_file(stream: &mut File, target: &mut dyn Write) -> Result<u64, Erro
 pub fn temporary_file(home: &Path) -> Result<File, Error> {
     #[cfg(target_os = "linux")]
     {
-        match OpenOptions::new()
+        // Any OSError falls back to a named file, as tempfile does.
+        if let Ok(f) = OpenOptions::new()
             .read(true)
             .write(true)
             .mode(0o600)
             .custom_flags(libc::O_TMPFILE | libc::O_EXCL | libc::O_CLOEXEC)
             .open(home)
         {
-            Ok(f) => return Ok(f),
-            // Any OSError falls back to a named file, as tempfile does.
-            Err(_) => {}
+            return Ok(f);
         }
     }
     let (file, name) = super::ops_writer::named_temporary(home, "tmp")?;

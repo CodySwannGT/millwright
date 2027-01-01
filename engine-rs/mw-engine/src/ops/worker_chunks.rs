@@ -301,7 +301,7 @@ pub fn source_file(paths: &Value, name: &str, executable: bool) -> Result<File, 
     #[allow(unsafe_code)]
     let file = unsafe { File::from_raw_fd(fd) };
     let info = file.metadata().map_err(|e| py::os_error(&e))?;
-    let regular = info.mode() & libc::S_IFMT as u32 == libc::S_IFREG as u32;
+    let regular = info.mode() & crate::pylib::modes::S_IFMT == crate::pylib::modes::S_IFREG;
     if !regular || info.nlink() != 1 || (info.mode() & 0o111 != 0) != executable {
         drop(file);
         return Err(Error::new("workspace_changed", ""));

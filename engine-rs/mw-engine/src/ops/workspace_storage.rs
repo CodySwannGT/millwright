@@ -187,7 +187,7 @@ impl Stat {
     }
 
     fn is_reg(&self) -> bool {
-        self.mode & libc::S_IFMT as u32 == libc::S_IFREG as u32
+        self.mode & crate::pylib::modes::S_IFMT == crate::pylib::modes::S_IFREG
     }
 
     fn executable(&self) -> bool {
@@ -479,7 +479,11 @@ pub fn matches(item: &str, expected: &Value, size: u64) -> Result<Stat, Error> {
         && meta.nlink == 1
         && meta.uid == getuid()
         && meta.size == size
-        && meta.mode & (libc::S_ISUID | libc::S_ISGID | libc::S_ISVTX) as u32 == 0
+        && meta.mode
+            & (crate::pylib::modes::S_ISUID
+                | crate::pylib::modes::S_ISGID
+                | crate::pylib::modes::S_ISVTX)
+            == 0
         && py::eq(&json!(meta.executable()), index(expected, 1)?);
     require(ok, "workspace_changed", "")?;
     let mut f = open_read(item, libc::O_NONBLOCK | libc::O_NOFOLLOW)?;
