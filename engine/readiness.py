@@ -4,6 +4,7 @@ from collections import Counter
 
 import blind_checks
 import delivery_readiness
+import guardrail_outcome
 import knowledge
 import machine_room
 import standing
@@ -252,6 +253,11 @@ def report(c, p, selected=None, observations=None, only=None):
                     import guardrails
                     covered = covered or guardrails.coverage(c, p)
                     cache[key] = guardrails.mission(covered, need["id"])
+                elif need["kind"] == "discovery" and guardrail_outcome.asked(c, p):
+                    import guardrails
+                    covered = covered or guardrails.coverage(c, p)
+                    found = guardrail_outcome.mission(covered)
+                    cache[key] = [found] if found else assess(c, p, need, observations)
                 else:
                     cache[key] = assess(c, p, need, observations)
             for observation in cache[key]:

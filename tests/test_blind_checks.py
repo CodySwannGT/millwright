@@ -150,6 +150,21 @@ class Blind(shared.Case):
                 self.adopt(MUTE, other)
                 self.assertEqual(self.run_it()["state"], "repair")
 
+    def test_any_other_reason_is_about_the_change(self):
+        proof = dict(tests=[dict(rule="look", state="inconclusive"), dict(rule="suite", state="passed")])
+        for reason, alone in ((None, True), ("incomplete_coverage", True), ("out_of_scope", False), ("failed", False)):
+            with self.subTest(reason=reason):
+                self.assertEqual(blind_checks.only(dict(proof, reason=reason), dict(checks=[MUTE, SUITE])), alone)
+
+    def test_a_trial_of_an_objective_ends_as_it_always_did(self):
+        """Nothing goes on with it by itself: the next trial is chosen anew."""
+        self.adopt(MUTE)
+        self.ticket("shop")
+        with patch.object(blind_checks, "only", side_effect=AssertionError("asked about a trial")), \
+                patch.object(work, "settled", lambda c, t, slot: t.update(experiment="e1")):
+            self.c.call("run", dict(ticket="shop-1"))
+        self.assertEqual(self.t("shop")["state"], "repair")
+
     def test_an_agent_repairs_what_such_a_check_does_find(self):
         """It names no case, so it cannot pass. It can still fail, and that is about the change."""
         self.adopt(dict(MUTE, argv=[*LOOK[:2], LOOK[2].replace("'new", "'newer")]))
