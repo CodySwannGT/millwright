@@ -1,6 +1,7 @@
 """Intersect funding constraints before routing by preference."""
 
 from core import require
+import agent_limit
 
 MODES = ("subscription-only", "local-only", "api-only", "subscription-preferred",
          "lowest-cost", "highest-quality", "fastest")
@@ -35,7 +36,7 @@ def rank(c, t, p, reasons):
         occupied = sum(x["state"] == "active" and x["route"]["profile"] == p["id"] for x in c.all("attempt"))
         if occupied >= p["concurrency"]:
             reasons.append("profile_capacity")
-    if p.get("id") in t.get("exhausted", {}) and t["exhausted"][p["id"]] == p["rev"]:
+    if agent_limit.until(c, p):
         reasons.append("quota")
     if p.get("resume"):
         prior = c.get("attempt", p.get("resume_attempt"), {})

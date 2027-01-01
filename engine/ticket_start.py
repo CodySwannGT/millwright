@@ -34,6 +34,8 @@ NEXT = {
     "start_chain": "an owner's approval for this ticket: too many tickets came out of one another",
     "start_day": "tomorrow's allowance, or a higher limit with start.set",
     "on_hold": "a different status in the tracker",
+    "agent_limit": "nothing. The agent used up its limit. It is tried again by itself, at most an hour later",
+    "agent_stuck": "a look at the agent. It says for more than a week that its limit is used up. Sign it in again or change it with profile.put",
     "no_agent": "an enrolled agent that may work on this project, with profile.put. A worker on another machine can take it as well",
 }
 
