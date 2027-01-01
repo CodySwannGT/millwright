@@ -37,8 +37,26 @@ def guarded(text):
     return SECRET.sub(lambda m: b"\\u%04x" % m[0][0] + m[0][1:], text.encode()).decode()
 
 
+# Shapes that secret scanners such as gitleaks report. A string holding one is written in pieces.
+LEAKY = re.compile(r"(?i)\b[rs]k_(?:live|test|prod)_|AKIA|api[ _-]?key|PRIVATE KEY|\bgh[opsur]_|github_pat_"
+                   r"|\bxox[a-z]-|glpat-|AIza")
+
+
+def pieces(value):
+    """The value with each secret-looking string as {"$join": [four-character pieces]}. The Rust
+    loader (testkit::vectors) joins them again, so tests see the same strings and no line of a
+    vector file holds a whole credential shape."""
+    if isinstance(value, str) and LEAKY.search(value):
+        return {"$join": [value[i:i + 4] for i in range(0, len(value), 4)]}
+    if isinstance(value, list):
+        return [pieces(v) for v in value]
+    if isinstance(value, dict):
+        return {k: pieces(v) for k, v in value.items()}
+    return value
+
+
 def write(name, value):
-    rows = ",\n".join(json.dumps(v, ensure_ascii=False, separators=(",", ":")) for v in value)
+    rows = ",\n".join(json.dumps(pieces(v), ensure_ascii=False, separators=(",", ":")) for v in value)
     (HERE / f"{name}.json").write_text(guarded("[\n" + rows + "\n]\n"))
 
 

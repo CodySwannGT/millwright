@@ -55,7 +55,7 @@ from core import canonical, digest
 import ops_retirement as r
 
 NOW = 1767000000
-KEY = "0123456789abcdef0123456789abcdef"
+KEY = "0123456789abcdef0123456789abcdef"  # gitleaks:allow synthetic retirement key ID
 OWNER = digest("new-owner-token")
 D, S = Path(sys.argv[1]), sys.argv[2]
 inst = D / "inst"
@@ -89,7 +89,7 @@ put(auth, OWNER if S != "writer-drift" else "someone else")
 fd = os.open(home, r.DIRECTORY)
 tree = r.inventory(fd)
 os.close(fd)
-m = dict(id=KEY, retain_until=NOW - 100, issued=NOW - 200, instance="inst-1", sha256=r.sha(export),
+m = dict(id=KEY, retain_until=NOW - 100, issued=NOW - 200, instance="inst-1", sha256=r.sha(export),  # gitleaks:allow synthetic
          home=digest(str(home)), authority=str(auth), prior=digest("old-owner-token"),
          root=r.identity(home.lstat()), tree=tree)
 if S == "retained":

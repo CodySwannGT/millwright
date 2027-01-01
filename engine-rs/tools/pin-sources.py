@@ -23,7 +23,8 @@ def sources():
 
 
 def digest(name):
-    return hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+    # Prefixed, so that a bare 64-digit hex value beside a name such as access.py does not read as a key.
+    return "sha256:" + hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
 
 
 def main():

@@ -52,14 +52,14 @@ for text in ANSWERS:
 
 PROSE = [
     "The password is kept in 1Password under Ops.", "password: hunter2abc", "Password = 'S3cretValue'",
-    "api key: AKIAabc123def", "API_KEY=abc123xyz", "token is abcdef1", "token is abcdef", "secret: vault:kv/app",
+    "api key: AKIAabc123def", "API_KEY=abc123xyz", "token is abcdef1", "token is abcdef", "secret: vault:kv/app",  # gitleaks:allow synthetic inputs
     "the signing key is in arn:aws:kms:1", "access key = ${ACCESS_KEY}", "pwd: <redacted>", "token: sha256-abc",
     "password for the admin user is Passw0rd!", "secret is base64-encoded", "password: at-rest-key1",
     "token = getToken(1)", "password is config/secrets/prod.yml", "token: 12-month", "token: 12-month-x9",
     "postgres://user:pa55word@db/app", "postgres://user:password@db", "https://user:${PASS}@host",
-    "redis://:x@cache", "Authorization: Bearer abcdefghijklmnop1234", "bearer abc", "sk_test_abcdefghijk1",
+    "redis://:x@cache", "Authorization: Bearer abcdefghijklmnop1234", "bearer abc", "sk_test_abcdefghijk1",  # gitleaks:allow synthetic inputs
     "eyJhbGciOiJIUzI1.eyJzdWIiOiIx", "ghp_" + "a" * 36, "AKIA" + "IOSFODNN7EXAMPLE", "xoxb-1234567890-abc",
-    "github_pat_" + "x" * 22, "glpat-abcdefghijklmnop", "AIza" + "b" * 31, "rk_live_abcdefghij",
+    "github_pat_" + "x" * 22, "glpat-abcdefghijklmnop", "AIza" + "b" * 31, "rk_live_abcdefghij",  # gitleaks:allow synthetic inputs
     "-----BEGIN " + "RSA PRIVATE KEY", "-----BEGIN PRIVATE KEY", "plain text", "", "   ", "a\0b", "tab\there",
     "bell\x07", "del\x7f", "c1\x85", "rtl\u202etext", "iso\u2066x", "tag\U000e0041", "zero\u200bwidth",
     "nl\nok", "cr\rok", "é" * 10, "x" * 1000, "x" * 1001, "é" * 500, "é" * 501, 5, None, ["a"],

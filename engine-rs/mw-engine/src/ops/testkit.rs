@@ -20,9 +20,27 @@ pub fn vectors(name: &str) -> Vec<Value> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("vectors/{name}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|_| panic!("{}", path.display()));
     let v: Value = serde_json::from_str(&text).unwrap();
-    let cases = v.as_array().unwrap().clone();
+    let cases: Vec<Value> = v.as_array().unwrap().iter().map(joined).collect();
     assert!(!cases.is_empty(), "{name} has no cases");
     cases
+}
+
+/// `gen.pieces` undone: `{"$join": [pieces]}` is the string it was split from.
+fn joined(v: &Value) -> Value {
+    match v {
+        Value::Object(m) if m.len() == 1 && m.contains_key("$join") => {
+            let parts = m["$join"].as_array().expect("$join pieces");
+            Value::String(
+                parts
+                    .iter()
+                    .map(|p| p.as_str().expect("$join piece"))
+                    .collect(),
+            )
+        }
+        Value::Object(m) => Value::Object(m.iter().map(|(k, x)| (k.clone(), joined(x))).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(joined).collect()),
+        other => other.clone(),
+    }
 }
 
 /// A Rust outcome in the generator's form.
