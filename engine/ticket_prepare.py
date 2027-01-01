@@ -17,6 +17,7 @@ import ticket_start
 from core import Error, canonical, digest, now, require
 
 KIND = "ticket_fill"
+BLOCKED = "ticket_fill_problem"
 GAPS = {"missing_value", "missing_scope", "missing_acceptance", "missing_outcome_input", "unverified_acceptance",
         "source_changed"}
 FIELDS = ("value", "scope", "acceptance", "verification", "instructions", "risk")
@@ -48,8 +49,9 @@ Describe only what was asked for. Leave out anything else you notice.
 3. Fill in only the fields listed in `fill_in`. What people wrote stays as it is. You find it under `known`. Only when
    `changed_since` is true and it does not fit the ticket any more, fill in that field anew as well. The factory then
    asks a person before it replaces anything. When `decisions` says that they want to keep it, leave it as it is.
-4. What the source, the ticket or `decisions` answers is not a question. If an answer there settles nothing, ask again
-   and say what is still open. When several answers would be fine and the choice is easy to change later, choose one
+4. What the source, the ticket or `decisions` answers is not a question. The same goes for what stands under "Decided"
+   in `_known.md`. That file lies beside this folder when the project has decisions, words or answers of its own.
+   If an answer settles nothing, ask again and say what is still open. When several answers would be fine and the choice is easy to change later, choose one
    and list it under `assumptions`.
 5. Ask only when a wrong guess would cost much or cannot be undone, or when only a person can know. Always recommend
    an answer.
@@ -150,24 +152,35 @@ def _open(c, project):
 
 
 def schedule(c):
-    """Queue at most one ticket for each project that has room for it."""
-    import work
+    """Queue at most one ticket for each project that has room for it. What fails in one project stops no other."""
+    import guardrail_look
 
     system = c.need("system", "instance")
     if not system["autonomous"] or system["paused"]:
         return
     for rule in c.all(ticket_start.KIND):
-        busy = False
-        if rule["tickets"] != "ask":
-            _settle(c, rule["project"])
-        for t in _open(c, rule["project"]):
-            if t.get("attempt") or t["state"] != "suspended" and approved(c, t):
-                busy = True
-            else:
-                _failed(c, t["consultation"], t["cause"] if t["state"] == "suspended" else None)
-                work.transition(c, t, "cancelled", "did not finish or is no longer needed", authorized=False)
-        if not busy and rule["tickets"] != "ask" and rule.get("agent") and standing.granted(c, rule["project"], rule["agent"]):
-            _start(c, c.need("project", rule["project"]), rule)
+        why = guardrail_look.attempt(c, lambda c, project: _next(c, project, rule), rule["project"])
+        before = c.get(BLOCKED, rule["project"], {})
+        if before.get("why") != why:  # Said once. start.show has it until it is over.
+            c.put(BLOCKED, rule["project"], dict(why=why), before.get("rev", 0))
+            if why:
+                c.event("prepare.deferred", rule["project"], dict(reason=why))
+
+
+def _next(c, project, rule):
+    import work
+
+    busy = False
+    if rule["tickets"] != "ask":
+        _settle(c, project)
+    for t in _open(c, project):
+        if t.get("attempt") or t["state"] != "suspended" and approved(c, t):
+            busy = True
+        else:
+            _failed(c, t["consultation"], t["cause"] if t["state"] == "suspended" else None)
+            work.transition(c, t, "cancelled", "did not finish or is no longer needed", authorized=False)
+    if not busy and rule["tickets"] != "ask" and rule.get("agent") and standing.granted(c, project, rule["agent"]):
+        _start(c, c.need("project", project), rule)
 
 
 def _failed(c, given, why):
@@ -486,5 +499,6 @@ def summary(c, project):
     counts = {}
     for r in rows:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
-    return dict(counts=counts, need_a_person=[dict(ticket=r["id"], why=r["why"], tries=r["runs"]) for r in rows
+    blocked = c.get(BLOCKED, project, {}).get("why")
+    return dict(**({"problem": blocked} if blocked else {}), counts=counts, need_a_person=[dict(ticket=r["id"], why=r["why"], tries=r["runs"]) for r in rows
                                              if r["state"] == "failed"][:20])

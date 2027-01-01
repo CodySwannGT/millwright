@@ -9,7 +9,8 @@ import test_ticket_prepare as prepare
 PREPARER = """import json, pathlib, sys
 data = json.load(sys.stdin)
 here = pathlib.Path("prepare")
-assert data["role"] == "foreman" and list(pathlib.Path().iterdir()) == [here]
+assert data["role"] == "foreman" and sorted(map(str, pathlib.Path().iterdir())) == ["_known.md", "prepare"]
+assert "late opening" in pathlib.Path("_known.md").read_text() and "`_known.md`" in (here / "README.md").read_text()
 given = json.loads((here / "ticket.json").read_text())
 assert "report.json" in (here / "README.md").read_text() and "Friday" in (here / "source/site/hours.html").read_text()
 assert "Saturday is missing" in given["text"], given
@@ -50,6 +51,7 @@ class Prepared(prepare.Case):
             argv=["python3", "-ISc", *argv], expires=shared.core.now() + 10**6, expected=self.c.get("profile", key, {}).get("rev", 0)))
 
     def test_a_sentence_in_the_tracker_is_filled_in_and_done_in_two_containers(self):
+        self.c.call("ontology.put", dict(project="shop2", id="late opening", scope="shop", aliases=[], meaning="After six in the evening", source="Plan"))
         self.agent("reader", "foreman", PREPARER, json.dumps(prepare.FILL))
         self.agent("writer", "implementation", shared.AGENT)
         self.turn_on(agent=dict(profile="reader", revision=2, until=shared.core.now() + 10**5, seconds=600))
