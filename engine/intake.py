@@ -318,7 +318,7 @@ def _lost(c, p, record, pins, places):
             gone.append(dict(kind="repository", repo=name.partition("/")[0], status="unavailable"))
         for item in row["sources"]:
             if item["kind"] == "source":
-                now_ = evidence._observe(item, pins, lines, (), {}, ())
+                now_ = evidence._observe(item, pins, lines, (), {}, (), {})
                 if now_["status"] == "holds":
                     continue
                 cites = item["repo"] + "/" + item["path"]
