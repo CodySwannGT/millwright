@@ -31,7 +31,7 @@ from mcp_stdio import Server, encode, error, result, tool, unique_object
 
 # A ticket of 20,000 signs fits however they are written. Nobody gets all the places: one caller and one key have a share.
 LARGEST, SKIP = 1 << 18, 1 << 22
-AT_ONCE, FROM_ONE, WORKING, FOR_ONE, EACH_MINUTE, PATIENCE, AT_MOST = 64, 16, 8, 4, 60, 20, 90
+AT_ONCE, FROM_ONE, WORKING, FOR_ONE, EACH_MINUTE, PATIENCE, AT_MOST, PIECES = 64, 16, 8, 4, 60, 20, 90, 4096
 KEY = re.compile(r"[Bb][Ee][Aa][Rr][Ee][Rr] +(outside:[0-9a-f]{64})")
 STATUS = dict(UNAUTHENTICATED=401, denied=403, too_large=413, rate_limited=429, too_many_tickets=429, controller_unavailable=503)
 # What the factory says about its own inner state is no business of a place outside.
@@ -80,23 +80,27 @@ class Limit:
     """How much one key may ask: so many requests in a minute, and a few at the same time."""
 
     def __init__(self):
-        self.lock, self.seen, self.busy = threading.Lock(), {}, {}
+        self.free, self.seen, self.busy = threading.Condition(), {}, Counter()
 
     @contextlib.contextmanager
     def turn(self, key):
-        with self.lock:
+        with self.free:
             row = self.seen.setdefault(key, deque())
             while row and row[0] <= time.monotonic() - 60:
                 row.popleft()
-            if len(row) >= EACH_MINUTE or self.busy.get(key, 0) >= FOR_ONE:
+            if len(row) >= EACH_MINUTE:
                 raise Refused("rate_limited", "Too many requests. Try again in a minute.")
             row.append(time.monotonic())
-            self.busy[key] = self.busy.get(key, 0) + 1
+            # Agents often ask several things at once. The next ones wait for their turn.
+            if not self.free.wait_for(lambda: self.busy[key] < FOR_ONE, PATIENCE):
+                raise Refused("rate_limited", "This place asks too much at the same time. Ask fewer things at once.")
+            self.busy[key] += 1
         try:
             yield
         finally:
-            with self.lock:
+            with self.free:
                 self.busy[key] -= 1
+                self.free.notify_all()
 
 
 class Factory:
@@ -114,7 +118,7 @@ class Factory:
         except sqlite3.Error:
             raise Refused("controller_unavailable", "The factory does not answer now.") from None
         found = json.loads(row[0]) if row else {}
-        if not found.get("outside") or found.get("expires", time.time() + 1) <= time.time():
+        if not found.get("outside") or not found["enabled"] or found.get("expires", time.time() + 1) <= time.time():
             raise Refused("UNAUTHENTICATED", "This key is not known here, or it has ended.")
         return mark
 
@@ -215,7 +219,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _chunks(self):
         """The length of each piece, for senders that do not know the whole length before."""
-        while True:
+        for _ in range(PIECES):
             size = re.fullmatch(rb"([0-9a-fA-F]{1,8})[ \t]*(?:;[^\r\n]*)?\r?\n", self.rfile.readline(1000))
             if not size:
                 raise Refused("invalid_request", "The body is not written in pieces as announced.")
@@ -227,10 +231,17 @@ class Handler(BaseHTTPRequestHandler):
             yield int(size[1], 16)
             if self.rfile.readline(3) not in (b"\r\n", b"\n"):
                 raise Refused("invalid_request", "The body is not written in pieces as announced.")
+        raise Refused("too_large", f"The body may have up to {PIECES} pieces.")
+
+    @staticmethod
+    def _read(data):
+        """Half an emoji, where somebody cut a text, becomes a question mark. The factory could not store it."""
+        found = json.loads(data.decode(), object_pairs_hook=unique_object)
+        return json.loads(json.dumps(found, ensure_ascii=False).encode(errors="replace"))
 
     def _json(self, data):
         try:
-            found = json.loads(data.decode(), object_pairs_hook=unique_object)
+            found = self._read(data)
         except (ValueError, RecursionError):
             found = None
         if not isinstance(found, dict):
@@ -240,7 +251,7 @@ class Handler(BaseHTTPRequestHandler):
     def _mcp(self, key, data):
         """One message, one answer. Nothing is kept between requests, so any number of clients can use the same key."""
         try:
-            message = json.loads(data.decode(), object_pairs_hook=unique_object)
+            message = self._read(data)
         except (ValueError, RecursionError):
             return self._send(400, error(-32700, "Parse error"))
         if not isinstance(message, dict) or message.get("jsonrpc") != "2.0" or not isinstance(message.get("method"), str) \
@@ -343,7 +354,7 @@ def caller(text):
 
 
 class Door(ThreadingHTTPServer):
-    daemon_threads, allow_reuse_address = True, True
+    daemon_threads, allow_reuse_address, request_queue_size = True, True, AT_ONCE
 
     def __init__(self, address, factory, *, release, origins=(), tls=None):
         self.factory, self.release, self.origins = factory, release, set(origins)
@@ -389,8 +400,8 @@ class Door(ThreadingHTTPServer):
         # A caller that sends a byte now and then would otherwise keep its place for ever.
         end = threading.Timer(AT_MOST, self._end, [request])
         end.daemon = True
-        end.start()
         try:
+            end.start()
             super().process_request_thread(request, address)
         finally:
             end.cancel()

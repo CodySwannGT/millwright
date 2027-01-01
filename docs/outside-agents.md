@@ -90,7 +90,7 @@ After a restore from a backup there are no keys. Make new ones. An older version
 
 - The factory decides about every request anew. The door holds no rights of its own.
 - A key that nobody gave out is refused at the door. Guessing starts no work in the factory and takes no turn from those who have a key.
-- 60 requests a minute for each key, and 4 at the same time. One caller from elsewhere gets 16 of the 64 connections, and each ends after 90 seconds.
+- 60 requests a minute for each key. 4 run at the same time, and the next ones wait for their turn. One caller from elsewhere gets 16 of the 64 connections, and each ends after 90 seconds. Behind a tunnel or a proxy all callers look the same to the door, so limit connections there.
 - Questions read beside the factory's own work and never hold it up.
 - Requests from a web page are refused unless you name the page with `--origin`. Everybody who opens that page can find the key in it, so do that only for a page of your own.
 - It writes no log of keys, questions or answers. `outside.list` shows when a key was last used.
