@@ -21,7 +21,7 @@ ASK = ("disagreement", "expired", "new_risk")
 
 def identity(item):
     """What stays the same when the same evidence is cited again. Another date is not another finding."""
-    return digest([item.get(k) for k in _IDENTITY])
+    return digest([item.get(k) for k in _IDENTITY] + ([item["setting"]] if item["kind"] == "host" else []))
 
 
 def _statements(record):

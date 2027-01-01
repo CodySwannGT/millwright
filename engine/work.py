@@ -1481,6 +1481,8 @@ def handle(c, op, a):
             readiness.schedule(c)
             import guardrail_look
             guardrail_look.schedule(c)
+            import host_settings
+            host_settings.schedule(c)
             import delivery
             import delivery_rollout
             # Recovery of exposure must not wait for a qualified dispatch worker.
