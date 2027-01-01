@@ -386,8 +386,12 @@ def investigate(c, policy, deep):
             if sync and not sync.get("complete"):
                 alerts.append(["sync_incomplete", route["id"]])
     for r in c.all("objective_reading"):
-        if r["state"] != "complete" and c.get("objective", r["id"], {}).get("rev") == r["revision"]:
+        if c.get("objective", r["id"], {}).get("rev") != r["revision"]:
+            continue
+        if r["state"] != "complete":
             alerts.append(["observation_" + r["state"], r["id"], *([r["reason"]] if "reason" in r else [])])
+        if "newest_could_not_start" in r:
+            alerts.append(["newest_could_not_start", r["id"], r["newest_could_not_start"]])
     for r in c.all("attempt"):
         if r.get("state") == "active":
             worker = c.get("worker", r["worker"], {})

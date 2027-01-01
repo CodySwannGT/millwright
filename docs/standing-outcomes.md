@@ -38,7 +38,7 @@ print(json.dumps(dict(id="booking",revision=1,events=events)))
 PY
 ```
 
-An adapter can add `observation` to say how reading the source went: `{"state":"complete"}`, `{"state":"gap","after":ID,"before":ID}`, or `{"state":"failed","reason":CODE}` with no events. `health` shows the last two, so a source that cannot be read does not look like a quiet one.
+An adapter can add `observation` to say how reading the source went: `{"state":"complete"}`, `{"state":"gap","after":ID,"before":ID}`, or `{"state":"failed","reason":CODE}` with no events. The first two can carry `newest_could_not_start` with the ID of the newest run when it failed before it did anything. `health` shows that, a gap and a failure, so a source that cannot be read does not look like a quiet one.
 
 Reusing the same event ID with changed contents fails the whole batch. New source data reconciles the affected objective immediately. A running controller also revisits due projects on scheduler ticks. These checks evaluate local evidence. Connect an approved producer for new events or invoke the adapter from an existing trusted operator routine. No credentials travel to a worker.
 

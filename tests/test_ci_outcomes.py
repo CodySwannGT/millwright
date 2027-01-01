@@ -62,7 +62,7 @@ class Pages:
 class Observations(unittest.TestCase):
     def test_reject_empty_partial_or_ambiguous_attempts(self):
         cases = [
-            ([], "run_without_jobs"), ([job(5, 50, 0, "skipped")], "run_without_timed_jobs"),
+            ([job(5, 50, 0, "skipped")], "run_without_timed_jobs"),
             ([job(5, 50, 10)], "missing_failed_job"), ([job(5, 50, -1)], "invalid_job_timing"),
             ([job(5, 50, 10, "timed_out", completed_at=None)], "invalid_github_timestamp"),
             ([job(5, 50, 10, status="in_progress")], "invalid_or_incomplete_job"),
@@ -76,6 +76,12 @@ class Observations(unittest.TestCase):
             pages = Pages()
             pages.jobs[5] = rows
             with self.subTest(reason=reason), self.assertRaisesRegex(ci.Invalid, reason):
+                ci.sample(args(), o, {}, pages)
+        for conclusion in ("success", "timed_out", "neutral"):
+            pages = Pages()
+            next(r for r in pages.runs if r["id"] == 5).update(conclusion=conclusion)
+            pages.jobs[5] = []
+            with self.subTest(conclusion), self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
                 ci.sample(args(), o, {}, pages)
         pages = Pages()
         pages.truncated = 1
@@ -121,8 +127,8 @@ class Observations(unittest.TestCase):
         pages.truncated = 1
         with self.assertRaisesRegex(ci.Invalid, "incomplete_job_page"):
             ci.sample(args(limit=3), o, {}, pages)
-        # Every other conclusion still needs its jobs.
-        for conclusion in ("success", "failure", "timed_out", "skipped", "neutral"):
+        # Whatever did run still needs its jobs. A failure without one could not start, which has its own test.
+        for conclusion in ("success", "timed_out", "skipped", "neutral"):
             pages = Pages()
             pages.runs.insert(1, run(6, conclusion=conclusion))
             pages.jobs[6] = []
@@ -217,6 +223,7 @@ class Observations(unittest.TestCase):
                     baseline=90, target=60, guardrails={"failed": 0}, privacy="scoped", stop="failure",
                     freshness=604800, standing=dict(seconds=604800, statistic="p95"))
         f("objective.set", **spec)
+        f.spec = spec
         return f
 
     def test_private_controller_preview_retry_and_discontinuity(self):
@@ -381,7 +388,7 @@ class Observations(unittest.TestCase):
             return ci.observe(args(**dict(dict(limit=30, lookback=1000, record=True), **kw)), fetch)
 
         def alerts():
-            return [a for a in f("health")["alerts"] if a[0].startswith("observation_")]
+            return [a for a in f("health")["alerts"] if a[0].startswith(("observation_", "newest_could"))]
         return SimpleNamespace(f=f, pages=pages, add=add, asked=asked, fetch=fetch, observe=observe, alerts=alerts)
 
     def test_every_run_since_the_last_recorded_one_is_read_over_several_pages(self):
@@ -460,15 +467,76 @@ class Observations(unittest.TestCase):
 
     def test_a_run_that_never_ran_stops_nothing(self):
         h = self.history(30)
-        for i, conclusion in ((28, "action_required"), (27, "startup_failure"), (26, "stale")):
+        for i, conclusion in ((28, "action_required"), (26, "stale")):
             h.pages.runs[i - 1].update(conclusion=conclusion)
             h.pages.jobs[i] = []
         report = h.observe()
-        self.assertEqual((report["recorded"], report["jobs"], report["excluded"]["never_ran"], report["failed"]), (True, 27, 3, 0))
+        self.assertEqual((report["recorded"], report["jobs"], report["excluded"]["never_ran"], report["failed"]), (True, 28, 2, 0))
         h.add(31)
         h.pages.jobs[31] = []  # One that succeeded did run.
         with self.assertRaisesRegex(ci.Invalid, "run_without_jobs"):
             h.observe()
+
+    def test_a_run_that_could_not_start_is_shown_until_one_starts_again(self):
+        h = self.history(30)
+
+        def broken(i, conclusion):
+            h.add(i)
+            h.pages.runs[i - 1].update(conclusion=conclusion)
+            h.pages.jobs[i] = []
+        # GitHub says it in two ways. Both mean that not one job began.
+        for i, conclusion in ((31, "startup_failure"), (33, "failure")):
+            with self.subTest(conclusion):
+                broken(i, conclusion)
+                broken(i + 1, "action_required")  # This one says nothing about it.
+                report = h.observe()
+                self.assertEqual((report["recorded"], report["excluded"]["could_not_start"], report["newest_could_not_start"]),
+                                 (True, (i - 29) // 2, i))
+                self.assertEqual(h.alerts(), [["newest_could_not_start", "speed", i]])
+                # It has no duration. As a measurement it would leave the objective without a result for its whole window.
+                self.assertEqual((report["outcome"]["state"], report["outcome"]["guards"]), ("measured", {"failed": 0}))
+        h.add(35)
+        report = h.observe()
+        self.assertNotIn("newest_could_not_start", report)
+        self.assertEqual((report["excluded"]["could_not_start"], h.alerts()), (2, []))
+        # A gap does not hide it.
+        broken(400, "startup_failure")
+        h.observe(lookback=100)
+        self.assertEqual(h.alerts(), [["observation_gap", "speed"], ["newest_could_not_start", "speed", 400]])
+        self.assertEqual(h.f("objective.result", id="speed")["observation"]["newest_could_not_start"], 400)
+
+    def test_a_page_that_stays_short_is_not_taken_for_everything(self):
+        h = self.history(30)
+        h.observe()
+        h.add(280)
+
+        def short(path, kind, limit, *, fields):
+            part, more = h.fetch(path, kind, limit, fields=fields)
+            return (part[:-10], more + 10) if "&page=2" in path else (part, more)
+        with self.assertRaisesRegex(ci.Invalid, "ci_runs_changed_while_reading"):
+            h.observe(short)
+        self.assertEqual(h.observe()["runs"], 251)
+
+    def test_a_run_from_the_same_second_as_the_recorded_one_is_still_read(self):
+        h = self.history(40)
+        h.observe()
+        h.add(42)
+        gone = h.pages.runs.pop(39)
+        h.pages.runs[39].update(created_at=gone["created_at"])
+        report = h.observe(limit=1)
+        self.assertEqual((report["gap"], report["runs"], report["cached_attempts"]), (False, 2, 0))  # 42 and 41.
+
+    def test_what_was_said_about_an_older_objective_is_not_shown_any_more(self):
+        h = self.history(30)
+        h.observe()
+        h.add(31)
+        h.pages.jobs[31] = []
+        with self.assertRaises(ci.Invalid):
+            h.observe()
+        self.assertEqual([a[0] for a in h.alerts()], ["observation_failed"])
+        h.f("objective.set", **dict(h.f.spec, target=50, expected=1))
+        self.assertEqual(h.alerts(), [])
+        self.assertNotIn("observation", h.f("objective.result", id="speed"))
 
     def test_a_reading_that_fails_is_shown_and_keeps_what_it_read(self):
         h = self.history(30)
@@ -491,8 +559,12 @@ class Observations(unittest.TestCase):
         self.assertEqual((report["recorded"], report["gap"], len(h.pages.calls)), (True, False, 5))  # 31 to 35. The rest was kept.
         self.assertEqual(h.alerts(), [])
         # What is said about a reading has to fit it.
+        event = dict(id="one-more", subject="one-more", release="one-more", source=SOURCE, cohort="ci", kind="failed",
+                     amount=1, at=int(time.time()) - 60)
         for seen, events in ((dict(state="fine"), []), (dict(state="gap", after=1), []), (dict(state="failed"), []),
-                             (dict(state="failed", reason="no good"), []), (dict(state="complete", reason="x"), [])):
+                             (dict(state="failed", reason="no good"), []), (dict(state="complete", reason="x"), []),
+                             (dict(state="failed", reason="late"), [event]),
+                             (dict(state="failed", reason="late", newest_could_not_start=3), [])):
             with self.subTest(seen):
                 self.assertIn(h.f.fail("objective.record", id="speed", revision=1, events=events, observation=seen),
                               ("measurement_schema", "invalid_id"))
