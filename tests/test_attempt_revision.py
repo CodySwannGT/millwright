@@ -207,7 +207,7 @@ class InterruptedVerification(unittest.TestCase):
         attempt = c.need("attempt", t["attempt"])
         c.call("recover", {})
         self.assertEqual(c.need("proof", proof["id"]), proof)
-        with mock("work.alive", side_effect=PermissionError):
+        with mock("work.os.kill", side_effect=PermissionError):  # The process belongs to somebody else.
             c.call("recover", {})
         self.assertEqual(c.need("proof", proof["id"]), proof)
         with mock("work.alive", return_value=False):
