@@ -2,6 +2,7 @@
 import ast
 import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest import mock
 
@@ -80,9 +81,18 @@ class Missing(unittest.TestCase):
     def test_an_image_has_to_be_there_already(self):
         with mock.patch("shutil.which", return_value="/docker"), mock.patch("subprocess.call", side_effect=[0, 1]) as call:
             self.assertEqual((helper.image("sample"), helper.image("sample")), (True, False))
-        self.assertEqual(call.call_args.args[0][1:3], ["image", "inspect"])
+        self.assertEqual((call.call_args.args[0][1:3], call.call_args.kwargs["timeout"]), (["image", "inspect"], 10))
         with mock.patch("shutil.which", return_value=None):
             self.assertFalse(helper.image("sample"))
+
+    def test_a_tool_that_does_not_answer_is_named_too(self):
+        silent = mock.Mock(side_effect=subprocess.TimeoutExpired(["docker", "image", "inspect", "sample"], 10))
+        with mock.patch("shutil.which", return_value="/docker"), mock.patch("subprocess.call", silent):
+            check = helper.needs("the sample image", lambda: helper.image("sample"))
+            with self.assertRaisesRegex(AssertionError, "docker does not answer, so nobody knows about the sample image"):
+                check(lambda self: None)(self)
+            os.environ["MW_WITHOUT_TOOLS"] = "1"
+            self.assertTrue(check(lambda self: None).__unittest_skip__)
 
     def test_no_test_takes_itself_out_of_the_run(self):
         """Use `needs` of helper.py instead."""

@@ -24,12 +24,16 @@ def needs(what, there):
     person may say that this run goes without: MW_WITHOUT_TOOLS=1. Nothing in CI or in acceptance says that.
     """
     def wrap(test):
-        if there():
-            return test
+        said = f"Missing: {what}. Install it"
+        try:
+            if there():
+                return test
+        except subprocess.TimeoutExpired as e:
+            said = f"{e.cmd[0]} does not answer, so nobody knows about {what}. Restart it"
         if os.getenv("MW_WITHOUT_TOOLS") == "1":
             return unittest.skip("without " + what)(test)
         def missing(self, *args, **kwargs):
-            self.fail(f"Missing: {what}. Install it, or set MW_WITHOUT_TOOLS=1 to go without this test.")
+            self.fail(f"{said}, or set MW_WITHOUT_TOOLS=1 to go without this test.")
         if isinstance(test, type):
             test.setUp = missing
             return test
@@ -42,9 +46,9 @@ def programs(*names):
 
 
 def image(name):
-    """Whether Docker already has this image. A test never fetches one."""
+    """Whether Docker already has this image. A test never fetches one. Asked while the tests load, so not for long."""
     return bool(shutil.which("docker")) and not subprocess.call(
-        ["docker", "image", "inspect", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        ["docker", "image", "inspect", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=10)
 
 
 class Factory:
