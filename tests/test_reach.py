@@ -471,6 +471,9 @@ class Out(Sending):
         full = lambda worker: work.placement(self.c, self.c.need("project", "one"), self.c.need("ticket", "one-1"), worker)
         self.full(False)
         self.assertEqual((full("invited"), full("local")[0]), (([], None), ["agent_limit"]))
+        # When its own slots are taken it waits. The factory sends only its own sessions to other machines.
+        self.c.put("attempt", "theirs", dict(state="active", worker="invited", ticket="busy", started=now()))
+        self.assertEqual(full("invited"), (["worker_busy", "capacity"], None))
 
     def test_a_lost_login_here_says_nothing_about_the_one_over_there(self):
         self.ticket()
