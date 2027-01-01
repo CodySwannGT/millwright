@@ -789,6 +789,21 @@ class Voice(Case):
             self.c.call("start.set", dict(a, approve=plan["approve"]))
         self.assertEqual(caught.exception.code, "approval_changed")
 
+    def test_a_status_cannot_be_the_label_that_marks_the_factorys_issues(self):
+        self.set()
+        self.c.put("route", "tracker", dict(self.c.need("route", "tracker"), github_app="gh"))
+        for label, tell, code in (("Factory", dict(person="factory"), "status_conflict"), ("factory", dict(person="Needs input"), None),
+                                  (None, dict(person="factory"), None)):
+            with self.subTest(label=label, tell=tell):
+                self.c.put("github_app", "gh", dict(label=label))
+                a = dict(project="shop2", tickets="everything", expected=self.c.need("ticket_start", "shop2")["rev"], tell=tell)
+                if code:
+                    with self.assertRaises(core.Error) as caught:
+                        self.c.call("start.set", a)
+                    self.assertEqual(caught.exception.code, code)
+                else:
+                    self.assertTrue(self.c.call("start.set", a)["approve"])
+
     def test_only_the_parts_the_owner_wants(self):
         self.asked(dict(person="Needs input"))
         self.assertEqual((self.notes, self.status()), ({}, "Needs input"))
