@@ -291,7 +291,7 @@ fn prose<'a>(value: &'a Value, limit: usize, code: &str) -> Result<&'a str, Erro
 
 /// `_load(value, limit, code)`: read a file somebody else wrote. Never follow a link to something
 /// they could not read themselves.
-fn load(value: &Value, limit: u64, code: &str) -> Result<Vec<u8>, Error> {
+pub(crate) fn load(value: &Value, limit: u64, code: &str) -> Result<Vec<u8>, Error> {
     let path = match value {
         Value::String(s) if s.starts_with('/') => s,
         _ => return Err(Error::new("absolute_file_required", "")),
@@ -1595,7 +1595,12 @@ fn make_dirs(path: &Path) -> std::io::Result<()> {
 }
 
 /// `_place(folder, path, data, executable)`.
-fn place(folder: &Path, path: &str, data: &[u8], executable: bool) -> std::io::Result<()> {
+pub(crate) fn place(
+    folder: &Path,
+    path: &str,
+    data: &[u8],
+    executable: bool,
+) -> std::io::Result<()> {
     let parts: Vec<&str> = path
         .split('/')
         .filter(|p| !p.is_empty() && *p != ".")
@@ -1683,7 +1688,12 @@ fn listing(p: &Value, repo: &str, revision: &str) -> Result<Listing, Error> {
 
 /// `_export(p, repo, revision, folder)`: write one commit's ordinary files, without history, links
 /// or private files. Name what was left out.
-fn export(p: &Value, repo: &str, revision: &str, folder: &Path) -> Result<Vec<String>, Error> {
+pub(crate) fn export(
+    p: &Value,
+    repo: &str,
+    revision: &str,
+    folder: &Path,
+) -> Result<Vec<String>, Error> {
     let (mut rows, mut skipped) = listing(p, repo, revision)?;
     while !rows.is_empty() {
         let mut batch = Vec::new();

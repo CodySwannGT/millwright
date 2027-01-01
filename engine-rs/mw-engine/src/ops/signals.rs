@@ -764,6 +764,10 @@ pub fn http(
     key: Option<&str>,
     method: Option<&str>,
 ) -> Result<Value, Failed> {
+    #[cfg(test)]
+    if let Some(answer) = fake::reply(path, body) {
+        return Ok(answer);
+    }
     require(
         py::truthy(at(r, "enabled")?) && py::truthy(at(r, "origin")?) && path.starts_with('/'),
         "disabled",
@@ -1161,11 +1165,11 @@ pub fn clean(text: &Value, limit: usize) -> Result<String, Error> {
 }
 
 const LEFT_OUT: &str = "[title left out, it seems to hold a credential ";
-const NO_TITLE: &str = "[no title]";
+pub(crate) const NO_TITLE: &str = "[no title]";
 
 /// `heading(title)`: the title of one ticket. One that is blank or seems to hold a credential gets
 /// a note, and stops no other ticket.
-fn heading(title: &Value) -> Result<String, Error> {
+pub(crate) fn heading(title: &Value) -> Result<String, Error> {
     let Value::String(raw) = title else {
         return Err(Error::new("invalid_page", ""));
     };
@@ -1198,7 +1202,7 @@ fn same_title(kept: &Value, title: &Value) -> Result<bool, Error> {
 
 /// `stands_in(title)`: whether this is exactly such a note. A real title may begin with the same
 /// words.
-fn stands_in(title: &Value) -> bool {
+pub(crate) fn stands_in(title: &Value) -> bool {
     let Some(t) = title.as_str() else {
         return false;
     };
@@ -5052,5 +5056,329 @@ mod tests {
             Some("9999-12-31T23:59:59.999999+00:00")
         );
         assert_eq!(utc_isoformat(253_402_300_800_000_000), None);
+    }
+}
+
+/// `read_ticket(c, r, key)`: one issue as people wrote it, with every comment. For the moment
+/// only: nothing here is stored.
+///
+/// A comment is from the team only when the tracker says so. A name proves nothing, and what is
+/// unclear is outside.
+pub fn read_ticket(c: &mut Store, r: &Value, key: &str) -> Result<Value, Error> {
+    let call = |c: &mut Store, path: &str, body: Option<&Value>| {
+        http(c, r, path, body, None, None).map_err(|f| f.error)
+    };
+    let actions = at(r, "actions")?;
+    require(
+        py::within(actions, &json!("sync"))? && py::truthy(at(r, "enabled")?),
+        "denied",
+        "",
+    )?;
+    let provider = at(r, "provider")?;
+    // `sorted(rows, key=lambda n: n["at"])`: trackers give times as text.
+    let sort_by_at = |rows: &mut Vec<Value>| -> Result<(), Error> {
+        if rows.len() > 1 && !rows.iter().all(|n| n["at"].is_string()) {
+            return Err(Error::new(FALLBACK, "comment times that are not text"));
+        }
+        rows.sort_by(|a, b| py::cmp(&a["at"], &b["at"]).unwrap_or(Ordering::Equal));
+        Ok(())
+    };
+    if provider == "github" {
+        let digits = key.len() <= 12 && !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit());
+        require(digits, "invalid_ticket", "")?;
+        let base = format!("/repos/{}/issues/{key}", text(at(r, "target")?)?);
+        let x = call(c, &base, None)?;
+        let mut notes = Vec::new();
+        let mut done = false;
+        for page in 1..11 {
+            let more_page = if page > 1 {
+                format!("&page={page}")
+            } else {
+                String::new()
+            };
+            let more = call(c, &format!("{base}/comments?per_page=100{more_page}"), None)?;
+            let items = py::iterate(&more)?;
+            let n = match &more {
+                Value::Array(a) => a.len(),
+                Value::Object(m) => m.len(),
+                Value::String(s) => py::len(s),
+                _ => return Err(Error::raised("TypeError")),
+            };
+            notes.extend(items);
+            if n < 100 {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+        let mut rows = Vec::new();
+        for n in &notes {
+            let who = get_or_default(n, "user", json!({}))?;
+            let kind = get(&who, "type")?.clone();
+            let association = get(n, "author_association")?;
+            let team = ["OWNER", "MEMBER", "COLLABORATOR"]
+                .iter()
+                .any(|a| association == *a);
+            rows.push(json!({
+                "id": py::str(get(n, "id")?), "at": at(n, "created_at")?,
+                "bot": kind == "Bot", "by": get(&who, "login")?,
+                "outside": kind != "User" || !team, "text": get_or_default(n, "body", json!(""))?,
+            }));
+        }
+        return Ok(
+            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "body", json!(""))?,
+                         "comments": rows}),
+        );
+    }
+    if provider == "linear" {
+        let mut rows = Vec::new();
+        let mut after = Value::Null;
+        let mut x = Value::Null;
+        let mut done = false;
+        for _ in 0..10 {
+            let query = concat!(
+                "query($id:String!,$after:String){issue(id:$id){title description ",
+                "comments(first:100,after:$after){nodes{id body createdAt user{id app} externalUser{id} botActor{id}} ",
+                "pageInfo{hasNextPage endCursor}}}}"
+            );
+            let body = json!({"query": query, "variables": {"id": key, "after": after}});
+            let answer = call(c, "/graphql", Some(&body))?;
+            x = at(at(&answer, "data")?, "issue")?.clone();
+            let comments = at(&x, "comments")?;
+            for n in py::iterate(at(comments, "nodes")?)? {
+                let who = get_or_default(&n, "user", json!({}))?;
+                let app = get(&who, "app")?;
+                let bot = py::truthy(get(&n, "botActor")?) || py::truthy(app);
+                let outside = *app != Value::Bool(false)
+                    || py::truthy(get(&n, "externalUser")?)
+                    || py::truthy(get(&n, "botActor")?);
+                rows.push(json!({
+                    "id": py::str(get(&n, "id")?), "at": at(&n, "createdAt")?, "by": get(&who, "id")?,
+                    "bot": bot, "outside": outside, "text": at(&n, "body")?,
+                }));
+            }
+            let info = at(comments, "pageInfo")?;
+            after = at(info, "endCursor")?.clone();
+            if !py::truthy(at(info, "hasNextPage")?) {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+        sort_by_at(&mut rows)?;
+        return Ok(
+            json!({"title": at(&x, "title")?, "text": get_or_default(&x, "description", json!(""))?,
+                         "comments": rows}),
+        );
+    }
+    let jira_key = crate::pylib::re::Regex::new("[A-Za-z][A-Za-z0-9_]*-[0-9]+")
+        .fullmatch(key)
+        .is_some();
+    require(provider == "jira" && jira_key, "invalid_ticket", "")?;
+    let answer = call(
+        c,
+        &format!("/rest/api/3/issue/{key}?fields=summary,description,comment"),
+        None,
+    )?;
+    let f = at(&answer, "fields")?;
+    let notes = get_or_default(f, "comment", json!({}))?;
+    let mut rows = py::iterate(&py::get(&notes, "comments", &json!([]))?.clone())?;
+    let total = py::get(&notes, "total", &json!(rows.len()))?.clone();
+    if py::lt(&json!(rows.len()), &total)? {
+        rows = Vec::new();
+        let mut done = false;
+        for _ in 0..10 {
+            let more = call(
+                c,
+                &format!(
+                    "/rest/api/3/issue/{key}/comment?maxResults=100&startAt={}",
+                    rows.len()
+                ),
+                None,
+            )?;
+            let page = at(&more, "comments")?;
+            rows.extend(py::iterate(page)?);
+            if py::le(at(&more, "total")?, &json!(rows.len()))? || !py::truthy(page) {
+                done = true;
+                break;
+            }
+        }
+        require(done, "page_budget", "")?;
+    }
+    let mut out = Vec::new();
+    for n in &rows {
+        let who = get_or_default(n, "author", json!({}))?;
+        let kind = get(&who, "accountType")?.clone();
+        out.push(json!({
+            "id": py::str(get(n, "id")?), "at": at(n, "created")?,
+            "outside": kind != "atlassian" || *get(&who, "active")? == Value::Bool(false),
+            "bot": kind == "app", "by": get(&who, "accountId")?,
+            "text": py::strip(&plain(at(n, "body")?)?).to_string(),
+        }));
+    }
+    sort_by_at(&mut out)?;
+    let description = get(f, "description")?.clone();
+    Ok(
+        json!({"title": at(f, "summary")?, "text": py::strip(&plain(&description)?).to_string(),
+              "comments": out, "body_hash": dig(&json!(canon(&description)?))?}),
+    )
+}
+
+/// A stand-in for the tracker in tests that compare with Python, which patches `signals.http`.
+#[cfg(test)]
+pub(crate) mod fake {
+    use serde_json::Value;
+    use std::cell::RefCell;
+
+    type Reply = Box<dyn Fn(&str, Option<&Value>) -> Value>;
+
+    thread_local! {
+        pub(crate) static HTTP: RefCell<Option<Reply>> = const { RefCell::new(None) };
+    }
+
+    pub(super) fn reply(path: &str, body: Option<&Value>) -> Option<Value> {
+        HTTP.with(|h| h.borrow().as_ref().map(|f| f(path, body)))
+    }
+}
+
+#[cfg(test)]
+mod reading_tests {
+    use super::*;
+    use crate::ops::twin::{Twin, show};
+
+    fn comment(n: usize, at: &str, kind: &str, association: &str) -> Value {
+        json!({"id": n, "created_at": at, "body": format!("note {n}"),
+               "user": {"type": kind, "login": format!("u{n}")}, "author_association": association})
+    }
+
+    /// Each case: the route, the key, and what the tracker answers to each path (GraphQL calls by
+    /// path and cursor).
+    fn cases() -> Vec<Value> {
+        let github = json!({"provider": "github", "actions": ["sync"], "enabled": true,
+                            "target": "team/project"});
+        let issue = "/repos/team/project/issues/12";
+        let comments = format!("{issue}/comments?per_page=100");
+        let full: Vec<Value> = (0..100)
+            .map(|n| comment(n, "2026-01-01T00:00:00Z", "User", "MEMBER"))
+            .collect();
+        let mut pages = serde_json::Map::new();
+        pages.insert(issue.into(), json!({"title": "T", "body": null}));
+        pages.insert(comments.clone(), json!(full));
+        for page in 2..11 {
+            pages.insert(format!("{comments}&page={page}"), json!(full));
+        }
+        let mut two = pages.clone();
+        two.insert(
+            format!("{comments}&page=2"),
+            json!([comment(7, "2026-01-02T00:00:00Z", "Bot", "OWNER")]),
+        );
+        let linear = json!({"provider": "linear", "actions": ["sync", "write"], "enabled": true});
+        let node = |id: &str, at: &str, user: Value, external: Value, bot: Value| {
+            json!({"id": id, "body": format!("says {id}"), "createdAt": at, "user": user,
+                   "externalUser": external, "botActor": bot})
+        };
+        let page = |nodes: Value, next: bool, end: Value| {
+            json!({"data": {"issue": {"title": "L", "description": null,
+                   "comments": {"nodes": nodes, "pageInfo": {"hasNextPage": next, "endCursor": end}}}}})
+        };
+        let jira = json!({"provider": "jira", "actions": ["sync"], "enabled": true});
+        let adf = json!({"type": "doc", "content": [{"type": "paragraph", "content": [{"type": "text", "text": "Hello"}]}]});
+        let author = |kind: &str, active: Value| json!({"accountType": kind, "active": active, "accountId": kind});
+        let jira_comment = |id: i64, at: &str, who: Value| {
+            json!({"id": id, "created": at, "author": who, "body": {"type": "doc", "content": [
+                {"type": "paragraph", "content": [{"type": "text", "text": format!(" c{id} ")}]}]}})
+        };
+        vec![
+            json!({"route": github, "key": "12", "replies": {issue: {"title": "T", "body": "B"}, comments.clone(): [
+                comment(1, "2026-01-01T00:00:00Z", "User", "MEMBER"),
+                comment(2, "2026-01-01T00:00:01Z", "User", "NONE"),
+                comment(3, "2026-01-01T00:00:02Z", "Bot", "OWNER"),
+                {"created_at": "x", "body": null, "user": null},
+                {"created_at": "y", "author_association": "COLLABORATOR", "user": {"type": "Organization"}}]}}),
+            json!({"route": github, "key": "12", "replies": two}),
+            json!({"route": github, "key": "12", "replies": pages}),
+            json!({"route": github, "key": "12", "replies": {issue: {"title": "T"}, comments.clone(): [{"body": "no time"}]}}),
+            json!({"route": github, "key": "1a", "replies": {}}),
+            json!({"route": github, "key": "1234567890123", "replies": {}}),
+            json!({"route": github, "key": "", "replies": {}}),
+            json!({"route": {"provider": "github", "actions": ["write"], "enabled": true}, "key": "1", "replies": {}}),
+            json!({"route": {"provider": "github", "actions": ["sync"], "enabled": false}, "key": "1", "replies": {}}),
+            json!({"route": linear, "key": "L-1", "replies": {
+                "/graphql|None": page(json!([
+                    node("b", "2026-01-02", json!({"id": "u1", "app": false}), Value::Null, Value::Null),
+                    node("a", "2026-01-01", json!({"id": "u2", "app": true}), Value::Null, Value::Null)]),
+                    true, json!("c1")),
+                "/graphql|c1": page(json!([
+                    node("c", "2026-01-01", Value::Null, json!({"id": "x"}), Value::Null),
+                    node("d", "2026-01-03", json!({"id": "u3"}), Value::Null, json!({"id": "bot"}))]),
+                    false, Value::Null)}}),
+            json!({"route": linear, "key": "L-2", "replies": {
+                "/graphql|None": page(json!([]), true, json!("c1")),
+                "/graphql|c1": page(json!([]), true, json!("c1"))}}),
+            json!({"route": jira, "key": "PROJ-7", "replies": {
+                "/rest/api/3/issue/PROJ-7?fields=summary,description,comment": {"fields": {
+                    "summary": "J", "description": adf,
+                    "comment": {"total": 3, "comments": [jira_comment(1, "2026-01-02", author("atlassian", json!(true)))]}}},
+                "/rest/api/3/issue/PROJ-7/comment?maxResults=100&startAt=0": {"total": 3, "comments": [
+                    jira_comment(1, "2026-01-02", author("atlassian", json!(true))),
+                    jira_comment(2, "2026-01-01", author("app", Value::Null))]},
+                "/rest/api/3/issue/PROJ-7/comment?maxResults=100&startAt=2": {"total": 3, "comments": [
+                    jira_comment(3, "2026-01-03", author("atlassian", json!(false)))]}}}),
+            json!({"route": jira, "key": "PROJ-8", "replies": {
+                "/rest/api/3/issue/PROJ-8?fields=summary,description,comment": {"fields": {
+                    "summary": "J", "description": null, "comment": null}}}}),
+            json!({"route": jira, "key": "PROJ-9", "replies": {
+                "/rest/api/3/issue/PROJ-9?fields=summary,description,comment": {"fields": {
+                    "summary": "J", "comment": {"total": 5, "comments": []}}},
+                "/rest/api/3/issue/PROJ-9/comment?maxResults=100&startAt=0": {"total": 5, "comments": []}}}),
+            json!({"route": jira, "key": "9-PROJ", "replies": {}}),
+            json!({"route": {"provider": "trello", "actions": ["sync"], "enabled": true}, "key": "A-1", "replies": {}}),
+        ]
+    }
+
+    #[test]
+    fn reading_a_ticket_matches_python() {
+        let twin = Twin::new();
+        let cases = cases();
+        std::fs::write(twin.home.join("cases.json"), json!(cases).to_string()).expect("cases");
+        let want = twin.python(
+            r#"
+import json
+import signals
+for case in json.loads((home / "cases.json").read_text()):
+    replies = case["replies"]
+    def http(c, r, path, body=None, *rest):
+        key = path if body is None else path + "|" + str(body["variables"]["after"])
+        if key not in replies:
+            raise Error("no_reply", key)
+        return replies[key]
+    signals.http = http
+    show(lambda: signals.read_ticket(None, case["route"], case["key"]))
+"#,
+        );
+        let mut c = twin.store();
+        for (i, (case, w)) in cases.iter().zip(&want).enumerate() {
+            let replies = case["replies"].clone();
+            fake::HTTP.with(|h| {
+                *h.borrow_mut() = Some(Box::new(move |path: &str, body: Option<&Value>| {
+                    let key = match body {
+                        None => path.to_string(),
+                        Some(b) => format!("{path}|{}", py::str(&b["variables"]["after"])),
+                    };
+                    replies
+                        .get(&key)
+                        .cloned()
+                        .unwrap_or_else(|| json!({"missing": key}))
+                }))
+            });
+            let got = show(read_ticket(
+                &mut c,
+                &case["route"],
+                case["key"].as_str().expect("key"),
+            ));
+            assert_eq!(&got, w, "case {i}");
+        }
+        fake::HTTP.with(|h| *h.borrow_mut() = None);
+        assert_eq!(want.len(), cases.len());
     }
 }

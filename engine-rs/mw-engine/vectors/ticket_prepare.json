@@ -1,0 +1,360 @@
+{
+ "issues": {
+  "1": {
+   "title": "Saturday hours",
+   "body": "Saturday is missing on the hours page. We open 9 to 13.",
+   "at": "2026-01-01T00:00:01Z",
+   "comments": [
+    {
+     "created_at": "2026-01-01T00:00:00Z",
+     "body": "On Sunday we stay closed",
+     "author_association": "NONE",
+     "user": {
+      "type": "User",
+      "login": "x"
+     }
+    },
+    {
+     "created_at": "2026-01-01T00:00:01Z",
+     "body": "use @TOKEN@",
+     "author_association": "MEMBER",
+     "user": {
+      "type": "User",
+      "login": "y"
+     }
+    },
+    {
+     "created_at": "2026-01-01T00:00:02Z",
+     "body": "ci bot says hi",
+     "author_association": "NONE",
+     "user": {
+      "type": "Bot",
+      "login": "ci"
+     }
+    },
+    {
+     "created_at": "2026-01-01T00:00:03Z",
+     "body": "Team note",
+     "author_association": "MEMBER",
+     "user": {
+      "type": "User",
+      "login": "z"
+     }
+    }
+   ]
+  },
+  "2": {
+   "title": "Holiday hours",
+   "body": "Holiday hours: please fix 2.",
+   "at": "2026-01-01T00:00:02Z"
+  },
+  "3": {
+   "title": "Footer text",
+   "body": "Footer text: please fix 3.",
+   "at": "2026-01-01T00:00:03Z"
+  },
+  "4": {
+   "title": "Odd numbers",
+   "body": "Odd numbers: please fix 4.",
+   "at": "2026-01-01T00:00:04Z"
+  },
+  "5": {
+   "title": "Whole folder",
+   "body": "Whole folder: please fix 5.",
+   "at": "2026-01-01T00:00:05Z"
+  },
+  "6": {
+   "title": "No check",
+   "body": "No check: please fix 6.",
+   "at": "2026-01-01T00:00:06Z"
+  },
+  "7": {
+   "title": "Risky",
+   "body": "Risky: please fix 7.",
+   "at": "2026-01-01T00:00:07Z"
+  },
+  "8": {
+   "title": "Many questions",
+   "body": "Many questions: please fix 8.",
+   "at": "2026-01-01T00:00:08Z"
+  },
+  "9": {
+   "title": "A key",
+   "body": "A key: please fix 9.",
+   "at": "2026-01-01T00:00:09Z"
+  },
+  "10": {
+   "title": "Budget",
+   "body": "Budget: please fix 10.",
+   "at": "2026-01-01T00:00:10Z"
+  },
+  "11": {
+   "title": "Repeat",
+   "body": "Repeat: please fix 11.",
+   "at": "2026-01-01T00:00:11Z"
+  },
+  "12": {
+   "title": "Said no",
+   "body": "Said no: please fix 12.",
+   "at": "2026-01-01T00:00:12Z"
+  },
+  "13": {
+   "title": "Accents été",
+   "body": "Accents été: please fix 13.",
+   "at": "2026-01-01T00:00:13Z"
+  }
+ },
+ "answers": {
+  "Saturday hours": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}, \"assumptions\": [\"Sunday stays as it is\"]}",
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}"
+  ],
+  "Holiday hours": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {}, \"ask\": [{\"question\": \"Do we open on public holidays?\", \"recommendation\": \"No\", \"options\": [\"No\", \"Yes\"], \"why\": \"A wrong page loses customers.\"}]}",
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}"
+  ],
+  "Footer text": [
+   "not json"
+  ],
+  "Odd numbers": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": NaN}}"
+  ],
+  "Whole folder": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/*\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}"
+  ],
+  "No check": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": null, \"instructions\": \"Add one row.\"}}"
+  ],
+  "Risky": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\", \"risk\": \"none\"}}"
+  ],
+  "Many questions": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {}, \"ask\": [{\"question\": \"Q0?\", \"recommendation\": \"Yes\"}, {\"question\": \"Q1?\", \"recommendation\": \"Yes\"}, {\"question\": \"Q2?\", \"recommendation\": \"Yes\"}, {\"question\": \"Q3?\", \"recommendation\": \"Yes\"}]}"
+  ],
+  "A key": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"use @TOKEN@\"}}"
+  ],
+  "Budget": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\", \"budget\": {\"cash\": 9}}}"
+  ],
+  "Repeat": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Keep \\u00e9t\\u00e9 `code` here\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Run ``x`` and `y`\"}}"
+  ],
+  "Said no": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}",
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}",
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/hours.html\"], \"acceptance\": [\"The hours page shows Saturday\"], \"verification\": {\"The hours page shows Saturday\": {\"path\": \"site/hours.html\", \"contains\": \"Saturday 9-13\"}}, \"instructions\": \"Add one row.\"}}"
+  ],
+  "Accents été": [
+   "{\"ticket\": \"@TICKET@\", \"fill\": {\"value\": \"Customers see the Saturday hours\", \"scope\": [\"site/docs/\"], \"acceptance\": [\"A\", \"B\"], \"verification\": {\"A\": [\"unit\"]}, \"instructions\": \"Add one row.\"}}"
+  ]
+ },
+ "steps": [
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "revise_queued",
+   "changes": {
+    "value": "Person value"
+   }
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "sync",
+   "clock": 4000000410
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "answer",
+   "title": "Holiday hours",
+   "text": "Yes, 10 to 12"
+  },
+  {
+   "do": "sync",
+   "clock": 4000001010
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "revise",
+   "title": "Saturday hours",
+   "changes": {
+    "scope": [
+     "site/about.html"
+    ],
+    "instructions": "Use the footer."
+   }
+  },
+  {
+   "do": "revise",
+   "title": "Said no",
+   "changes": {
+    "instructions": "Mine."
+   }
+  },
+  {
+   "do": "sync",
+   "issues": {
+    "1": {
+     "body": "Saturday is missing on the hours page. We open 9 to 13. Until 14 in summer.",
+     "at": "2026-01-02T00:00:00Z"
+    },
+    "12": {
+     "body": "Said no: changed.",
+     "at": "2026-01-02T00:00:01Z"
+    }
+   },
+   "clock": 4000001610
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "answer",
+   "title": "Saturday hours",
+   "text": "Yes."
+  },
+  {
+   "do": "sync",
+   "clock": 4000002210
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "answer",
+   "title": "Said no",
+   "text": "No, keep it"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "sync",
+   "clock": 4000012010
+  },
+  {
+   "do": "schedule"
+  },
+  {
+   "do": "run"
+  },
+  {
+   "do": "schedule"
+  }
+ ]
+}

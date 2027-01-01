@@ -251,7 +251,8 @@ fn terms(rule: &Value) -> Result<Value, Error> {
     )
 }
 
-fn text(t: &Value) -> Result<String, Error> {
+/// `text(t)`: what the ticket says, as a digest.
+pub fn text(t: &Value) -> Result<String, Error> {
     dig(&json!([at(t, "title")?, get(t, "tracker_body_hash")?]))
 }
 
@@ -554,7 +555,7 @@ pub fn start_anew(c: &Store, project: &Value, routes: &[String]) -> Result<(), E
 #[derive(Debug, Clone)]
 pub struct Used {
     tickets: Vec<Value>,
-    seconds: Value,
+    pub seconds: Value,
     cash: Value,
 }
 
