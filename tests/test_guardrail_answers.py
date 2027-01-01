@@ -136,6 +136,12 @@ class Vocabulary(unittest.TestCase):
                         "npm -w audit start", "npm --workspace audit start", "uv run --only-group audit python x.py", "uv run --no-group audit python x.py",
                         "pnpm --dir audit start", "cargo --config audit run", "make -C test $(T)", "go run -tags audit ./cmd/x", "uv pip audit", "python audit.py", "npx playwright install --with-deps", "knip --version"):
             self.assertEqual(tools(command), {"command"}, command)
+        # Each of these options takes a value. Whatever it is called, it is no tool.
+        for starter, options in (("uv run", "index default-index index-url extra-index-url find-links"), ("cargo", "target target-dir features"),
+                                 ("npm", "registry userconfig loglevel"), ("pnpm", "reporter")):
+            for option in options.split():
+                command = f"{starter} --{option} audit start"
+                self.assertEqual(tools(command), {"command"}, command)
         for command in ("pytest", "uv run --frozen pytest", "uv run python -m pytest", "uv run --with httpx --python=3.12 python3 -I -m pytest -q",
                         "poetry run pytest", "FOO=1 uv run --group dev pytest", "python -m pytest", "exec uv run pytest",
                         "X=1;pytest tests", "FOO=bar&&pytest tests", "A='b;c' pytest", "uv run -- pytest", "python3 -I -B -m pytest", "uv run --only-group audit pytest", "uv run --no-dev pytest"):
