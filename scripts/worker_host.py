@@ -104,13 +104,18 @@ def header():
 
 
 def unpack(data, target):
-    """Plain files and directories only. Never what an archive says about owners or links."""
+    """Plain files and directories below `target` only. Never what an archive says about owners or links."""
+    target = target.resolve()
     with tarfile.open(fileobj=io.BytesIO(data), mode="r:") as archive:
         for index, entry in enumerate(archive):
             parts = PurePosixPath(entry.name).parts
-            if index > 100000 or not parts or ".." in parts or parts[0] == "/" or not (entry.isdir() or entry.isfile()):
+            # The name itself, not its parts: two slashes at the beginning are a root of their own there.
+            if (index > 100000 or not parts or ".." in parts or entry.name.startswith("/")
+                    or not (entry.isdir() or entry.isfile())):
                 stop(2, "invalid source")
             path = target.joinpath(*parts)
+            if not path.resolve().is_relative_to(target):  # Wherever it leads, whatever the name looks like.
+                stop(2, "invalid source")
             if entry.isdir():
                 path.mkdir(parents=True, exist_ok=True)
                 continue

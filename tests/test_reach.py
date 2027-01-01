@@ -1,4 +1,6 @@
 """Work that finds this machine full runs its session on another one. Everything else stays in the factory."""
+import contextlib
+import importlib.util
 import io
 import json
 import os
@@ -452,6 +454,42 @@ class Host(Machine):
         self.assertEqual(self.answer(*self.job(provider="codex"))[0], 75)
         self.assertFalse((self.far / "began").exists())
         self.assertFalse((self.far / "f1").exists())
+
+    def test_a_job_writes_nothing_outside_its_own_folder(self):
+        """Whoever has the factory's key may start sessions and nothing else, so no name may lead to another place."""
+        planted = self.far / "planted"
+        up = "../" * 12
+        for name in (f"/{planted}", str(planted), f"//{planted}", f"a/{up}{str(planted)[1:]}", "a/../../planted", "..", "//"):
+            with self.subTest(name):
+                self.assertEqual(self.answer(*self.job(entries=[(tarfile.TarInfo(name), b"x")]))[0], 2)
+                folder = tarfile.TarInfo(name)
+                folder.type = tarfile.DIRTYPE
+                self.assertEqual(self.answer(*self.job(entries=[(folder, b"")]))[0], 2)
+                self.assertFalse(planted.exists())
+        self.assertFalse((self.far / "began").exists())
+
+    def test_a_link_that_was_there_before_leads_nowhere(self):
+        spec = importlib.util.spec_from_file_location("worker_host_alone", ROOT / "scripts/worker_host.py")
+        host = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(host)
+        outside, target = self.far / "outside", self.far / "target"
+        outside.mkdir()
+        target.mkdir()
+        (target / "folder").symlink_to(outside)
+        (target / "file").symlink_to(outside / "planted")
+        for name, kind in (("folder/planted", tarfile.REGTYPE), ("folder/deep/planted", tarfile.REGTYPE), ("file", tarfile.REGTYPE),
+                           ("folder", tarfile.DIRTYPE), ("folder/planted", tarfile.DIRTYPE),
+                           (f"/{target}/inside", tarfile.REGTYPE)):  # An absolute name is refused even if it leads into the folder.
+            with self.subTest(name, kind=kind):
+                entry, data = tarfile.TarInfo(name), io.BytesIO()
+                entry.type = kind
+                with tarfile.open(fileobj=data, mode="w") as archive:
+                    archive.addfile(entry, io.BytesIO(b""))
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as end:
+                    host.unpack(data.getvalue(), target)
+                self.assertEqual(end.exception.code, 2)
+                self.assertEqual(list(outside.iterdir()), [])
+        self.assertEqual({f.name for f in target.iterdir()}, {"folder", "file"})
 
     def test_it_takes_no_more_than_its_slots(self):
         self.settings(slots=1)
