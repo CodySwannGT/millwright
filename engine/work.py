@@ -8,6 +8,7 @@ from functools import cached_property
 from pathlib import Path
 
 import agent_limit
+import cut_off
 import economy
 import intent
 import knowledge
@@ -600,6 +601,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("budget, capacity or profile change")
         elif reason == "waiting":
             wake.append("matching check callback")
+        elif reason == "suspended" and (cut := cut_off.why(c, t)):
+            wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
         else:
             wake.append("ticket or policy change")
     import ticket_prepare
@@ -741,7 +744,7 @@ def finish(c, slot, state, why, **fields):
         delivery_checks.remove(x["container"])
     interrupt_check(c, t, x, why)
     at = now()
-    x = waited(c, x["id"], at)
+    x = cut_off.idle(c, waited(c, x["id"], at), why, at)
     usage = x.get("usage", {})
     seconds = max(0, worked(dict(x, ended=at)))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
@@ -819,24 +822,29 @@ def consult(c, a):
 
 
 def run(c, a):
-    import agents
-    import delivery
-
     if a.get("continue"):
         slot = current(c, a["ticket"])
         require(slot["fence"] == a["continue"], "stale_attempt")
         slot = waited(c, slot["id"])
     else:
         slot = claim(c, a, moves=True)
-    tid = slot["ticket"]
-    t = c.need("ticket", tid)
+    t = c.need("ticket", slot["ticket"])
     require(t["role"] != "evaluation", "protected_evaluation")
-    params = dict(ticket=tid, attempt=slot["id"])
     require(not slot.get("launching"), "launch_reconcile")
     if slot.get("driver") and slot["driver"] != os.getpid():
         require(not alive(slot["driver"]), "run_busy")
     slot = c.put("attempt", slot["id"], dict(slot, driver=os.getpid(), automatic=not a.get("until")))
     c.commit()
+    with cut_off.pulse(c, slot["id"]):
+        return _run(c, a, t, slot)
+
+
+def _run(c, a, t, slot):
+    import agents
+    import delivery
+
+    tid = t["id"]
+    params = dict(ticket=tid, attempt=slot["id"])
     try:
         if t["role"] == "foreman":
             if standing.prepares(t):
@@ -975,7 +983,13 @@ def run(c, a):
                 finish(c, slot, "ready" if again else "suspended", e.code, checkpoint=cp,
                        **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
-                set_aside(c, latest, slot, e.code)
+                saved = {}
+                if e.code in cut_off.CUT and c.get("workspace", slot["id"]):
+                    try:
+                        saved = dict(checkpoint=agents.snapshot(c, latest, slot))
+                    except (Error, OSError):
+                        pass
+                set_aside(c, latest, slot, e.code, **saved)
         c.commit()
         raise
 
@@ -985,6 +999,8 @@ def alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        pass  # Somebody else's process. After a restart it may only have the same number.
     return True
 
 
@@ -1197,10 +1213,7 @@ def recover_checks(c):
         pid = slot.get("driver")
         if type(pid) is not int or not 0 < pid < 2**31:
             continue
-        try:
-            if alive(pid):
-                continue
-        except PermissionError:
+        if alive(pid):
             continue
         interrupt_check(c, t, slot, "driver_lost")
 
@@ -1547,6 +1560,7 @@ def handle(c, op, a):
 
             ticket_start.resume(c)
             agent_limit.resume(c)
+            cut_off.resume(c)
             ticket_start.fill(c)
             import ticket_prepare
             import ticket_voice
