@@ -34,7 +34,7 @@ class Names(unittest.TestCase):
                 ("Plan for Q3-2026 and H1-2027, FY26-1, COVID-19", []), ("src/issues/list.py and a/pulls/all", []),
                 ("(clinic/app#8), .clinic/app#9 and a/b/c/d/e/f/g#10 or clinic#11", ["clinic/app#8", "clinic/app#9"]), ("#3 then APP-4 then a/b!5", ["#3", "APP-4", "a/b!5"]),
                 ("See " + "gl" + "pat-" + "a1B2" * 5 + "/app#12", ["#12"]), ("Start #1 " + "x " * 9000 + "#2 " + "y " * 800 + "Closes #3", ["#1", "#2", "#3"]), ("Start " + "x " * 2500 + "#2 " + "y " * 2500, []),
-                ("Read UTF-8, SHA-256 and ISO-8601", []), ("Set &#123; and a colour #ff0000", []), ("Use PORT-1.2 and v1#3", []), ("No #0", [])):
+                ("Read UTF-8, SHA-256 and ISO-8601", []), ("Set &#123; and a colour #ff0000", []), ("##12 is a heading", []), ("Use PORT-1.2 and v1#3", []), ("No #0", [])):
             self.assertEqual(intake_past.numbers(text), found, text)
         self.assertEqual(len(intake_past.numbers(" ".join(f"#{n}" for n in range(1, 50)))), 10)
 
