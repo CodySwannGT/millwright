@@ -408,7 +408,7 @@ TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},waiting?:leave|include,approve?}",
 }
 
 LANES = {

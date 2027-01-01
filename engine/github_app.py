@@ -390,8 +390,11 @@ def tracker(c, route, path, body, method):
     suffix = path[len(base):]
     label = app.get("label")
     if body is None:
-        require(method in (None, "GET") and "sync" in app["actions"] and suffix.startswith("/issues?"),
+        one = re.fullmatch(r"/issues/\d+(/comments\?per_page=100)?", suffix)
+        require(method in (None, "GET") and "sync" in app["actions"] and (one or suffix.startswith("/issues?")),
                 "github_denied")
+        if one:
+            return api(c, app, "GET", suffix, {"issues": "read"})
         if label:
             suffix += "&labels=" + quote(label, safe="")
         return api(c, app, "GET", suffix, {"issues": "read"})

@@ -83,7 +83,33 @@ Use the `hold` status, `ticket.hold`, or `ticket.revise` with `"authorized":fals
 
 ## Alerts
 
-If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody to say what fixing it means.
+If the project maps an alert to one known outcome (`review.signals` in its policy, see [ticket refinement](ticket-refinement.md)), the factory fills in that outcome, its check and its paths, and starts. An alert without such a mapping waits for somebody, or the agent below, to say what fixing it means. An alert that has stopped meanwhile is worked on as well, because its cause is usually still there.
+
+## Let an agent fill in what is missing
+
+A ticket from a tracker often has only a title and a few words. Work cannot start before it says which files may change and how to tell that it worked. Name an agent for that in `start.set`:
+
+```json
+{"agent": {"profile": "reader", "revision": 1, "until": 1830000000, "seconds": 900}}
+```
+
+The profile must be authorized for this project, have the `foreman` role and cost nothing extra for each run. `null` takes the agent away again. Without one, such a ticket waits for somebody to add the details.
+
+For each ticket that may start and only lacks details, one at a time for a project:
+
+1. The factory reads the ticket and its comments from the tracker again. If the text is not the one it knows, it waits for the next read.
+2. The agent gets a folder with that text and the current source. It has no network and can only write a report.
+3. The factory checks the report, fills in the ticket, and the ticket starts like any other.
+
+- **What a person wrote stays.** The agent fills only empty fields and what an agent filled in before.
+- **It cannot widen the request.** Whole repositories, files outside `allowed_scope`, more budget and an approval are refused. It can raise the risk to `high`, and then the ticket waits for the owner.
+- **What it wrote is marked.** `explain` and the brief of whoever does the work list the fields and its assumptions under `filled_in_by_agent`. It never counts as a person's answer.
+- **A person can correct it at any time** with `ticket.revise`, and nobody has to. A corrected field belongs to that person from then on, and no agent changes it without asking. Who corrects `verification` also keeps the results it names in `acceptance`. If the work already runs, use `ticket.hold` first.
+- **What only a person can decide becomes a question**, at most three for each ticket, each with a recommended answer. It reaches the project's chat like every other question. After the answer the agent looks again and finishes the ticket.
+- **A changed text is read again.** Only what an agent wrote is replaced. If what a person wrote does not fit the new text any more, the factory shows what would stand there instead and asks. A plain yes puts in exactly that, once, unless somebody wrote on the ticket or approved it in the meantime. After any other answer the person's words stay, and the agent reads the answer. The question does not repeat the old words.
+- **The time counts toward the project's day.** After three tries on the same text, or a report that does not hold up, the ticket waits for a person. That also holds when three answers settled nothing. `start.show` lists those under `filling`. When the agent reaches its [subscription limit](#when-an-agent-reaches-its-limit), the ticket waits for it, and that costs no try.
+
+The text of the ticket and its comments is not stored. A ticket whose text seems to hold a credential is not given to an agent. A comment or an answer that seems to hold one is left out.
 
 ## Turn it off
 
@@ -93,7 +119,7 @@ When the owner changes who may start (`tickets`, `ready` or `authors`), work tha
 
 ## For maintainers
 
-One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). No record means `ask`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
+One record of kind `ticket_start` for each project, with `tickets`, `limits`, `ready`, `hold`, `authors`, `since` and `routes` (when each tracker was first read). With an agent it also has `agent`. No record means `ask`. What an agent did with a ticket is in a record of kind `ticket_fill`. A ticket never gets `authorized` from this setting. The answer is worked out at admission and while the work runs. The attempt keeps `start`, with the revision of the setting it relied on.
 
 An older version ignores the record. After a rollback every ticket needs its own approval again. The older version suspends running work that relied on the setting and does not deliver it. `explain` and `status` then say `authorization`. After the next update the setting counts again, and that work goes on by itself unless something had already landed or something else is in the way.
 

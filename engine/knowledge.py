@@ -550,6 +550,7 @@ def brief(c, t, role):
     import feedback
     import intake_words
     import ticket_investigation
+    import ticket_prepare
     import ticket_refinement
     at = now()
     p = c.need("project", t["project"])
@@ -598,6 +599,7 @@ def brief(c, t, role):
         intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
         pins=current_pins,
         **checkpoint_context.external_wait(c, t, current_pins),
+        **ticket_prepare.notes(c, t),
         knowledge=ctx,
         quality=c.get("quality_intake", t["project"]),
         constraints="Only edit permitted project files. No deployment, external requests or privilege changes.",
