@@ -31,10 +31,18 @@ def without(p, ident):
 
 
 def save(c, p, changed):
-    """Keep the changed lists, and the project's page with them unless somebody is editing it."""
+    """Keep the changed lists, and the project's page with them unless somebody is editing it.
+
+    The factory may have read a list long before it is trusted, or trusted it once before. Its tickets from that time
+    were there before, so its next complete read counts as the first one and none of them starts by surprise.
+    """
     from knowledge import curate, own_page
+    import ticket_start
     if changed == p:
         return p
+    rule, new = c.get(ticket_start.KIND, p["id"], {}), set(of(changed)) - set(of(p))
+    if new & rule.get("routes", {}).keys():
+        c.put(ticket_start.KIND, p["id"], dict(rule, routes={k: at for k, at in rule["routes"].items() if k not in new}), rule["rev"])
     follows = own_page(c, p)
     saved = c.put("project", p["id"], changed, p["rev"])
     return curate(c, "project", saved) if follows else saved

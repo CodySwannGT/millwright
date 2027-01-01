@@ -182,6 +182,35 @@ class Trust(Lists):
         self.assertNotIn("issue_list", work.explain(self.c, local))
         self.assertEqual(trackers.repository(self.c, self.project(), "nowhere"), None)
 
+    def test_a_list_that_becomes_trusted_starts_nothing_that_was_there_before(self):
+        a = dict(project="shop3", tickets="everything", expected=0)
+        self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+        self.connect("new", hosted=False)  # Read for some time already, and not trusted yet.
+        self.rows["new"] = {}
+        self.issue("web")
+        self.sync()
+        for name in ("new", "api", "web"):
+            self.issue(name, "1")
+        self.sync()
+        waits = lambda name, key: "start_waiting" in ticket_start.reasons(self.c, self.project(), self.of(name, key))
+        self.assertFalse(waits("api", "1"))
+        # As github.setup does when a connection starts to be one of the project's lists.
+        self.c.put("route", "new", dict(self.c.need("route", "new"), hosted=True))
+        trackers.save(self.c, self.project(), trackers.joined(self.project(), "new"))
+        self.assertIn("start_unread", ticket_start.reasons(self.c, self.project(), self.of("new", "1")))  # Until it is read as a trusted one.
+        # A list that is taken out and comes back is one that comes later, too.
+        self.c.call("integrations.remove", dict(id="api", expected=self.c.need("route", "api")["rev"]))
+        self.assertNotIn("api", trackers.of(self.project()))
+        self.offset += 30 * 86400
+        self.issue("api", "2")
+        self.connect("api")
+        self.sync()
+        self.issue("api", "3")
+        self.issue("new", "2")
+        self.sync()
+        self.assertEqual([waits(*t) for t in (("new", "1"), ("new", "2"), ("api", "1"), ("api", "2"), ("api", "3"))], [True, False, True, True, False])
+        self.assertFalse(waits("web", "1"))  # Nothing changes for the list that stayed.
+
     def test_an_agent_that_completes_a_ticket_learns_it_too(self):
         for name in self.rows:
             self.issue(name)
