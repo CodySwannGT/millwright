@@ -552,7 +552,7 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("review the failing examples and separate changes from preservation in ticket.refine")
         elif reason == "missing_check":
             wake.append("register an independent check covering this scope")
-        elif reason == "tracker_incomplete" and came and not came["trusted"]:
+        elif reason == "tracker_incomplete" and came and not came.get("trusted", True):
             wake.append("trust the issue list " + came["id"] + " as well, with hosted on its connection")
         elif reason == "tracker_incomplete" and came and not came["current"]:
             wake.append("a complete read of the issue list " + came["id"])

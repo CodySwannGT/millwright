@@ -20,7 +20,7 @@ Read it, then send the same request with the returned `approve` value. If a limi
 | `chosen` | Only tickets that somebody gave one of the `ready` statuses |
 | `ask` | Nothing without its own approval |
 
-**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later, when a list that the factory already reads becomes a trusted one, and when a list is taken out and connected again. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. A closed issue is not on that list.
+**Tickets that were there before do not start by surprise.** They wait, also when a tracker is connected later, when a list that the factory already reads becomes a trusted one, and when a list is taken out or removed and connected again. A GitHub App that is only switched off and on again is a pause: what was opened meanwhile starts like any other ticket. To take them along, connect the tracker, let it be read once, and preview with `"waiting":"include"`. The approval covers exactly the tickets that the preview listed. A closed issue is not on that list.
 
 **A closed issue that is opened again counts as a new ticket**, when the factory saw it closed after you made the setting, or after your last `include`. If it cannot tell, for example because the issue was opened again before the next read, the issue waits. Opening it again chooses nothing: with `chosen` it still needs a `ready` status, and a stranger's issue still waits for the team. An issue that the factory reads for the first time after your word counts as new, even if it was opened shortly before.
 

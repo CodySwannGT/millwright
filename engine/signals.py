@@ -1463,6 +1463,7 @@ def handle(c, op, a):
     r = c.need("route", a.get("route", a.get("id")))
     if op == "integrations.remove":
         require(r.get("owned"), "not_owned")
+        ticket_start.start_anew(c, r["project"], {r["id"]})
         if r.get("hosted"):
             c.put("sync", r["id"], dict(complete=False, reason="disabled"))
             p = c.need("project", r["project"])

@@ -211,6 +211,39 @@ class Trust(Lists):
         self.assertEqual([waits(*t) for t in (("new", "1"), ("new", "2"), ("api", "1"), ("api", "2"), ("api", "3"))], [True, False, True, True, False])
         self.assertFalse(waits("web", "1"))  # Nothing changes for the list that stayed.
 
+    def test_the_only_list_starts_anew_when_it_was_removed(self):
+        self.c.call("project.create", dict(id="small"))
+        def connect():
+            self.c.call("integrations.configure", dict(
+                project="small", id="only", provider="github", origin="https://example.invalid", consent=True, hosted=True, credential="key-only",
+                target="team/only", actions=["sync"], expected=self.c.get("route", "only", {}).get("rev", 0)))
+        connect()
+        self.rows["only"] = {}
+        a = dict(project="small", tickets="everything", expected=0)
+        self.c.call("start.set", dict(a, approve=self.c.call("start.set", a)["approve"]))
+        self.sync("only")
+        waits = lambda key: "start_waiting" in ticket_start.reasons(self.c, self.c.need("project", "small"), self.of("only", key))
+        self.issue("only", "1")
+        self.sync("only")
+        self.c.call("integrations.remove", dict(id="only", expected=self.c.need("route", "only")["rev"]))
+        self.offset += 30 * 86400
+        self.issue("only", "2")
+        connect()
+        self.sync("only")
+        self.issue("only", "3")
+        self.sync("only")
+        self.assertEqual([waits(key) for key in "23"], [True, False])
+
+    def test_where_no_list_is_trusted_nobody_is_told_to_trust_one(self):
+        self.c.call("project.create", dict(id="small"))
+        self.c.call("integrations.configure", dict(project="small", id="side", provider="github", origin="https://example.invalid", consent=True,
+                                                   credential="key-side", target="team/side", actions=["sync"]))
+        self.rows["side"] = {}
+        self.issue("side")
+        self.sync("side")
+        told = work.explain(self.c, self.of("side"))["issue_list"]
+        self.assertEqual((told["id"], told["current"], "trusted" in told), ("side", True, False))
+
     def test_an_agent_that_completes_a_ticket_learns_it_too(self):
         for name in self.rows:
             self.issue(name)
@@ -277,14 +310,15 @@ class Choice(Lists):
         for fields in (dict(target="Team/WEB"), dict(target="team/web", origin="http://127.0.0.1:9")):
             self.refused("authority_conflict", "integrations.configure", project="shop3", id="again", provider="github", consent=True,
                          hosted=True, actions=["sync"], **dict(dict(origin="https://example.invalid"), **fields))
-        self.refused("authority_conflict", "integrations.plan", project="shop3", id="again", provider="linear", hosted=True,
-                     target="team", origin="https://example.invalid", actions=["sync"])
+        for origin in ("https://example.invalid", "https://EXAMPLE.invalid", "https://example.invalid:443", "https://example.invalid/"):
+            self.refused("authority_conflict", "integrations.plan", project="shop3", id="again", provider="linear", hosted=True,
+                         target="team", origin=origin, actions=["sync"])
         self.assertEqual(self.project(), before)
         # Another server may use the same short name for other issues.
-        self.connect("other", provider="linear", target="team", origin="https://other.invalid")
-        self.assertEqual(trackers.of(self.project()), ["web", "api", "ops", "other"])
-        self.connect("other", provider="linear", target="team", origin="https://other.invalid")
-        self.assertEqual(trackers.of(self.project()), ["web", "api", "ops", "other"])
+        for _ in range(2):
+            self.connect("other", provider="linear", target="team", origin="https://other.invalid")
+            self.connect("port", provider="linear", target="team", origin="https://example.invalid:8443")
+            self.assertEqual(trackers.of(self.project()), ["web", "api", "ops", "other", "port"])
 
     def test_a_list_names_only_a_repository_of_its_project(self):
         self.refused("route_repository", "integrations.plan", project="shop3", id="new", provider="linear", hosted=True, target="new",
