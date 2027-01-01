@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import resource
 import signal
 import subprocess
 import sys
@@ -386,16 +387,16 @@ class Host(shared.Machine):
                     seconds=20, source=len(source), artifact=hashlib.sha256(source).hexdigest())
         return json.dumps(dict(head, **changes)).encode() + b"\n" + source
 
-    def start(self, job):
-        p = subprocess.Popen(self.command(), env=self.environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    def start(self, job, **more):
+        p = subprocess.Popen(self.command(), env=self.environment(), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **more)
         for stream in (p.stdin, p.stdout, p.stderr):
             self.addCleanup(stream.close)
         p.stdin.write(job)
         p.stdin.flush()
         return p
 
-    def answer(self, job):
-        p = self.start(job)
+    def answer(self, job, **more):
+        p = self.start(job, **more)
         out, err = p.stdout.read(), p.stderr.read()
         return p.wait(timeout=30), out, err.decode()
 
@@ -438,6 +439,13 @@ class Host(shared.Machine):
         code, _, err = self.answer(self.job())
         self.assertEqual((code, err.strip()), (75, "no checks here"))
         self.assertNotIn("run ", (self.far / "calls").read_text())
+
+    def test_a_machine_that_cannot_store_the_source_gives_no_result(self):
+        full = lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))  # As if the disk were full.
+        code, out, err = self.answer(self.job(source=b"x" * 9000), preexec_fn=full)
+        self.assertEqual((code, out), (75, b""), err)
+        self.assertNotIn(str(self.far), err)
+        self.gone()
 
     def test_a_check_ends_with_its_time_or_with_the_connection(self):
         slow = ("-c", "echo began; sleep 60")

@@ -2,7 +2,7 @@
 const assert = require("node:assert/strict");
 const {chromium} = require("playwright");
 const {port,channel} = JSON.parse(require("node:fs").readFileSync(0));
-const env=process.platform==="linux" ? {...process.env,DBUS_SESSION_BUS_ADDRESS:"disabled:",DBUS_SYSTEM_BUS_ADDRESS:"disabled:"} : process.env; // See engine/delivery_ui.js.
+const env=process.platform==="linux" ? {...process.env,DBUS_SESSION_BUS_ADDRESS:"disabled:",DBUS_SYSTEM_BUS_ADDRESS:"disabled:",VK_ICD_FILENAMES:"/nonexistent"} : process.env; // See engine/delivery_ui.js.
 const origin = "http://127.0.0.1:" + port;
 const api = origin + "/api/booking";
 const button = (page,name) => page.getByRole("button",{name,exact:true});
