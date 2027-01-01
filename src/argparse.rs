@@ -40,6 +40,8 @@ pub struct Parser {
     pub prog: &'static str,
     pub description: &'static str,
     pub args: Vec<Arg>,
+    /// `add_mutually_exclusive_group()`s that are not required, by the options' `dest`.
+    pub exclusive: &'static [&'static [&'static str]],
 }
 
 pub enum Parsed {
@@ -173,6 +175,18 @@ impl Parser {
             (parsed, 0) => Ok(parsed),
             _ => Err(Invalid),
         }
+    }
+
+    /// `take_action`'s "not allowed with argument": another option of `dest`'s exclusive group
+    /// was already taken. Python raises as the second one is taken, so before a later `-h`.
+    fn conflict(&self, dest: &str, seen: &[usize]) -> bool {
+        self.exclusive.iter().any(|group| {
+            group.contains(&dest)
+                && seen.iter().any(|&i| {
+                    let other = self.args[i].dest;
+                    other != dest && group.contains(&other)
+                })
+        })
     }
 
     /// `parse_known_args`: the values and how many strings were not recognized (a subparser hands
@@ -318,6 +332,9 @@ impl Parser {
                         Kind::Text => Val::Text(value.unwrap()),
                         Kind::Int => Val::Int(py_int(&value.unwrap()).ok_or(Invalid)?),
                     };
+                    if self.conflict(a.dest, &seen) {
+                        return Err(Invalid);
+                    }
                     values.insert(a.dest, v);
                     seen.push(action);
                 }
@@ -368,17 +385,46 @@ impl Parser {
         let prefix = "usage: ";
         let mut opt_parts = vec!["[-h]".to_string()];
         let mut pos_parts = Vec::new();
+        let mut grouped: Vec<usize> = Vec::new();
         for a in &self.args {
             if a.flag.is_empty() {
                 pos_parts.push(a.metavar.to_string());
-            } else {
-                let inner = Self::invocation(a);
-                opt_parts.push(if a.required {
-                    inner
-                } else {
-                    format!("[{inner}]")
-                });
+                continue;
             }
+            // `_get_actions_usage_parts`: a group's options go where its first one is, as
+            // `[a |`, `b |`, ... `z]`, each without its own brackets.
+            let group = self.exclusive.iter().position(|g| g.contains(&a.dest));
+            if let Some(g) = group {
+                if grouped.contains(&g) {
+                    continue;
+                }
+                grouped.push(g);
+                let members: Vec<&Arg> = std::iter::once(a)
+                    .chain(self.exclusive[g].iter().filter_map(|d| {
+                        self.args
+                            .iter()
+                            .find(|x| x.dest == *d && x.dest != a.dest && !x.flag.is_empty())
+                    }))
+                    .collect();
+                if members.len() > 1 {
+                    let last = members.len() - 1;
+                    for (i, m) in members.iter().enumerate() {
+                        let mut part = Self::invocation(m);
+                        if i == 0 {
+                            part = format!("[{part}");
+                        }
+                        part.push_str(if i == last { "]" } else { " |" });
+                        opt_parts.push(part);
+                    }
+                    continue;
+                }
+            }
+            let inner = Self::invocation(a);
+            opt_parts.push(if a.required {
+                inner
+            } else {
+                format!("[{inner}]")
+            });
         }
         let prog = self.prog.to_string();
         let all: Vec<String> = std::iter::once(prog.clone())

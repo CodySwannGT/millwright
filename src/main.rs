@@ -339,6 +339,15 @@ fn run() -> Result<bool> {
             match script {
                 "ci_baseline.py" => return Ok(ci::baseline_main(&words[skip..])),
                 "ci_outcomes.py" => return Ok(ci::observe_main(&root()?, &words[skip..])),
+                "ci_collect.py" => {
+                    // Python exits 2 on a refusal, as the script does.
+                    let code = ci::collect_main(&root()?, &words[skip..]);
+                    if code > 1 {
+                        std::io::stdout().flush()?;
+                        std::process::exit(code.into());
+                    }
+                    return Ok(code == 0);
+                }
                 // A command line Rust does not reproduce goes to the script before any effect.
                 "session.py" => match session::main(&words[skip..]) {
                     Ok(ok) => return Ok(ok),

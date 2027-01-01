@@ -129,6 +129,9 @@ that removes the Python engine. That release's entry must tell auditors and oper
   the scripts did: it ignores `HTTPS_PROXY`/`NO_PROXY` and follows no redirect. It trusts
   OpenSSL's certificate files (`SSL_CERT_FILE`, `SSL_CERT_DIR`, else the system default files),
   not the macOS keychain.
+- `ci collect` trusts only `SSL_CERT_FILE` when it is set; OpenSSL also read its default
+  directory then. It refuses a GitHub page holding an integer past 64 bits, NaN, a lone surrogate or
+  nesting deeper than 512, which the script read, and keeps a `Retry-After` past 2**63 as 2**63 - 1.
 - Where the two engines still differ in refusal order or error text, the Rust behaviour is the
   specification from that release on.
 
@@ -150,7 +153,7 @@ that removes the Python engine. That release's entry must tell auditors and oper
 - **Operator scripts** (`scripts/*.py`) move into the binary the same way, one script or one
   coupled pair per commit. `millwright ci baseline` and `ci observe` run `src/ci.rs` (from
   `scripts/ci_baseline.py` and `scripts/ci_outcomes.py` as of 1.40.56); `MW_ENGINE=python` still
-  runs the scripts, which `ci collect` also imports. `src/argparse.rs` reproduces the argparse
+  runs the scripts, which `scripts/ci_collect.py` also imports. `src/argparse.rs` reproduces the argparse
   behaviour they rely on, help layout included (without Python's terminal colours).
   `tests/test_ci_engines.py` runs every case through both on twin homes, with a stand-in `gh`
   that logs each call. `millwright session` runs `src/session.rs` (from `scripts/session.py` and
@@ -198,7 +201,25 @@ that removes the Python engine. That release's entry must tell auditors and oper
   quality-gate ROOT` runs `src/quality.rs` (from `scripts/quality_gate.py`, now a shim) over the
   engine's `quality_git`, `quality_packs` and `guidance_facts` ports and prints the same report;
   the script's tracebacks become one line. `tests/test_quality_gate_engines.py` compares both on
-  small repositories for each outcome and on this checkout. Differentials run the scripts on Python
+  small repositories for each outcome and on this checkout. `millwright ci collect` runs
+  `src/ci/collect.rs` (from `scripts/ci_collect.py`, which `MW_ENGINE=python` still runs) over
+  `pylib::http_client`, a port of the `http.client` GET it makes: the same request bytes, no proxy
+  or redirect, a 15-second timeout per socket operation, Python's status-line, header (100 lines,
+  `email.parser`'s folding) and body rules (Content-Length, chunked, or to the close; a short body
+  is not an error), over rustls with `SSL_CERT_FILE`/`SSL_CERT_DIR` or the platform's store. The
+  cursor, quota and signed outbox pages are Python's bytes. A GitHub page serde cannot hold exactly
+  (an integer past 64 bits, NaN, a lone surrogate, nesting deeper than 512) is refused as
+  `invalid_ci_metadata_or_transport` with the usual minute of backoff, where Python reads it;
+  GitHub sends none. A `Retry-After` or `X-RateLimit-Reset` past 2**63 is kept as 2**63 - 1.
+  `tests/checkout_ci_collect_engines.py` runs both against a stand-in GitHub API over TLS, with
+  certificates from a throwaway CA (valid, another host name, expired, another CA), and compares
+  output, exit, every request byte for byte, the cursor, quota, outbox pages and recorded
+  measurements. Both read a pinned clock and connect to the stand-in in place of api.github.com
+  while still checking api.github.com's certificate: the binary through `MW_DEBUG_CLOCK` and
+  `MW_DEBUG_CONNECT`, which only debug builds read, so the test runs the debug binary: it builds
+  one with `cargo build --locked` in the checkout, or fails saying how. A package has no
+  target/debug, so the file is not named test_*: installed acceptance, which discovers test_*.py,
+  never collects it, and CI runs it by name in the smoke list. Differentials run the scripts on Python
   3.14 (`MW_PYTHON314` in CI): older versions differ in nesting limits and argparse text, which
   the ports follow only for 3.14. `tools/pin-sources.py` pins the scripts too, so a change on
   main flags the port.

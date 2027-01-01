@@ -47,6 +47,7 @@ fn parser() -> Parser {
                 help: "",
             },
         ],
+        exclusive: &[],
     }
 }
 

@@ -213,6 +213,55 @@ fn string(x: &[u8], out: &mut String) {
     out.push('"');
 }
 
+/// The serde value that holds `j` exactly, for the engine's ports: `None` for an integer beyond
+/// 64 bits, a lone surrogate, `NaN` or an infinity, or nesting deeper than 512.
+pub fn exact(j: &J) -> Option<serde_json::Value> {
+    use serde_json::Value;
+    fn go(j: &J, depth: usize) -> Option<Value> {
+        if depth > 512 {
+            return None;
+        }
+        Some(match j {
+            J::Null => Value::Null,
+            J::Bool(b) => Value::Bool(*b),
+            J::Int(n) => {
+                let text = format!(
+                    "{}{}{}",
+                    if n.neg { "-" } else { "" },
+                    n.digits,
+                    "0".repeat(usize::try_from(n.exp).ok()?.min(40))
+                );
+                match (text.parse::<i64>(), text.parse::<u64>()) {
+                    (Ok(i), _) => Value::from(i),
+                    (_, Ok(u)) => Value::from(u),
+                    _ => return None,
+                }
+            }
+            J::Float(n) => {
+                let text = format!("{}{}e{}", if n.neg { "-" } else { "" }, n.digits, n.exp);
+                let f: f64 = text.parse().ok()?;
+                Value::Number(serde_json::Number::from_f64(f)?)
+            }
+            J::Const(_) => return None,
+            J::Str(t) => Value::String(String::from_utf8(t.clone()).ok()?),
+            J::List(items) => Value::Array(
+                items
+                    .iter()
+                    .map(|x| go(x, depth + 1))
+                    .collect::<Option<_>>()?,
+            ),
+            J::Dict(pairs) => {
+                let mut m = serde_json::Map::new();
+                for (k, v) in pairs {
+                    m.insert(String::from_utf8(k.clone()).ok()?, go(v, depth + 1)?);
+                }
+                Value::Object(m)
+            }
+        })
+    }
+    go(j, 0)
+}
+
 /// `json.loads(bytes)` as Python reads a reply: `None` where Python raises ValueError, or where
 /// the bytes hold a lone surrogate Rust cannot keep.
 /// A float zero keeps its sign, as Python's float does.

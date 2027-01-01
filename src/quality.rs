@@ -26,6 +26,7 @@ fn parser() -> Parser {
             required: true,
             help: "path to the Millwright checkout",
         }],
+        exclusive: &[],
     }
 }
 

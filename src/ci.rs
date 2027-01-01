@@ -22,6 +22,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{fs, thread};
 
+mod collect;
+pub use collect::main as collect_main;
+
 const MAX_RUNS: i128 = 100;
 const RUN: &str = "id,run_attempt,status,conclusion,path,updated_at,repository_id:.repository.id,repo:.repository.full_name";
 const JOB: &str = "id,run_id,run_attempt,status,conclusion,created_at,started_at,completed_at";
@@ -565,6 +568,7 @@ fn baseline_parser() -> Parser {
                 help: "completed runs to inspect (1–30, default 10)",
             },
         ],
+        exclusive: &[],
     }
 }
 
@@ -1350,6 +1354,7 @@ fn observe_parser() -> Parser {
                 "accept missing history since the last recorded head",
             ),
         ],
+        exclusive: &[],
     }
 }
 

@@ -1,10 +1,11 @@
 //! Python standard-library behavior the engine's text analyzers depend on: `re` patterns, `str`
-//! methods, `posixpath`, `json.loads`, `tomllib.loads`, `math.fsum`, and the `gzip` and `tarfile` writers
+//! methods, `posixpath`, `json.loads`, `tomllib.loads`, `math.fsum`, an `http.client` GET, and the `gzip` and `tarfile` writers
 //! backups use (over the system zlib), each with Python's exact results.
 
 pub mod casefold;
 pub mod decimal;
 pub mod gzip;
+pub mod http_client;
 pub mod json;
 pub mod modes;
 pub mod path;

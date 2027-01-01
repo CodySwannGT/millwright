@@ -122,6 +122,7 @@
  "examples/product/mcp_stdio.py": "sha256:0c30ae9eff7ecf297c00b9b7b340878b083f792ecadda272fe786052077ddc75",
  "scripts/agent_usage.py": "sha256:102c798c2411535ff99b4b8656e197a7d7f82cccf319e7aa6fc7d9ea6fd42176",
  "scripts/ci_baseline.py": "sha256:e389e52ffa21cd1e7bf2967504d2fd98fb1ee91736737f6241f5ecc681bbed6e",
+ "scripts/ci_collect.py": "sha256:ddd1adbb2f717c507fafd1522e3f7f4155ef86a1f3459cbab2a0d3361d293728",
  "scripts/ci_outcomes.py": "sha256:054f8cdd3b2aac31c4c571f2a4f96da1c609192d7110052b2e573485189d1986",
  "scripts/gateway.py": "sha256:da187ee71bb2f907323fbc26a30aedc3d2d840597f859000b0ab9e467de244c9",
  "scripts/gateway_remote.py": "sha256:9c78a406e6b2d016d85739a67816369821cc3450a65c6fb6170b923816cf6658",
