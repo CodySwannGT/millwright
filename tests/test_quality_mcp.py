@@ -40,6 +40,7 @@ class QualityTools(unittest.TestCase):
         f = Factory()
         self.addCleanup(f.close)
         f("project.create", id="garden", policy=dict(quality=dict(packs=["python"])))
+        f("ontology.put", project="garden", id="slot", meaning="An appointment that is still free", source="glossary", scope="office")
         before = f("record", kind="project", id="garden")
         expected = f("quality.evaluate", project="garden", rule="py.mutable-default")
         messages = [
@@ -51,6 +52,9 @@ class QualityTools(unittest.TestCase):
             ("tools/call", dict(name="guidance_audit", arguments=dict(project="other"))),
             ("tools/call", dict(name="github_inventory")),
             ("tools/call", dict(name="github_inventory", arguments=dict(project="other"))),
+            ("tools/call", dict(name="project_knowledge", arguments=dict(query="appointment"))),
+            ("tools/call", dict(name="project_knowledge", arguments=dict(query="appointment", project="other"))),
+            ("tools/call", dict(name="project_knowledge", arguments=dict(query="appointment", limit=True))),
         ]
         replies = self.exchange(f, messages)
         self.assertCountEqual([item["name"] for item in replies[2]["result"]["tools"]], [
@@ -58,6 +62,7 @@ class QualityTools(unittest.TestCase):
             "metrics_catalog", "metrics_query", "metrics_compare", "metrics_explain", "improvement_next",
             "intent_inspect", "guidance_selection", "guidance_audit", "quality_intake",
             "quality_catalog", "evaluate_rule", "mission_status", "github_inventory", "quality_guardrails", "lanes_readiness",
+            "project_knowledge",
         ])
         self.assertEqual(replies[3]["result"]["structuredContent"]["project"], "garden")
         self.assertEqual(replies[4]["result"]["structuredContent"]["metrics"], expected["metrics"])
@@ -67,6 +72,12 @@ class QualityTools(unittest.TestCase):
         self.assertTrue(replies[8]["result"]["isError"])
         self.assertEqual(replies[9]["result"]["structuredContent"], dict(project="garden", bindings=[]))
         self.assertTrue(replies[10]["result"]["isError"])
+        answer = replies[11]["result"]["structuredContent"]
+        whole = f("ontology.ask", project="garden", query="appointment")
+        self.assertTrue(whole["sources"] and whole["facts"])  # The owner sees both, and this adapter only what the factory knows.
+        self.assertEqual(answer, {key: whole[key] for key in ("project", "facts", "authority", "authorized")})
+        self.assertTrue(replies[12]["result"]["isError"])
+        self.assertTrue(replies[13]["result"]["isError"])
         self.assertEqual(f("record", kind="project", id="garden"), before)
         self.assertTrue((ROOT / "skills/millwright-quality/SKILL.md").is_file())
 

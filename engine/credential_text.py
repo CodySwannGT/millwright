@@ -111,12 +111,16 @@ class Ordinary:
     """The words that are in usual use, in English or often enough in a project, where no credential is near."""
 
     def __init__(self, texts=()):
-        self.used = Counter()
+        self.used, self.seen = Counter(), set()
         for text in texts:
             self.add(text)
 
     def add(self, text):
-        self.used.update(set(words(text)))
+        """Count the words of one place. The same text in five places is a copy, and makes none of its words usual."""
+        found = words(text)
+        if (key := hash(tuple(found))) not in self.seen:
+            self.seen.add(key)
+            self.used.update(set(found))
 
     def _plain(self, part, after, also):
         """Whether every word in the part is in usual use."""
