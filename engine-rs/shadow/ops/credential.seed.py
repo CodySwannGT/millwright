@@ -1,4 +1,4 @@
-"""Credential files, a project and a local synthetic broker for credentials.jsonl."""
+"""Credential files, a project and a local synthetic broker for credential.jsonl."""
 import os
 import socket
 import subprocess

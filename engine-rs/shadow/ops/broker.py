@@ -1,5 +1,5 @@
-"""A synthetic credential broker on 127.0.0.1 for credentials.jsonl. Serves for five minutes or
-until asked to quit. Started by credentials.seed.py only."""
+"""A synthetic credential broker on 127.0.0.1 for credential.jsonl. Serves for five minutes or
+until asked to quit. Started by credential.seed.py only."""
 import http.server
 import time
 
