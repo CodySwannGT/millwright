@@ -30,13 +30,24 @@ exit "$rc"
 """
 
 
+ASLEEP = 30  # Seconds. Less than this is a clock that was set right.
+
+
 def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, away=False):
     """Drain both pipes while writing stdin. Bound logs even if the worker never exits.
 
     With `away` the container is on another machine. It ends when stdin does, so that stays open until the end.
     """
     deadline = budget["expires"]
-    end = time.monotonic() + budget["remaining_seconds"]
+    began, woke = time.time(), time.monotonic()
+    end = woke + budget["remaining_seconds"]
+
+    def over():
+        # This clock stands still while the machine sleeps. Then the run was cut off, and did not take too long.
+        at = time.monotonic()
+        if time.time() - began - (at - woke) < ASLEEP or at >= end:
+            return Error("agent_timeout")
+        return Error("worker_lost" if away else "stale_attempt")
     out, err = bytearray(), bytearray()
     data = memoryview(payload)
     with subprocess.Popen(cmd, env=env, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
@@ -47,7 +58,8 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, awa
             sel.register(p.stderr, selectors.EVENT_READ)
             while sel.get_map():
                 left = min(end - time.monotonic(), deadline - time.time())
-                require(left > 0, "agent_timeout")
+                if left <= 0:
+                    raise over()
                 for key, _ in sel.select(left):
                     f = key.fileobj
                     if f is p.stdin:
@@ -75,7 +87,7 @@ def exchange(cmd, name, env, cwd, payload, budget, *, source_limit=96 << 20, awa
             try:
                 rc = p.wait(timeout=min(end - time.monotonic(), deadline - time.time()))
             except subprocess.TimeoutExpired:
-                raise Error("agent_timeout")
+                raise over()
         except BaseException:
             if p.poll() is None:
                 os.killpg(p.pid, signal.SIGKILL)
