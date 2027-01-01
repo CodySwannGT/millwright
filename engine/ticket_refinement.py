@@ -329,7 +329,7 @@ def inspect(c, a):
                 applicable_checks=sorted(checks(p, t, inventory)), decision_revisions=pins,
                 available_cases=inventory,
                 evidence=None if changes else delivery_cases.evidence(c, p, t, a.get("baseline"), fingerprint(t), pins),
-                references=[{k: s.get(k) for k in ("repo", "path", "line", "revision")} for s in sources["sources"]],
+                references=[{k: s.get(k) for k in ("repo", "path", "line", "revision")} for s in (*sources["documents"], *sources["sources"])],
                 counterexamples=history, grants_execution=False,
                 next="ticket.revise" if changes else "refine" if result["unresolved"] or
                 any(b.startswith("missing_") or b == "source_changed" for b in reasons) else "explain")

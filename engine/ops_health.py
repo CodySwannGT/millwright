@@ -177,14 +177,17 @@ def sample(c, policy, job):
         write(ring, data)
         # This is a rebuildable cache. Its checksum belongs to the same transaction
         # as the canonical schedule sample, so interruption becomes visible.
-        from metric_events import host_sample
+        from metric_events import host_sample, idle_seconds
 
-        stamp = now()
+        stamp, idle = now(), idle_seconds()
+        seen = (previous or {}).get("idle", [])
+        if idle is not None and (not seen or not 0 <= stamp - seen[-1][0] < 30):
+            seen = [*seen[-1:], [stamp, idle]]
         sampled = (previous or {}).get("sampled", 0)
         capture = stamp - sampled >= HOST_INTERVAL or sampled > stamp
         c.wake_by((stamp if capture else sampled) + HOST_INTERVAL)
         c.put("telemetry", "scheduler", dict(sha256=digest(data), bytes=len(data), time=stamp, last=digest(job),
-                                             sampled=stamp if capture else sampled,
+                                             sampled=stamp if capture else sampled, idle=seen,
                                              host=host_sample(c.home) if capture else None))
     except OSError:
         # A full or read-only log filesystem cannot suppress the terminal ledger event.

@@ -1059,9 +1059,9 @@ def verify(c, a):
             and not delivery_readiness.failed(c, p)):
         return dict(report(c, cid, key), cached=True)
     require(old.get("state") != "running" or old["updated"] + 600 < now(), "busy")
-    require(
-        not any(s["state"] == "running" and s["updated"] + 600 > now() for s in c.all("proof")), "ci_capacity"
-    )
+    import work
+
+    require(not work.check_waits(c, p["id"], now(), c.admitted == cid), "ci_capacity")
     started = time.monotonic()
     run = dict(
         state="running",
