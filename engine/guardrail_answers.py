@@ -261,7 +261,7 @@ def _evidence(c, p, pins, items):
     for item in items:
         if item["kind"] == "source":
             rows = lines.get((item["repo"], item["path"]), [])
-            require(item["line"] <= len(rows), "evidence_missing", item["path"])
+            require(item["line"] <= len(rows), "evidence_missing", f"{item['path']} has no line {item['line']}.")
             line, mark = rows[item["line"] - 1]
             # Braces and separators repeat everywhere and cannot show that a control is present.
             require(len(re.findall(r"\w", line.decode("utf-8", "replace"))) >= 3, "weak_evidence", item["path"])
