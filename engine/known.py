@@ -1,5 +1,6 @@
 """What the factory knows about a project and its source does not say, in words that any agent can search and read."""
 
+import functools
 import json
 import time
 from pathlib import Path
@@ -134,13 +135,18 @@ def ordinary(c, project):
     return usual
 
 
+def _usual(c, project):
+    """Reads the whole index of a project. So it waits until a line needs it, and most pages have none."""
+    return functools.cache(lambda: ordinary(c, project))
+
+
 def _shown(usual, kind, f):
     """The line without what looks like a key or directly follows "password:".
 
     Somebody wrote a fact down on purpose, and no file holds the rest of it. So everything else stays.
     """
     text = line(kind, f)
-    return usual.hide(text, only_value=True) if credential_text.near(text) else text
+    return usual().hide(text, only_value=True) if credential_text.near(text) else text
 
 
 def _fitting(found, room):
@@ -162,7 +168,7 @@ def _fitting(found, room):
 def page(c, project, at=None):
     """Everything on one page, or nothing at all when the factory knows nothing."""
     found = {kind: [] for kind, _ in PARTS}
-    usual = ordinary(c, project)
+    usual = _usual(c, project)
     for kind, f in told(c, project, at):
         # An observation that differs from a decision says more than one that agrees with it.
         found[kind].append((("disputed", "unresolved", "agrees").index(f["standing"]) if kind == "claim" else 0, _shown(usual, kind, f), _name(kind, f)))
@@ -178,7 +184,7 @@ def page(c, project, at=None):
         names = [name for _, rows, _ in missing for _, _, name in rows]
         out.append("\n## Did not fit here\n\nThe factory has these too. When the work depends on one, say so in your summary instead of guessing.\n\n")
         out += [f"{title}: {len(rows)} of {total} left out\n" for title, rows, total in missing]
-        listed = ["- " + usual.hide(name, only_value=True).encode()[:200].decode(errors="ignore") + "\n" for name in names[:NAMED]]
+        listed = ["- " + usual().hide(name, only_value=True).encode()[:200].decode(errors="ignore") + "\n" for name in names[:NAMED]]
         out += ["\n", *listed, *([f"- {len(names) - NAMED} more\n"] if len(names) > NAMED else [])]
     return "".join(out) if len(out) > 1 else None
 
@@ -210,12 +216,12 @@ def ask(c, a):
     require(type(a.get("limit", 6)) is int and 0 < a.get("limit", 6) <= 20, "invalid_limit")
     project = c.need("project", a["project"])["id"]
     found = knowledge.search(c, dict(project=project, query=a["query"], limit=a.get("limit", 6)), given=told(c, project))
-    usual = ordinary(c, project)
+    usual = _usual(c, project)
     facts = [dict(type=item["type"], id=_name(item["type"], item["record"]), text=_shown(usual, item["type"], item["record"]))
              for item in found["facts"]]
     for fact in facts:
         if credential_text.near(fact["id"]) and fact["type"] == "claim":
-            fact["id"] = usual.hide(fact["id"], only_value=True)
+            fact["id"] = usual().hide(fact["id"], only_value=True)
     # An index from an older version may still hold a value. The factory builds it again by itself.
     ready = c.need("index", project).get("withheld") is not None
     keep = ("repo", "path", "line", "heading", "text", "missing", "withheld")
