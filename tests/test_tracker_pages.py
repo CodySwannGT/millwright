@@ -141,7 +141,8 @@ class Pages(unittest.TestCase):
         for text in ("risk-free", "task-list", "disk-usage", "desk-booking", "Kiosk-mode", "RISK-BASED", "task-project-a", "mask-antialias", "ask-me",
                      "risk-assessment-2026", "risk-assessment-for-new-customers", "task-list-for-release-2026-q1-and-q2",
                      "disk-usage_by_customer_2026", "task-internationalization", "risk-internationalizations",
-                     "risk-assessment-framework-2026", "task-listingforallprojects"):  # Letters alone are a word, however long.
+                     "risk-assessment-framework-2026", "task-e2e-tests-for-checkout-page", "desk-b2b-customers-in-europe",
+                     "task-a11y-audit-of-the-menu", "disk-i18n-strings-for-the-shop", "task-listingforallprojects"):  # Letters alone are a word, however long.
             with self.subTest(text=text):
                 self.assertEqual(signals.clean("A " + text), "A " + text)
                 self.assertFalse(delivery_checks.SECRET.search(text.encode()))
@@ -150,7 +151,7 @@ class Pages(unittest.TestCase):
         # Joined at run time: the released program that builds this source still refuses these names when they are written out whole.
         names = ("task-list-item-" "checkbox-container-wrapper", "https://example.invalid/blog/desk-setup-for-" "small-rooms-and-big-teams-2026",
                  "disk-usage-by-customer-" "and-region-report.md", "task-list__item--" "checkedState-of-the-outer-wrapper",
-                 "task-" * 60 + "list", "/kiosk-with-2nd-screen-" "and-3d-model-for-10-visitors")
+                 "task-" * 60 + "list", "task-e2e-tests-for-the-" "b2b-checkout-page-on-k8s", "/kiosk-with-2nd-screen-" "and-3d-model-for-10-visitors")
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder).resolve() / "page.html"
             for name in names:

@@ -369,6 +369,8 @@ class ReportDiagnostics(unittest.TestCase):
             ("executor_unavailable", label, None),
             ("executor_failed", "node TimeoutExpired", None),
             ("internal", label, None),
+            ("executor_failed", "Browser replay crash SIGPRIVATEWORDS at launch", None),
+            ("executor_failed", "Browser replay crash SIGSEGV at dark.selection", None),
         ):
             with self.subTest(reason=reason, stage=stage):
                 data = dict(ok=False, reason=reason, message=message, detail=self.private)
@@ -379,6 +381,10 @@ class ReportDiagnostics(unittest.TestCase):
                     self.assertEqual(row["probe"], dict(stage=stage, kind="timeout"))
                 else:
                     self.assertNotIn("probe", row)
+        data = dict(ok=False, reason="executor_failed", message="Browser replay crash SIGSEGV at launch")
+        proc = subprocess.CompletedProcess([], 1, json.dumps(data), self.private)
+        _, row = self.exercise(proc, "failure=declined exit=1 reason=executor_failed stage=launch kind=crash SIGSEGV")
+        self.assertEqual(row["probe"], dict(stage="launch", kind="crash SIGSEGV"))
 
     def test_returned_state_and_comparisons_remain_available_to_the_test(self):
         for state, label in (("superseded_intent", "superseded_intent"), (self.private, "other")):

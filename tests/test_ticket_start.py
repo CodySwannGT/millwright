@@ -1,5 +1,6 @@
 """One standing yes may replace the yes for each ticket, and never reaches past what the owner set."""
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import time
@@ -136,6 +137,26 @@ class Local(Start):
         self.offset += 90000
         self.assertEqual(self.why(child), [])
 
+    def test_a_wait_leaves_its_room_in_the_day(self):
+        """90 seconds of work and 120 of waiting, then two tickets of 30 seconds, with 150 seconds for the day."""
+        self.set(limits=dict(ticket_seconds=90, day_seconds=150, day_tickets=9))
+        first, second, third, more = (self.ticket(budget=dict(cash=0, seconds=n), scope=[f"app/{i}.html"])
+                                      for i, n in enumerate((90, 30, 30, 31)))
+        slot = self.c.call("claim", dict(ticket=first["id"]))
+        begun = self.c.need("attempt", slot["id"])["started"]
+        with patch.object(work, "now", side_effect=lambda: at):
+            at = begun + 50
+            self.c.put("attempt", slot["id"], dict(self.c.need("attempt", slot["id"]), waiting=at))
+            at += 120
+            work.waited(self.c, slot["id"])
+            at += 40
+            work.finish(self.c, self.c.need("attempt", slot["id"]), "superseded", "done")
+        self.offset += 210
+        self.assertEqual(self.c.need("attempt", slot["id"])["ended"], begun + 210)
+        self.c.call("claim", dict(ticket=second["id"]))
+        self.assertEqual(ticket_start.Usage(self.c).of("shop")["seconds"], 120)
+        self.assertEqual((self.why(third), self.why(more)), ([], ["authorization", "start_day"]))
+
     def test_work_that_reaches_into_the_last_24_hours_counts_with_that_part(self):
         self.set(limits=dict(ticket_seconds=60, day_seconds=60, day_tickets=2))
         first = self.c.call("claim", dict(ticket=self.ticket(budget=dict(cash=0, seconds=60))["id"]))
@@ -228,13 +249,114 @@ class Running(Start):
             self.c.call("recover", {})
             self.set()
             t = self.c.need("ticket", self.key["ticket"])
-            self.assertEqual((t["tries"], t["spared"], work.blockers(self.c, t)), (n + 1, n + 1, []))
+            # The one session that finished its work counts. Going on with its result does not.
+            self.assertEqual((t["tries"], work.counted(t), work.blockers(self.c, t)), (n + 1, 1, []))
             self.c.put("ticket", t["id"], dict(t, edits=[]))
         # Its own failures still count.
-        for _ in range(4):
+        for _ in range(3):
             slot = self.c.call("claim", dict(ticket=t["id"]))
             work.finish(self.c, slot, "repair", "checks_failed")
         self.assertEqual(work.blockers(self.c, self.c.need("ticket", t["id"])), ["attempt_limit"])
+
+    def test_finished_work_that_the_owner_stopped_is_not_paid_for_twice(self):
+        self.c.call("run", dict(self.key, until="commit"))
+        self.set("ask")
+        self.c.call("recover", {})
+        self.set()
+        with patch.object(agents, "launch", side_effect=AssertionError("paid for a second session")):
+            self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+
+    def after_a_stop(self, **wish):
+        """Whether finished work that was stopped needs a new session when it goes on."""
+        need = lambda: self.c.need("ticket", self.key["ticket"])
+        self.c.call("run", dict(self.key, until="commit"))
+        self.set("ask")
+        self.c.call("recover", {})
+        self.assertEqual((need()["state"], work.drafted(need())), ("ready", True))
+        if wish:
+            self.c.call("ticket.revise", dict(self.key, expected=need()["rev"], changes=wish))
+        self.set()
+        self.c.put("ticket", need()["id"], dict(need(), authorized=True))
+        with patch.object(agents, "launch") as session:
+            self.c.call("run", dict(self.key, until="commit"))
+        return session.called
+
+    def test_a_plain_pause_needs_no_new_session(self):
+        self.assertFalse(self.after_a_stop())
+
+    def test_a_new_wish_after_a_stop_gets_a_new_session(self):
+        self.assertTrue(self.after_a_stop(acceptance=["Heading says two", "Nothing else changes"], verification={
+            "Heading says two": dict(path="site/readme", equals="two\n"),
+            "Nothing else changes": dict(path="site/readme", equals="two\n")}))
+
+    def test_an_attempt_is_left_out_of_the_count_once(self):
+        """Finished work moves to a new base, which is free, and is then stopped by the owner while it is checked."""
+        self.c.call("run", dict(self.key, until="commit"))
+        t = self.c.need("ticket", self.key["ticket"])
+        work.interrupted(self.c, t, dict(self.c.need("attempt", t["attempt"]), automatic=True), "stale_base",
+                         agents.snapshot(self.c, t, self.c.need("attempt", t["attempt"])))
+        self.c.call("run", dict(self.key, until="commit"))
+        self.assertEqual(work.counted(self.c.need("ticket", t["id"])), 1)
+        with patch.object(agents, "snapshot", side_effect=core.Error("changing_workspace")):
+            self.set("ask")
+            self.c.call("recover", {})
+        t = self.c.need("ticket", t["id"])
+        self.assertEqual((t["state"], t["tries"], work.counted(t)), ("ready", 2, 1))
+
+    def stopped_after_a_move(self, snapshot):
+        """One session is allowed. Its work moves to a new base, the owner stops it there and lets it go on."""
+        need = lambda: self.c.need("ticket", self.key["ticket"])
+        self.c.put("ticket", need()["id"], dict(need(), max_attempts=1))
+        self.c.call("run", dict(self.key, until="commit"))
+        mirror, other = self.c.need("project", "docs")["mirrors"]["site"], self.c.home / "other"
+        subprocess.run(["git", "clone", "-q", str(mirror), str(other)], check=True)
+        (other / "elsewhere").write_text("landed\n")
+        for args in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "Else"],
+                     ["push", "-q", "origin", "HEAD:main"]):
+            subprocess.run(["git", "-C", str(other), *args], check=True)
+        with self.assertRaises(core.Error) as caught:
+            self.c.call("run", {**self.key, "continue": self.c.need("attempt", need()["attempt"])["fence"]})
+        self.assertEqual((caught.exception.code, need()["state"]), ("stale_base", "ready"))
+        self.enterContext(patch.object(agents, "launch", side_effect=AssertionError("a second session")))
+        self.c.call("run", dict(self.key, until="commit"))
+        self.assertEqual((need()["tries"], work.counted(need())), (2, 1))
+        self.set("ask")
+        with patch.object(agents, "snapshot", side_effect=snapshot):
+            self.c.call("recover", {})
+        self.set()
+        t = need()
+        self.assertEqual((t["state"], work.counted(t)), ("ready", 1))
+        return t
+
+    def test_a_stop_after_a_move_keeps_the_work_and_allows_no_second_session(self):
+        t = self.stopped_after_a_move(agents.snapshot)
+        for _ in range(3):
+            self.assertEqual((work.drafted(t), work.counted(t), work.blockers(self.c, t)), (True, 1, []))
+            self.c.call("run", dict(self.key, until="commit"))
+            self.set("ask")
+            self.c.call("recover", {})
+            self.set()
+            t = self.c.need("ticket", t["id"])
+
+    def test_a_stop_after_a_move_that_loses_the_work_allows_no_second_session(self):
+        t = self.stopped_after_a_move(core.Error("changing_workspace"))
+        self.assertEqual((work.drafted(t), work.blockers(self.c, t)), (False, ["attempt_limit"]))
+
+    def test_the_day_counts_work_and_not_waiting(self):
+        at, day = core.now(), ticket_start.DAY
+        yes = dict(ticket="T", start=dict(project="docs"), state="completed", expires=at)
+        edge = at - day
+        for name, x, seconds in (
+            ("a minute of work and ten of waiting", dict(started=at - 660, ended=at, waits=[[at - 600, at]]), 60),
+            ("work and waits on both sides of the edge",
+             dict(started=edge - 500, ended=edge + 500, waits=[[edge - 400, edge - 300], [edge - 50, edge + 100]]), 400),
+            ("a wait before the edge", dict(started=edge - 500, ended=edge + 10, waits=[[edge - 400, edge - 5]]), 10),
+            ("it waits now, with 840 seconds reserved", dict(state="active", started=at - 660, expires=at + 240,
+                                                              reserved_until=at + 240, waiting=at - 600), 900),
+        ):
+            with self.subTest(name), patch.object(work, "now", return_value=at), patch.object(ticket_start, "now", return_value=at), \
+                 patch.object(self.c, "all", side_effect=lambda kind, x=x: [dict(yes, id="A", **x) if "state" not in x else dict(yes, id="A") | x]):
+                self.assertEqual(ticket_start.Usage(self.c).of("docs")["seconds"], seconds)
 
     def test_a_stop_while_an_agent_works(self):
         real = agents.launch
@@ -248,6 +370,24 @@ class Running(Start):
             self.c.call("run", dict(self.key, until="commit"))
         self.c.lock()
         self.assertEqual(self.state(), ("ready", ["authorization"]))
+
+    def test_a_stop_before_the_work_is_finished_uses_up_no_try(self):
+        need = lambda: self.c.need("ticket", self.key["ticket"])
+        self.c.put("ticket", need()["id"], dict(need(), max_attempts=1))
+
+        def stopped(c, t, *rest, **more):
+            self.set("ask")
+            work.current(c, t["id"])
+
+        for n in range(3):
+            with patch.object(agents, "launch", side_effect=stopped), self.assertRaises(core.Error):
+                self.c.call("run", dict(self.key, until="commit"))
+            self.c.lock()
+            self.set()
+            self.assertEqual((need()["state"], need()["tries"], work.counted(need()), work.blockers(self.c, need())),
+                             ("ready", n + 1, 0, []))
+        self.assertEqual(self.c.call("run", dict(self.key, until="commit"))["state"], "verifying")
+        self.assertEqual(work.counted(need()), 1)
 
     def older(self):
         """A version that does not know the setting refuses the running work and suspends it."""
@@ -699,6 +839,14 @@ class Tracker(Start):
         self.sync()
         self.assertEqual((self.waits("1"), self.waits("2"), self.waits("3")),
                          (["authorization", "start_waiting"], [], ["authorization", "start_waiting"]))
+
+    def test_an_issue_the_factory_itself_opens_again_is_no_new_request(self):
+        rule = dict(ready=[], hold=[], since=5, routes=dict(tracker=5))
+        fact = dict(marks=["Doing"], default=False, outside=False, author=None)
+        for ours in (True, False):
+            old = dict(route="tracker", seen=dict(closed=6))
+            seen = ticket_start.observe(rule, old, "Issue 1", "", fact, lambda marks: ours, again=True)
+            self.assertEqual("opened" in seen, not ours)
 
     def test_a_hold_status_counts_when_the_owner_approves_each_ticket(self):
         self.set(hold=["Later"])

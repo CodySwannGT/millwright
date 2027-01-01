@@ -110,7 +110,7 @@ A new project starts with nothing written, on purpose. Pages filled in on day on
 
 ## What belongs on a page
 
-What the code cannot say: what the product is for, what its words mean, what must never happen and why, how recurring jobs are done, how to check work and who to ask. Put each thing where someone doing that work would look. An instruction file, a skill, a folder note and a glossary are all places an answer can live. None is required. Say where credentials are kept, never what they are. Common credential shapes are refused, but only a person can catch the rest.
+What the code cannot say: what the product is for, what its words mean, what must never happen and why, how recurring jobs are done, how to check work and who to ask. Put the other names of a word next to it: "**Guardian**, also called surety: the person who signs for a minor." Search then finds the page by either name. Put each thing where someone doing that work would look. An instruction file, a skill, a folder note and a glossary are all places an answer can live. None is required. Say where credentials are kept, never what they are. Common credential shapes are refused, but only a person can catch the rest.
 
 ## What this does and does not prove
 

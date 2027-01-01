@@ -97,13 +97,14 @@ WORK = {
     "history": "Events {ticket?,after?,limit?} or the newest {tail}",
     "pause": "Pause admissions {reason?:maintenance|emergency|review|storage|unknown}",
     "resume": "Resume admissions",
-    "configure": "Set {expected,autonomous?,slots?,incident_reserve?,routing?}",
+    "configure": "Set {expected,autonomous?,slots?,local_slots?,incident_reserve?,routing?}",
     "claim": "Reserve {ticket,expected?,worker?}",
     "run": "Run next eligible or {ticket,expected?,until?}",
     "suspend": "Save portable draft {attempt,fence,wait:{project,repo,commit,run,check,number}}",
     "callback": "Record authoritative {project,repo,run,check,number,commit,result}",
     "recover": "Reconcile expired leases and waits",
     "tick": "Reconcile and dispatch when enabled",
+    "dispatch": "Work on the next ticket. The service calls this when tick answers start",
     "foreman": "Inspect {ticket?}, consult {consult,project,tickets,profile} or delegate {assign,expected,advice?}",
     "doctor": "Local health, qualification and audit",
     "commission": "Run qualification {worker?}",
@@ -197,6 +198,7 @@ KNOWLEDGE = {
     "project.inventory": "Committed manifest locations {project,repo,kind,offset?}",
     "ontology.index": "Rebuild revision index {project}",
     "ontology.search": "Retrieve source and facts {project,query,scope?,limit?}",
+    "ontology.ask": "Ask what is known, without internal details, for an agent anywhere {project,query,limit?}",
     "ontology.put": "Define {project,id,scope,aliases,meaning,links?,source,expected?}",
     "ontology.validate": "Check references and competing claims {project}",
     "intent.inspect": "Read scoped evidence, decisions and unresolved questions {project,rule}",
@@ -359,6 +361,7 @@ OPS = {
     "invite": "Create single-use invitation {id,output,ttl?,roles?,slots?}",
     "join": "Redeem invitation via restricted SSH or locally {file,output}",
     "worker.revoke": "Fence worker {id}",
+    "worker.reach": "Let the factory run sessions on another machine {id,host,slots?,expected?} or stop that {id,enabled:false}",
     "credential.grant": "Enroll local file or Bitwarden {ref,file,project,action,expires,actors,bitwarden?,url?,ticket?}",
     "credential.revoke": "Invalidate grant and unlink credential {ref}",
     "credential.use": "Broker scoped authenticated GET {ref,action,project,ticket?}",
@@ -406,7 +409,7 @@ TICKET_START = {
     "start.show": "Read which tickets may start without their own approval, the limits and what the others wait for {project}",
     "start.set": "Preview or approve one standing yes for a project's tickets {project,expected,tickets:everything|chosen|ask,"
                  "limits?:{ticket_seconds,ticket_cash,day_tickets,day_seconds,day_cash,chain},ready?:[status or label],"
-                 "hold?:[status or label],authors?:[login],waiting?:leave|include,approve?}",
+                 "hold?:[status or label],authors?:[login],agent?:{profile,revision,until,seconds},tell?:{ask,working,person,done},waiting?:leave|include,approve?}",
 }
 
 LANES = {

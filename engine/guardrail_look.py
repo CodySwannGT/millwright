@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import tempfile
 
+import agent_limit
 from core import Error, now, require, uid
 import delivery_checks
 import guardrail_answers as answers
@@ -135,6 +136,28 @@ def _withhold(folder, skipped):
     return skipped
 
 
+def export(p, pins, root):
+    """Write the source an agent may read. Say which files were left out and which repositories cannot be read."""
+    import intake
+
+    left_out, unread = {}, {}
+    for repo in sorted(p["mirrors"]):
+        try:
+            require(repo in pins, "source_unavailable")
+            folder = root / "source" / repo
+            folder.mkdir(parents=True)
+            skipped = _withhold(folder, intake._export(p, repo, pins[repo], folder))
+        except (Error, subprocess.TimeoutExpired) as e:
+            # Half a repository looks like a whole one with files missing.
+            shutil.rmtree(root / "source" / repo, ignore_errors=True)
+            unread[repo] = getattr(e, "code", "source_unavailable")
+            continue
+        if skipped:
+            left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:20])
+    require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
+    return left_out, unread
+
+
 def _make_room(c, t):
     """Somebody examines the project by hand. A look that only waits is withdrawn and does not count."""
     import work
@@ -149,7 +172,7 @@ def _step_aside(c, p):
     import standing
 
     for t in c.all("ticket"):
-        if t["project"] != p["id"] or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+        if t["project"] != p["id"] or not standing.looks(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
         require(not t.get("attempt"), "look_running", "An agent is examining this project now. Wait for its report.")
         _make_room(c, t)
@@ -174,21 +197,7 @@ def look(c, p, a, state, view, alone=False):
     # A look that was never handed in passes on what it started with, so a failure in between is no fresh start.
     tried = before.get("open", before.get("tried", {})) if before.get("pins") == pins else {}
     with intake._folder(c, a["output"]) as root:
-        left_out, unread = {}, {}
-        for repo in sorted(p["mirrors"]):
-            try:
-                require(repo in pins, "source_unavailable")
-                folder = root / "source" / repo
-                folder.mkdir(parents=True)
-                skipped = _withhold(folder, intake._export(p, repo, pins[repo], folder))
-            except (Error, subprocess.TimeoutExpired) as e:
-                # Half a repository looks like a whole one with files missing.
-                shutil.rmtree(root / "source" / repo, ignore_errors=True)
-                unread[repo] = getattr(e, "code", "source_unavailable")
-                continue
-            if skipped:
-                left_out[repo] = dict(count=len(skipped), names=sorted(skipped)[:20])
-        require(len(unread) < len(p["mirrors"]), "source_unavailable", "None of this project's source can be read.")
+        left_out, unread = export(p, pins, root)
         look = uid()
         questions = dict(
             look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
@@ -419,7 +428,14 @@ def status(c, p, view):
                                             and not w.get("blocked") and standing.granted(c, p["id"], w)),
                       problem=w.get("blocked") or w.get("failed"),
                       approved={k: w[k] for k in ("profile", "until", "seconds")} | dict(left=left, revision=w["rev"]))
+        if result["starts_by_itself"] and (until := _resting(c, w)):
+            result["waits_until"] = until
     return result
+
+
+def _resting(c, w):
+    """When an agent at its limit may be tried again. None when it may start now."""
+    return agent_limit.until(c, c.get("profile", w["profile"], {}))
 
 
 def schedule(c):
@@ -460,7 +476,7 @@ def _clear(c, project):
 
     busy, failed = False, None
     for t in c.all("ticket"):
-        if t["project"] != project or not standing.examines(t) or t["state"] in (*answers.CLOSED, "completed"):
+        if t["project"] != project or not standing.looks(t) or t["state"] in (*answers.CLOSED, "completed"):
             continue
         if t.get("attempt"):
             busy = True
@@ -490,7 +506,7 @@ def _start(c, project):
     import work
 
     busy, w = _clear(c, project)[0], c.get(WATCH, project)
-    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w):
+    if not w or busy or w["used"] >= w["limit"] or not standing.granted(c, project, w) or _resting(c, w):
         return
     p = c.need("project", project)
     require(guardrails._scope(c, p)[0] in ("current", "partial"), "index_not_current")
@@ -531,9 +547,15 @@ def examine(c, t, slot):
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
-        look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
-             guardrails.coverage(c, p), alone=True)
-        agents.launch(c, t, dict(paths={"look": str(path)}, bases={}), slot)
+        begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
+                     guardrails.coverage(c, p), alone=True)
+        try:
+            agents.launch(c, t, dict(paths={"look": str(path)}, bases={}), slot)
+        except Error:
+            # The ticket may go on later. What it began itself must not count as somebody else's look then.
+            c.lock()
+            c.put("ticket", t["id"], dict(c.need("ticket", t["id"]), look=begun["look"]))
+            raise
         # Approval can end while the agent works. Its report is not used then.
         require(standing.look_approved(c, c.need("ticket", t["id"])), "look_not_approved")
         p = c.need("project", t["project"])
