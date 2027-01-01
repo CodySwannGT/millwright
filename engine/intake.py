@@ -21,6 +21,7 @@ import subprocess
 from core import Error, canonical, digest, now, require, safe, uid
 import delivery_checks
 import guardrail_answers as evidence
+import intake_past as past
 import intake_words as words
 from operations import INTAKE as OPS
 
@@ -31,6 +32,7 @@ SOURCES = 40        # per page
 LEVELS = ("high", "medium", "low")
 RESULTS = ("done", "failed", "blocked")
 OPEN = ("trying", "tried", "graded")
+KINDS = ("fact", "access", "tool")  # What a question asks a person for
 FINISHED = ("completed", "observing")
 FILE, PATCH, SHEET, REPORT = 64 << 10, 96 << 10, 1 << 20, 8 << 20
 SOURCE, BATCH = 512 << 20, 16 << 20
@@ -273,12 +275,12 @@ def _lacks(rows, item):
 
 
 SOURCE_KINDS = dict(source={"kind", "repo", "path", "line"}, commit={"kind", "repo", "revision"},
-                    answer={"kind", "id"}, link={"kind", "ref"})
+                    answer={"kind", "id"}, link={"kind", "ref"}, said={"kind", "ref"})
 SOURCE_FIELDS = tuple(sorted(set().union(*SOURCE_KINDS.values()) - {"kind"}))
 
 
 def _sources(c, p, pins, items):
-    require(items, "source_required", "Cite where this comes from: a line, a commit, a link or a person's answer.")
+    require(items, "source_required", "Cite where this comes from: a line, a commit, a link, a ticket or a review, or a person's answer.")
     result, lines = [], []
     for item in items:
         require(isinstance(item, dict), "invalid_source")
@@ -294,9 +296,11 @@ def _sources(c, p, pins, items):
             q = c.get("intake_question", _key(p["id"], item["id"]))
             require(q and told(q), "no_such_answer", str(item["id"]))
             result.append(dict(item, mark=digest(told(q))))
+        elif kind == "said":  # A ticket, a review or a message. It may have no address that others can open.
+            result.append(dict(item, ref=" ".join(_prose(item["ref"], 300, "invalid_source").split())))
         else:
             require(isinstance(item["ref"], str) and re.fullmatch(r"https://[^\s@?#]{3,300}", item["ref"]),
-                    "invalid_source")
+                    "invalid_source", "A link starts with https:// and has no query. Without one, use said and name the place.")
             result.append(dict(item, ref=_prose(item["ref"], 400, "invalid_source")))
     require(len(set(map(canonical, items))) == len(items), "duplicate_source")
     for start in range(0, len(lines), 8):
@@ -400,7 +404,23 @@ def _unchecked(c, p, since):
     return result
 
 
-def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old):
+def _allowed(rows, asked):
+    """Access or tools that a person has answered about since the last session began."""
+    began = rows[-1]["began"] if rows else 0
+    return [q["key"] for q in asked if q.get("kind", "fact") != "fact" and q["state"] == "answered" and q["answered"] >= began]
+
+
+def _places(rows):
+    """What sessions have read about the project's past, and what they could not. The latest word about a place counts."""
+    found = {}
+    for r in rows:
+        for row in r.get("past", []):
+            found[row["place"].casefold()] = dict(row, round=r["number"])
+    return dict(read=[dict(place=x["place"], round=x["round"]) for x in found.values() if "why" not in x],
+                not_read=[x for x in found.values() if "why" in x])
+
+
+def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, allowed):
     streak, blocking, unheard, _, done = verdict
     if live:
         do = dict(trying="next" if _tried(live) else "attempt", tried="grade", graded="repair")[live["state"]]
@@ -413,6 +433,8 @@ def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old):
     if conflicts:
         yield dict(do="reconcile", owner="agent", files=conflicts, why=words.STEPS["reconcile"])
     due = not done or old or lost or conflicts
+    if due and allowed:
+        yield dict(do="arrange", owner="agent", questions=allowed, why=words.STEPS["arrange"])
     short = max(1, NEEDED - streak) * PER_ROUND - len(unseen)
     if due and short > 0:
         yield dict(do="tasks", owner="agent", count=short, why=words.STEPS["tasks"])
@@ -426,7 +448,7 @@ def _steps(record, live, asked, verdict, unseen, lost, places, unchecked, old):
 
 
 def _public_question(q):
-    return {k: q[k] for k in ("key", "version", "ask", "matters", "importance", "guess", "looked", "state", "answer",
+    return {k: q[k] for k in ("key", "kind", "version", "ask", "matters", "importance", "guess", "looked", "state", "answer",
                               "by", "answered", "rated", "reopen", "why", "settled") if q.get(k) is not None}
 
 
@@ -447,10 +469,11 @@ def status(c, p):
               for name in ("open", "answered", "nobody_knows", "withdrawn")}
     return dict(
         schema=1, project=p["id"], state=state, clean_rounds=min(streak, NEEDED), needed=NEEDED,
-        next=list(_steps(record, live, asked, verdict, unseen, lost, places, unchecked, old)),
+        next=list(_steps(record, live, asked, verdict, unseen, lost, places, unchecked, old, _allowed(rows, asked))),
         rounds=[_summary(r) for r in rows],
         tasks=dict(rev=record["rev"], chosen=len(record["tasks"]), untried=len(unseen)),
         questions=dict(counts, list=[_public_question(q) for q in asked if q["state"] != "answered"]),
+        past=_places(rows),
         # Written by the last session or settled since it began, so no other session has worked from these yet.
         untested_pages=sorted(n for n, row in record["files"].items() if last and (
             row["round"] == last["id"] or row.get("settled", {}).get("at", -1) >= last["began"])),
@@ -493,8 +516,13 @@ def repair(c, a):
     require(r["state"] == "graded", "wrong_step", r["state"])
     with _folder(c, a["output"]) as root:
         kept = _pages(c, p, root, drafts=True)
-        _place(root, "grade.json", json.dumps(r["grade"]["results"], indent=1, ensure_ascii=False).encode())
-        _place(root, "README.md", words.fix(p, questions(c, p["id"]), kept).encode())
+        tried = {t["id"]: t for t in _record(c, p["id"])["tasks"] if t["id"] in r["tasks"]}
+        # The history shows a finished change. What else the team did stands nowhere but here.
+        results = [dict(row, did=tried[row["task"]]["did"]) if "did" in tried[row["task"]] else row for row in r["grade"]["results"]]
+        _place(root, "grade.json", json.dumps(results, indent=1, ensure_ascii=False).encode())
+        before = past.view(c, p, list(tried.values()))
+        _place(root, "past.json", json.dumps(before, indent=1, ensure_ascii=False).encode())
+        _place(root, "README.md", words.fix(p, questions(c, p["id"]), kept, before).encode())
     # Remember the version this session starts from, so a later change by the team is noticed and not lost.
     return dict(_summary(c.put("intake_round", r["id"], dict(r, seen=evidence._pins(p)), r["rev"])), output=str(root))
 
@@ -515,7 +543,7 @@ def choose_tasks(c, p, a):
     require(record["rev"] == a.get("expected", 0), "stale_revision")
     session = safe(a["session"])
     require(session not in {r["session"] for r in taken}, "session_already_used")
-    rows, drop = _items(a.get("tasks", []), 64, ("id", "repo", "done", "ask")), a.get("drop", [])
+    rows, drop = _items(a.get("tasks", []), 64, ("id", "repo", "ask"), ("done", "at", "did")), a.get("drop", [])
     require((rows or drop) and isinstance(drop, list) and all(isinstance(name, str) for name in drop), "invalid_intake")
     untried = {t["id"] for t in _unseen(record, taken)}
     require(set(drop) <= untried, "task_in_use", "Only a task that no session has tried can be dropped.")
@@ -526,6 +554,18 @@ def choose_tasks(c, p, a):
     for row in rows:
         require(safe(row["id"]).casefold() not in known, "duplicate_task", row["id"])
         require(isinstance(row["repo"], str) and row["repo"] in p["mirrors"], "invalid_intake")
+        require(set(row) - {"id", "repo", "ask"} in ({"done"}, {"at", "did"}), "invalid_intake",
+                "A finished change needs done. Other work needs at, the commit the project was at, and did.")
+        if "did" in row:
+            # Work that left no change, such as a release, an alert or a monthly job.
+            at = _commit(p, row["repo"], row["at"])
+            _listing(p, row["repo"], at)
+            task = dict(id=row["id"], repo=row["repo"], done=at, base=at, did=_prose(row["did"], 8000), ask=_prose(row["ask"], 4000))
+            task["change"] = digest([" ".join(task["did"].split()).casefold()])
+            require(all(other["change"] != task["change"] for other in kept + added), "duplicate_task", row["id"])
+            known.add(row["id"].casefold())
+            added.append(task)
+            continue
         done = _commit(p, row["repo"], row["done"])
         mirror = p["mirrors"][row["repo"]]
         parents = _git(mirror, "rev-list", "--parents", "-n", "1", done).split()[1:]
@@ -540,7 +580,7 @@ def choose_tasks(c, p, a):
         holds = merged or [done]
         task = dict(id=row["id"], repo=row["repo"], done=done, base=parents[0], change=change,
                     ask=_prose(row["ask"], 4000), **(dict(holds=holds) if merged else {}))
-        for other in (t for t in kept + added if t["repo"] == row["repo"]):
+        for other in (t for t in kept + added if t["repo"] == row["repo"] and "did" not in t):
             require(other["change"] != task["change"] and other["done"] not in holds
                     and done not in other.get("holds", ()), "duplicate_task", row["id"])
         known.add(row["id"].casefold())
@@ -744,8 +784,8 @@ def _fresh_work(p, rows, tasks):
 
 
 def _oldest_first(p, tasks):
-    """A commit always has more history behind it than anything it contains."""
-    return sorted(tasks, key=lambda t: int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"])))
+    """A commit always has more history behind it than anything it contains. Work that left no change shows in no folder, so it waits."""
+    return sorted(tasks, key=lambda t: ("did" in t, int(_git(p["mirrors"][t["repo"]], "rev-list", "--count", t["done"]))))
 
 
 def begin(c, p, a):
@@ -850,7 +890,7 @@ def _withdraw(c, p, r, prior, row):
         return c.put("intake_question", _key(p["id"], row["id"]), dict(rest, state=state), prior["rev"])
     # Nobody should be able to finish intake by taking an important question away without showing why.
     items = _items(row.get("sources", []), SOURCES, ("kind",), SOURCE_FIELDS)
-    if prior["importance"] == "high" and all(item["kind"] == "link" for item in items):
+    if prior["importance"] == "high" and all(item["kind"] in ("link", "said") for item in items):
         return "source_required"
     return c.put("intake_question", _key(p["id"], row["id"]), dict(
         prior, state="withdrawn", why=why, settled=_sources(c, p, r["seen"], items) if items else []), prior["rev"])
@@ -865,11 +905,15 @@ def _ask(c, p, r, row):
     if "withdraw" in row:
         return _withdraw(c, p, r, prior, row)
     require({"id", "ask", "matters", "importance"} <= set(row) <= {"id", "ask", "matters", "importance", "guess",
-                                                                 "looked", "reopen"}
-            and row["importance"] in LEVELS, "invalid_question")
+                                                                 "looked", "reopen", "kind"}
+            and row["importance"] in LEVELS and row.get("kind", "fact") in KINDS, "invalid_question")
     replied = prior and prior.get("answer")
     if replied and prior["state"] != "open" and "reopen" not in row:
         return "already_answered"
+    asks_for = prior.get("kind", "fact") if prior else "fact"
+    if prior and told(dict(prior, state="open")) and row.get("kind", asks_for) != asks_for:
+        # What somebody answered stays what it was asked for. Otherwise a yes could come to mean something else.
+        return "needs_its_own_id"
     # Once a person has replied, asking again is allowed and only a person can make it hold things up.
     importance = "medium" if replied and row["importance"] == "high" else row["importance"]
     if prior and prior["state"] == "open" and prior["importance"] == "high":
@@ -883,13 +927,30 @@ def _ask(c, p, r, row):
                 asked=prior["asked"] if prior else now(), ask=_prose(row["ask"], 600),
                 matters=_prose(row["matters"], 600))
     require(data["ask"].rstrip().endswith("?"), "invalid_question")
+    if (kind := row.get("kind", asks_for)) != "fact":
+        data["kind"] = kind
     for field in ("guess", "looked", "reopen"):
         if field in row:
             data[field] = _prose(row[field], 1000)
     # An answer belongs to the wording people saw. "Yes" to an older guess is not an answer to a new one.
-    same = prior and "reopen" not in row and all(prior.get(k) == data.get(k) for k in ("ask", "guess"))
+    same = prior and "reopen" not in row and all(prior.get(k) == data.get(k) for k in ("ask", "guess", "kind"))
     data["version"] = prior["version"] + (not same) if prior else 1
     return c.put("intake_question", key, data, prior["rev"] if prior else 0)
+
+
+def _list(value):
+    require(isinstance(value, list) and len(value) <= 40, "invalid_intake", "Send a list of at most 40.")
+    return value
+
+
+def _went(field, rows):
+    """Places that a session read or could not read. One that cannot be kept is named, so that it is easy to mend."""
+    for no, row in enumerate(rows, 1):
+        try:
+            _prose(row["place"], 300), _prose(row.get("why", "-"), 600)
+        except Error as e:
+            raise Error(e.code, f"{field}, entry {no}: {e.message}") from None
+    return rows
 
 
 def finish(c, a):
@@ -929,11 +990,13 @@ def finish(c, a):
     require(isinstance(items, list) and len(items) <= 100, "invalid_question")
     require(len({canonical(row.get("id") if isinstance(row, dict) else row) for row in items}) == len(items),
             "duplicate_question")
+    went = _went("read", [dict(place=place) for place in _list(a.get("read", []))])
+    went += _went("not_read", _items(a.get("not_read", []), 40, ("place", "why")))
     kept = [(row, _ask(c, p, r, row)) for row in items]
     asked = [row["id"] for row, saved in kept if isinstance(saved, dict)]
     aside = [dict(id=row["id"], why=saved) for row, saved in kept if isinstance(saved, str)]
     c.put("intake", p["id"], dict(record, files=files), record["rev"])
-    c.put("intake_round", r["id"], dict(r, state="finished", ended=at, files=names, questions=asked, read=pins,
+    c.put("intake_round", r["id"], dict(r, state="finished", ended=at, files=names, questions=asked, read=pins, past=went,
                                         claimed_ready=a["ready"]), r["rev"])
     return dict(status(c, p), set_aside=aside)
 
@@ -954,7 +1017,8 @@ def sheet(c, p, a):
         before = f"{q['by']}: {q['answer']}" if q.get("answer") else ""
         if before and "reopen" in q:
             before += "\nWe ask again because: " + q["reopen"]
-        cells = [_cell(q.get(k, "")) for k in ("ask", "matters", "guess", "looked")] + [_cell(before)]
+        asks = q["ask"] + ("\n" + words.A_YES[q["kind"]] if q.get("kind") in words.A_YES else "")
+        cells = [_cell(asks), *(_cell(q.get(k, "")) for k in ("matters", "guess", "looked")), _cell(before)]
         writer.writerow([q["key"], f"{q['version']}{q['importance'][0]}", q["importance"], *cells, "", ""])
     text = stream.getvalue()
     if "output" not in a:
@@ -1101,7 +1165,8 @@ FIELDS = {
     "intake.compare": ({"round", "output"}, set()),
     "intake.grade": ({"round", "expected", "session", "results"}, set()),
     "intake.repair": ({"round", "output"}, set()),
-    "intake.finish": ({"round", "expected"}, {"files", "questions", "ready", "abandoned"}),
+    "intake.finish": ({"round", "expected"}, {"files", "questions", "ready", "abandoned", "read", "not_read"}),
+    "intake.past": ({"project"}, set()),
     "intake.status": ({"project"}, set()),
     "intake.sheet": ({"project"}, {"output"}),
     "intake.answer": ({"project"}, {"answers", "file"}),
@@ -1112,8 +1177,8 @@ FIELDS = {
 
 
 ROWS = dict(results={"task", "result", "wrong", "note"}, files={"repo", "path", "text", "why", "sources"},
-            questions={"id", "ask", "matters", "importance", "guess", "looked", "reopen", "withdraw", "sources"},
-            wrong={"guess", "truth"},
+            questions={"id", "ask", "matters", "importance", "guess", "looked", "reopen", "withdraw", "sources", "kind"},
+            not_read={"place", "why"}, wrong={"guess", "truth"},
             sources=lambda x: SOURCE_KINDS.get(str(x.get("kind")) if isinstance(x, dict) else "", {"kind"}))
 
 
@@ -1156,7 +1221,7 @@ def handle(c, op, a):
                       finish=finish)[op.partition(".")[2]](c, a)
         return dict(result, ignored=ignored) if ignored else result
     p = c.need("project", safe(a["project"]))
-    if op == "intake.status":
-        return status(c, p)
+    if op in ("intake.status", "intake.past"):
+        return status(c, p) if op == "intake.status" else past.view(c, p)
     return {"intake.tasks": choose_tasks, "intake.begin": begin, "intake.sheet": sheet, "intake.answer": answer,
             "intake.propose": propose, "intake.settle": settle, "intake.note": note}[op](c, p, a)
