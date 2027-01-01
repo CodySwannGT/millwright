@@ -88,6 +88,17 @@ def curate(c, kind, obj, root=None):
     return obj
 
 
+def own_page(c, p):
+    """Whether the page of this project is one that the factory wrote, now or earlier. What somebody edited is not."""
+    root = c.home / "intelligence"
+    page = root / safe(p["id"]) / "project" / (safe(p["id"]) + ".md")
+    if page.is_symlink() or not page.is_file() or git(root, "status", "--porcelain", "--", str(page.relative_to(root))):
+        return False
+    text = page.read_text()
+    rows = c.db.execute("select data from events where kind='project' and id=? order by seq desc", (p["id"],))
+    return any(body.get("project") and page_text("project", body) == text for row in rows if (body := json.loads(row["data"])["body"]))
+
+
 def rebuild(c, project):
     """Recreate lost derived pages and history without overwriting locally edited material."""
     require(c.role == "owner", "denied")
@@ -552,6 +563,7 @@ def brief(c, t, role):
     import ticket_investigation
     import ticket_prepare
     import ticket_refinement
+    import trackers
     at = now()
     p = c.need("project", t["project"])
     investigation = ticket_investigation.current(c, p, t)
@@ -595,7 +607,7 @@ def brief(c, t, role):
                 "exclusions",
                 "value",
             )
-        },
+        } | ({"issue_from": name} if (name := trackers.opened_in(c, p, t)) else {}),
         intent=[d for k in t.get("rules", []) if (d := governing(c, k, t["project"], at))],
         pins=current_pins,
         **checkpoint_context.external_wait(c, t, current_pins),

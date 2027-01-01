@@ -9,6 +9,7 @@ from functools import cached_property
 
 from core import digest, now, require
 from operations import TICKET_START as OPS
+from trackers import link
 
 KIND = "ticket_start"
 DAY = 86400
@@ -103,10 +104,6 @@ def staffed(c, t):
     return dict(t, profiles=found) if found else t
 
 
-def link(c, t):
-    return c.get("source", digest([t["project"], t["external"]]), {}) if t.get("external") else {}
-
-
 def origin(c, t):
     if t.get("external"):
         return "outside" if link(c, t).get("seen", {}).get("outside") else "team"
@@ -159,6 +156,14 @@ def first_read(c, rule, route):
     """Tickets that were there when a tracker was first read do not start by surprise."""
     if route not in rule["routes"]:
         c.put(KIND, rule["project"], dict(rule, routes=dict(rule["routes"], **{route: now()})), rule["rev"])
+
+
+def start_anew(c, project, routes):
+    """The next complete read of these lists counts as their first one."""
+    rule = c.get(KIND, project, {})
+    left = {ident: at for ident, at in rule.get("routes", {}).items() if ident not in routes}
+    if left != rule.get("routes", {}):
+        c.put(KIND, project, dict(rule, routes=left), rule["rev"])
 
 
 class Usage:

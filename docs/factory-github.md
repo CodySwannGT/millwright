@@ -28,11 +28,23 @@ Set `project` and `repo` to the enrolled project and repository alias. Pick a fr
 
 Shared intake uses `millwright` unless you select a different label. An existing `label` alone still selects shared intake. Choose a label that exists on the repository. The factory does not create it during setup. A sync reads open and closed issues and skips pull requests. With issue writes enabled, the factory also applies the selected label to issues it opens and checks it before editing. To keep the queue disconnected, omit `sync`, `issues`, `reports`, `issue_ownership` and `label`. Intake by itself enables no scheduling, execution, publishing or merging.
 
-### Choose the primary queue
+### Choose the primary queues
 
-By default a GitHub connection can supply issues alongside local work. To make the selected issues the project's primary queue, set `"hosted": true` with `sync` in the connection file. Preview the change before applying it. A primary queue requires a fresh successful sync and a matching source revision for ordinary work. A local ticket with a copied issue ID cannot stand in for a linked ticket.
+By default a GitHub connection can supply issues alongside local work. To make the selected issues a primary queue of the project, set `"hosted": true` with `sync` in the connection file. Preview the change before applying it. A primary queue requires a fresh successful sync and a matching source revision for ordinary work. A local ticket with a copied issue ID cannot stand in for a linked ticket.
 
-Changing the primary binding changes the project revision. Finish active work first, then fetch and sync again. A subsequent setup that omits `hosted` keeps the choice. Disabling the App blocks new work until the primary queue is available again. Setup cannot silently displace another primary tracker. The choice adds no GitHub permissions and leaves dispatch and merge authority unchanged.
+Changing the primary binding changes the project revision. Finish active work first, then fetch and sync again. A subsequent setup that omits `hosted` keeps the choice. Disabling the App blocks new work from that queue until it is available again. Setup never displaces another primary queue. The choice adds no GitHub permissions and leaves dispatch and merge authority unchanged.
+
+**A project in several repositories can trust the issue list of each.** Connect every repository with its own ID and `"hosted": true`. The preview shows under `beside` which lists it joins. They may be in different places, such as two repositories on GitHub and a team in another tracker.
+
+- A ticket waits only for the list that it came from. When one list cannot be read, work from the others goes on. `explain` names the list a ticket waits for, and the readiness report shows each list on its own line.
+- Equal issue numbers stay apart, because every ticket carries the ID of its list. The same issues cannot be connected twice.
+- The agent learns in which repository the issue was written. That is a hint. The ticket's scope decides what may change, and one change may touch several repositories.
+- Work without an issue of its own, such as a release the owner asked for, needs one list that was read lately.
+- To take one list out, preview its setup with `"hosted": false`. Its tickets then wait, and `leaves` shows the lists that go on. The only list cannot be taken out this way, so that its tickets never start unchecked.
+
+For a list outside GitHub, `integrations.configure` takes `hosted`, and `repo` when the list belongs to one repository. A project with one primary queue needs no change. Adding or taking out a list changes the project revision, like any change of the primary binding, so finish active work first.
+
+After going back to an older version, the first list goes on and tickets from the others wait. Nothing is lost, and they continue after the next update. 1.40.56 and older refuse `github.disable` for the App of another list (`authority_conflict`). Run its setup with `"hosted": false` there first.
 
 Existing connections keep their selection on upgrade and when both fields are omitted. To change it, keep the same connection ID and set the desired fields explicitly. Remove `label` when switching to factory. Review `previous_intake`, the proposed selection and permissions before approving. Then sync again. Existing tickets keep their IDs and wait for reconciliation. Tickets outside the new selection remain disputed. Confirm the result with `github inventory` or `factory github --check`.
 

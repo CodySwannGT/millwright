@@ -76,6 +76,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--graph", required=True, type=Path)
+    parser.add_argument("--route", help="One of the project's trusted issue lists. The first one by default")
     parser.add_argument("--bin", type=Path, default=Path(__file__).resolve().parents[1] / "bin/millwright")
     args = parser.parse_args()
 
@@ -86,7 +87,9 @@ def main():
         require(reply["ok"], reply["reason"])
         return reply["result"]
 
-    route = rpc("record", kind="project", id=args.project)["tracker"]
+    owner = rpc("record", kind="project", id=args.project)
+    route = args.route or owner["tracker"]
+    require(route in [owner["tracker"], *owner.get("trackers", [])], "Expected a trusted issue list of this project")
     r = rpc("record", kind="route", id=route)
     require(r["project"] == args.project and r.get("hosted") and r["provider"] == "github"
             and r["origin"] == "https://api.github.com", "Expected a hosted GitHub.com route")
