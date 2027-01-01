@@ -1,6 +1,7 @@
 """One agent examines a whole project and hands back one report. Offline, synthetic projects."""
 import json
 from pathlib import Path
+import re
 import sys
 import tempfile
 import unittest
@@ -59,6 +60,12 @@ class Look(shared.Case):
         self.assertTrue(all(f"- `{state}`:" in guide for state in shared.answers.STATES))
         self.assertTrue(all(f"`{name}`" in guide or f'"{name}"' in guide for name in guardrail_look.FIELDS))
         self.assertEqual(self.c.all("guardrail_answer"), [])
+
+    def test_the_instructions_name_only_questions_that_exist(self):
+        named = {name for name in re.findall(r"`([a-z]+\.[a-z][a-z-]*)`", guardrail_look.GUIDE)
+                 if name.partition(".")[0] in shared.AREAS}
+        self.assertLessEqual({"secrets.cared-for", "shipping.keeps-up", "shipping.acted-on"}, named)
+        self.assertLessEqual(named, set(shared.QUESTIONS))
 
     def test_one_report_answers_many_questions(self):
         self.look()

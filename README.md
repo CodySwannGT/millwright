@@ -2,7 +2,7 @@
 
 [![Checks](https://github.com/CodySwannGT/millwright/actions/workflows/checks.yml/badge.svg)](https://github.com/CodySwannGT/millwright/actions/workflows/checks.yml)
 
-An agent-first software factory that takes work from a ticket to a verified release. Run it locally with Git, isolated workers and a private controller. Start with the offline example to follow a failed check, a repair and a signed release without model credentials.
+Millwright builds, runs and improves software factories, each shaped around your projects. A factory takes work from a ticket to a verified release. Run one locally with Git, isolated workers and a private controller. Start with the offline example to follow a failed check, a repair and a signed release without model credentials.
 
 [First local delivery](#first-local-delivery) · [Issues](https://github.com/CodySwannGT/millwright/issues) · [Contributing](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 

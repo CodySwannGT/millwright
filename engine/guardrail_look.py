@@ -16,10 +16,12 @@ import tempfile
 
 import agent_limit
 from core import Error, now, require, uid
+import check_history
 import delivery_checks
 import guardrail_answers as answers
-from guardrail_questions import MOMENTS
+from guardrail_questions import EFFECTS, MOMENTS, RESULTS
 import host_settings
+import recommended_level
 from standing import WATCH
 
 KIND = "guardrail_look"
@@ -59,6 +61,19 @@ A question can come with more. `leads` are places to start, not answers. `look_f
 told us we missed, so search for them. `said` is what a person told us: look for proof where it points, and
 remember that finding nothing does not make it wrong. Evidence of kind `factory` is what the factory does to
 changes it delivers. It is added to your answer, so answer only for what the project does itself.
+
+## What the project handles
+
+Say in `handles` what could go badly wrong here. It decides how much we suggest checking before a release. Give one
+row for each of @HANDLES@:
+
+    "handles": [{"what": "money", "applies": true, "why": "Customers pay their bills in this app.",
+                 "evidence": [{"kind": "source", "repo": "NAME", "path": "src/pay.ts", "line": 40}]}]
+
+It stands beside `answers` in the report. Judge what the product does for its users, not a word in a file name: a
+database transaction is not a payment. The `level` that the owner chose is no reason either: a choice cannot justify
+itself. `applies` is `false` only when you looked and it does not. Then `why` is enough.
+Leave out a row that you cannot tell.
 
 ## The answer
 
@@ -103,11 +118,38 @@ question:
   public repository has leaked once it is pushed. A load test before every commit would be a waste, and a
   penetration test once a year can be enough. When it comes too late, or anyone can skip it and nothing later
   catches the same thing, the answer is `partial`.
+- For `secrets.cared-for`, any way of keeping credentials can be enough: a vault, a gateway, or access that ends by
+  itself so that there is little to keep. One credential that never ends and is shared, for example by the pipeline
+  and the agents, is `partial` at most, however well it is hidden. Most of this leaves no trace in the source. Say
+  `unknown` for what you cannot see and ask one plain question, such as when a credential was last replaced. Say in
+  general terms where credentials are kept. Never write down one, its name or its address.
+- `check_history.json` says how this project's own checks really ran in recent weeks: for each check how often it ran
+  and failed, how long it took and what share of a change's wait that was, and whether changes were merged while it
+  failed. It is based on a few changes from each week, and on the last result a check gave on each commit, so one that
+  failed and was started again until it passed counts as passed. `noticed` is what stands out. An empty list is not a verdict,
+  `enough` is false when there is too little to see a trend, and `not_read` names what is not in it.
+- Answer `shipping.keeps-up` and `shipping.acted-on` from that file, or from runs you read yourself. The source shows
+  only which checks exist. For a repository whose `state` is not `read`, say `unknown` and give its `why`. To cite the
+  file, use `{"kind": "run", "ref": "..."}` with the `ref` in it. No other question can cite it: it does not say, for
+  example, whether a release was ever undone.
+- No number of minutes is too long everywhere. Compare the wait with how long the work itself takes here and how many
+  changes there are. Say in `why` what would help most, such as splitting a long run, running a check only when a
+  change can affect it, not testing a commit twice, moving a slow check to after the merge, or repairing or removing
+  one nobody reads. More machines help only when jobs wait for one. A check that seldom fails is not useless, and
+  never suggest dropping one for security, payments or sign-in because of that.
+- When one of those two is `partial` or `missing`, add `options` with one to five changes to the project's own pipeline.
+  The owner picks one, and only then does it become work:
+  `{"id": "split-tests", "title": "Split the long test run in four", "tradeoffs": "Uses four machines for a quarter of
+  the time.", "spending": "none", "effect": "same"}`. `spending` is `none`, `required` or `unknown`. `effect` is one of
+  @EFFECTS@. Name real checks and say what the owner gives up. `level` in `questions.json` is what the owner chose.
+  With `regulated`, or with nothing chosen, start with options that are `same`. They often help most.
 - `ask_client` can go on any row. Use it only for what a person must tell us, in plain words, and ask little.
 - To add a need this project has that no question covers, use `"question": "AREA.short-name"` with
   `"ask": "One plain question?"`. Add `"replaces": "EXISTING.ID"` when it should take the place of a question in
   the same area. Only a question that came with `examples` can be replaced.
-""".replace("@MOMENTS@", ", ".join(f"`{name}` ({text})" for name, text in MOMENTS.items()))
+"""
+for mark, known in (("@MOMENTS@", MOMENTS), ("@HANDLES@", recommended_level.HANDLES), ("@EFFECTS@", EFFECTS)):
+    GUIDE = GUIDE.replace(mark, ", ".join(f"`{name}` ({text})" for name, text in known.items()))
 
 
 ALONE = """\
@@ -116,8 +158,8 @@ ALONE = """\
 Only this folder, and `_known.md` beside it when the project has decisions, words or answers of its own. That file
 helps you understand the project. It does not show that anything runs, so it is no evidence. `source/` has no history
 and no private files, and you cannot read settings or results elsewhere. Cite source, checks, settings in `host` and
-results that are already listed, never a new `run` or what a vendor says. When the answer would be somewhere else,
-say `unknown`. Change no file but `report.json`.
+results that are already listed, never a new `run` or what a vendor says. The `ref` in `check_history.json` counts as
+listed. When the answer would be somewhere else, say `unknown`. Change no file but `report.json`.
 """
 
 
@@ -193,6 +235,8 @@ def look(c, p, a, state, view, alone=False):
             "Run ontology.index for this project, then ask again.")
     import intake
 
+    import assurance
+
     areas, steps = view
     due = _due(c, p, view)[0] if alone else {q for row in steps if row["do"] in DUE for q in row["questions"]}
     every = [q for area in areas.values() for q in area["questions"]]
@@ -207,7 +251,7 @@ def look(c, p, a, state, view, alone=False):
         left_out, unread = export(p, pins, root)
         look, settings = uid(), host_settings.current(c, p)
         questions = dict(
-            look=look, project=p["id"], areas={area: row["ask"] for area, row in areas.items()},
+            look=look, project=p["id"], level=(assurance.settings_of(c, p) or {}).get("tier"), areas={area: row["ask"] for area, row in areas.items()},
             questions=[{k: q[k] for k in SHOWN if q.get(k)} for q in asked],
             answered=[q["id"] for q in every if q not in asked], checks=sorted(answers._registered(p)),
             # An agent that cannot see a file must not report it as absent.
@@ -215,10 +259,13 @@ def look(c, p, a, state, view, alone=False):
             host=host_settings.shown(settings))
         intake._place(root, "questions.json",
                       (json.dumps(questions, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
+        history, result = check_history.folder(c, p)
+        intake._place(root, check_history.FILE,
+                      (json.dumps(history, indent=1, ensure_ascii=False) + "\n").encode(errors="replace"))
         intake._place(root, "README.md", _guide(p, alone).encode())
         held = c.put(KIND, p["id"], dict(project=p["id"], look=look, pins=pins, done={}, at=now(),
                                          last=before.get("last"), seen=_seen(before, pins),
-                                         tried=tried,
+                                         tried=tried, history=result,
                                          asked=[q["id"] for q in asked], host=host_settings.kept(settings),
                                          shown={q["id"]: _mark(q) for q in asked},
                                          expected={q["id"]: q["revision"] for q in every}))
@@ -271,6 +318,8 @@ def _kept(item, known):
 def _row(row, current, alone, known):
     """Keep what the report may decide. Whoever wrote it cannot choose the project, the version or who said so."""
     given = {k: row[k] for k in FIELDS if row.get(k) is not None}
+    if row.get("question") in RESULTS and row.get("options"):
+        given["options"] = row["options"]
     for name, limit in PROSE.items():
         if isinstance(given.get(name), str):
             given[name] = " ".join(given[name].split())
@@ -306,6 +355,14 @@ def _seen(held, pins):
     return held.get("seen", {}) if held.get("pins") == pins else {}
 
 
+def again(c, project, questions):
+    """Something other than the source changed, so what agents said about these questions no longer settles them."""
+    held = c.get(KIND, project)
+    if held and set(questions) & {*held.get("seen", {}), *held.get("tried", {})}:
+        c.put(KIND, project, dict(_held(c, project), **{
+            k: {q: v for q, v in held.get(k, {}).items() if q not in questions} for k in ("seen", "tried")}))
+
+
 def _mark(q):
     """What would make another look at the same source worthwhile."""
     return [q["revision"], q["reason"], q.get("said", {}).get("standing")]
@@ -330,7 +387,8 @@ def record(c, p, a, context, alone=False):
         report = json.loads(intake._load(a["report"], REPORT, "invalid_report"))
     except (ValueError, RecursionError):
         raise Error("invalid_report", "The report is not valid JSON.") from None
-    rows = report.get("answers") if isinstance(report, dict) and set(report) == {"look", "answers"} else None
+    rows = report.get("answers") if isinstance(report, dict) and (
+        {"look", "answers"} <= set(report) <= {"look", "answers", "handles"}) else None
     require(isinstance(rows, list) and 0 < len(rows) <= ROWS, "invalid_report",
             f"The report has the look from questions.json and a list of 1 to {ROWS} answers.")
     # The report names its own look. An old one would be read against newer source and newer answers.
@@ -357,7 +415,7 @@ def record(c, p, a, context, alone=False):
                 at, known = there.get("rev", 0), [*known, *there.get("evidence", [])]
                 require(at == done.get(other, held["expected"].get(other, at)), "stale_revision",
                         "The question it replaces was answered since the look began.")
-            given = _row(row, current, alone, known)
+            given = _row(row, current, alone, [*known, *filter(None, [held.get("history")])])
             saved = answers.assess(c, p, dict(given, project=p["id"], respondent_kind="agent",
                                               expected=held["expected"].get(name, 0)), context, saw, held["pins"])
             recorded.append(dict(question=name, state=saved["state"]))
@@ -365,6 +423,14 @@ def record(c, p, a, context, alone=False):
         except Error as e:
             refused.append(dict(question=name and _plain(name, 80), code=e.code,
                                 **({"detail": _plain(e.message, 300)} if e.message != e.code else {})))
+    handles = {}
+    if "handles" in report:
+        try:
+            handles["handles"] = recommended_level.save(
+                c, p, report["handles"], _follow(p, report["handles"] if isinstance(report["handles"], list) else [],
+                                                 held["pins"], answers._pins(p), saw))
+        except Error as e:
+            handles["handles_refused"] = dict(code=e.code, detail=_plain(e.message, 300))
     # A question without an answer gets one more look at the same source, then it is left alone. Otherwise one bad
     # report would end every look, or a question nobody can answer would use them all up. An agent has had its say
     # only about what it was shown: sending a report again says nothing about what changed since.
@@ -383,7 +449,7 @@ def record(c, p, a, context, alone=False):
     c.put(KIND, p["id"], dict(held, done=done, recorded=now(), last=now(), seen={**seen, **looked},
                               open={**tried, **still_open}))
     return dict(recorded=recorded, refused=refused, already=already,
-                unanswered=[q for q in held["asked"] if q not in done])
+                unanswered=[q for q in held["asked"] if q not in done], **handles)
 
 
 def watch(c, p, a):
@@ -545,6 +611,14 @@ def _start(c, project):
     require(not reasons, "look_blocked", ", ".join(reasons))
 
 
+def _wanted(c, t):
+    import standing
+
+    t = c.need("ticket", t["id"])
+    require(standing.look_approved(c, t), "look_not_approved")
+    require(not standing.look_overtaken(c, t), "look_overtaken")
+
+
 def examine(c, t, slot):
     """Run one approved examination in the agent's container and record what holds up."""
     import agents
@@ -553,12 +627,15 @@ def examine(c, t, slot):
     import work
 
     require(t["scope"] == ["look/report.json"], "scope")
-    require(standing.look_approved(c, t), "look_not_approved")
-    require(not standing.look_overtaken(c, t), "look_overtaken")
+    _wanted(c, t)
+    p = c.need("project", t["project"])
+    check_history.refresh(c, p)
+    host_settings.refresh(c, p)
+    # Reading from the host takes a while and lets others in. One of them may have ended the approval.
+    _wanted(c, t)
     p = c.need("project", t["project"])
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder).resolve() / "look"
-        host_settings.refresh(c, p)
         begun = look(c, p, dict(project=p["id"], output=str(path)), guardrails._scope(c, p)[0],
                      guardrails.coverage(c, p), alone=True)
         try:
