@@ -19,13 +19,19 @@ class Unavailable(Exception):
     pass
 
 
+def project(kind, fields):
+    # Only a native array of rows counts; an object or null must not read as an empty page.
+    return ("if (." + kind + "|type) == \"array\" and (.total_count|type) == \"number\" "
+            "then {total_count, rows: [." + kind + "[] | {" + fields + "}]} else error(\"unexpected_page\") end")
+
+
 def page(path, kind, bound, *, fields=None):
     fields = fields or ("id,run_attempt,conclusion" if kind == "workflow_runs" else
                         "labels,created_at,started_at,completed_at,conclusion,status,run_attempt,"
                         "runner_id,runner_group_id,runner_name:(if .runner_name == \"\" then \"\" else null end),"
                         "runner_group_name:(if .runner_group_name == \"\" then \"\" else null end),"
                         "steps:(if .steps == [] then [] else null end)")
-    projection = "{total_count, rows: [." + kind + "[] | {" + fields + "}]}"
+    projection = project(kind, fields)
     env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", GH_DEBUG="")
     try:
         raw = subprocess.run(["gh", "api", "--hostname", "github.com", "--method", "GET", path + f"&per_page={bound}",
