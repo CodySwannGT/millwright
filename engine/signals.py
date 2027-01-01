@@ -1152,6 +1152,7 @@ def ingest(c, r, id, x, at):
             # Older than the 1.40.23 record it would have joined: a receipt, never a ticket or containment.
             return c.put("signal", key, dict(obj, disposition="stale", legacy_episode=legacy))
     before = episode.get("recovered")
+    ticket_investigation.remember(c, episode, obj)
     episode.update(count=episode["count"] + 1, first=min(at, episode.get("first", at)))
     newest = latest_observation(episode, order, at, actionable)
     sources = source_states(c, episode)
@@ -1179,12 +1180,14 @@ def ingest(c, r, id, x, at):
         # containment or ticket effects.
         c.put("episode", incident, episode)
         return c.put("signal", key, dict(obj, disposition="episode", episode=incident, ticket=episode.get("ticket")))
-    if episode.get("ticket") and before != episode["recovered"]:
-        t = c.need("ticket", episode["ticket"])
-        if t["state"] not in ("completed", "cancelled", "rejected"):
+    last = c.need("ticket", episode["ticket"]) if episode.get("ticket") else None
+    if last and before != episode["recovered"]:
+        t = last
+        if t["state"] not in ("completed", "cancelled", "rejected") and not ticket_start.steady(c, c.need("project", project), t):
             c.put("ticket", t["id"], dict(t, authorized=False, source_changed=True,
                                           version=t.get("version", 0) + 1))
-    if actionable and not episode["recovered"] and not episode.get("ticket"):
+    again = ticket_investigation.again(c, last, obj)
+    if actionable and not episode["recovered"] and (not last or again):
         kind = (
             "infrastructure"
             if fault in ("runner", "analysis", "resource")
@@ -1199,9 +1202,12 @@ def ingest(c, r, id, x, at):
                 source=provider,
                 kind=kind,
                 title=f"Investigate {kind} {incident[:12]}",
-                dedup=incident,
+                dedup=digest([incident, last["id"]]) if again else incident,
+                **(dict(instructions=f"{last['id']} was to fix this, and it is still reported. Find out first why that was "
+                                     "not enough, and whether that change has reached the place the reports come from.") if again else {}),
             ),
-            incident=dict(obj, id=key),
+            incident=dict(obj, id=key, episode=incident),
+            noticed_in=last if again else None,
         )
         episode.update(ticket=ticket["id"])
     if obj.get("manifest"):
