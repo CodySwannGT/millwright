@@ -24,6 +24,10 @@ pub struct Error {
     pub exception: Option<String>,
     /// `core.Error.next`: what to do instead, where that is known.
     pub next: Option<String>,
+    /// The `checkpoint` attribute Python attaches to a `stacked` error: the draft, saved before
+    /// the ticket moved onto another one.
+    /// Boxed, so that every `Result` carrying an error stays small.
+    pub checkpoint: Option<Box<str>>,
 }
 
 impl Error {
@@ -34,6 +38,7 @@ impl Error {
             message: message.into(),
             exception: None,
             next: None,
+            checkpoint: None,
         }
     }
 
@@ -57,6 +62,7 @@ impl Error {
             message: name.to_string(),
             exception: Some(name.to_string()),
             next: None,
+            checkpoint: None,
         }
     }
 

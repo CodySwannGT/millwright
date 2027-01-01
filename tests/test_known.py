@@ -212,6 +212,26 @@ class Known(unittest.TestCase):
             seen = self.c.call("ontology.ask", dict(project="shop", query="May somebody cancel a visit by phone?", limit=limit))["facts"]
             self.assertEqual([fact["type"] for fact in seen], ["decision"] * count)
 
+    def test_what_agents_are_told_asks_for_no_new_qualification(self):
+        """Another file here means that every worker of every factory qualifies again when it changes. So it is a decision."""
+        import agents
+        read, real = set(), Path.read_bytes
+        with patch.object(Path, "read_bytes", lambda path: read.add(path.name) or real(path)), \
+                patch.object(agents.subprocess, "check_output", return_value=b"1"):
+            agents.fingerprint(self.c, self.c.need("worker", "local"))
+        self.assertEqual(read, {"agents.py", "delivery.py", "delivery_checks.py"})
+
+    def test_the_index_is_read_only_when_a_line_needs_it(self):
+        import known
+        say = lambda meaning: self.c.put("term", "door", dict(project="p", scope="p", aliases=[], meaning=meaning, source="Plan"),
+                                         self.c.get("term", "door", {}).get("rev", 0))
+        with patch.object(known, "ordinary", side_effect=AssertionError("no line needs it")):
+            say("It opens at nine")
+            self.assertIn("It opens at nine", known.page(self.c, "p"))
+            say("The password is asked at the door")
+            with self.assertRaises(AssertionError):
+                known.page(self.c, "p")
+
     def test_a_source_that_was_read_by_an_older_version_is_not_shown(self):
         self.term()
         idx = self.c.need("index", "shop")

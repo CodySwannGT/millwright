@@ -381,15 +381,45 @@ pub fn ordinary(c: &Store, project: &Value) -> Result<Ordinary, Error> {
     Ok(usual)
 }
 
+/// `_usual(c, project)`: reads the whole index of a project. So it waits until a line needs it,
+/// and most pages have none. Like `functools.cache`, a failure is not kept: the next use tries
+/// again.
+pub struct Usual<'a> {
+    c: &'a Store,
+    project: &'a Value,
+    kept: std::cell::OnceCell<Ordinary>,
+}
+
+impl<'a> Usual<'a> {
+    pub fn new(c: &'a Store, project: &'a Value) -> Self {
+        Usual {
+            c,
+            project,
+            kept: std::cell::OnceCell::new(),
+        }
+    }
+
+    pub fn get(&self) -> Result<&Ordinary, Error> {
+        if let Some(usual) = self.kept.get() {
+            return Ok(usual);
+        }
+        let usual = ordinary(self.c, self.project)?;
+        Ok(self.kept.get_or_init(|| usual))
+    }
+}
+
 /// `_shown(usual, kind, f)`: the line without what looks like a key or directly follows
 /// "password:".
 ///
 /// Somebody wrote a fact down on purpose, and no file holds the rest of it. So everything else
 /// stays.
-pub fn shown(usual: &Ordinary, kind: &str, f: &Value) -> Result<String, Error> {
+pub fn shown(usual: &Usual, kind: &str, f: &Value) -> Result<String, Error> {
     let text = line(kind, f)?;
     Ok(if credential_text::near(&text) {
-        usual.hide(&text, &[], true, false).unwrap_or_default()
+        usual
+            .get()?
+            .hide(&text, &[], true, false)
+            .unwrap_or_default()
     } else {
         text
     })
@@ -456,7 +486,7 @@ fn bytes_head(s: &str, n: usize) -> &str {
 pub fn page(c: &Store, project: &Value, at: Option<i64>) -> Result<Option<String>, Error> {
     let mut found: Vec<(&'static str, Vec<Row>)> =
         PARTS.iter().map(|(k, _)| (*k, Vec::new())).collect();
-    let usual = ordinary(c, project)?;
+    let usual = Usual::new(c, project);
     for (kind, f) in told(c, project, at)? {
         // An observation that differs from a decision says more than one that agrees with it.
         let rank = if kind == "claim" {
@@ -508,7 +538,7 @@ pub fn page(c: &Store, project: &Value, at: Option<i64>) -> Result<Option<String
         }
         out.push("\n".into());
         for n in names.iter().take(NAMED) {
-            let hidden = usual.hide(n, &[], true, false).unwrap_or_default();
+            let hidden = usual.get()?.hide(n, &[], true, false).unwrap_or_default();
             out.push(format!("- {}\n", bytes_head(&hidden, 200)));
         }
         if names.len() > NAMED {
@@ -581,7 +611,7 @@ pub fn ask(c: &Store, a: &Value) -> Result<Value, Error> {
         None,
         Some(given),
     )?;
-    let usual = ordinary(c, &project)?;
+    let usual = Usual::new(c, &project);
     let mut facts = Vec::new();
     for entry in py::iterate(item(&found, "facts")?)? {
         let kind = item(&entry, "type")?
@@ -591,7 +621,7 @@ pub fn ask(c: &Store, a: &Value) -> Result<Value, Error> {
         let record = item(&entry, "record")?;
         let mut id = name(&kind, record)?;
         if credential_text::near(&id) && kind == "claim" {
-            id = usual.hide(&id, &[], true, false).unwrap_or_default();
+            id = usual.get()?.hide(&id, &[], true, false).unwrap_or_default();
         }
         facts.push(json!({"type": kind, "id": id, "text": shown(&usual, &kind, record)?}));
     }

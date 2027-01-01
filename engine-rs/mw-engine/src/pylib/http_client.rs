@@ -257,7 +257,7 @@ fn hex(text: &[u8]) -> Option<usize> {
 
 /// Python's `int(text)` in base 10: Unicode spaces around, a sign, Unicode decimal digits with
 /// single underscores between them, at most 4300 digits. Saturates far beyond any length.
-fn py_int(s: &str) -> Option<i128> {
+pub(crate) fn py_int(s: &str) -> Option<i128> {
     use crate::pylib::text::{digit, is_space};
     let t = s.trim_matches(is_space);
     let (negative, body) = match t.chars().next() {

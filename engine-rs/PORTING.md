@@ -113,6 +113,16 @@ declines, the unchanged `engine/controller.py` serves the request. `millwright e
   (every `intake.*` operation, for its access and tool questions, said sources and the project's
   past). `ticket_prepare` and `ticket_voice` were routed again for their new run and move paths;
   their summary, blocker and label checks are ported.
+  The merge of main at 438ade75 routed nothing new. It ported in full the factory's own tickets
+  on the team's issue list (`ticket_issue`: the `open` switch of `tell`, the issue, its mark, and
+  the ticket it connects to), the count of people's time (`ticket_people`, shown by `start.show`),
+  work that was cut off (`cut_off`: `why`, its sign of life `pulse`, `idle` and `resume`), and a
+  check on top of a ticket that has not landed yet (`delivery_stack`, with `stack`, `settled` and
+  `movable` in `work`). A `stacked` error carries its saved draft in `mw_store::Error::checkpoint`.
+  `worker_io.exchange` tells a run that the machine slept through (`stale_attempt`) from one that
+  took too long. `ticket_prepare` and `ticket_voice` were routed again at their new digests: the
+  new reasons of `ticket_prepare` belong to its run, and `ticket_voice`'s `save`, `unmoved` and
+  the `open` validation are ported.
 - `dispatch` resolves the home first, as `engine/controller.py` does with `Path(MW_HOME).resolve()`,
   so paths stored through a linked home name the real folder in both engines.
 

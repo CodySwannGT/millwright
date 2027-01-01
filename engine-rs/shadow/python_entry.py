@@ -48,6 +48,7 @@ def _pinned(module, **values):
     return copy
 
 
+import cut_off  # noqa: E402
 import delivery  # noqa: E402
 import metric_events  # noqa: E402
 import work  # noqa: E402
@@ -56,10 +57,11 @@ import work  # noqa: E402
 # mw_engine's metric_events::idle_seconds does in shadow builds.
 metric_events.idle_seconds = lambda: float(os.environ["MW_SHADOW_CLOCK"])
 
-# A lease's driver is the serving process (mw_store::driver_pid in shadow builds), and delivery's
-# elapsed times are never reproducible (its monotonic() in shadow builds): pinned for those modules
-# only, since other code waits on the real clocks.
+# A lease's driver is the serving process (mw_store::driver_pid in shadow builds, which cut_off
+# compares with it too), and delivery's elapsed times are never reproducible (its monotonic() in
+# shadow builds): pinned for those modules only, since other code waits on the real clocks.
 work.os = _pinned(os, getpid=lambda: 4194302)
+cut_off.os = _pinned(os, getpid=lambda: 4194302)
 delivery.time = _pinned(time, monotonic=lambda: 0.0)
 # Git commit dates follow the same clock (mw_store::shadow_clock on the Rust side), so both twins
 # write identical commits: only for `git` commands run with an explicit environment.

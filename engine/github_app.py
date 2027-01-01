@@ -48,13 +48,13 @@ def repository(p, repo):
 
 def work_item(c, ticket, repo):
     """Only a synchronized issue on this enrolled repository can supply a trailer."""
-    if ticket.get("source") != "github" or not isinstance(ticket.get("external"), str):
+    if not (ticket.get("source") == "github" or ticket.get("own_issue")) or not isinstance(ticket.get("external"), str):
         return ""
     project, external = ticket["project"], ticket["external"]
     ident, _, number = external.partition("/")
     key = digest([project, external])
     link = c.get("source", key)
-    if not (link and key == ticket.get("dedup") and link["ticket"] == ticket["id"]
+    if not (link and (ticket.get("own_issue") or key == ticket.get("dedup")) and link["ticket"] == ticket["id"]
             and link["external"] == external and link["route"] == ident
             and link["revision"] == ticket.get("tracker_revision") and re.fullmatch("[1-9][0-9]*", number)):
         return ""
@@ -392,8 +392,11 @@ def tracker(c, route, path, body, method):
     app = binding(c, route)
     base = "/repos/" + app["repository"]
     require(route["target"] == app["repository"] and route["origin"] == ORIGIN
-            and path.startswith(base + "/"), "github_target_changed")
+            and (path == base or path.startswith(base + "/")), "github_target_changed")
     suffix = path[len(base):]
+    if not suffix:  # Whether everybody can read it.
+        require(body is None and method in (None, "GET") and "issues" in app["actions"], "github_denied")
+        return api(c, app, "GET", "", {"issues": "read"})
     label = app.get("label")
     if method == "DELETE":
         # A label that the factory put on this issue and wrote down before taking it off. Nothing else can be deleted.
@@ -402,6 +405,14 @@ def tracker(c, route, path, body, method):
         ticket = c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket")
         require(ticket and unquote(one[2]) in (c.get("ticket_voice", ticket, {}).get("leaving") or ()), "github_denied")
         return api(c, app, "DELETE", suffix, {"issues": "write"})
+    if method == "PATCH":
+        # Only an issue that the factory opened, and only once its work is done.
+        import ticket_issue
+        one = re.fullmatch(r"/issues/(\d+)", suffix)
+        require(body == ticket_issue.CLOSED and "issues" in app["actions"] and one, "github_denied")
+        t = c.get("ticket", c.get("source", digest([route["project"], route["id"] + "/" + one[1]]), {}).get("ticket") or "", {})
+        require(t.get("own_issue") and t["state"] == "completed", "github_denied")
+        return api(c, app, "PATCH", suffix, {"issues": "write"}, body)
     if body is None:
         one = re.fullmatch(r"/issues/\d+(/comments\?per_page=100(&page=\d+)?)?", suffix)
         require(method in (None, "GET") and "sync" in app["actions"] and (one or suffix.startswith("/issues?")),

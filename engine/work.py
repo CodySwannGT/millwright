@@ -8,6 +8,8 @@ from functools import cached_property
 from pathlib import Path
 
 import agent_limit
+import cut_off
+import delivery_stack
 import economy
 import intent
 import knowledge
@@ -222,14 +224,15 @@ def room(c, started):
             and host.get("host.available_bytes", float("inf")) >= coming * SESSION + SPARE)
 
 
-def check_waits(c, project, at=None, admitted=False):
+def check_waits(c, project, at=None, admitted=False, below=()):
     """Whether a check of this project has to wait. One check always runs. A check of another project may run beside it,
-    up to the slots and while the machine has room. Those of one project build on each other and go one at a time.
+    up to the slots and while the machine has room. So may one that builds on everything of its project that is being
+    checked. `below` names that. Others of one project go one at a time.
     `admitted` is for a ticket whose turn it was a moment ago: free processors may look different by now."""
     at = now() if at is None else at
     running = checking(c, at)
     here = [x for x in running if not x.get("place")]
-    return (any(x.get("project") in (None, project) for x in running)
+    return (any(x.get("project") in (None, project) and x["id"] not in below for x in running)
             or bool(here) and (len(here) >= c.need("system", "instance")["slots"]
                                or not admitted and not room(c, [x.get("start", x["updated"]) for x in here])))
 
@@ -238,13 +241,16 @@ def checking(c, at):
     return [x for x in c.all("proof") if x["state"] == "running" and at - x["updated"] < 600]
 
 
-def check_where(c, t, at=None, admitted=None):
-    """Where a check of this ticket may start now: "local", another machine, or None while it has to wait."""
+def check_where(c, t, at=None, admitted=None, on=None):
+    """Where a check of this ticket may start now: "local", another machine, or None while it has to wait.
+    `on` asks the same for its draft on top of that candidate."""
     at = now() if at is None else at
-    if admitted in (None, "local") and not check_waits(c, t["project"], at, admitted == "local"):
+    cand = dict(on=on) if on else c.get("candidate", t.get("candidate") or "", {})
+    below = {x["id"] for x in delivery_stack.below(c, cand)}
+    if admitted in (None, "local") and not check_waits(c, t["project"], at, admitted == "local", below):
         return "local"
     running = checking(c, at)
-    if any(x.get("project") in (None, t["project"]) for x in running):
+    if any(x.get("project") in (None, t["project"]) and x["id"] not in below for x in running):
         return None
     return reach.checker(c, c.need("project", t["project"]), t, running)
 
@@ -600,6 +606,8 @@ def explain(c, t, preview=False, *, reads=None):
             wake.append("budget, capacity or profile change")
         elif reason == "waiting":
             wake.append("matching check callback")
+        elif reason == "suspended" and (cut := cut_off.why(c, t)):
+            wake.append("somebody has to look, because it was cut off and " + cut_off.MEANING[cut])
         else:
             wake.append("ticket or policy change")
     import ticket_prepare
@@ -741,11 +749,13 @@ def finish(c, slot, state, why, **fields):
         delivery_checks.remove(x["container"])
     interrupt_check(c, t, x, why)
     at = now()
-    x = waited(c, x["id"], at)
+    x = cut_off.idle(c, waited(c, x["id"], at), why, at)
     usage = x.get("usage", {})
     seconds = max(0, worked(dict(x, ended=at)))
     route = economy.settle(c, t, x["id"], dict(usage, seconds=seconds, outcome=state))
     c.put("attempt", x["id"], dict(x, state=state, reason=why, ended=at))
+    if t.get("on") and why != "stacked":
+        fields.setdefault("on", None)  # Only the attempt that follows at once builds on the other ticket.
     return transition(c, t, state, why, attempt=None, last_attempt=x["id"], route=route, **fields)
 
 
@@ -819,24 +829,29 @@ def consult(c, a):
 
 
 def run(c, a):
-    import agents
-    import delivery
-
     if a.get("continue"):
         slot = current(c, a["ticket"])
         require(slot["fence"] == a["continue"], "stale_attempt")
         slot = waited(c, slot["id"])
     else:
         slot = claim(c, a, moves=True)
-    tid = slot["ticket"]
-    t = c.need("ticket", tid)
+    t = c.need("ticket", slot["ticket"])
     require(t["role"] != "evaluation", "protected_evaluation")
-    params = dict(ticket=tid, attempt=slot["id"])
     require(not slot.get("launching"), "launch_reconcile")
     if slot.get("driver") and slot["driver"] != os.getpid():
         require(not alive(slot["driver"]), "run_busy")
     slot = c.put("attempt", slot["id"], dict(slot, driver=os.getpid(), automatic=not a.get("until")))
     c.commit()
+    with cut_off.pulse(c, slot["id"]):
+        return _run(c, a, t, slot)
+
+
+def _run(c, a, t, slot):
+    import agents
+    import delivery
+
+    tid = t["id"]
+    params = dict(ticket=tid, attempt=slot["id"])
     try:
         if t["role"] == "foreman":
             if standing.prepares(t):
@@ -904,6 +919,7 @@ def run(c, a):
                     break
                 current(c, tid)  # Another machine did not finish it. That says nothing about the change.
             if not proof["passed"]:
+                settled(c, t, slot)  # A failure on top of another ticket counts only once that one has landed.
                 return finish(
                     c,
                     slot,
@@ -928,6 +944,7 @@ def run(c, a):
                 active = c.need("attempt", slot["id"])
                 c.put("attempt", slot["id"], dict(active, automatic=False))
                 return dict(t, code_review=review)
+            settled(c, t, slot)
             # A release needs the project to stay where its own ticket left it.
             turn(c, t, slot, ("staging",))
             if c.need("proof", t["candidate"]).get("pending_prd"):
@@ -959,10 +976,13 @@ def run(c, a):
         if (e.code == "stale_intent" and latest["state"] == "integrating"
                 or e.code in MOVED and latest["state"] in ("verifying", "integrating")):
             try:
-                cp = agents.snapshot(c, latest, slot)
+                cp = getattr(e, "checkpoint", None) or agents.snapshot(c, latest, slot)
             except (Error, OSError):
                 cp = None
             interrupted(c, latest, slot, e.code, cp)
+            if e.code == "stacked":
+                c.commit()
+                return run(c, dict({k: a[k] for k in ("until",) if k in a}, ticket=tid))
         else:
             if e.code == "quota":
                 # The agent rests, not the ticket. It goes on with another agent of its own list, or later with this one.
@@ -975,7 +995,13 @@ def run(c, a):
                 finish(c, slot, "ready" if again else "suspended", e.code, checkpoint=cp,
                        **({"spared": spare(c, latest, slot["id"])} if again else {}))
             else:
-                set_aside(c, latest, slot, e.code)
+                saved = {}
+                if e.code in cut_off.CUT and c.get("workspace", slot["id"]):
+                    try:
+                        saved = dict(checkpoint=agents.snapshot(c, latest, slot))
+                    except (Error, OSError):
+                        pass
+                set_aside(c, latest, slot, e.code, **saved)
         c.commit()
         raise
 
@@ -985,12 +1011,14 @@ def alive(pid):
         os.kill(pid, 0)
     except ProcessLookupError:
         return False
+    except PermissionError:
+        pass  # Somebody else's process. After a restart it may only have the same number.
     return True
 
 
 CLOSED = ("completed", "cancelled", "rejected")
 TURN = 5  # Seconds between two looks at whether it is this ticket's turn.
-MOVED = ("stale_base", "nonlinear_release")
+MOVED = ("stale_base", "nonlinear_release", "stacked")
 
 
 def working(x):
@@ -1008,12 +1036,55 @@ def _ahead(c, t, slot, states, checks):
         if not where:
             return True
         c.admitted = t["candidate"], where  # Holds for the check that follows in the same transaction.
+    cand = c.need("candidate", t["candidate"])
+    if not checks and delivery_stack.waits(c, cand):
+        return True
+    below = {x["id"] for x in delivery_stack.below(c, cand)}
     for x in c.all("attempt"):
         if x["id"] != slot["id"] and working(x):
             other = c.need("ticket", x["ticket"])
-            if other["project"] == t["project"] and other["state"] in states:
+            if other["project"] == t["project"] and other["state"] in states and other.get("candidate") not in below:
                 return True
     return False
+
+
+def stack(c, t, slot):
+    """Give up this candidate for one on top of what is being checked, if both checks have room. That one needs no
+    second check when the other ticket lands."""
+    import agents
+    import delivery
+    import delivery_rollout
+
+    cand, p = c.need("candidate", t["candidate"]), c.need("project", t["project"])
+    plain = lambda x: not any(x.get(k) for k in ("release_request", "review_target", "canary", "experiment", "lane_grant"))
+    if (cand.get("on") or not plain(t) or p.get("delivery_lane") or delivery_rollout.enabled(p["policy"])
+            or delivery.heads(p) != cand["bases"] or not movable(c, t, slot)):
+        return
+    others = [c.need("ticket", x["ticket"]) for x in c.all("attempt") if x["state"] == "active" and x["ticket"] != t["id"]]
+    others = [x for x in others if x["project"] == p["id"]]
+    others += [x for x in c.all("ticket") if x["project"] == p["id"] and x["state"] == "ready" and x.get("on") and x["id"] != t["id"]]
+    taken = {x["on"] for x in others if x.get("on")}  # Each carries one other ticket, so that they stay in one line.
+    top = [x for x in others if plain(x) and x.get("candidate") and x["candidate"] not in taken
+           and c.get("proof", x["candidate"]) and delivery_stack.standing(c, x["candidate"])]
+    if (len(top) != 1 or not delivery_stack.apart(c, top[0]["candidate"])
+            or not check_where(c, t, on=top[0]["candidate"])):
+        return
+    moving = Error("stacked", top[0]["id"])
+    try:
+        moving.checkpoint = agents.snapshot(c, t, slot)
+    except (Error, OSError):
+        return  # It still has its own candidate and waits with that.
+    c.put("ticket", t["id"], dict(c.need("ticket", t["id"]), on=top[0]["candidate"]))
+    raise moving
+
+
+def settled(c, t, slot):
+    """Wait for the tickets below this one, then make sure that what was checked is what would land."""
+    cand = c.need("candidate", t["candidate"])
+    if cand.get("on"):
+        turn(c, t, slot, ())
+        follow(c, t)
+        require(delivery_stack.settle(c, cand), "stale_base", "not what was checked")
 
 
 def ends(x, at):
@@ -1050,6 +1121,8 @@ def turn(c, t, slot, states, checks=False):
     if not slot.get("automatic"):
         return
     if _ahead(c, t, slot, states, checks):
+        if checks:
+            stack(c, t, slot)
         c.put("attempt", slot["id"], dict(c.need("attempt", slot["id"]), waiting=now()))
         try:
             while _ahead(c, t, slot, states, checks):
@@ -1059,6 +1132,8 @@ def turn(c, t, slot, states, checks=False):
                 finally:
                     c.lock()
                 current(c, t["id"])
+                if checks and _ahead(c, t, slot, states, checks):
+                    stack(c, t, slot)
         finally:
             waited(c, slot["id"])
 
@@ -1068,6 +1143,8 @@ def follow(c, t):
     import delivery
 
     candidate = c.need("candidate", t["candidate"])
+    if delivery_stack.waits(c, candidate):
+        return
     heads = delivery.heads(c.need("project", t["project"]))
     for name, base in candidate["bases"].items():
         require(heads[name] in (base, candidate["pins"][name]), "stale_base", name)
@@ -1154,6 +1231,14 @@ def set_aside(c, t, slot, code, **fields):
     return finish(c, slot, "suspended", code, **fields)
 
 
+def movable(c, t, slot):
+    """Whether the finished draft of this ticket can go onto another base without another session."""
+    return (t["state"] in ("verifying", "integrating") and slot.get("automatic")
+            and not t.get("review_submission") and not t.get("review_target")
+            and not c.get("pr", t["candidate"]) and not slot.get("launching")
+            and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
+
+
 def interrupted(c, t, slot, code, checkpoint):
     # A verified draft can be retried with fresh intent only before any landing
     # began. Leave uncertain effects suspended for explicit reconciliation.
@@ -1163,10 +1248,7 @@ def interrupted(c, t, slot, code, checkpoint):
              and slot["version"] == t.get("version", 0)
              and slot["intent"] != knowledge.pins(c, t))
     # Something else landed first. The draft is still good and moves to the new base without another session.
-    moved = (code in MOVED and checkpoint and t["state"] in ("verifying", "integrating") and slot.get("automatic")
-             and not t.get("review_submission") and not t.get("review_target")
-             and not c.get("pr", t["candidate"]) and not slot.get("launching")
-             and slot["version"] == t.get("version", 0) and slot["intent"] == knowledge.pins(c, t))
+    moved = code in MOVED and checkpoint and movable(c, t, slot)
     if not retry and not moved and not slot.get("launching"):
         return set_aside(c, t, slot, code, checkpoint=checkpoint)
     return finish(c, slot, "ready" if retry or moved else "suspended", code, checkpoint=checkpoint,
@@ -1197,10 +1279,7 @@ def recover_checks(c):
         pid = slot.get("driver")
         if type(pid) is not int or not 0 < pid < 2**31:
             continue
-        try:
-            if alive(pid):
-                continue
-        except PermissionError:
+        if alive(pid):
             continue
         interrupt_check(c, t, slot, "driver_lost")
 
@@ -1213,6 +1292,14 @@ def recover(c, *, drive=True):
     # Reconcile lost comparisons even when paused or dispatch has first use of the slot.
     economy_trials.reconcile_parents(c)
     recovered = []
+    gone = {x["id"]: x for x in c.all("attempt") if x["state"] == "active" and x.get("automatic")
+            and not x.get("launching") and not alive(x["driver"])} if drive else {}
+    # Of several, first end every check. Otherwise one ticket of a project waits for the check of another one,
+    # and that only ends when its own turn to recover comes.
+    for proof in checking(c, now()) if len(gone) > 1 else ():
+        t = c.get("ticket", proof.get("ticket") or "", {})
+        if t.get("attempt") in gone:
+            interrupt_check(c, t, gone[t["attempt"]], "driver_lost")
     for x in c.all("attempt"):
         x = c.need("attempt", x["id"])  # Going on with one ticket lets other processes write.
         if x["state"] != "active":
@@ -1547,6 +1634,7 @@ def handle(c, op, a):
 
             ticket_start.resume(c)
             agent_limit.resume(c)
+            cut_off.resume(c)
             ticket_start.fill(c)
             import ticket_prepare
             import ticket_voice

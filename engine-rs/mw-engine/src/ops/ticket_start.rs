@@ -46,7 +46,7 @@ pub const LANDED: &[&str] = &[
 /// On a ticket's own `hold`: its status in the tracker says so, and not the owner.
 pub const TRACKER: &str = "tracker";
 /// These carry their own approval, or are not a change that somebody asked for.
-const OWN_APPROVAL: &[&str] = &[
+pub const OWN_APPROVAL: &[&str] = &[
     "instrument",
     "experiment",
     "consultation",
@@ -57,7 +57,7 @@ const OWN_APPROVAL: &[&str] = &[
     "lane_source",
     "lane_grant",
 ];
-const FACTORY: &[&str] = &[
+pub const FACTORY: &[&str] = &[
     "ticket.notice",
     "mission.scan",
     "guardrail.choose",
@@ -357,7 +357,7 @@ pub fn link(c: &Store, t: &Value) -> Result<Value, Error> {
 }
 
 pub fn origin(c: &Store, t: &Value) -> Result<&'static str, Error> {
-    if truthy(&get(t, "external")?) {
+    if truthy(&get(t, "external")?) && !truthy(&get(t, "own_issue")?) {
         let seen = get_or(&link(c, t)?, "seen", json!({}))?;
         return Ok(if truthy(&get(&seen, "outside")?) {
             "outside"
@@ -429,6 +429,28 @@ pub fn observe(
     let mut chosen = Value::Null;
     // Where the factory itself put the ticket says nothing new about that, neither yes nor no.
     let placed = ours(&marks)?;
+    // A new issue begins somewhere. Where the factory's own one began, nobody has said "not now"
+    // by that.
+    let hold = py::iterate(at(rule, "hold")?)?;
+    for x in &hold {
+        py::hashable(x)?;
+    }
+    let mut held: Vec<String> = marks
+        .iter()
+        .filter(|m| hold.iter().any(|h| eq(m, h)))
+        .filter_map(|m| m.as_str().map(str::to_string))
+        .collect();
+    held.sort();
+    let held = json!(held);
+    let free = py::truthy(&held)
+        && truthy(&get(fact, "own")?)
+        && (placed
+            || truthy(at(fact, "unmoved")?)
+                && if truthy(old) {
+                    eq(&get(&before, "free")?, &held)
+                } else {
+                    truthy(&get(fact, "triage")?) || at(fact, "default")? != &Value::Bool(false)
+                });
     if placed {
         chosen = get(&before, "chosen")?;
     } else if ready && !default {
@@ -483,9 +505,12 @@ pub fn observe(
     out.insert("names".into(), json!(names(rule)?));
     out.insert("outside".into(), outside);
     out.insert("author".into(), author);
-    out.insert("hold".into(), json!(meets(&marks, at(rule, "hold")?)?));
+    out.insert("hold".into(), json!(py::truthy(&held) && !free));
     out.insert("chosen".into(), chosen);
     out.insert("default".into(), json!(default));
+    if free {
+        out.insert("free".into(), held);
+    }
     Ok(Value::Object(out))
 }
 
@@ -1091,7 +1116,7 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
     let Some(rule) = c.get_value(KIND, at(&p, "id")?)?.filter(truthy) else {
         return Ok(
             json!({"project": at(&p, "id")?, "revision": 0, "tickets": "ask",
-                         "limits": limits_default(),
+                         "limits": limits_default(), "people": super::ticket_people::count(c, at(&p, "id")?)?,
                          "next": "Every ticket waits for ticket.revise with authorized. Preview start.set to change that."}),
         );
     };
@@ -1129,6 +1154,7 @@ fn show(c: &mut Store, a: &Value) -> Result<Value, Error> {
         "on_the_tickets".into(),
         super::ticket_voice::summary(c, &pid)?,
     );
+    out.insert("people".into(), super::ticket_people::count(c, &pid)?);
     let tell = get(&rule, "tell")?;
     out.insert(
         "warnings".into(),
@@ -1209,6 +1235,10 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
     };
     if truthy(&tell) && (py::get_opt(a, "tell")?.is_some() || asks) {
         let checked = super::ticket_voice::validate(c, &pid, &Value::Object(rule.clone()), &tell)?;
+        if py::get_opt(a, "tell")?.is_some() {
+            // A list that was connected later must not keep the owner from changing a limit.
+            super::ticket_issue::check(c, &pid, &checked)?;
+        }
         rule.insert("tell".into(), checked);
     } else if truthy(&tell) {
         rule.insert("tell".into(), tell);
@@ -1320,8 +1350,9 @@ fn configure(c: &mut Store, a: &Value) -> Result<Value, Error> {
             } else {
                 ""
             };
+            let issues = super::ticket_issue::effect(c, &get(&rule, "tell")?)?;
             format!(
-                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{writes}",
+                "Tickets start without another approval: at most {} and {} seconds of work in 24 hours, {} in cash.{fills}{writes}{issues}",
                 py::str(at(most, "day_tickets")?),
                 py::str(at(most, "day_seconds")?),
                 py::str(at(most, "day_cash")?)

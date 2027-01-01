@@ -40,6 +40,8 @@ pub const KIND: &str = "ticket_voice";
 
 /// `ticket_voice.STATES`.
 const STATES: [&str; 3] = ["working", "person", "done"];
+/// `ticket_voice.SWITCHES`.
+const SWITCHES: [&str; 2] = ["ask", "open"];
 
 /// `{"sync", "issue"} <= set(actions)`.
 fn writes(actions: &Value) -> Result<bool, Error> {
@@ -56,9 +58,11 @@ fn writes(actions: &Value) -> Result<bool, Error> {
 pub fn validate(c: &Store, project: &Value, rule: &Value, value: &Value) -> Result<Value, Error> {
     let ok = match value {
         Value::Object(m) => {
-            m.keys().all(|k| k == "ask" || STATES.contains(&k.as_str()))
+            m.keys()
+                .all(|k| SWITCHES.contains(&k.as_str()) || STATES.contains(&k.as_str()))
                 && !m.is_empty()
                 && m.get("ask").is_none_or(Value::is_boolean)
+                && super::ticket_issue::valid(m.get("open").unwrap_or(&Value::Bool(false)))
                 && STATES.iter().all(|k| match m.get(*k) {
                     None => true,
                     Some(Value::String(v)) => {
@@ -73,12 +77,12 @@ pub fn validate(c: &Store, project: &Value, rule: &Value, value: &Value) -> Resu
     require(
         ok,
         "invalid_tell",
-        "tell takes ask (true or false) and the names for working, person and done.",
+        "tell takes ask (true or false), open (true, false or private_lists) and the names for working, person and done.",
     )?;
     let mut out = Map::new();
     for (k, v) in value.as_object().into_iter().flatten() {
         let v = match (k.as_str(), v) {
-            ("ask", v) => v.clone(),
+            ("ask" | "open", v) => v.clone(),
             (_, Value::String(s)) => json!(py::strip(s)),
             (_, v) => v.clone(),
         };
@@ -145,8 +149,10 @@ pub fn validate(c: &Store, project: &Value, rule: &Value, value: &Value) -> Resu
     Ok(Value::Object(out))
 }
 
-/// `ticket_voice.warnings(c, project, tell)`: connections that may sign in as a person. Only a
-/// GitHub App is sure to have an account of its own.
+/// `ticket_voice.warnings(c, project, tell)`: connections that may sign in as a person, and lists
+/// that nobody has vouched for.
+///
+/// Only a GitHub App is sure to have an account of its own.
 pub fn warnings(c: &Store, project: &Value, tell: &Value) -> Result<Value, Error> {
     let asks = truthy(tell) && truthy(&get(tell, "ask")?);
     let mut routes = Vec::new();
@@ -162,15 +168,56 @@ pub fn warnings(c: &Store, project: &Value, tell: &Value) -> Result<Value, Error
         }
         super::ticket_start::sort(&mut routes)?;
     }
-    if routes.is_empty() {
-        return Ok(json!([]));
-    }
-    Ok(
-        json!([{"code": "account_may_be_a_person", "routes": routes, "meaning":
+    let mut found = Vec::new();
+    if !routes.is_empty() {
+        found.push(json!({"code": "account_may_be_a_person", "routes": routes, "meaning":
         "This connection signs in with a token. If the token belongs to a person, the factory's own comments are told \
          apart only by their mark, and whatever else posts with that token can answer as that person. Use a GitHub App \
-         or an account that only the factory uses."}]),
-    )
+         or an account that only the factory uses."}));
+    }
+    let lists = super::ticket_issue::unnamed(c, project, tell)?;
+    if !lists.is_empty() {
+        found.push(json!({"code": "list_not_named", "routes": lists, "meaning":
+        "Nobody has said who can read these lists, so the factory opens no issue there. Name them under private_lists \
+         if only people who may know of a security hole can read them."}));
+    }
+    Ok(Value::Array(found))
+}
+
+/// `_save(c, t, **fields)`.
+pub fn save(c: &Store, t: &Value, fields: Map<String, Value>) -> Result<Value, Error> {
+    let id = at(t, "id")?
+        .as_str()
+        .ok_or_else(|| Error::raised("TypeError"))?
+        .to_string();
+    let mut row = c
+        .get(KIND, &id)?
+        .and_then(|r| r.as_object().cloned())
+        .unwrap_or_default();
+    row.insert("project".into(), at(t, "project")?.clone());
+    row.extend(fields);
+    c.put(KIND, &id, &row, None)
+}
+
+/// `unmoved(c, t, marks)`: whether it is where the factory put it last, or the factory never
+/// moved it.
+pub fn unmoved(c: &Store, t: &Value, marks: &[Value]) -> Result<bool, Error> {
+    let row = c.get_id(KIND, at(t, "id")?)?.unwrap_or_else(py::dict);
+    let status = get(&row, "status")?;
+    if !truthy(&status) {
+        return Ok(true);
+    }
+    let Value::String(status) = status else {
+        return Err(Error::raised("AttributeError"));
+    };
+    let mut seen = Vec::new();
+    for m in marks {
+        let Value::String(m) = m else {
+            return Err(Error::raised("AttributeError"));
+        };
+        seen.push(casefold(py::strip(m)));
+    }
+    Ok(seen.contains(&casefold(&status)))
 }
 
 /// `ticket_voice.summary(c, project)`.

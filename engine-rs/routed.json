@@ -20,11 +20,11 @@
   "what": "Sessions and checks on another machine: launch, check, settle, connection and configure (worker.reach). Rust routes run, dispatch and tick while any reach row exists, and check.run when the check would run elsewhere."
  },
  "engine/ticket_prepare.py": {
-  "sha256": "sha256:ba1c8d046dce3335c3dd4cbedf7c4b714eb12b632302ae1bf86720cef9ab1619",
+  "sha256": "sha256:fc5dd8fea43953aee755894d4dd31dead872a56547c8ff65f957fbb217391436",
   "what": "Agents that examine a project and fill in tickets: the fill run, its schedule with each project's failure kept apart, and the repository a ticket was opened in. Rust routes run and dispatch for a ticket that prepares, and tick when one is scheduled or a project's last round failed."
  },
  "engine/ticket_voice.py": {
-  "sha256": "sha256:59c99ef822800e8881bcedf6a680f4f379ca521a39b5055e96e1455133953151",
+  "sha256": "sha256:0ecb282a0074f00a6f6d5aca055a8f1cc861a347095983737087ffb176794fd7",
   "what": "Tickets moved on the tracker by what the agents say: the move, the labels it may take off again, the answers it reads and its schedule. Rust routes tick when one is scheduled or moving, and signal.sync when a tracker rule would move a ticket."
  }
 }
