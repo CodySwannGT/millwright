@@ -1,17 +1,50 @@
+import functools
 import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 BIN = os.getenv("MW_BIN") or str(
     ROOT / ("bin/millwright" if (ROOT / "bin/millwright").exists() else "target/release/millwright")
 )
+
+
+def needs(what, there):
+    """For a test that cannot run without an optional tool. `there` says whether it is there.
+
+    A missing tool fails the test and is named. Otherwise a run looks complete although a part of it never ran. Only a
+    person may say that this run goes without: MW_WITHOUT_TOOLS=1. Nothing in CI or in acceptance says that.
+    """
+    def wrap(test):
+        if there():
+            return test
+        if os.getenv("MW_WITHOUT_TOOLS") == "1":
+            return unittest.skip("without " + what)(test)
+        def missing(self, *args, **kwargs):
+            self.fail(f"Missing: {what}. Install it, or set MW_WITHOUT_TOOLS=1 to go without this test.")
+        if isinstance(test, type):
+            test.setUp = missing
+            return test
+        return functools.wraps(test)(missing)
+    return wrap
+
+
+def programs(*names):
+    return needs(" and ".join(names), lambda: all(map(shutil.which, names)))
+
+
+def image(name):
+    """Whether Docker already has this image. A test never fetches one."""
+    return bool(shutil.which("docker")) and not subprocess.call(
+        ["docker", "image", "inspect", name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
 class Factory:
