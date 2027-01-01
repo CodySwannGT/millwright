@@ -6,14 +6,13 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from helper import BIN, ROOT
+from helper import BIN, ROOT, programs
 
 sys.path.insert(0, str(ROOT / "scripts"))
 import factory_access as access
@@ -198,13 +197,8 @@ class FactoryAccess(unittest.TestCase):
                 access.access(self.path, self.c, self.cfg, plan, True)
             remote.assert_called_once()
 
+    @programs("age", "age-keygen")
     def test_login_envelope_and_origin(self):
-        if not shutil.which("age") or not shutil.which("age-keygen"):
-            # The optional operator tools are absent from minimal Linux installations.
-            with patch.object(access, "run", return_value=b"https://login.tailscale.com.evil.example/a/abcdefgh"):
-                with self.assertRaisesRegex(Invalid, "unrecognized"):
-                    access.browser("unused", "")
-            return
         private = self.base / "age"
         subprocess.run(["age-keygen", "-o", private], check=True, capture_output=True)
         public = subprocess.check_output(["age-keygen", "-y", private]).decode().strip()

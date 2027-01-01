@@ -2,7 +2,6 @@
 
 import json
 import os
-import shutil
 import signal
 import sqlite3
 import subprocess
@@ -11,7 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from helper import ROOT, Factory
+from helper import ROOT, Factory, programs
 
 # Stop the owner RPC at a chosen point. No cleanup handlers run after the stop.
 STOP = """
@@ -60,7 +59,7 @@ def dump(home):
     return {t: table(home, f"select * from {t} order by 1, 2") for t in ("records", "events", "requests")}
 
 
-@unittest.skipUnless(shutil.which("age") and shutil.which("age-keygen"), "needs age")
+@programs("age", "age-keygen")
 class Readback(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
