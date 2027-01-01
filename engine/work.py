@@ -295,15 +295,25 @@ def placement(c, p, t, worker="local", reads=None, moves=None):
     s, w = c.need("system", "instance"), c.need("worker", worker)
     here = [a for a in reads.active if not reach.out(a)]
     reserve = s.get("incident_reserve", 0) if t.get("kind") != "incident" else 0
-    full = [name for name, yes in (
+    agents = ticket_start.workers(c, p, t)
+    names = economy._options(t) if agents is None else agents
+    # The limit belongs to the login of this machine. Another one has its own.
+    rest = agent_limit.waiting(c, names, reads.active) if worker == "local" else None
+    full = [rest["reason"]] if rest else []
+    full += [name for name, yes in (
         ("worker_busy", sum(a["worker"] == worker for a in here) >= w["slots"]),
         ("capacity", len(here) >= s["slots"] - reserve),
         ("machine_busy", s["autonomous"] and worker == "local" and reads.machine_busy)) if yes]
     # A finished draft needs no session, and only `run` starts one by itself.
     if not full or worker != "local" or moves is False or drafted(t):
         return full, None
-    agents = ticket_start.workers(c, p, t)
-    return full, reach.free(c, p, t, economy._options(t) if agents is None else agents, reads.active)
+    return full, reach.free(c, p, t, names, reads.active)
+
+
+def staffed(c, t, place):
+    """The ticket as the router gets it: only the agents that can work where it goes."""
+    crew = ticket_start.staffed(c, t)
+    return dict(crew, place=place["id"], profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)]) if place else crew
 
 
 def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, moves=None):
@@ -461,8 +471,6 @@ def blockers(c, t, admit=True, worker="local", *, comparison=False, reads=None, 
         p["policy"]["profiles"]
     ):
         reasons.append("profile_denied")
-    if crew != [] and worker == "local" and (rest := agent_limit.waiting(c, crew or economy._options(t), active)):
-        reasons.append(rest["reason"])
     crowded, place = placement(c, p, t, worker, reads, moves)
     if not place:
         reasons.extend(crowded)
@@ -560,7 +568,8 @@ def explain(c, t, preview=False, *, reads=None):
         # Evaluate the same admission transaction without retaining a reservation or learning updates.
         c.db.execute("SAVEPOINT explain_route")
         try:
-            booked = economy.reserve(c, ticket_start.staffed(c, t), uid())
+            place = placement(c, c.need("project", t["project"]), t, reads=reads)[1]
+            booked = economy.reserve(c, staffed(c, t, place), uid())
             route = {k: booked[k] for k in ("profile", "limits", "policy", "routing")}
         except Error as e:
             reasons.append(e.code)
@@ -642,10 +651,7 @@ def claim(c, a, *, comparison=False, moves=False):
     id = uid()
     place = placement(c, c.need("project", t["project"]), t, worker, moves=moves)[1]
     # The route of a worker on another machine is the offline one: it was checked above.
-    crew = ticket_start.staffed(c, t) if worker == "local" else t
-    if place:
-        crew = dict(crew, profiles=[x for x in economy._options(crew) if reach.takes(c, place, x)])
-    route = economy.reserve(c, crew, id)
+    route = economy.reserve(c, staffed(c, t, place) if worker == "local" else t, id)
     # Anchor to the reservation, not a fresh allowance after checkout. An expiring
     # client authorization can shorten the lease but never extends its ceiling.
     start = route["at"]
